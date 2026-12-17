@@ -555,6 +555,11 @@ const worker = {
     if (request.method === "GET" && new URL(request.url).pathname === "/api/health") {
       await ensureTlinkSchemaGuards(getD1());
     }
+    // Review tokens use a dot, which the live TLinkField token parser rejects.
+    if (request.headers.get("authorization")?.startsWith("TLinkField review.")) {
+      const { routeStoreReview } = await import("../src/lib/store-review-gateway");
+      return secureResponse(await routeStoreReview(request), request, env);
+    }
     const cacheKey = publicPageCacheKey(request, env);
     if (!cacheKey) {
       const handled = await handler.fetch(request, env as never, ctx as never);

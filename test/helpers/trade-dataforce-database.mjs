@@ -25,7 +25,8 @@ export function migratedDataforceSqlite() {
 export async function migratedDataforceD1(options = {}) {
   const { sqlite, virtualTables } = migratedDataforceSqlite();
   const mf = new Miniflare({ modules: true, script: options.workerScript || 'export default {fetch(){return new Response("ok")}}',
-    compatibilityDate: "2026-05-01", d1Databases: ["DB"] });
+    compatibilityDate: "2026-05-01", d1Databases: ["DB"], bindings: options.bindings,
+    compatibilityFlags: options.compatibilityFlags, r2Buckets: options.r2Buckets, outboundService: options.outboundService });
   try {
     const db = await mf.getD1Database("DB");
     const schema = sqlite.prepare(`SELECT type,name,sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'

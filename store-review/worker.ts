@@ -1,0 +1,94 @@
+import { getD1 } from "../db";
+import { revokeCurrentFieldSession } from "../src/lib/trade-field-session-server";
+import { startReview } from "./workspace";
+import * as fieldAccess from "../src/app/api/field/access/route";
+import * as fieldAppointmentActions from "../src/app/api/field/appointment-actions/route";
+import * as fieldJobActivities from "../src/app/api/field/job-activities/route";
+import * as fieldJobOptions from "../src/app/api/field/job-options/route";
+import * as tradeTeamDevices from "../src/app/api/trade-team/devices/route";
+import * as tradeTeamSync from "../src/app/api/trade-team/sync/route";
+import * as tradeTeamMedia from "../src/app/api/trade-team/media/route";
+import * as tradeTeamWorkPacks from "../src/app/api/trade-team/work-packs/route";
+import * as tradeTeamWorkPacksReferenceDocument from "../src/app/api/trade-team/work-packs/reference-document/route";
+import * as tradeTeamWorkPacksFinalRecord from "../src/app/api/trade-team/work-packs/final-record/route";
+import * as tradeFieldWork from "../src/app/api/trade-field-work/route";
+import * as tradeJobForms from "../src/app/api/trade-job-forms/route";
+import * as tradeJobFormLibrary from "../src/app/api/trade-job-form-library/route";
+import * as tradeFormTemplates from "../src/app/api/trade-form-templates/route";
+import * as tradeMessages from "../src/app/api/trade-messages/route";
+import * as tradeMessageMedia from "../src/app/api/trade-message-media/route";
+import * as tradeTeamPresence from "../src/app/api/trade-team-presence/route";
+import * as tradeTeamCalls from "../src/app/api/trade-team-calls/route";
+import * as tradePersonalProfile from "../src/app/api/trade-personal-profile/route";
+import * as tradeTraining from "../src/app/api/trade-training/route";
+import * as tradeWorkTime from "../src/app/api/trade-work-time/route";
+import * as tradeRentalInspections from "../src/app/api/trade-rental-inspections/route";
+import * as tradeSafetyChecks from "../src/app/api/trade-safety-checks/route";
+import * as tradeSwms from "../src/app/api/trade-swms/route";
+import * as tradeActivityForms from "../src/app/api/trade-activity-forms/route";
+import * as tradeVeuElectricalAssessments from "../src/app/api/trade-veu-electrical-assessments/route";
+
+type Handler = (request: Request) => Promise<Response>;
+type Route = Partial<Record<"GET" | "POST" | "PUT" | "DELETE" | "PATCH", Handler>>;
+// No general app router, admin APIs, live customer communications, billing or account management.
+const routes = new Map<string, Route>([
+  ["/api/field/access", fieldAccess],
+  ["/api/field/appointment-actions", fieldAppointmentActions],
+  ["/api/field/job-activities", fieldJobActivities],
+  ["/api/field/job-options", fieldJobOptions],
+  ["/api/trade-team/devices", tradeTeamDevices],
+  ["/api/trade-team/sync", tradeTeamSync],
+  ["/api/trade-team/media", tradeTeamMedia],
+  ["/api/trade-team/work-packs", tradeTeamWorkPacks],
+  ["/api/trade-team/work-packs/reference-document", tradeTeamWorkPacksReferenceDocument],
+  ["/api/trade-team/work-packs/final-record", tradeTeamWorkPacksFinalRecord],
+  ["/api/trade-field-work", tradeFieldWork],
+  ["/api/trade-job-forms", tradeJobForms],
+  ["/api/trade-job-form-library", tradeJobFormLibrary],
+  ["/api/trade-form-templates", tradeFormTemplates],
+  ["/api/trade-messages", tradeMessages],
+  ["/api/trade-message-media", tradeMessageMedia],
+  ["/api/trade-team-presence", tradeTeamPresence],
+  ["/api/trade-team-calls", tradeTeamCalls],
+  ["/api/trade-personal-profile", tradePersonalProfile],
+  ["/api/trade-training", tradeTraining],
+  ["/api/trade-work-time", tradeWorkTime],
+  ["/api/trade-rental-inspections", tradeRentalInspections],
+  ["/api/trade-safety-checks", tradeSafetyChecks],
+  ["/api/trade-swms", tradeSwms],
+  ["/api/trade-activity-forms", tradeActivityForms],
+  ["/api/trade-veu-electrical-assessments", tradeVeuElectricalAssessments],
+]);
+
+const deny = () => new Response(null, { status: 403, headers: { "Cache-Control": "no-store" } });
+
+export default {
+  async fetch(request: Request, env: { TLINK_REVIEW_KEY?: string }) {
+    const key = env.TLINK_REVIEW_KEY;
+    const reference = request.headers.get("X-TLink-Review-Reference") || "";
+    if (!key || key.length < 43 || request.headers.get("X-TLink-Review-Key") !== key
+      || !/^[a-f0-9]{64}$/.test(reference) || request.headers.has("cookie")
+      || request.headers.has("x-tlink-business")) return deny();
+    const path = new URL(request.url).pathname;
+    const { method } = request;
+    if (path === "/api/field/session" && method === "POST" && !request.headers.has("authorization")) {
+      return startReview(request, reference);
+    }
+    if (!/^TLinkField [A-Za-z0-9_-]{43}$/.test(request.headers.get("authorization") || "")) return deny();
+    const current = await getD1().prepare("SELECT 1 FROM trade_accounts WHERE firebase_uid='store-review' AND verification_review_id=?")
+      .bind(reference).first();
+    if (!current) return deny();
+    const headers = new Headers(request.headers);
+    headers.delete("X-TLink-Review-Key");
+    headers.delete("X-TLink-Review-Reference");
+    const fieldRequest = new Request(request, { headers });
+    if (path === "/api/field/session" && method === "DELETE") {
+      await revokeCurrentFieldSession(fieldRequest);
+      return Response.json({ ok: true });
+    }
+    if (method !== "GET" && method !== "POST" && method !== "PATCH" && method !== "PUT" && method !== "DELETE") return deny();
+    const handle = routes.get(path)?.[method];
+    if (!handle) return deny();
+    return handle(fieldRequest);
+  },
+};

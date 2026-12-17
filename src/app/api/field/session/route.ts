@@ -49,6 +49,10 @@ export async function POST(request: Request) {
       return adminJson({ ok: false, code: "APP_UPDATE_REQUIRED", error: "Update TLink before signing in.",
         minimumVersion: policy.minimumVersion, policy }, 426);
     }
+    if (/^review-[a-f0-9]{32}$/.test(displayName)) {
+      const { routeStoreReview } = await import("@/lib/store-review-gateway");
+      return await routeStoreReview(request, { displayName, pin, deviceId, platform, appVersion });
+    }
     const session = await redeemFieldSetupPin({
       request,
       displayName,
