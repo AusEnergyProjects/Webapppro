@@ -34,6 +34,14 @@
 .admin-access-metrics strong { color: var(--color-aea-ink); font-size: 1.2rem; margin-top: 4px; }
 .admin-access-metrics small { color: var(--color-aea-muted); font-size: 0.8rem; margin-top: 2px; }
 .admin-panel { padding: 22px; }
+.admin-owner-check { color: var(--portal-ink); margin-bottom: 16px; overflow-wrap: anywhere; }
+.admin-owner-check h2 { font-size: 1.1rem; margin: 0 0 .45rem; }
+.admin-owner-check p { color: inherit; margin: .4rem 0; max-width: 76ch; }
+.admin-owner-check summary { cursor: pointer; padding-block: .6rem; font-weight: 700; }
+.admin-owner-check label { display: block; margin: .9rem 0; max-width: 70ch; }
+.admin-owner-check select { display: block; padding: .65rem; margin-top: .35rem; max-width: 100%; background: var(--portal-input); color: var(--portal-ink); border: 1px solid var(--portal-line-strong); border-radius: 8px; }
+.admin-owner-check .admin-check-filter { display: flex; gap: .6rem; align-items: flex-start; white-space: normal; }
+.admin-owner-check input[type="checkbox"] { flex: none; width: 1.15rem; margin-top: .12rem; }
 .admin-overview-grid { display: grid; gap: 16px; grid-template-columns: .8fr 1.2fr; }
 .admin-panel-heading { border-bottom: 1px solid var(--color-aea-line); margin-bottom: 16px; padding-bottom: 13px; }
 .admin-panel-heading h2 { color: var(--color-aea-ink); font-size: 1.15rem; margin-top: 4px; }

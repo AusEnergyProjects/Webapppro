@@ -67,23 +67,26 @@ test("unverified governance admins can inspect the same candidate counts with ap
         return {registries: [window.registry]};
       };
       createRoot(document.body.appendChild(document.createElement("div"))).render(
-        <CreditexGemsCountReview api={api} governanceIdentityVerified={window.verified} />);
+        <CreditexGemsCountReview api={api} governanceIdentityVerified={window.verified} namedOwnerConfirmed={window.owner} />);
     ` }, outfile: "gems-count-review.js", jsx: "automatic", format: "iife", bundle: true, write: false,
   });
   const script = outputFiles.find(file => file.path.endsWith(".js")).text;
   const browser = await chromium.launch({ executablePath: browserPath, headless: true });
   try {
-    for (const verified of [false, true]) {
+    for (const [verified, owner] of [[false, false], [false, true], [true, true]]) {
       const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
       await page.addStyleTag({ content: outputFiles.find(file => file.path.endsWith(".css")).text });
       await page.evaluate(state => Object.assign(window, state), {
-        registry: status(failure("gems-chillers:12->10")), requests: [], verified,
+        registry: status(failure("gems-chillers:12->10")), requests: [], verified, owner,
       });
       await page.addScriptTag({ content: script });
       await page.getByText("Review GEMS product counts", { exact: true }).click();
       await page.getByRole("button", { name: "Check latest GEMS status" }).click();
       await page.getByRole("row", { name: "chillers 12 10" }).waitFor();
-      assert.equal(await page.getByText(/sign in with a Creditex administrator account/).count(), verified ? 0 : 1);
+      assert.equal(await page.getByText(/sign in with a Creditex administrator account/).count(), verified || owner ? 0 : 1);
+      const teamLink = page.getByRole("link", { name: /Administration.*Team/ });
+      assert.equal(await teamLink.count(), owner && !verified ? 1 : 0);
+      if (owner && !verified) assert.equal(await teamLink.getAttribute("href"), "/operations/control-centre#access");
       assert.equal(await page.getByRole("textbox", { name: /Reason for accepting/ }).count(), verified ? 1 : 0);
       assert.equal(await page.getByRole("button", { name: /Approve these decreases/ }).count(), verified ? 1 : 0);
       assert.deepEqual(await page.evaluate(() => window.requests), [["/api/creditex/official-products", "GET"]]);
@@ -104,6 +107,61 @@ test("unverified governance admins can inspect the same candidate counts with ap
         assert.equal(colors.background, night ? "rgb(32, 58, 67)" : "rgb(243, 247, 248)");
         assert.deepEqual([...new Set(colors.text)], [night ? "rgb(237, 248, 244)" : "rgb(18, 59, 60)"]);
       }
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("the owner cannot verify their own login and a separate reviewer must actively attest again after a method change", {
+  skip: !browserPath && "Native browser unavailable",
+}, async () => {
+  const { outputFiles } = await build({
+    stdin: { resolveDir: process.cwd(), loader: "tsx", contents: `
+      import { createRoot } from "react-dom/client";
+      import { AdminCreditexOwnerVerification } from "./src/components/AdminCreditexOwnerVerification";
+      const api = async (path, init) => {
+        if (!init?.body) return {ok: true, state: window.mode, membershipId: "owner-id"};
+        window.posted.push([path, JSON.parse(init.body)]);
+        return {ok: true, state: "verified"};
+      };
+      createRoot(document.body.appendChild(document.createElement("div"))).render(
+        <AdminCreditexOwnerVerification api={api} />);
+    ` }, outfile: "owner.js", jsx: "automatic", format: "iife", bundle: true, write: false,
+  });
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true });
+  try {
+    for (const mode of ["self", "review", "verified", "unavailable"]) {
+      const page = await browser.newPage({ viewport: { width: 360, height: 800 } });
+      await page.evaluate(value => { window.mode = value; window.posted = []; }, mode);
+      await page.addScriptTag({ content: outputFiles.find(file => file.path.endsWith(".js")).text });
+      await page.getByText({
+        self: /A different platform owner must sign in/,
+        unavailable: /Check the named administrator/,
+        verified: /James Morris is verified/,
+        review: /Verify James Morris/,
+      }[mode]).waitFor();
+      const button = page.getByRole("button", { name: "Record permanent verification" });
+      if (mode === "review") {
+        await page.getByText("Verify James Morris", { exact: true }).click();
+        assert.equal(await button.isEnabled(), false);
+        const method = page.getByRole("combobox");
+        const check = page.getByRole("checkbox");
+        await method.selectOption("video_call");
+        await check.check();
+        assert.equal(await button.isEnabled(), true);
+        await method.selectOption("in_person");
+        assert.equal(await button.isEnabled(), false);
+        await check.check();
+        await button.click();
+        await page.getByText(/James Morris is verified/).waitFor();
+        assert.deepEqual(await page.evaluate(() => window.posted), [["/api/admin/creditex-owner-verification",
+          { membershipId: "owner-id", method: "in_person", confirmed: true }]]);
+      } else {
+        assert.deepEqual(await page.evaluate(() => window.posted), []);
+      }
+      assert.equal(await page.locator("button").count(), 0);
       await page.close();
     }
   } finally {

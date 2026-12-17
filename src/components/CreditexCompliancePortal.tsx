@@ -1291,7 +1291,7 @@ export function CreditexCompliancePortal() {
 
         {tab === "home" && <section id="creditex-panel-home" role="tabpanel" aria-labelledby="creditex-tab-home">
           {session.role === 'admin' && permitted('governance_manage') && <ProductRegistryAlerts
-            gemsReview={<CreditexGemsCountReview api={api} governanceIdentityVerified={session.governanceIdentityVerified} />}
+            gemsReview={<CreditexGemsCountReview api={api} governanceIdentityVerified={session.governanceIdentityVerified} namedOwnerConfirmed={session.namedOwnerConfirmed} />}
           />}
           <CreditexHomeDashboard user={user} canManageTeam={permitted('team_access') || permitted('team_details')} onNavigate={selectTab} canAccess={canAccessTab} /></section>}
         {tab === "wattzun" && <section id="creditex-panel-wattzun" role="tabpanel" aria-labelledby="creditex-tab-wattzun"><WattzunToolsWorkspace user={user} portal="creditex" /></section>}
@@ -1302,7 +1302,7 @@ export function CreditexCompliancePortal() {
         {tab === 'calculator' && <section className={styles.calculatorPanel} id="creditex-panel-calculator" role="tabpanel" aria-labelledby="creditex-tab-calculator">
           <h1>Calculator</h1>
           {session.role === 'admin' && permitted('governance_manage') &&
-            <CreditexGemsCountReview api={api} governanceIdentityVerified={session.governanceIdentityVerified}/>}
+            <CreditexGemsCountReview api={api} governanceIdentityVerified={session.governanceIdentityVerified} namedOwnerConfirmed={session.namedOwnerConfirmed}/>}
           <CreditexAllProgramCalculator api={api} role={session.role}/>
         </section>}
         {tab === 'map' && <section id="creditex-panel-map" role="tabpanel" aria-labelledby="creditex-tab-map"><CreditexCustomerMap user={user} canViewCustomers={permitted('customers')} canViewJobs={permitted('jobs')} onOpenRecord={record => { if (record.kind === 'job') openJob(record.id); else if (selectTab('customers')) setCustomerTarget(record.id); }}/></section>}

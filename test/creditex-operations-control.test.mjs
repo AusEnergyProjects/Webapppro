@@ -7,6 +7,7 @@ import * as permissions from "../src/lib/creditex-permissions.ts";
 import * as invitationEmail from "../src/lib/creditex-invitation-email-server.ts";
 import * as myobSecurityAudit from "../src/lib/myob-security-audit.ts";
 import * as firebaseMfa from "../src/lib/firebase-mfa.ts";
+import * as boundedJson from "../src/lib/bounded-json-request.ts";
 import * as namedOwner from "../src/lib/creditex-named-owner-server.ts";
 import { canEditCreditexFieldMasters, isNamedCreditexIdentity } from "../src/lib/creditex-field-master-access.ts";
 import { installMissingDraftDeletionContext } from "./helpers/job-deletion-guard-fixture.mjs";
@@ -1349,6 +1350,105 @@ test("a name or a client-supplied flag cannot relax general shared-mailbox form 
   for (const patch of [{ email: "info@creditex.example" }, { displayName: "Another Person" }, { role: "reviewer" }, { organisationCode: "OTHER" }]) {
     assert.equal(canEditCreditexFieldMasters({ ...owner, namedOwnerConfirmed: true, ...patch }), false);
   }
+});
+
+async function ownerVerificationFixture(t) {
+  const fixture = await namedOwnerFixture(t);
+  const { database, identity, firebase } = fixture;
+  const verifier = {
+    role: "owner", adminId: "independent-owner", uid: "independent-owner-uid",
+    email: "owner2@example.com", emailVerified: true, authTime: Math.floor(Date.now() / 1000),
+  };
+  database.prepare(`INSERT INTO admin_users (id, firebase_uid, email, role, status, created_at, updated_at)
+    VALUES (?, ?, ?, 'owner', 'active', ?, ?)`).run(verifier.adminId, verifier.uid, verifier.email, TEST_NOW, TEST_NOW);
+  const self = { ...firebase, role: "owner", adminId: "aea-owner", authTime: verifier.authTime };
+  const check = { membershipId: identity.membershipId, confirmed: true, method: "video_call" };
+  return { ...fixture, verifier, self, check };
+}
+
+test("independent owner review is bound to a confirmed bootstrap account and a fresh, different owner", async t => {
+  const { database, d1, identity, verifier, self, check, firebase, access } = await ownerVerificationFixture(t);
+  assert.deepEqual(await namedOwner.creditexOwnerReview(d1, verifier), { state: "unavailable" });
+  await assert.rejects(namedOwner.verifyCreditexOwner(d1, verifier, check), namedOwner.CreditexNamedOwnerError);
+  await namedOwner.confirmCreditexNamedOwner(d1, identity);
+  assert.deepEqual(await namedOwner.creditexOwnerReview(d1, self), { state: "self" });
+  assert.deepEqual(await namedOwner.creditexOwnerReview(d1, verifier), { state: "review", membershipId: identity.membershipId });
+  for (const actor of [self, { ...verifier, role: "admin" }, { ...verifier, uid: self.uid },
+    { ...verifier, emailVerified: false }, { ...verifier, email: self.email }, { ...verifier, authTime: verifier.authTime - 3601 },
+    { ...verifier, authTime: verifier.authTime + 1 }, { ...verifier, adminId: self.adminId }]) {
+    await assert.rejects(namedOwner.verifyCreditexOwner(d1, actor, check), namedOwner.CreditexNamedOwnerError);
+  }
+  for (const patch of [{ method: "self" }, { confirmed: false }, { confirmed: "true" },
+    { membershipId: "another-member" }, { verifiedByUid: self.uid }, { role: "owner" }]) {
+    await assert.rejects(namedOwner.verifyCreditexOwner(d1, verifier, { ...check, ...patch }), namedOwner.CreditexNamedOwnerError);
+  }
+  assert.equal((await access.requireComplianceIdentity(firebase, {}, d1)).governanceIdentityVerified, false);
+  assert.deepEqual(await namedOwner.verifyCreditexOwner(d1, verifier, check), { state: "verified" });
+  assert.deepEqual(await namedOwner.creditexOwnerReview(d1, self), { state: "verified" });
+  const refreshed = await access.requireComplianceIdentity(firebase, {}, d1);
+  assert.equal(refreshed.governanceIdentityVerified, true);
+  assert.equal(refreshed.role, identity.role);
+  assert.deepEqual(refreshed.permissions, identity.permissions);
+  assert.equal(isNamedCreditexIdentity(refreshed), false);
+  const member = database.prepare("SELECT * FROM compliance_users WHERE id = ?").get(identity.membershipId);
+  assert.equal(member.governance_identity_verified_by_uid, verifier.uid);
+  assert.equal(member.governance_identity_verified_at, new Date(TEST_NOW).toISOString());
+  assert.match(member.governance_identity_verification_basis, /live video.*sole control/);
+  await assert.rejects(namedOwner.verifyCreditexOwner(d1, verifier, check), namedOwner.CreditexNamedOwnerError);
+  const events = database.prepare("SELECT * FROM compliance_audit_events WHERE event_type = 'membership.governance_identity_verified'").all();
+  assert.equal(events.length, 1);
+  assert.equal(events[0].actor_type, "platform");
+  assert.equal(events[0].actor_uid, verifier.uid);
+  assert.equal(events[0].target_id, identity.membershipId);
+});
+
+test("a suspended verifier, revoked target or failed audit cannot leave a verification behind", async t => {
+  const { database, d1, identity, verifier, check } = await ownerVerificationFixture(t);
+  await namedOwner.confirmCreditexNamedOwner(d1, identity);
+  for (const [id, status] of [["independent-owner", "suspended"], ["aea-owner", "suspended"]]) {
+    const racing = { ...d1, batch(statements) {
+      database.prepare("UPDATE admin_users SET status = ? WHERE id = ?").run(status, id);
+      return d1.batch(statements);
+    } };
+    await assert.rejects(namedOwner.verifyCreditexOwner(racing, verifier, check), error => error.status === 409);
+    database.prepare("UPDATE admin_users SET status = 'active' WHERE id = ?").run(id);
+  }
+  database.exec(`CREATE TRIGGER reject_owner_audit BEFORE INSERT ON compliance_audit_events
+    WHEN NEW.event_type = 'membership.governance_identity_verified'
+    BEGIN SELECT RAISE(ABORT, 'TEST_AUDIT_FAILURE'); END`);
+  await assert.rejects(namedOwner.verifyCreditexOwner(d1, verifier, check), /TEST_AUDIT_FAILURE/);
+  assert.equal(database.prepare("SELECT governance_identity_verified FROM compliance_users WHERE id = ?").get(identity.membershipId).governance_identity_verified, 0);
+  assert.equal(database.prepare("SELECT COUNT(*) AS n FROM compliance_audit_events WHERE event_type = 'membership.governance_identity_verified'").get().n, 0);
+});
+
+test("owner verification route requires platform authority, bounds requests and never accepts a client-supplied actor", async t => {
+  const { d1, identity, verifier, self, check } = await ownerVerificationFixture(t);
+  await namedOwner.confirmCreditexNamedOwner(d1, identity);
+  let actor = self;
+  const route = loadTypescriptModule("../src/app/api/admin/creditex-owner-verification/route.ts", {
+    "../../../../../db": { getD1: () => d1 },
+    "@/lib/admin-server": {
+      requireAdminIdentity: async (_, roles) => { assert.deepEqual(roles, ["owner"]); return actor; },
+      sameOrigin: request => request.headers.get("origin") === new URL(request.url).origin,
+      adminJson: (payload, status = 200) => Response.json(payload, { status }),
+      adminError: error => { throw error; },
+    },
+    "@/lib/creditex-schema-guards": { ensureCreditexSchemaGuards: async () => {} },
+    "@/lib/bounded-json-request": boundedJson,
+    "@/lib/creditex-named-owner-server": namedOwner,
+  });
+  const origin = "https://example.com";
+  const req = (body, base = origin, type = "application/json") => new Request(origin + "/api/admin/creditex-owner-verification", {
+    method: body ? "POST" : "GET", headers: { origin: base, "content-type": type }, body: JSON.stringify(body),
+  });
+  assert.deepEqual(await (await route.GET(req())).json(), { ok: true, state: "self" });
+  assert.equal((await route.POST(req(check))).status, 403);
+  actor = verifier;
+  assert.equal((await route.POST(req(check, "https://another.example"))).status, 403);
+  assert.equal((await route.POST(req(check, origin, "text/plain"))).status, 415);
+  assert.equal((await route.POST(req({ blob: "a".repeat(17_000) }))).status, 413);
+  assert.equal((await route.POST(req({ ...check, verifiedByUid: "someone" }))).status, 403);
+  assert.deepEqual(await (await route.POST(req({ ...check, method: "in_person" }))).json(), { ok: true, state: "verified" });
 });
 
 test("ordinary Creditex administrators cannot confer governance identity", async () => {

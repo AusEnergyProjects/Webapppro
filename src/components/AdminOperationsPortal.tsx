@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { AdminCreditexOwnerVerification } from "./AdminCreditexOwnerVerification";
 import { ProductRegistryAlerts } from "./ProductRegistryAlerts";
 import { PortalWorkspaceLoading } from "./PortalWorkspaceLoading";
 
@@ -999,6 +1000,7 @@ export function AdminOperationsPortal() {
                 </div>
                 <strong>{activeOwners} active owner{activeOwners === 1 ? "" : "s"}</strong>
               </section>
+              <AdminCreditexOwnerVerification api={api} key={user?.uid} />
               <AdminServiceReminderDelivery api={api} setStatus={setStatus} />
               <div className="admin-access-layout">
                 <form

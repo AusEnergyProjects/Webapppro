@@ -11,9 +11,10 @@ type Api = (
 
 const endpoint = "/api/creditex/official-products";
 
-export function CreditexGemsCountReview({ api, governanceIdentityVerified }: {
+export function CreditexGemsCountReview({ api, governanceIdentityVerified, namedOwnerConfirmed }: {
   api: Api;
   governanceIdentityVerified: boolean;
+  namedOwnerConfirmed?: boolean;
 }) {
   const [review, setReview] = useState<ReturnType<typeof gemsCountReview>>(null);
   const [note, setNote] = useState("");
@@ -67,7 +68,9 @@ export function CreditexGemsCountReview({ api, governanceIdentityVerified }: {
     <details className={`${styles.supportingTools} ${alerts.review}`}>
       <summary>Review GEMS product counts</summary>
       <div>
-        {!governanceIdentityVerified && <p>This account can view the counts. To approve a decrease, sign in with a Creditex administrator account that has passed independent identity verification.</p>}
+        {!governanceIdentityVerified && (namedOwnerConfirmed
+          ? <p>Your Creditex owner login is confirmed. A different platform owner must verify you in <a href="/operations/control-centre#access">Administration → Team</a>. Then reload Creditex.</p>
+          : <p>This account can view the counts. To approve a decrease, sign in with a Creditex administrator account that has passed independent identity verification.</p>)}
         <button className={styles.secondaryButton} type="button" disabled={busy} onClick={loadReview}>
           Check latest GEMS status
         </button>
