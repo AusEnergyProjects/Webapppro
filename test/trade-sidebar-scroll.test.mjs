@@ -127,6 +127,24 @@ test("workspace navigation remains reachable through the footer at phone and des
       await assertStickyBars();
       const footer = await page.locator('.site-footer').boundingBox();
       assert.ok(footer.y < scenario.height && footer.y + footer.height <= scenario.height + 1, "The footer is included in the scroll boundary");
+      // Signed-in dashboards use the compact footer. Public link colours are too pale on its day background.
+      const contrast = await page.locator('.site-footer').evaluate(footer => {
+        footer.className = 'tlink-team-footer';
+        const link = footer.querySelector("a");
+        const luminance = rgb => rgb.match(/\d+/g).slice(0, 3).reduce((total, part, index) => {
+          const c = Number(part) / 255;
+          return total + [0.2126, 0.7152, 0.0722][index] * (c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4);
+        }, 0);
+        return ["day", "night"].map(mode => {
+          document.documentElement.dataset.tlinkColourMode = mode;
+          let background = link;
+          while (background && getComputedStyle(background).backgroundColor === "rgba(0, 0, 0, 0)") background = background.parentElement;
+          const bg = luminance(background ? getComputedStyle(background).backgroundColor : "rgb(255,255,255)");
+          const fg = luminance(getComputedStyle(link).color);
+          return (Math.max(bg, fg) + .05) / (Math.min(bg, fg) + .05);
+        });
+      });
+      for (const ratio of contrast) assert.ok(ratio >= 4.5, "Footer link contrast " + ratio);
       await page.evaluate(() => window.cleanupHeaderObserver());
       assert.equal(await page.locator('.trade-portal-shell').evaluate(node => node.style.getPropertyValue('--trade-header-stack-height')), "");
       assert.equal(await page.locator('.trade-portal-shell').evaluate(node => node.style.getPropertyValue('--trade-business-bar-height')), "");

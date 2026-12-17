@@ -2635,7 +2635,7 @@ html[data-tlink-colour-mode="night"] :is(.tlink-call-dock,.tlink-call-buttons) {
 .tlink-team-shell > :not(.dashboard-hero):not(.dashboard-workspace-nav) { min-width: 0; box-sizing: border-box; }
 .tlink-team-shell .dashboard-account-actions { margin-left: auto; }
 .tlink-team-content { padding-top: 22px; min-width: 0; }
-.tlink-team-footer { padding: 8px 0 24px; color: var(--trade-muted); font-size: 12px; }
+.tlink-team-footer { margin-top: 12px; padding: 8px 0 24px; color: var(--trade-muted); font-size: 12px; }
 .tlink-team-shell .team-field-tools { border-color: var(--trade-line); }
 .tlink-team-shell .team-field-tools h3 { color: var(--trade-ink); font-size: 15px; }
 
@@ -2705,6 +2705,8 @@ html:not([data-tlink-colour-mode="night"]) .trade-portal-shell :is(.crm-page-hea
 }
 .trade-portal-shell > .site-footer { color: var(--trade-ink); background: var(--trade-surface); }
 .trade-portal-shell > .site-footer :is(p, span, small) { color: var(--trade-muted); }
+.trade-portal-shell .tlink-team-footer summary { cursor: pointer; }
+.trade-portal-shell .tlink-team-footer a,
 .trade-portal-shell > .site-footer a { color: var(--trade-ink); text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 780px) {
   .trade-portal-shell > .dashboard-workspace-nav:has(.tlink-menu-trigger) {
