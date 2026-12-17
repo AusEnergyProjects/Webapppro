@@ -288,6 +288,11 @@ function NewActions({ onClose }: { onClose: () => void }) {
               <MaterialCommunityIcons name="receipt-text-plus-outline" color={colours.green} size={26} />
               <Text style={styles.actionLabel}>New invoice</Text>
             </Pressable>}
+            {user?.localOwnerKey && !user.ownerId.startsWith('compliance:') && <Pressable accessibilityRole="button"
+              onPress={() => { onClose(); router.push('/expenses'); }} style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}>
+              <MaterialCommunityIcons name="receipt-text-outline" color={colours.green} size={26} />
+              <Text style={styles.actionLabel}>Expenses & mileage</Text>
+            </Pressable>}
             {!sync.online ? <Text style={styles.actionDetail}>Reconnect to save a job, quote or invoice.</Text>
               : failed ? <Pressable accessibilityRole="button" onPress={() => { setFailed(false); setAttempt(value => value + 1); }} style={styles.actionRow}>
                 <Text accessibilityLiveRegion="polite" style={styles.actionError}>Could not check access. Tap to try again.</Text>

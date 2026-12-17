@@ -6,6 +6,7 @@ import {
   CREDITEX_PRODUCT_REGISTRY_REFRESH_DESIGNS,
   type CreditexCalculatorProductRegistryCode,
 } from "@/lib/creditex-official-product-registry";
+import { gemsCountReview } from "@/lib/creditex-gems-count-review";
 import styles from "./ProductRegistryAlerts.module.css";
 
 const names: Record<CreditexCalculatorProductRegistryCode, string> = {
@@ -43,7 +44,10 @@ export function productRegistryAlerts(payload: unknown) {
       : "";
     if (object(row) && row.status === "current" && lastCheck && (attempt === "success" || attempt === "unchanged")
       && readiness?.calculatorReady === true && (mode === "governed_manual" || readiness.refreshReady === true)) return [];
-    const reason = attempt === "failed" ? "update failed" : object(row) && row.status === "stale" ? "update overdue" : "check required";
+    const reason = code === "gems-products" && object(row)
+      && (row.countReviewRequired === true || gemsCountReview([row])?.sources.length)
+      ? "Fewer products in the new list. Administrator review required."
+      : attempt === "failed" ? "update failed" : object(row) && row.status === "stale" ? "update overdue" : "check required";
     return [{ code, name: names[code], reason, lastCheck }];
   });
 }
@@ -77,8 +81,9 @@ export function ProductRegistryAlerts({ gemsReview }: { gemsReview?: ReactNode }
       <strong role="status">{failed ? "Could not check product updates" : "Product updates need attention"}</strong>
       <button type="button" onClick={() => setRefresh(value => value + 1)}>Check again</button>
     </div>
-    {!failed && issues?.map(issue => <div key={issue.code}>
-      <strong>{issue.name}</strong> · {issue.reason}{issue.lastCheck && ` · Last successful check ${issue.lastCheck} (Sydney)`}
+    {!failed && issues?.map(issue => <div key={issue.code} className={styles.issue}>
+      <strong>{issue.name}</strong><span>{issue.reason}</span>
+      {issue.lastCheck && <time>Last successful check {issue.lastCheck} (Sydney)</time>}
     </div>)}
     {!failed && issues?.some(issue => issue.code === "gems-products") && (gemsReview ||
       <p>Creditex admins can review appliance counts in Calculator. Check the official register before relying on an older listing.</p>)}

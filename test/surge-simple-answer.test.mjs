@@ -877,7 +877,7 @@ test("new baseline fallbacks preserve quote review and solar-cleaning behaviour"
   assert.doesNotMatch(quotePayload.reply.directAnswer, /Rooftop solar often pays for itself/i);
 
   const cleaning = await handleEnergyAssistantRequest(request("Do I need to clean my solar panels?"), {
-    now: () => NOW,
+    now: () => new Date("2026-12-17T00:00:00.000Z"),
     reserveModelCall: async () => ({ allowed: false }),
   });
   assert.equal(cleaning.status, 200);

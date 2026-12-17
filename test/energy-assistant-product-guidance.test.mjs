@@ -14,8 +14,8 @@ import {
 import { createSurgeGroundedProductGuidanceResolver } from "../src/lib/energy-assistant-product-guidance-server.ts";
 import { ENERGY_ASSISTANT_KNOWLEDGE } from "../src/data/energy-assistant-knowledge.ts";
 
-const NOW = new Date("2026-10-13T02:00:00.000Z");
-const REGISTRY_CHECKED_AT = "2026-10-12T20:00:00.000Z";
+const NOW = new Date("2026-12-17T02:00:00.000Z");
+const REGISTRY_CHECKED_AT = "2026-12-16T20:00:00.000Z";
 const SHA_A = "a".repeat(64);
 const SHA_B = "b".repeat(64);
 
@@ -84,7 +84,7 @@ function registryResult(kind, products, allProducts = products, statusOverrides 
       ...statusOverrides,
     }),
     productKind: kind,
-    installationDate: "2026-10-13",
+    installationDate: "2026-12-17",
     facets: {
       brands: facet(allProducts.map((product) => product.brand)),
       models: facet(products.map((product) => product.model)),
@@ -153,17 +153,17 @@ function prices(status = "current") {
     points: [],
   };
   return {
-    asOf: "2026-10-13T02:00:00.000Z",
+    asOf: "2026-12-17T02:00:00.000Z",
     source: {
-      lastCheckedAt: "2026-10-12T19:00:00.000Z",
+      lastCheckedAt: "2026-12-16T19:00:00.000Z",
       status,
       note: "Test fixture",
     },
     certificates: [
-      { ...definition, code: "STC", latest: { priceCents: 3950, tradedOn: "2026-10-12" } },
-      { ...definition, code: "VEEC", latest: { priceCents: 10450, tradedOn: "2026-10-12" } },
-      { ...definition, code: "ESC", latest: { priceCents: 2275, tradedOn: "2026-10-12" } },
-      { ...definition, code: "PRC", latest: { priceCents: 185, tradedOn: "2026-10-12" } },
+      { ...definition, code: "STC", latest: { priceCents: 3950, tradedOn: "2026-12-16" } },
+      { ...definition, code: "VEEC", latest: { priceCents: 10450, tradedOn: "2026-12-16" } },
+      { ...definition, code: "ESC", latest: { priceCents: 2275, tradedOn: "2026-12-16" } },
+      { ...definition, code: "PRC", latest: { priceCents: 185, tradedOn: "2026-12-16" } },
     ],
   };
 }
@@ -205,7 +205,7 @@ test("publishes six approved, current categories with deterministic intent resol
   assert.equal(
     isCurrentReviewedProductGuidanceCategory(
       ENERGY_ASSISTANT_REVIEWED_PRODUCT_GUIDANCE[0],
-      "2026-11-14",
+      "2027-01-18",
     ),
     false,
   );
@@ -466,13 +466,15 @@ test("compares exact models only on the same reviewed unit and test condition", 
   assert.ok(result);
   assert.match(result.directAnswer, /Exact current registry matches are AlphaHeat A300, BetaTherm B280/);
   assert.match(result.directAnswer, /Verified like-for-like model facts/);
+  assert.match(result.directAnswer, /nominal tank capacity/i);
+  assert.doesNotMatch(result.directAnswer, /usable hot-water capacity[^.]*300 L/i);
   assert.match(result.directAnswer, /AlphaHeat A300: 300 L/);
   assert.match(result.directAnswer, /BetaTherm B280: 280 L/);
   assert.match(result.directAnswer, /Same published test condition: AS\/NZS sound power test/);
   assert.equal(result.status, "answered");
   const registryCitation = result.citations.find((citation) => citation.id.includes("product-registry"));
-  assert.equal(registryCitation.lastChecked, "2026-10-12");
-  assert.equal(registryCitation.reviewDue, "2026-10-14");
+  assert.equal(registryCitation.lastChecked, "2026-12-16");
+  assert.equal(registryCitation.reviewDue, "2026-12-18");
   noDash(result);
 });
 
@@ -576,8 +578,8 @@ test("uses the governed calculator for quantity without deriving a customer disc
 
   assert.ok(result);
   assert.match(result.directAnswer, /31 STCs/);
-  assert.match(result.directAnswer, /STC last reported at \$39\.50 on 2026-10-12/);
-  assert.match(result.directAnswer, /VEEC last reported at \$104\.50 on 2026-10-12/);
+  assert.match(result.directAnswer, /STC last reported at \$39\.50 on 2026-12-16/);
+  assert.match(result.directAnswer, /VEEC last reported at \$104\.50 on 2026-12-16/);
   assert.match(result.directAnswer, /will not multiply a certificate quantity by a trade price/i);
   assert.match(result.directAnswer, /will not guess fees/i);
   assert.doesNotMatch(result.directAnswer, /\$1,224\.50|Solar Victoria|up to \$1,000|up to \$1,400/i);

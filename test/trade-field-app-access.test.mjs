@@ -67,7 +67,8 @@ test("field sessions are one-time, device-bound, server-secret hashed and routed
 });
 
 test("the field calendar, self-intake, update control and TLink app entry remain connected", async () => {
-  const [calendar, newJob, signIn, config, settings, dashboard, appPage, crmRoute] = await Promise.all([
+  const [tabs, calendar, newJob, signIn, config, settings, dashboard, appPage, crmRoute] = await Promise.all([
+    read("mobile/src/app/(tabs)/_layout.tsx"),
     read("mobile/src/app/(tabs)/work.tsx"),
     read("mobile/src/app/new-job.tsx"),
     read("mobile/src/app/index.tsx"),
@@ -77,7 +78,8 @@ test("the field calendar, self-intake, update control and TLink app entry remain
     read("src/components/FieldAppDownload.tsx"),
     read("src/app/api/trade-crm/route.ts"),
   ]);
-  assert.match(calendar, /<Text accessibilityRole="header" style=\{styles.heading\}>Schedule<\/Text>/);
+  assert.match(tabs, /<Tabs\.Screen name="work" options=\{\{ title: 'Schedule'/);
+  assert.match(calendar, /accessibilityLabel="Jump to today" onPress=\{\(\) => selectDay\(new Date\(\)\)\}/);
   assert.match(calendar, /router\.push\('\/new-job'\)/);
   assert.match(newJob, /rentalInspectionModulesJson/);
   assert.match(newJob, /priority: \'standard\', assigneeMemberId/);

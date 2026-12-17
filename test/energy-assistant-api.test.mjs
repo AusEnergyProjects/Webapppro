@@ -15,7 +15,7 @@ import { buildSurgePlanContextFromStoredAssessment } from "../src/lib/energy-ass
 import { parseSurgeConversationState } from "../src/lib/energy-assistant-conversation.ts";
 
 // Requests against the maintained official corpus use its current review day.
-const NOW = new Date("2026-10-13T02:00:00.000Z");
+const NOW = new Date("2026-12-17T02:00:00.000Z");
 const ORIGIN = "https://compare.example.test";
 const serverSource = readFileSync(
   new URL("../src/lib/energy-assistant-server.ts", import.meta.url),

@@ -3,7 +3,7 @@ import test from "node:test";
 import { ENERGY_ASSISTANT_KNOWLEDGE } from "../src/data/energy-assistant-knowledge.ts";
 import { composeEnergyAssistantAnswer } from "../src/lib/energy-assistant.ts";
 
-const asOf = "2026-10-13";
+const asOf = "2026-12-17";
 
 function ask(query, audience = "household", answerDay = asOf) {
   return composeEnergyAssistantAnswer(query, { asOf: answerDay, audience });
@@ -200,7 +200,7 @@ test("safety citations have local governed summaries that cover the material cla
   const summaries = new Map(ENERGY_ASSISTANT_KNOWLEDGE.map((source) => [source.id, source.summary]));
   assert.match(summaries.get("energy-gov-carbon-monoxide-heater-safety") || "", /poisonous gas.*licensed gas fitter/i);
   assert.match(summaries.get("energy-gov-carbon-monoxide-heater-safety") || "", /unsafe heater should not keep operating/i);
-  assert.match(summaries.get("healthdirect-toxic-fume-first-aid") || "", /fresh air immediately.*urgent care.*triple zero/i);
+  assert.match(summaries.get("healthdirect-toxic-fume-first-aid") || "", /fresh air immediately.*trouble breathing.*triple zero.*urgent medical care.*never enter/i);
   assert.match(summaries.get("asbestos-safety-identification-removal") || "", /should not be drilled, cut.*licensed asbestos professionals/i);
   assert.match(summaries.get("esv-home-electrical-fault-signs") || "", /sparks.*electrical fault.*licensed electrician.*emergency/i);
   assert.match(summaries.get("wa-roof-space-foil-electrical-safety") || "", /metallised foil.*energised.*daylight solar cables.*licensed electrical contractor/i);
@@ -208,7 +208,7 @@ test("safety citations have local governed summaries that cover the material cla
   assert.match(summaries.get("vic-extension-lead-overheating") || "", /under carpet or rugs.*overheat.*EV charging/i);
   assert.match(summaries.get("act-bidirectional-ev-charging") || "", /V2L.*not a substitute.*V2H and V2G.*anti-islanding.*licensed/i);
   assert.match(summaries.get("dcceew-refrigerant-recovery-licensing") || "", /illegal to release.*recovered by appropriately licensed personnel/i);
-  assert.match(summaries.get("esv-carbon-monoxide-alarm-signals") || "", /continuing CO alarm.*periodic chirp.*manual-based action/i);
+  assert.match(summaries.get("esv-carbon-monoxide-alarm-signals") || "", /carbon monoxide.*faults.*manufacturer.*suspect exposure.*fresh air.*000.*counting beeps/i);
   assert.match(summaries.get("nsw-home-electrical-safety") || "", /must not be touched, drilled into.*licensed electrician/i);
 });
 

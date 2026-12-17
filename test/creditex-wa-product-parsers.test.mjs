@@ -46,13 +46,13 @@ function tableRow({
   </tr>`;
 }
 
-function htmlFixture(rows = [tableRow()], snapshot = "6th August 2026") {
+function htmlFixture(rows = [tableRow()], snapshot = "10th December 2026") {
   return encoder.encode(`<!doctype html><html><body>
     <p><strong>Last Updated Date:</strong>&nbsp;${snapshot}</p>
     <table id="inverterTable">
       <thead>
         <tr><th colspan="4">HARDWARE</th><th colspan="4">TECHNOLOGY PROVIDER CSIP-AUS CLIENT</th></tr>
-        <tr><th rowspan="2">Brand</th><th rowspan="2">Inverter OEM</th><th rowspan="2">Series</th><th rowspan="2">Model</th><th colspan="2">DER - Generator</th><th colspan="2">DER - Storage</th></tr>
+        <tr><th rowspan="2">Brand</th><th rowspan="2">Inverter OEM</th><th rowspan="2">Series</th><th rowspan="2">Model</th><th colspan="2">DER - Generator</th><th colspan="2">DER - Storage <span class="header-note">(required for WA Residential Battery Scheme)</span></th></tr>
         <tr><th>Provisional</th><th>Full Listing</th><th>Provisional</th><th>Full Listing</th></tr>
       </thead>
       <tbody>${rows.join("\n")}</tbody>
@@ -80,7 +80,7 @@ test("Synergy HTML parsing maps supported hardware and activation readiness", ()
   assert.equal(records[0].manufacturer, "ALPHA ESS CO LTD");
   assert.equal(records[0].series, "SMILE");
   assert.equal(records[0].model, "SMILE-T10-HV-INV (AS4777-2 2020)");
-  assert.equal(records[0].effectiveSnapshotDate, "2026-08-06");
+  assert.equal(records[0].effectiveSnapshotDate, "2026-12-10");
   assert.equal(records[0].derGeneratorFullListing, "Inverter Inbuilt");
   assert.equal(records[0].derStorageFullListing, "Inverter Inbuilt");
   assert.equal(records[0].derStorageSupported, true);
@@ -94,6 +94,17 @@ test("Synergy HTML parsing maps supported hardware and activation readiness", ()
 
 test("reviewed headings and table shape fail closed on drift", () => {
   const source = fixtureSource();
+  assert.equal(source.productionMode, "controlled_manual");
+  assert.equal(source.licence.status, "permission_required_for_commercial_reuse");
+  for (const change of ["", " (optional for WA Residential Battery Scheme)"]) {
+    const html = new TextDecoder().decode(htmlFixture()).replace(
+      ' <span class="header-note">(required for WA Residential Battery Scheme)</span>', change,
+    );
+    assert.throws(
+      () => parseWaSupportedSolutionsSource(source, encoder.encode(html), "text/html"),
+      expectedSourceError("WA_PRODUCT_SOURCE_SCHEMA_CHANGED"),
+    );
+  }
   assert.throws(
     () => parseWaSupportedSolutionsSource(
       source,
@@ -123,7 +134,7 @@ test("snapshot and row-count regressions fail closed", () => {
   assert.throws(
     () => parseWaSupportedSolutionsSource(
       source,
-      htmlFixture([tableRow()], "5th August 2026"),
+      htmlFixture([tableRow()], "9th December 2026"),
       "text/html",
     ),
     expectedSourceError("WA_PRODUCT_SOURCE_SNAPSHOT_REGRESSION"),

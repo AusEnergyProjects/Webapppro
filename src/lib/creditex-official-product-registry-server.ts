@@ -3963,9 +3963,11 @@ export async function loadOfficialProductRegistryStatus(
       WHERE registry_code = ? AND status IN ('success', 'unchanged')
       ORDER BY checked_at DESC, rowid DESC LIMIT 1`)
       .bind(registryCode).first<SyncRunRow>(),
+    // A resumed import keeps its original source check time for freshness.
+    // The last outcome is the last appended receipt, including a later recovery.
     db.prepare(`SELECT status, snapshot_id, checked_at, message
       FROM compliance_official_product_sync_runs
-      WHERE registry_code = ? ORDER BY checked_at DESC, rowid DESC LIMIT 1`)
+      WHERE registry_code = ? ORDER BY rowid DESC LIMIT 1`)
       .bind(registryCode).first<SyncRunRow>(),
   ]);
   const lastCheckedAt = lastSuccessfulCheck?.checked_at || null;

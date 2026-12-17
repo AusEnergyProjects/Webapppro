@@ -169,13 +169,14 @@ export const ENERGY_ASSISTANT_REVIEWED_PRODUCT_GUIDANCE = [
     id: "hot_water",
     consumerLabel: "Hot water",
     ...APPROVED_GUIDANCE_METADATA,
-    reviewedOn: "2026-10-13",
-    reviewedBy: "Codex independent summary reviewer (/root/repair_mobile_failures)",
-    reviewDue: "2026-11-13",
+    reviewedOn: "2026-12-17",
+    reviewedBy: "Codex independent summary reviewer (/root/review_solar)",
+    reviewDue: "2027-01-17",
     intentTerms: ["hot water", "water heater", "heat pump water heater", "heat pump hot water", "solar hot water", "storage water heater"],
     productKinds: ["sres_air_source_heat_pump", "sres_solar_water_heater", "electric_water_heater", "gas_water_heater"],
     comparisonDimensions: [
-      { id: "usable_capacity", consumerLabel: "usable hot-water capacity", attributeKeys: ["usableHotWaterCapacityLitres", "tankCapacityLitres", "ratedCapacityLitres"], unit: "L" },
+      { id: "usable_capacity", consumerLabel: "usable hot-water capacity", attributeKeys: ["usableHotWaterCapacityLitres"], unit: "L" },
+      { id: "tank_capacity", consumerLabel: "nominal tank capacity", attributeKeys: ["tankCapacityLitres"], unit: "L" },
       { id: "recovery", consumerLabel: "recovery rate", attributeKeys: ["recoveryRateLitresPerHour", "recoveryRateLph", "recoveryTimeMinutes"], unit: null },
       { id: "noise", consumerLabel: "verified sound level", attributeKeys: ["soundPowerDb", "noiseDb", "soundPressureDb"], unit: "dB" },
       { id: "efficiency", consumerLabel: "verified efficiency", attributeKeys: ["coefficientOfPerformance", "cop", "annualEnergyUseKwh"], unit: null },
@@ -193,8 +194,8 @@ export const ENERGY_ASSISTANT_REVIEWED_PRODUCT_GUIDANCE = [
       {
         id: "hot-water-operating-window",
         guidance: "If rooftop solar is available, ask whether the controller can heat mainly during the solar window while still meeting the household's hot-water needs. Without solar, compare controlled-load or time-of-use operation using the actual tariff.",
-        sourceIds: ["energy-gov-electrification"],
-        safetyBoundary: "A licensed electrician must confirm the circuit, controls and tariff connection.",
+        sourceIds: ["energy-gov-electrification", "energy-gov-smart-hot-water", "energy-gov-reduce-energy-bills"],
+        safetyBoundary: "Keep required hot-water safety cycles active. Have a licensed electrician check wiring and controls, and confirm tariff conditions with your retailer.",
       },
       {
         id: "hot-water-whole-quote",
@@ -209,7 +210,9 @@ export const ENERGY_ASSISTANT_REVIEWED_PRODUCT_GUIDANCE = [
     id: "heating_cooling",
     consumerLabel: "Heating and cooling",
     ...APPROVED_GUIDANCE_METADATA,
-    reviewDue: "2026-11-20",
+    reviewedOn: "2026-12-17",
+    reviewedBy: "Codex independent summary reviewer (/root/review_solar)",
+    reviewDue: "2027-01-17",
     intentTerms: ["heating", "cooling", "air conditioner", "reverse cycle", "rcac", "split system", "ducted air", "portable heater", "evaporative cooling"],
     productKinds: ["air_conditioner", "close_control_air_conditioner"],
     comparisonDimensions: [
@@ -253,7 +256,7 @@ export const ENERGY_ASSISTANT_REVIEWED_PRODUCT_GUIDANCE = [
       },
       {
         id: "personal-heating",
-        guidance: "For a seated person, a compliant electric blanket or heated throw can warm the person rather than the whole house. Follow the product instructions, inspect cords and controls, and do not use damaged items.",
+        guidance: "For a seated person, choose a heated throw approved for that use. Use electric blankets only as the manufacturer directs. Check cords and controls and replace damaged products.",
         sourceIds: ["energy-gov-appliances-cooking"],
         safetyBoundary: "Do not use a heated product in a way the manufacturer prohibits.",
       },
@@ -264,17 +267,17 @@ export const ENERGY_ASSISTANT_REVIEWED_PRODUCT_GUIDANCE = [
     id: "solar_storage",
     consumerLabel: "Solar and storage",
     ...APPROVED_GUIDANCE_METADATA,
-    reviewedOn: "2026-10-13",
-    reviewedBy: "Codex independent summary reviewer (/root/repair_mobile_failures)",
-    reviewDue: "2026-11-13",
+    reviewedOn: "2026-12-17",
+    reviewedBy: "Codex independent summary reviewer (/root/review_solar)",
+    reviewDue: "2027-01-17",
     intentTerms: ["solar", "photovoltaic", "pv panel", "inverter", "battery", "energy storage", "home battery", "solar export"],
     productKinds: ["pv_module", "inverter", "battery", "cec_battery"],
     comparisonDimensions: [
       { id: "solar_power", consumerLabel: "rated solar or inverter power", attributeKeys: ["ratedPowerKw", "nominalPowerKw", "ratedPowerW"], unit: null },
-      { id: "usable_capacity", consumerLabel: "usable battery capacity", attributeKeys: ["usableCapacityKwh", "nominalCapacityKwh"], unit: "kWh" },
+      { id: "usable_capacity", consumerLabel: "usable battery capacity", attributeKeys: ["usableCapacityKwh"], unit: "kWh" },
       { id: "battery_power", consumerLabel: "continuous and peak battery power", attributeKeys: ["maxContinuousPowerKw", "peakPowerKw"], unit: "kW" },
       { id: "efficiency", consumerLabel: "verified conversion or round-trip efficiency", attributeKeys: ["weightedEfficiencyPercent", "roundTripEfficiencyPercent"], unit: "%" },
-      { id: "backup", consumerLabel: "documented backup capability", attributeKeys: ["backupCapable", "blackStartCapable"], unit: null },
+      { id: "backup", consumerLabel: "documented backup capability", attributeKeys: ["backupCapable"], unit: null },
       { id: "warranty", consumerLabel: "warranty and warranted throughput", attributeKeys: ["warrantyYears", "warrantedThroughputMwh", "cycleLife"], unit: null },
     ],
     contextQuestions: [
@@ -294,7 +297,7 @@ export const ENERGY_ASSISTANT_REVIEWED_PRODUCT_GUIDANCE = [
       {
         id: "tariff-load-shifting",
         guidance: "Without surplus solar, move flexible loads to genuinely cheaper tariff periods, including a retailer's free-use window, only after checking the current plan rates, demand charges and controlled-load rules.",
-        sourceIds: ["energy-gov-solar-batteries", "energy-gov-batteries"],
+        sourceIds: ["energy-gov-solar-batteries", "energy-gov-batteries", "energy-gov-reduce-energy-bills"],
         safetyBoundary: "Do not assume a marketed free period makes every load or plan cheaper overall.",
       },
       {
@@ -377,9 +380,9 @@ export const ENERGY_ASSISTANT_REVIEWED_PRODUCT_GUIDANCE = [
     id: "ev_charging",
     consumerLabel: "EV charging",
     ...APPROVED_GUIDANCE_METADATA,
-    reviewedOn: "2026-10-13",
-    reviewedBy: "Codex independent summary reviewer (/root/repair_mobile_failures)",
-    reviewDue: "2026-11-13",
+    reviewedOn: "2026-12-17",
+    reviewedBy: "Codex independent summary reviewer (/root/review_solar)",
+    reviewDue: "2027-01-17",
     intentTerms: ["ev charging", "electric vehicle charging", "car charger", "wallbox", "level 1 charging", "level 2 charging", "vehicle to home", "vehicle to grid"],
     productKinds: [],
     comparisonDimensions: [
@@ -401,7 +404,7 @@ export const ENERGY_ASSISTANT_REVIEWED_PRODUCT_GUIDANCE = [
       {
         id: "ev-slow-first",
         guidance: "Start with the daily kilometres and parked hours. A faster wallbox is not automatically necessary if a compliant lower-power connection can safely replace the daily energy used.",
-        sourceIds: ["energy-gov-ev-charging-equipment"],
+        sourceIds: ["energy-gov-ev-charging-equipment", "energy-gov-ev-home-strata-charging"],
         safetyBoundary: "A licensed electrician must assess the circuit, protection, supply capacity and installation.",
       },
       {

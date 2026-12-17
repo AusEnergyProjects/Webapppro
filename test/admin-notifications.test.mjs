@@ -111,7 +111,7 @@ test("the operations portal prioritises alerts and provides a filterable account
   assert.match(read("../src/components/PortalWorkspaceHeader.tsx"), /Open inbox, \$\{notificationCount\} unread alerts/);
   assert.match(portal, /onNotifications=\{openNotificationInbox\}/);
   assert.match(read("../src/components/PortalWorkspaceHeader.tsx"), /notificationCount > 0 && <strong>\{notificationCount\}/);
-  assert.match(portal, /<span>Action notifications<\/span>\s*<strong>\{notificationCounts\.action_required/);
+  assert.match(portal, /<span>Needs action<\/span>\s*<strong>\{notificationCounts\.action_required \|\| 0\}<\/strong>/);
   assert.match(inbox, /30_000/);
   assert.match(inbox, />\{clearingAlerts \? "Clearing\.\.\." : "Clear alerts"\}<\/button>/);
   assert.match(inbox, /Cases that still need action remain in the inbox/);

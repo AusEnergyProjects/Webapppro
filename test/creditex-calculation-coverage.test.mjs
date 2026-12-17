@@ -33,8 +33,33 @@ test("coverage accounts deterministically for all programs and activities", () =
   assert.equal(CREDITEX_CALCULATION_COVERAGE_SUMMARY.activities, 217);
   assert.equal(
     CREDITEX_CALCULATION_COVERAGE_SUMMARY.coverageSha256,
-    "sha256:6cba95c96a4dd3e198bb3cb0dcfb899befccac6a83f43cd77ff66bdaf5cd2e15",
+    "sha256:1924cf56f8c036162a1b21f5919109ed03cbd87af167c76ce1bd3b9688eae53e",
   );
+});
+
+test("only current NSW PDRS activities reference the October 2026 rule", () => {
+  const pdrs = CREDITEX_CALCULATION_COVERAGE.filter(
+    (row) => row.programCode === "NSW-PDRS",
+  );
+  const current = pdrs.filter((row) => row.catalogueState === "current");
+  assert.equal(current.length, 9);
+  assert.deepEqual(
+    pdrs.filter((row) => row.catalogueState !== "current").map(
+      (row) => [row.registryActivityCode, row.calculationState, row.estimateExecutable, row.sourceEffectiveFrom],
+    ),
+    [
+      ["V2G1", "activity_not_commenced", false, ""],
+      ["WH1", "activity_closed", false, ""],
+    ],
+  );
+  for (const row of current) {
+    assert.equal(row.sourceEffectiveFrom, "2026-10-12", row.activityTemplateId);
+    assert.equal(row.sourceVersion, "Peak Demand Reduction Scheme Rule of 2022 effective 12 October 2026");
+    assert.equal(
+      row.officialSourceUrl,
+      "https://www.energysustainabilityschemes.nsw.gov.au/sites/default/files/documents/2026-10/Peak-Demand-Reduction-Scheme-Rule-of-2022-12-October-2026.pdf",
+    );
+  }
 });
 
 test("source-complete SRES, local, VEU and NSW formulas are executable", () => {

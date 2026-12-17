@@ -121,15 +121,17 @@ test("schedule automation retains daily and owner-scoped API triggers", () => {
 });
 
 test("web and native field interfaces expose forms progressively", () => {
-  assert.match(formsUi, /<summary>Add a form to this job<\/summary>/);
-  assert.match(formsUi, /<TradeJobFormLibrary user=\{user\} workOrderId=\{workOrderId\}/);
+  assert.match(formsUi, /!readOnly && <details[^>]*id="job-files-form-library"[^>]*open=\{showLibrary\}/);
+  assert.match(formsUi, /<summary>Add form<\/summary>\s*\{showLibrary && <TradeJobFormLibrary user=\{user\} workOrderId=\{workOrderId\}[^\n]*onSelect=\{attach\}/);
+  assert.match(formsUi, /form\.status === "complete" \? !revising \|\| !canRevise : readOnly/);
   assert.match(formLibraryUi, /Search rental, Creditex or business forms/);
   assert.match(formsUi, /\{form\.template\.guidance\}/);
   assert.match(tradeFormTemplate("pre-start-risk-readiness", 1, "other").guidance, /licences, permits, safety documents and formal certificates required/);
   assert.match(formsUi, /Check and complete/);
   assert.match(syncRoute, /FROM trade_job_forms f JOIN trade_work_orders/);
   assert.match(syncRoute, /forms: formRows\.results/);
-  assert.match(mobileJob, /Forms to complete/);
+  assert.match(mobileJob, /<Text style=\{styles\.cardTitle\}>Forms<\/Text>/);
+  assert.match(mobileJob, /fieldForms\.map\(\(form\) => <Pressable[^>]*accessibilityRole="button" onPress=\{\(\) => setActiveFormId\(form\.id\)\}/);
   assert.match(mobileJob, /Photos and documents save securely on this device and upload when connected/);
   assert.match(mobileJob, /save_job_form/);
 });

@@ -4,7 +4,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import type { User } from "firebase/auth";
 import type { BusinessReport } from "@/lib/trade-business-reports";
 import { JOB_COST_STATUS_LABELS } from "@/lib/trade-business-reports";
-import { HOME_REVENUE_PERIODS as periods, type HomeDashboard, type HomeRevenuePeriod } from "@/lib/trade-home-dashboard";
+import { homeAgenda, HOME_REVENUE_PERIODS as periods, type HomeDashboard, type HomeRevenuePeriod } from "@/lib/trade-home-dashboard";
 import { normaliseLocalDateTime } from "@/lib/trade-schedule";
 import { ENERGY_SERVICE_LABELS } from "@/lib/energy-service-catalogue.mjs";
 import { useTradeBusiness, useTradeBusinessFetch } from "./TradeBusinessProvider";
@@ -92,12 +92,17 @@ export function TradeHomeDashboard({ user, staffPermissions, onOpenJob, onOpenSc
   }, [request, user, period, requestKey]);
 
   const overdue = financial?.receivables?.buckets.filter(bucket => bucket.key !== "Not overdue" && bucket.key !== "No due date").reduce((sum, bucket) => sum + bucket.cents, 0) ?? null;
-  const payments = financial?.receivables?.items || [];
+  const agenda = dashboard ? homeAgenda(dashboard) : [];
+  // Job balances are grouped by the earliest invoice date. Keep full totals from
+  // the report, as the server only returns a preview of outstanding jobs.
+  const payments = [...(financial?.receivables?.items || [])].sort((a, b) =>
+    Number(!a.dueAt) - Number(!b.dueAt) || a.dueAt.localeCompare(b.dueAt),
+  );
   const costAttention = financial?.profitability?.attentionItems || [];
 
   return <section className={styles.home} aria-label="Home dashboard" data-tlink-home>
     <header className={styles.heading}>
-      <div><h2>Home dashboard</h2></div>
+      <h2>Today{dashboard && <span>{dayLabel(dashboard.today)} · {dashboard.timeZone.replace("Australia/", "").replaceAll("_", " ")} time</span>}</h2>
       <div className={styles.headerActions}>
         <button className={styles.iconButton} type="button" aria-label="Refresh dashboard" disabled={loading} onClick={() => setRefresh(value => value + 1)}><Icon kind="refresh" /></button>
         {canCreate && onNewQuote && <button className={styles.secondaryButton} type="button" onClick={onNewQuote}>New quote</button>}
@@ -111,42 +116,57 @@ export function TradeHomeDashboard({ user, staffPermissions, onOpenJob, onOpenSc
     {dashboard && !error && <>
       <div className={styles.lowerGrid}>
         <section className={styles.card} aria-label="Upcoming schedule">
-          <div className={styles.cardHeading}><div><h3>Your schedule</h3><p className={styles.range}>Today: {plural(dashboard.metrics.todayJobs, "job")} · {plural(dashboard.metrics.todayVisits, "visit")}</p></div><button className={styles.textButton} type="button" onClick={() => onOpenSchedule()}>Open schedule</button></div>
-          {dashboard.upcomingAppointments.length ? <ol className={styles.scheduleList}>{dashboard.upcomingAppointments.slice(0, 5).map(appointment => {
-            // Schedule timestamps are business-local wall time, not UTC instants.
-            // UTC here preserves their date and clock components in every browser zone.
-            const wallTime = new Date(`${normaliseLocalDateTime(appointment.startsAt)}:00Z`);
-            const dateParts = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", timeZone: "UTC" }).formatToParts(wallTime);
+          <div className={styles.cardHeading}>
+            <div><h3>Your schedule</h3><p className={styles.range}>{plural(dashboard.metrics.todayJobs, "job")} · {plural(dashboard.metrics.todayVisits, "visit")} today</p></div>
+            {agenda.length > 0 && <button className={styles.textButton} type="button" onClick={() => onOpenSchedule()}>Open schedule</button>}
+          </div>
+          {agenda.length ? <ol className={styles.scheduleList}>{agenda.map(({ visit, label }) => {
+            // Preserve the business-local date and clock components in every browser zone.
+            const wallTime = new Date(`${normaliseLocalDateTime(visit.startsAt)}:00Z`);
             const startTime = new Intl.DateTimeFormat("en-AU", { hour: "numeric", minute: "2-digit", timeZone: "UTC" }).format(wallTime);
-            return <li key={appointment.id}><button type="button" className={styles.scheduleItem} onClick={() => onOpenJob(appointment.job.id)}>
-              <span className={styles.dateBadge} aria-hidden="true"><b>{dateParts.find(part => part.type === "day")?.value}</b><span>{dateParts.find(part => part.type === "month")?.value}</span></span>
-              <span className={styles.scheduleCopy}><strong>{appointment.job.title || appointment.title}</strong><span><time dateTime={appointment.startsAt}>{new Intl.DateTimeFormat("en-AU", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(wallTime)} · {startTime}</time>{appointment.assigneeLabel ? ` · ${appointment.assigneeLabel}` : ""}</span><small>{appointment.job.workNumber}</small></span>
-              
-            </button></li>;
-          })}</ol> : <div className={styles.empty}><Icon kind="calendar" /><strong>No upcoming visits</strong><p>Your next scheduled jobs will appear here.</p><button type="button" onClick={() => onOpenSchedule()}>{canPlanSchedule ? "Plan your week" : "View schedule"}</button></div>}
-          <p className={styles.footnote}>Times shown in {dashboard.timeZone.replace("Australia/", "").replaceAll("_", " ")} time.</p>
+            const when = visit.startsAt.slice(0, 10) === dashboard.today ? startTime
+              : `${new Intl.DateTimeFormat("en-AU", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(wallTime)} · ${startTime}`;
+            const reviewQuote = !visit.job.protected && visit.appointmentType === "quote_review" && (!staffPermissions || staffPermissions.canViewQuotes);
+            const call = !visit.job.protected && visit.appointmentType === "phone_call";
+            const title = visit.job.protected ? "Protected job" : visit.job.title || visit.title;
+            return <li key={visit.id}>
+              <button type="button" className={styles.scheduleItem} onClick={() => reviewQuote ? onOpenJob(visit.job.id, "quote") : onOpenJob(visit.job.id)}>
+                <span className={styles.dateBadge}>
+                  <b>{label}</b>
+                  <time dateTime={visit.startsAt}>{when}</time>
+                </span>
+                <span className={styles.scheduleCopy}>
+                  <strong>{reviewQuote ? "Review quote · " : call ? "Phone call · " : ""}{title}</strong>
+                  <span>{visit.job.workNumber}{!visit.job.protected && visit.assigneeLabel ? ` · ${visit.assigneeLabel}` : ""}</span>
+                </span>
+              </button>
+            </li>;
+          })}</ol> : <div className={styles.empty}><Icon kind="calendar" /><strong>No upcoming visits</strong><button type="button" onClick={() => onOpenSchedule()}>{canPlanSchedule ? "Plan your week" : "View schedule"}</button></div>}
         </section>
 
         <section className={styles.card} aria-label="Next actions">
           <div className={styles.cardHeading}><div><h3>Needs attention</h3></div></div>
+          {payments.length > 0 && <>
+            <div className={styles.cardHeading}>
+              <h4 className={styles.attentionHeading}>Money to collect</h4>
+              {onOpenInvoices && <button type="button" className={styles.textButton} onClick={onOpenInvoices}>All invoices</button>}
+            </div>
+            <ul className={styles.financeActions}>{payments.slice(0, 3).map(item => <li key={item.jobId}><button type="button" onClick={() => (onOpenJobInvoice || onOpenJob)(item.jobId)}>
+              <span><strong>{item.number || item.title || "Job invoice"}</strong><small>{item.overdueDays === null ? "No due date" : item.overdueDays > 0 ? `${plural(item.overdueDays, "day")} overdue` : item.dueAt === dashboard.today ? "Due today" : `Due ${dayLabel(item.dueAt)}`}</small></span>
+              <b>{exactMoney(item.balanceCents)}</b>
+            </button></li>)}</ul>
+            <p className={styles.footnote}>Job balances incl GST · Earliest due date per job</p>
+          </>}
           <div className={styles.actionList}>
             {dashboard.metrics.awaitingSchedule > 0 && <ActionRow count={dashboard.metrics.awaitingSchedule} title="Needs scheduling" detail="View accepted or approved work to book" onClick={() => onOpenJobs("awaiting_schedule")} />}
             {dashboard.metrics.waitingJobs > 0 && <ActionRow count={dashboard.metrics.waitingJobs} title="Waiting jobs" detail="Check what is holding work up" onClick={() => onOpenJobs("blocked")} />}
           </div>
-          {payments.length > 0 && <>
-            <h4 className={styles.attentionHeading}>Payment follow-up</h4>
-            <ul className={styles.financeActions}>{payments.slice(0, 3).map(item => <li key={item.jobId}><button type="button" onClick={() => (onOpenJobInvoice || onOpenJob)(item.jobId)}>
-              <span><strong>{item.number || item.title || "Job invoice"}</strong><small>{item.overdueDays === null ? "Add a due date" : item.overdueDays > 0 ? `${item.overdueDays} days overdue` : `Due ${dayLabel(item.dueAt)}`}</small></span>
-              <b>{money(item.balanceCents)}</b>
-            </button></li>)}</ul>
-            <p className={styles.footnote}>Current outstanding balances including GST. Oldest overdue first.</p>
-          </>}
-          {financial?.profitability && financial.profitability.jobs > 0 && <>
+          {financial?.profitability && costAttention.length > 0 && <>
             <h4 className={styles.attentionHeading}>Completed job costs</h4>
             <p className={styles.footnote}>{financial.profitability.completeJobs} of {financial.profitability.jobs} completed jobs have full cost and invoice records for this period.</p>
-            {costAttention.length > 0 && <ul className={styles.financeActions}>{costAttention.slice(0, 3).map(item => <li key={item.id}><button type="button" onClick={() => (item.status === "invoice_needed" ? onOpenJobInvoice || onOpenJob : onOpenJobCosts || onOpenJob)(item.id)}>
+            <ul className={styles.financeActions}>{costAttention.slice(0, 3).map(item => <li key={item.id}><button type="button" onClick={() => (item.status === "invoice_needed" ? onOpenJobInvoice || onOpenJob : onOpenJobCosts || onOpenJob)(item.id)}>
               <span><strong>{item.number || item.title || "Job"}</strong><small>{JOB_COST_STATUS_LABELS[item.status]}{item.missingCosts > 0 ? ` · ${item.missingCosts} cost items missing` : ""}</small></span><span aria-hidden="true">→</span>
-            </button></li>)}</ul>}
+            </button></li>)}</ul>
           </>}
           {dashboard.metrics.overdueTasks > 0 && <p className={styles.attentionHeading}>{plural(dashboard.metrics.overdueTasks, "overdue task")}</p>}
           {(dashboard.overdueTasks.length > 0 || dashboard.openIssues.length > 0) && <ul className={styles.attentionList}>
@@ -170,7 +190,7 @@ export function TradeHomeDashboard({ user, staffPermissions, onOpenJob, onOpenSc
       <div className={styles.summary}>
         {financial && financial.current.invoicedCents !== null ? <SummaryCard label="Net invoiced" value={money(financial.current.invoicedCents)} detail={`${periods.find(item => item.value === period)?.label} · ex GST`} icon="chart" onClick={canSeeReports ? onOpenReports : undefined} />
           : <SummaryCard label="Open jobs" value={String(dashboard.metrics.openJobs)} detail="Your active work" icon="briefcase" onClick={() => onOpenJobs("all")} />}
-        {financial?.receivables ? <SummaryCard label="Outstanding" value={money(financial.receivables.outstandingCents)} detail={`${money(overdue ?? 0)} overdue · incl GST`} icon="wallet" onClick={onOpenInvoices} attention={Boolean(overdue && overdue > 0)} />
+        {financial?.receivables ? <SummaryCard label="Outstanding" value={exactMoney(financial.receivables.outstandingCents)} detail={`${exactMoney(overdue ?? 0)} overdue · incl GST`} icon="wallet" onClick={onOpenInvoices} attention={Boolean(overdue && overdue > 0)} />
           : <SummaryCard label="Needs scheduling" value={String(dashboard.metrics.awaitingSchedule)} detail="Accepted or approved work awaiting a visit" icon="calendar" onClick={() => onOpenJobs("awaiting_schedule")} />}
         <SummaryCard label="Jobs this week" value={String(dashboard.metrics.thisWeekJobs)} detail={`${plural(dashboard.metrics.thisWeekVisits, "visit")} scheduled`} icon="calendar" onClick={() => onOpenSchedule(dashboard.workload[0]?.weekStart)} />
         <SummaryCard label="Jobs next week" value={String(dashboard.metrics.nextWeekJobs)} detail={`${plural(dashboard.metrics.nextWeekVisits, "visit")} scheduled`} icon="briefcase" onClick={() => onOpenSchedule(dashboard.workload[1]?.weekStart)} />

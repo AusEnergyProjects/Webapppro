@@ -74,7 +74,8 @@ test("unverified governance admins can inspect the same candidate counts with ap
   const browser = await chromium.launch({ executablePath: browserPath, headless: true });
   try {
     for (const verified of [false, true]) {
-      const page = await browser.newPage();
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+      await page.addStyleTag({ content: outputFiles.find(file => file.path.endsWith(".css")).text });
       await page.evaluate(state => Object.assign(window, state), {
         registry: status(failure("gems-chillers:12->10")), requests: [], verified,
       });
@@ -86,6 +87,23 @@ test("unverified governance admins can inspect the same candidate counts with ap
       assert.equal(await page.getByRole("textbox", { name: /Reason for accepting/ }).count(), verified ? 1 : 0);
       assert.equal(await page.getByRole("button", { name: /Approve these decreases/ }).count(), verified ? 1 : 0);
       assert.deepEqual(await page.evaluate(() => window.requests), [["/api/creditex/official-products", "GET"]]);
+      for (const night of [false, true]) {
+        const colors = await page.evaluate(dark => {
+          const style = document.body.style;
+          style.color = "#603700";
+          style.setProperty("--portal-ink", dark ? "#edf8f4" : "#123b3c");
+          style.setProperty("--portal-soft", dark ? "#203a43" : "#f3f7f8");
+          const panel = document.querySelector("details");
+          return {
+            text: [...panel.querySelectorAll("summary, p, caption, th, td, label")].map(el => getComputedStyle(el).color),
+            background: getComputedStyle(panel).backgroundColor,
+            overflow: document.documentElement.scrollWidth > window.innerWidth,
+          };
+        }, night);
+        assert.equal(colors.overflow, false);
+        assert.equal(colors.background, night ? "rgb(32, 58, 67)" : "rgb(243, 247, 248)");
+        assert.deepEqual([...new Set(colors.text)], [night ? "rgb(237, 248, 244)" : "rgb(18, 59, 60)"]);
+      }
       await page.close();
     }
   } finally {

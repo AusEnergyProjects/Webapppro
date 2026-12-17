@@ -12,7 +12,7 @@ import {
 import { surgeAnswerPreservesPlanPriority } from "../src/lib/energy-assistant-plan-priority.ts";
 
 // Requests against the maintained official corpus use its current review day.
-const NOW = new Date("2026-10-13T00:00:00.000Z");
+const NOW = new Date("2026-12-17T00:00:00.000Z");
 
 function deterministicAnswer(directAnswer = "Use the supplied household facts to explain the decision.") {
   return {
@@ -1579,8 +1579,8 @@ test("mixed certificate recovery accepts exact paid dated-snapshot variants with
     jurisdiction: "Australia",
     effectiveFrom: "2026-08-28",
     effectiveTo: null,
-    lastChecked: "2026-10-13",
-    reviewDue: "2026-11-13",
+    lastChecked: "2026-12-17",
+    reviewDue: "2027-01-17",
     storagePolicy: "local_factual_summary",
     stale: false,
   };
@@ -1686,8 +1686,8 @@ test("maintained certificate recovery strips an unselected snapshot or any attem
     jurisdiction: "Australia",
     effectiveFrom: "2026-08-28",
     effectiveTo: null,
-    lastChecked: "2026-10-13",
-    reviewDue: "2026-11-13",
+    lastChecked: "2026-12-17",
+    reviewDue: "2027-01-17",
     storagePolicy: "local_factual_summary",
     stale: false,
   };
@@ -1762,8 +1762,8 @@ test("a maintained evidence alias cannot restore an unapproved URL or title", as
     jurisdiction: "Australia",
     effectiveFrom: "2026-08-28",
     effectiveTo: null,
-    lastChecked: "2026-10-13",
-    reviewDue: "2026-11-13",
+    lastChecked: "2026-12-17",
+    reviewDue: "2027-01-17",
     storagePolicy: "local_factual_summary",
     stale: false,
   };

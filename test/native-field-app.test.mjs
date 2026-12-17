@@ -119,9 +119,11 @@ test("completed sync stays settled and new-job inputs remain readable", () => {
 });
 
 test("technician UI stays focused while retaining full field capability", () => {
-  assert.match(work, /MY SCHEDULE/);
+  assert.match(work, /<Text accessibilityRole="header"[^>]*>[^\n]*today === selectedKey \? 'Today' : selectedLabel/);
   assert.match(work, /router\.push\('\/new-job'\)/);
-  assert.match(work, /setSelectedDate/);
+  assert.match(work, /onPress=\{\(\) => selectDay\(date\)\}/);
+  assert.match(work, /setPickedDate\(localWorkDate\(date\) === localWorkDate\(\) \? null : date\)/);
+  assert.match(work, /const selectedDate = pickedDate \?\? now/);
   assert.match(work, /Australian Energy Assessments protected/);
   assert.match(job, /job\.workNumber/);
   assert.doesNotMatch(job, /setWorkNumber|changeWorkNumber|editWorkNumber/);

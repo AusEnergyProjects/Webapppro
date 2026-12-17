@@ -17,7 +17,7 @@ const PROHIBITED_RUNTIME_HOSTS = [
   "timforcey.com.au",
 ];
 const OFFICIAL_RUNTIME_HOSTS = new Set([
-  "cbos.tas.gov.au",
+  "consumeraffairs.tas.gov.au",
   "cbs.sa.gov.au",
   "cer.gov.au",
   "www.climatechoices.act.gov.au",
@@ -33,6 +33,7 @@ const OFFICIAL_RUNTIME_HOSTS = new Set([
   "www.consumer.vic.gov.au",
   "www.consumerprotection.wa.gov.au",
   "www.dcceew.gov.au",
+  "www.nationalepa.gov.au",
   "www.cbs.sa.gov.au",
   "www.energy.gov.au",
   "www.energy.nsw.gov.au",
@@ -43,7 +44,7 @@ const OFFICIAL_RUNTIME_HOSTS = new Set([
   "www.energyrating.gov.au",
   "www.esc.vic.gov.au",
   "www.fire.nsw.gov.au",
-  "www.greenvehicleguide.gov.au",
+  "greenvehicleguide.gov.au",
   "www.homeenergyrating.gov.au",
   "www.healthdirect.gov.au",
   "www.nathers.gov.au",
@@ -317,17 +318,18 @@ test("whole-of-home teaching facts explain causes, trade-offs and safe next chec
   assert.match(facts["energy-gov-rebates"], /state and territory/);
   assert.match(facts["energy-gov-rebates"], /administering government/);
   assert.match(facts["energy-gov-carbon-monoxide-heater-safety"], /licensed gas fitter/);
-  assert.match(facts["energy-gov-smart-hot-water"], /may not restart correctly/);
-  assert.match(facts["energy-gov-smart-hot-water"], /required safety cycles/);
+  assert.match(facts["energy-gov-smart-hot-water"], /supports scheduling.*solar power.*electricity is cheaper/);
+  assert.match(facts["energy-gov-smart-hot-water"], /manufacturer.*required heating cycles.*bacterial growth/);
   assert.match(facts["healthdirect-toxic-fume-first-aid"], /fresh air immediately/);
   assert.match(facts["asbestos-safety-identification-removal"], /should not be drilled/);
   assert.match(facts["esv-home-electrical-fault-signs"], /do not investigate live equipment/);
   assert.match(facts["wa-roof-space-foil-electrical-safety"], /metallised foil/);
-  assert.match(facts["energy-gov-solar-system-maintenance"], /remains energised/);
+  assert.match(facts["energy-gov-solar-system-maintenance"], /wiring.*stay energised in daylight even with mains power off/);
   assert.match(facts["vic-extension-lead-overheating"], /under carpet or rugs/);
   assert.match(facts["act-bidirectional-ev-charging"], /safe grid disconnection/);
   assert.match(facts["dcceew-refrigerant-recovery-licensing"], /illegal to release/);
-  assert.match(facts["esv-carbon-monoxide-alarm-signals"], /sensor end-of-life/);
+  assert.match(facts["esv-carbon-monoxide-alarm-signals"], /faults and end of service life/);
+  assert.match(facts["esv-carbon-monoxide-alarm-signals"], /fresh air.*immediate medical advice.*000/);
   assert.match(facts["nsw-home-electrical-safety"], /must not be touched, drilled into/);
   assert.match(facts["yourhome-orientation"], /true or solar north/);
   assert.match(facts["yourhome-concrete-slab-floors"], /thermal bridges/);
@@ -452,14 +454,14 @@ test("current technical documents and every rental jurisdiction are versioned in
   assert.match(byId.get("nathers-technical-note")?.title || "", /July 2026/);
   assert.equal(byId.get("nathers-guidance-note")?.effectiveFrom, "2026-07-01");
   assert.match(byId.get("nathers-guidance-note")?.title || "", /July 2026/);
-  assert.equal(byId.get("aemo-mdff-nem12-nem13-v2-7")?.effectiveFrom, "2025-12-01");
-  assert.match(byId.get("aemo-mdff-nem12-nem13-v2-7")?.title || "", /v2\.7/);
+  assert.equal(byId.get("aemo-mdff-nem12-nem13-v2-7")?.effectiveFrom, "2026-11-01");
+  assert.match(byId.get("aemo-mdff-nem12-nem13-v2-7")?.title || "", /v3\.0/);
   assert.equal(byId.get("veu-water-space-activity-guide-v3-19")?.effectiveFrom, "2026-04-15");
   assert.match(byId.get("veu-water-space-activity-guide-v3-19")?.title || "", /v3\.20/);
   assert.equal(byId.get("nsw-ess-rule-current-2026")?.effectiveFrom, "2026-09-07");
   assert.match(byId.get("nsw-ess-rule-current-2026")?.summary || "", /7 September 2026/);
-  assert.equal(byId.get("nsw-pdrs-rule-current-2026")?.effectiveFrom, "2026-09-07");
-  assert.match(byId.get("nsw-pdrs-rule-current-2026")?.summary || "", /7 September 2026/);
+  assert.equal(byId.get("nsw-pdrs-rule-current-2026")?.effectiveFrom, "2026-10-12");
+  assert.match(byId.get("nsw-pdrs-rule-current-2026")?.summary || "", /12 October 2026.*removes the BESS2 minimum 12-month/);
   assert.equal(byId.get("nsw-iheab-hpwh-fact-sheet-v2-2")?.effectiveFrom, "2026-08-07");
   assert.match(byId.get("nsw-iheab-hpwh-fact-sheet-v2-2")?.summary || "", /for businesses and shared strata or apartment areas/);
   assert.match(byId.get("nsw-iheab-hpwh-fact-sheet-v2-2")?.summary || "", /does not establish eligibility for a private household upgrade/);
@@ -477,7 +479,8 @@ test("current technical documents and every rental jurisdiction are versioned in
     const source = byId.get(id);
     assert.ok(source, id);
     assert.equal(source.topic, "renters_strata", id);
-    assert.ok(source.reviewDue <= "2026-10-20", id);
+    assert.equal(source.reviewDue, "2027-02-16", id);
+    assert.equal(source.reviewedAt, "2026-12-17", id);
   }
 
   for (const id of [

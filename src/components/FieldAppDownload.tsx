@@ -91,7 +91,7 @@ export function FieldAppDownload() {
     </> : platform === "android" ? <>
       <span className="tlink-install-tag">Android app</span><h2>Get TLink on your phone</h2><p>Your work, team messages and calls in one app.</p>
       {url ? <a className="tlink-install-primary" href={url}>Download Android app{policy?.latestVersion ? ` · ${policy.latestVersion}` : ""}</a> : failed ? <><p role="alert">The download link could not load.</p><button type="button" className="tlink-install-primary" onClick={retry}>Try again</button></> : <p role="status">Checking the latest Android app...</p>}
-      <p className="tlink-install-hint">Already installed? Open TLink → Settings → Check for update.</p>
+      <p className="tlink-install-hint">Already installed? Open TLink → Account → Check for update.</p>
       <details><summary>Signing in to the Android app</summary><p>Your business opens Team, chooses your name, and sends a one-time field app PIN. Use that username and PIN on the app’s sign-in screen.</p></details>
     </> : <>
       <span className="tlink-install-tag">Computer web portal</span><h2>{webInstalled ? "Web portal installed" : "Keep TLink one click away"}</h2><p>Use your normal TLink login for your jobs, messages and calls.</p>

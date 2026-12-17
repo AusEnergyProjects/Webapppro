@@ -1,7 +1,7 @@
 import { fetchVeuPublicRegistryEvidence } from "./creditex-veu-product-sources.ts";
-import { CREDITEX_VEU_MODEL_ID, validateCreditexVeuPowerBiModel } from "./creditex-veu-product-parser.ts";
-import { councilVeuPeriod, councilVeuPostcodes, councilVeuQuery, isCouncilVeuSnapshot, parseCouncilVeuResponse } from "./council-veu.ts";
-import type { CouncilVeuPeriodKey, CouncilVeuReport, CouncilVeuSnapshot } from "./council-veu.ts";
+import { CREDITEX_VEU_ARCHIVED_REPORT, CREDITEX_VEU_MODEL_ID, validateCreditexVeuPowerBiModel } from "./creditex-veu-product-parser.ts";
+import { COUNCIL_VEU_ACTIVITY, councilVeuCondition, councilVeuPeriod, councilVeuPostcodes, councilVeuQuery, isCouncilVeuSnapshot, parseCouncilVeuResponse } from "./council-veu.ts";
+import type { CouncilVeuEdition, CouncilVeuPeriodKey, CouncilVeuReport, CouncilVeuSnapshot } from "./council-veu.ts";
 
 type SourceFetch = (url: string, init?: RequestInit) => Promise<Response>;
 type EvidenceLoader = typeof fetchVeuPublicRegistryEvidence;
@@ -17,8 +17,11 @@ const object = (value: unknown): Record<string, unknown> => {
 const array = (value: unknown): unknown[] => { if (!Array.isArray(value)) throw new Error("VEU source controls changed"); return value; };
 
 /** Check the source report's actual approved-activity contract, separately from products. */
-export function validateCouncilVeuControls(modelText: string, schemaText: string, requireSectors=false) {
-  validateCreditexVeuPowerBiModel(modelText);
+export function validateCouncilVeuControls(modelText: string, schemaText: string, requireSectors = false, edition: CouncilVeuEdition = "current") {
+  const archived = edition === "october-2026";
+  const activity = archived ? "Fact_Activity" : COUNCIL_VEU_ACTIVITY.activity;
+  const address = archived ? "Ref_Address" : COUNCIL_VEU_ACTIVITY.address;
+  validateCreditexVeuPowerBiModel(modelText, archived ? CREDITEX_VEU_ARCHIVED_REPORT : undefined);
   const model = object(JSON.parse(modelText));
   const exploration = object(object(model.exploration).explorationContent);
   if (typeof exploration.explorationDocument !== "string") throw new Error("VEU report definition unavailable");
@@ -26,31 +29,48 @@ export function validateCouncilVeuControls(modelText: string, schemaText: string
   const pages = array(object(definition.pages).pages).map(object);
   const page = pages.find(item => object(item.content).name === "bd06cbfb601714686762" && object(item.content).displayName === "Activities");
   if (!page) throw new Error("VEU Activities report changed");
-  const filters = array(object(object(page.content).filterConfig).filters).map(object);
-  const approved = filters.find(item => {
-    const field = object(object(item.field).Column);
-    return field.Property === "Activity_Status__c" && object(object(field.Expression).SourceRef).Entity === "Fact_Activity";
-  });
-  const filter = approved ? object(approved.filter) : null;
-  const expected = councilVeuQuery(["3805"], councilVeuPeriod("all"));
-  const statusCondition = array(object(expected.Query).Where)[0];
-  if (!approved || approved.isHiddenInViewMode !== true || approved.isLockedInViewMode !== true || !filter
-    || JSON.stringify(filter.From) !== JSON.stringify([{ Name: "f", Entity: "Fact_Activity", Type: 0 }])
-    || JSON.stringify(filter.Where) !== JSON.stringify([statusCondition])) throw new Error("VEU approved activity filter changed");
-  const tables = array(page.visualContainers).map(item => object(object(item).content)).flatMap(item => {
-    const visual = object(item.visual);
-    if (!visual.query) return [];
-    const state = object(object(visual.query).queryState);
-    return state.Values ? [array(object(state.Values).projections).map(object)] : [];
-  });
-  const expectedRefs = ["Fact_Activity.Activity_Type__c", "Ref_Address.Postcode__c", "Sum(Fact_Activity.VEECs__c)", "CountNonNull(Fact_Activity.Activity_Type__c)"];
-  if (!tables.some(projections => JSON.stringify(projections.slice(0, 4).map(item => item.queryRef)) === JSON.stringify(expectedRefs))) throw new Error("VEU activity report measures changed");
+  const activeFilters = (content: Record<string, unknown>) => array(object(content.filterConfig).filters).map(object).filter(item => item.filter !== undefined);
+  const filters = activeFilters(object(page.content));
+  if (filters.length !== (archived ? 1 : 2)) throw new Error("VEU activity filters changed");
+  // The replacement report has two hidden filters. Each filter has its own local source alias.
+  function checkFilter(name: string, entity: string, property: string, values: readonly string[]) {
+    const item = filters.find(candidate => candidate.name === name);
+    const alias = archived ? "f" : "v";
+    const expected = {
+      Version: 2, From: [{ Name: alias, Entity: entity, Type: 0 }],
+      Where: [councilVeuCondition(alias, property, values)],
+    };
+    const field = { Column: { Expression: { SourceRef: { Entity: entity } }, Property: property } };
+    if (!item || item.type !== "Categorical" || item.isHiddenInViewMode !== true || item.isLockedInViewMode !== (archived ? true : undefined)
+      || JSON.stringify(item.field) !== JSON.stringify(field) || JSON.stringify(item.filter) !== JSON.stringify(expected)) {
+      throw new Error(`VEU ${property} filter changed`);
+    }
+  }
+  checkFilter(archived ? "58935cc84b9c6f4beb25" : "bc159c53c307c236584d", activity, "Activity_Status__c", COUNCIL_VEU_ACTIVITY.approved);
+  if (!archived) checkFilter("8cb0d29edc88a054d474", COUNCIL_VEU_ACTIVITY.account, "Account_Status__c", COUNCIL_VEU_ACTIVITY.accounts);
+  const table = array(page.visualContainers).map(item => object(object(item).content)).find(item => item.name === "b6007595bee42b98f99f");
+  if (!table || object(table.visual).visualType !== "tableEx" || activeFilters(table).length) throw new Error("VEU activity table changed");
+  const state = object(object(object(table.visual).query).queryState);
+  const projections = array(object(state.Values).projections).map(object);
+  const expectedRefs = [`${activity}.Activity_Type__c`, `${address}.Postcode__c`, `Sum(${activity}.VEECs__c)`, `CountNonNull(${activity}.Activity_Type__c)`, archived ? "Dim_PostCode.Region" : "VEU_PR_Dim_PostCode.Region"];
+  if (JSON.stringify(projections.map(item => item.queryRef)) !== JSON.stringify(expectedRefs)) throw new Error("VEU activity report measures changed");
+  for (const [index, property, aggregation] of [[2, "VEECs__c", 0], [3, "Activity_Type__c", 5]] as const) {
+    const measure = object(object(projections[index].field).Aggregation);
+    const column = object(object(measure.Expression).Column);
+    if (measure.Function !== aggregation || column.Property !== property || object(object(column.Expression).SourceRef).Entity !== activity) {
+      throw new Error("VEU activity report measures changed");
+    }
+  }
   const schemas = array(object(JSON.parse(schemaText)).schemas);
   if (schemas.length !== 1) throw new Error("VEU schema identity changed");
   const result = object(schemas[0]);
-  if (result.modelId !== CREDITEX_VEU_MODEL_ID || result.error !== null) throw new Error("VEU schema identity changed");
+  if (result.modelId !== (archived ? CREDITEX_VEU_ARCHIVED_REPORT.modelId : CREDITEX_VEU_MODEL_ID) || result.error !== null) throw new Error("VEU schema identity changed");
   const entities = array(object(result.schema).Entities).map(object);
-  for (const [entityName, expectedFields] of Object.entries({ Fact_Activity: { Activity_Status__c: 1, Activity_Type__c: 1, Activity_Date__c: 7, VEECs__c: 3, ...(requireSectors ? {Sector__c:1} : {}) }, Ref_Address: { Postcode__c: 1 } })) {
+  for (const [entityName, expectedFields] of Object.entries({
+    [activity]: { Activity_Status__c: 1, Activity_Type__c: 1, Activity_Date__c: 7, VEECs__c: 3, ...(!archived || requireSectors ? { Sector__c: 1 } : {}) },
+    [address]: { Postcode__c: 1 },
+    ...(!archived ? { [COUNCIL_VEU_ACTIVITY.account]: { Account_Status__c: 1 } } : {}),
+  })) {
     const entity = entities.find(item => item.Name === entityName);
     if (!entity) throw new Error("VEU activity schema changed");
     const fields = array(entity.Properties).map(object);
@@ -70,9 +90,8 @@ export async function fetchCouncilVeuSnapshot(postcodes: string[], key: CouncilV
     if (evidence.responses.length !== 1) throw new Error("VEU source query count changed");
     const response = evidence.responses[0];
     const values = parseCouncilVeuResponse(response, area);
-    if (values.sectorBasis) validateCouncilVeuControls(evidence.model,evidence.schema,true);
     const snapshot: CouncilVeuSnapshot = {
-      version: 1, postcodes: area, period, ...values, fetchedAt: new Date(now).toISOString(), sourceRefreshedAt: evidence.sourceRefreshedAt.utc,
+      version: 1, accountScope: "current_or_suspended", postcodes: area, period, ...values, fetchedAt: new Date(now).toISOString(), sourceRefreshedAt: evidence.sourceRefreshedAt.utc,
       provenance: { responseSha256: await sha256(response), querySha256: await sha256(JSON.stringify(query)), modelSha256: await sha256(evidence.model), schemaSha256: await sha256(evidence.schema) },
     };
     if (!isCouncilVeuSnapshot(snapshot)) throw new Error("Invalid VEU community snapshot");
@@ -113,7 +132,7 @@ export async function loadCouncilVeuSnapshot(postcodes: string[], key: CouncilVe
   let saved: SavedVeu | undefined = baseline ? { snapshot: baseline, checkedAt: baseline.fetchedAt, refreshFailed: false } : undefined;
   let dataOrigin: LoadedCouncilVeu["dataOrigin"] = "baseline";
   const keyHash = await sha256(JSON.stringify({ area, key, start: period.startDate }));
-  const cacheKey = new Request(`https://council-veu.internal/snapshot-v2-sectors/${keyHash}`);
+  const cacheKey = new Request(`https://council-veu.internal/snapshot-v3-${CREDITEX_VEU_MODEL_ID}/${keyHash}`);
   if (options.cache) {
     try {
       const response = await options.cache.match(cacheKey);

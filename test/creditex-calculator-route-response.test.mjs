@@ -193,6 +193,22 @@ test("installer official-product responses redact every registry status and reta
   );
 });
 
+test("public GEMS status distinguishes a review hold without publishing counts or diagnostics", () => {
+  for (const access of ["installer", "public_quote"]) {
+    for (const valid of [false, true]) {
+      const message = valid
+        ? "Official source counts decreased (gems-chillers:33->31). Exact reviewed approval is required."
+        : "private diagnostic";
+      const result = projectCreditexCalculatorReadResponse(access, {
+        ok: true, registries: [{ registryCode: "gems-products", status: "stale", recordCount: 50,
+          lastAttempt: { status: "failed", checkedAt: "2026-12-17T00:00:00Z", message } }],
+      });
+      assert.equal(result.registries[0].countReviewRequired, valid ? true : undefined);
+      assert.doesNotMatch(JSON.stringify(result), /gems-chillers|private diagnostic/);
+    }
+  }
+});
+
 test("refresh progress exposes safe counters without queue diagnostics or custody keys", () => {
   const progress = {
     phase: "products", stagedRecordCount: 500, recordCount: 76564,

@@ -8,7 +8,7 @@ const read = path => fs.readFileSync(new URL(`../${path}`, import.meta.url), "ut
 const crm = read("src/app/api/trade-crm/route.ts");
 const filterBlock = crm.slice(crm.indexOf('if (filter === "lost")'), crm.indexOf('// Rows reuse their computed status alias.'));
 
-test("active register and attention exclude lost, explicit archive finds it, and Bin keeps archived lost records reachable", () => {
+test("active register and attention exclude lost, explicit archive finds it, and Bin keeps archived lost records reachable", async () => {
   const db = new DatabaseSync(":memory:");
   try {
     db.exec(`CREATE TABLE trade_work_orders(id TEXT,stage TEXT,source_type TEXT,firebase_uid TEXT,record_status TEXT);
@@ -17,15 +17,19 @@ test("active register and attention exclude lost, explicit archive finds it, and
       INSERT INTO trade_work_orders VALUES ('open','backlog','internal','owner','active'),('lost','cancelled','internal','owner','active'),('legacy','backlog','internal','owner','active'),('binned','cancelled','internal','owner','archived');
       INSERT INTO trade_crm_job_details VALUES ('open','enquiry'),('lost','lost'),('legacy','lost'),('binned','lost');
       INSERT INTO trade_crm_job_notes VALUES ('legacy','owner','issue','open');`);
-    const select = (filter, deleted = false) => {
+    const applyFilter = new Function(
+      "filter", "deleted", "stage", "operationalStatus", "conditions", "bindings",
+      `return (async () => { ${filterBlock} })();`,
+    );
+    const select = async (filter, deleted = false) => {
       const conditions = ["w.record_status=?"], bindings = [deleted ? "archived" : "active"];
-      new Function("filter", "deleted", "stage", "operationalStatus", "conditions", "bindings", filterBlock)(filter, deleted, "", deleted ? "deleted" : "", conditions, bindings);
+      await applyFilter(filter, deleted, "", deleted ? "deleted" : "", conditions, bindings);
       return db.prepare(`SELECT w.id FROM trade_work_orders w JOIN trade_crm_job_details d ON d.work_order_id=w.id WHERE ${conditions.join(" AND ")} ORDER BY w.id`).all(...bindings).map(row => row.id);
     };
-    assert.deepEqual(select("all"), ["open"]);
-    assert.deepEqual(select("attention"), []);
-    assert.deepEqual(select("lost"), ["legacy", "lost"]);
-    assert.deepEqual(select("all", true), ["binned"]);
+    assert.deepEqual(await select("all"), ["open"]);
+    assert.deepEqual(await select("attention"), []);
+    assert.deepEqual(await select("lost"), ["legacy", "lost"]);
+    assert.deepEqual(await select("all", true), ["binned"]);
   } finally { db.close(); }
 });
 

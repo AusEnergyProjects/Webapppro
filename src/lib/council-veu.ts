@@ -6,6 +6,7 @@ export type CouncilVeuActivity = CouncilVeuMeasures & { activity: string };
 export type CouncilVeuSectorKey = "business" | "residential" | "unclassified";
 export type CouncilVeuRow = { activity: string; postcode: string; activities: number; reportedVeecEquivalents: number | null; sector?: CouncilVeuSectorKey; sourceSector?: string | null };
 export type CouncilVeuSnapshot = {
+  accountScope?: "current_or_suspended";
   sectorBasis?: "official_activity_sector";
   version: 1; postcodes: string[]; period: CouncilVeuPeriod; rows: CouncilVeuRow[];
   totals: { activities: number; reportedVeecEquivalents: number | null };
@@ -58,12 +59,22 @@ export function councilVeuPeriod(key: CouncilVeuPeriodKey, now = new Date()): Co
 }
 
 const column = (source: string, property: string) => ({ Column: { Expression: { SourceRef: { Source: source } }, Property: property } });
+export const COUNCIL_VEU_ACTIVITY = {
+  activity: "VEU_PR_Fact_Activity", address: "VEU_PR_Ref_Address", account: "VEU_PR_Dim_Account",
+  approved: ["Approved"], accounts: ["Suspended", "Current"],
+} as const;
+
+export function councilVeuCondition(source: string, property: string, values: readonly string[]) {
+  return { Condition: { In: { Expressions: [column(source, property)], Values: values.map(value => [{ Literal: { Value: `'${value}'` } }]) } } };
+}
+
 export function councilVeuQuery(postcodes: string[], period: CouncilVeuPeriod): Record<string, unknown> {
   const area = councilVeuPostcodes(postcodes);
   if (!["quarter", "year", "all"].includes(period.key) || period.dateBasis !== "activity_date" || (period.key === "all" && (period.startDate !== null || period.endDate !== null))) throw new Error("Invalid VEU period");
   const where: unknown[] = [
-    { Condition: { In: { Expressions: [column("f", "Activity_Status__c")], Values: [[{ Literal: { Value: "'Approved'" } }]] } } },
-    { Condition: { In: { Expressions: [column("r", "Postcode__c")], Values: area.map(postcode => [{ Literal: { Value: `'${postcode}'` } }]) } } },
+    councilVeuCondition("f", "Activity_Status__c", COUNCIL_VEU_ACTIVITY.approved),
+    councilVeuCondition("a", "Account_Status__c", COUNCIL_VEU_ACTIVITY.accounts),
+    councilVeuCondition("r", "Postcode__c", area),
   ];
   if (period.key !== "all") {
     if (!date(period.startDate) || !date(period.endDate) || period.startDate > period.endDate) throw new Error("Invalid VEU date window");
@@ -71,7 +82,11 @@ export function councilVeuQuery(postcodes: string[], period: CouncilVeuPeriod): 
     for (const [kind, boundary] of [[2, period.startDate], [3, nextDay]]) where.push({ Condition: { Comparison: { ComparisonKind: kind, Left: column("f", "Activity_Date__c"), Right: { Literal: { Value: `datetime'${boundary}T00:00:00'` } } } } });
   }
   return {
-    Query: { Version: 2, From: [{ Name: "f", Entity: "Fact_Activity", Type: 0 }, { Name: "r", Entity: "Ref_Address", Type: 0 }],
+    Query: { Version: 2, From: [
+      { Name: "f", Entity: COUNCIL_VEU_ACTIVITY.activity, Type: 0 },
+      { Name: "r", Entity: COUNCIL_VEU_ACTIVITY.address, Type: 0 },
+      { Name: "a", Entity: COUNCIL_VEU_ACTIVITY.account, Type: 0 },
+    ],
       Select: [ { ...column("f", "Activity_Type__c"), Name: "activity" }, { ...column("r", "Postcode__c"), Name: "postcode" },
         { ...column("f", "Sector__c"), Name: "sector" },
         { Aggregation: { Expression: column("f", "VEECs__c"), Function: 0 }, Name: "certificates" },
@@ -121,7 +136,8 @@ function cells(rows: unknown[], expected: Array<[string, number]>, dictionaries:
 
 const sectorKey=(value: string | null): CouncilVeuSectorKey=>value==="Business" ? "business" : value==="Residential" ? "residential" : "unclassified";
 const sectorValues=[{key:"business",label:"Business"},{key:"residential",label:"Residential"},{key:"unclassified",label:"Not classified"}] as const;
-export function parseCouncilVeuResponse(raw: string, postcodes: string[]): Pick<CouncilVeuSnapshot, "rows" | "totals" | "sectorBasis"> {
+export type CouncilVeuEdition = "current" | "october-2026";
+export function parseCouncilVeuResponse(raw: string, postcodes: string[], edition: CouncilVeuEdition = "current"): Pick<CouncilVeuSnapshot, "rows" | "totals" | "sectorBasis"> {
   if (raw.length > 8_000_000) throw new Error("VEU response too large");
   const area = new Set(councilVeuPostcodes(postcodes));
   const results = list(record(JSON.parse(raw)).results);
@@ -130,12 +146,16 @@ export function parseCouncilVeuResponse(raw: string, postcodes: string[]): Pick<
   const select = list(record(data.descriptor).Select).map(record);
   const projections=JSON.stringify(select.map(item=>[item.Name,item.Value]));
   const hasSectors=projections===JSON.stringify([["activity","G0"],["postcode","G1"],["sector","G2"],["certificates","M0"],["activities","M1"]]);
-  if (!hasSectors && projections!==JSON.stringify([["activity", "G0"], ["postcode", "G1"], ["certificates", "M0"], ["activities", "M1"]])) throw new Error("VEU projections changed");
-  if (hasSectors) {
-    const keys=list(select[2].GroupKeys);
-    if (keys.length!==1) throw new Error("VEU sector source changed");
-    const source=record(record(keys[0]).Source);
-    if (source.Entity!=="Fact_Activity" || source.Property!=="Sector__c") throw new Error("VEU sector source changed");
+  const archived = edition === "october-2026";
+  if (!hasSectors && (!archived || projections!==JSON.stringify([["activity", "G0"], ["postcode", "G1"], ["certificates", "M0"], ["activities", "M1"]]))) throw new Error("VEU projections changed");
+  const activity = archived ? "Fact_Activity" : COUNCIL_VEU_ACTIVITY.activity;
+  const groups = [[activity, "Activity_Type__c"], [archived ? "Ref_Address" : COUNCIL_VEU_ACTIVITY.address, "Postcode__c"]];
+  if (hasSectors) groups.push([activity, "Sector__c"]);
+  for (const [index, [entity, property]] of groups.entries()) {
+    const keys = list(select[index].GroupKeys);
+    if (keys.length !== 1) throw new Error("VEU group source changed");
+    const source = record(record(keys[0]).Source);
+    if (source.Entity !== entity || source.Property !== property) throw new Error("VEU group source changed");
   }
   const basis=hasSectors ? {sectorBasis:"official_activity_sector" as const} : {};
   const datasets = list(record(data.dsr).DS);
@@ -174,6 +194,7 @@ export function isCouncilVeuSnapshot(value: unknown): value is CouncilVeuSnapsho
   try {
     const item = record(value), period = record(item.period), totals = record(item.totals), provenance = record(item.provenance);
     if (item.version !== 1 || !instant(item.fetchedAt) || !instant(item.sourceRefreshedAt) || Date.parse(item.sourceRefreshedAt) > Date.parse(item.fetchedAt) + 600_000) return false;
+    if (item.accountScope !== undefined && (item.accountScope !== "current_or_suspended" || item.sectorBasis !== "official_activity_sector")) return false;
     const codes = list(item.postcodes);
     if (!codes.every((code): code is string => typeof code === "string") || JSON.stringify(councilVeuPostcodes(codes)) !== JSON.stringify(codes)) return false;
     if ((period.key !== "quarter" && period.key !== "year" && period.key !== "all") || period.dateBasis !== "activity_date" || typeof period.label !== "string") return false;
@@ -227,7 +248,9 @@ export function councilVeuReport(snapshot: CouncilVeuSnapshot, scope: CouncilVeu
       stale: freshness.refreshFailed || now - Date.parse(snapshot.sourceRefreshedAt) > 48 * 3600_000 || now - Date.parse(freshness.checkedAt) > 24 * 3600_000 },
     provenance: snapshot.provenance, coverage: { availablePostcodes: available.length, requestedPostcodes: area.length, missingVeecGroups: rows.filter(row => row.reportedVeecEquivalents === null).length, installerLocality: "unavailable" },
     notes: [
-      "Official VEU public Activities report, filtered to approved activities in the selected postcodes. Dates are activity dates, not certificate creation or registration dates.",
+      "The VEU public Activities report counts approved activities in the selected postcodes by activity date. " + (snapshot.accountScope === "current_or_suspended"
+        ? "The register includes only accounts marked Current or Suspended. Earlier reports used different filters, so totals can differ."
+        : "This archived snapshot predates the register's account status filter. Its totals may differ from current reports."),
       "Business and residential activity uses the official Sector field. It does not infer land use from activity type. The sector totals reconcile to the same approved postcode/activity source total; they are a split of that total, not additional upgrades.",
       "Reported VEEC equivalents come from the activity report's No. of VEECs field and can include fractional values. They are not a verified count of registered or issued certificates.",
       "Estimated lifetime CO2-e uses one reported VEEC equivalent per tonne under the VEU method. It is a deemed lifetime estimate, not measured emissions or annual savings.",

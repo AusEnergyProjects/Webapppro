@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { gemsCountReview, gemsReviewWasPublished } from "@/lib/creditex-gems-count-review";
 import styles from "./CreditexCompliancePortal.module.css";
+import alerts from "./ProductRegistryAlerts.module.css";
 
 type Api = (
   path: string, init?: RequestInit, options?: { requestTimeoutMs?: number },
@@ -63,10 +64,10 @@ export function CreditexGemsCountReview({ api, governanceIdentityVerified }: {
   }
 
   return (
-    <details className={styles.supportingTools}>
+    <details className={`${styles.supportingTools} ${alerts.review}`}>
       <summary>Review GEMS product counts</summary>
       <div>
-        {!governanceIdentityVerified && <p>You can check GEMS product counts with this account. To approve decreases, sign in with a Creditex administrator account whose governance identity has been independently verified.</p>}
+        {!governanceIdentityVerified && <p>This account can view the counts. To approve a decrease, sign in with a Creditex administrator account that has passed independent identity verification.</p>}
         <button className={styles.secondaryButton} type="button" disabled={busy} onClick={loadReview}>
           Check latest GEMS status
         </button>
@@ -74,10 +75,10 @@ export function CreditexGemsCountReview({ api, governanceIdentityVerified }: {
           <p>Registry status: {review.status}. Accepted snapshot: {review.recordCount.toLocaleString("en-AU")} records.</p>
           {review.attemptAt && <p>Last refresh attempt: {new Date(review.attemptAt).toLocaleString("en-AU", { timeZone: "Australia/Sydney" })} (Sydney).</p>}
           {review.sources.length > 0 ? <>
-            <p>Compare each decrease with the <a href="https://reg.energyrating.gov.au/comparator/" target="_blank" rel="noreferrer">official GEMS register</a> before approving it.</p>
+            <p>Compare each decrease with the <a href="https://www.energyrating.gov.au/program-tools/energy-rating-registration-database" target="_blank" rel="noreferrer">official GEMS register</a> before approving it.</p>
             <table>
               <caption>Sources with fewer records</caption>
-              <thead><tr><th scope="col">Source</th><th scope="col">Previously accepted</th><th scope="col">Official import</th></tr></thead>
+              <thead><tr><th scope="col">Source</th><th scope="col">Live</th><th scope="col">New</th></tr></thead>
               <tbody>{review.sources.map(source => <tr key={source.sourceKey}>
                 <th scope="row">{source.sourceKey.replace(/^gems-/, "").replaceAll("-", " ")}</th>
                 <td>{source.previousRecordCount.toLocaleString("en-AU")}</td>

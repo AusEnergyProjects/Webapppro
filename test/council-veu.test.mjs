@@ -10,7 +10,10 @@ const fixture = JSON.parse(fs.readFileSync(new URL("./fixtures/council-veu/offic
 const area = ["3805", "3806", "3977", "3980"];
 const scope = { councilId: "ours", name: "Our council", state: "VIC", postcodes: area };
 const now = Date.parse("2026-10-05T02:00:00Z");
-const evidence = (key = "all") => ({ model: fixture.model, schema: fixture.schema, sourceRefreshedAt: fixture.refreshed, responses: [fixture.responses[key]] });
+const parseArchived = (response, postcodes) => contract.parseCouncilVeuResponse(response, postcodes, "october-2026");
+const validateArchived = (model, schema, sectors = false) => validateCouncilVeuControls(model, schema, sectors, "october-2026");
+const current = JSON.parse(fs.readFileSync(new URL("./fixtures/council-veu/official-activities-2026-12.json", import.meta.url), "utf8"));
+const evidence = () => ({ model: current.model, schema: current.schema, sourceRefreshedAt: current.refreshed, responses: [current.response] });
 const dataset = value => value.results[0].result.data.dsr.DS[0];
 const changed = change => { const value = JSON.parse(fixture.responses.all); change(value); return JSON.stringify(value); };
 
@@ -20,22 +23,30 @@ function memoryCache() {
 }
 
 test("official VEU postcode/activity evidence decodes compressed repeats and reconciles exact published totals", () => {
-  const all = contract.parseCouncilVeuResponse(fixture.responses.all, area);
+  const all = parseArchived(fixture.responses.all, area);
   assert.equal(all.rows.length, 110); assert.deepEqual(all.totals, { activities: 159161, reportedVeecEquivalents: 1378258.6 });
   assert.ok(all.rows.some(row => row.reportedVeecEquivalents === 43.01));
-  assert.deepEqual(contract.parseCouncilVeuResponse(fixture.responses.year, area).totals, { activities: 4789, reportedVeecEquivalents: 194563 });
-  assert.deepEqual(contract.parseCouncilVeuResponse(fixture.responses.quarter, area), { rows: [], totals: { activities: 0, reportedVeecEquivalents: 0 } });
+  assert.deepEqual(parseArchived(fixture.responses.year, area).totals, { activities: 4789, reportedVeecEquivalents: 194563 });
+  assert.deepEqual(parseArchived(fixture.responses.quarter, area), { rows: [], totals: { activities: 0, reportedVeecEquivalents: 0 } });
 });
 
 const sectorFixture=JSON.parse(fs.readFileSync(new URL("./fixtures/council-veu/official-activity-sectors-72-postcodes.json",import.meta.url),"utf8"));
-test("official VEU Sector field splits the same72-postcode activity total and lifetime abatement",async()=>{
-  const parsed=contract.parseCouncilVeuResponse(sectorFixture.response,sectorFixture.postcodes);
+async function archivedSectorSnapshot() {
+  const snapshot = (await councilVeuBaseline()).find(item => item.fetchedAt === sectorFixture.extractedAt && item.period.key === "all");
+  assert.deepEqual(snapshot.postcodes, sectorFixture.postcodes);
+  assert.equal(snapshot.sourceRefreshedAt, sectorFixture.refreshed.utc);
+  return snapshot;
+}
+test("official VEU Sector field splits the same 72-postcode activity total and lifetime abatement",async()=>{
+  const parsed=parseArchived(sectorFixture.response,sectorFixture.postcodes);
   assert.equal(parsed.sectorBasis,"official_activity_sector");assert.equal(parsed.rows.length,2080);
   assert.equal(parsed.totals.activities,606901);assert.ok(Math.abs(parsed.totals.reportedVeecEquivalents-6313034.38)<0.00001);
-  validateCouncilVeuControls(sectorFixture.model,sectorFixture.schema,true);
-  const snapshot=await fetchCouncilVeuSnapshot(sectorFixture.postcodes,"all",{now:Date.parse(sectorFixture.extractedAt),loadEvidence:async()=>({model:sectorFixture.model,schema:sectorFixture.schema,sourceRefreshedAt:sectorFixture.refreshed,responses:[sectorFixture.response]})});
+  validateArchived(sectorFixture.model,sectorFixture.schema,true);
+  const snapshot = await archivedSectorSnapshot();
+  assert.deepEqual(snapshot.rows, parsed.rows);
+  assert.deepEqual(snapshot.totals, parsed.totals);
   assert.equal(contract.isCouncilVeuSnapshot(snapshot),true);
-  const report=contract.councilVeuReport(snapshot,{...scope,postcodes:sectorFixture.postcodes},{checkedAt:snapshot.fetchedAt,refreshFailed:false,dataOrigin:"live"},Date.parse(snapshot.fetchedAt));
+  const report=contract.councilVeuReport(snapshot,{...scope,postcodes:sectorFixture.postcodes},{checkedAt:snapshot.fetchedAt,refreshFailed:false,dataOrigin:"baseline"},Date.parse(snapshot.fetchedAt));
   assert.deepEqual(report.sectors.rows.map(row=>[row.key,row.totals.activities]),[["business",23888],["residential",583013],["unclassified",0]]);
   assert.equal(report.sectors.rows[0].totals.estimatedLifetimeTonnesCo2e,2374870);
   assert.equal(report.sectors.rows.reduce((sum,row)=>sum+row.totals.activities,0),report.totals.activities);
@@ -53,7 +64,7 @@ test("official unknown and missing VEU sector values stay unclassified and canno
   for(const sourceSector of [null,"Commercial","residential",""]){
     const response=JSON.parse(sectorFixture.response),ds=dataset(response);
     ds.ValueDicts.D2[0]=sourceSector;
-    const parsed=contract.parseCouncilVeuResponse(JSON.stringify(response),sectorFixture.postcodes);
+    const parsed=parseArchived(JSON.stringify(response),sectorFixture.postcodes);
     const changedRows=parsed.rows.filter(row=>row.sourceSector===sourceSector);
     assert.ok(changedRows.length>0);assert.ok(changedRows.every(row=>row.sector==='unclassified'));
     assert.equal(parsed.totals.activities,606901);
@@ -62,7 +73,7 @@ test("official unknown and missing VEU sector values stay unclassified and canno
 
 test("VEU sector source drift, compression errors, truncated windows and duplicate groups are rejected",()=>{
   const schema=JSON.parse(sectorFixture.schema);schema.schemas[0].schema.Entities[0].Properties=schema.schemas[0].schema.Entities[0].Properties.filter(p=>p.Name!=='Sector__c');
-  assert.throws(()=>validateCouncilVeuControls(sectorFixture.model,JSON.stringify(schema),true),/field changed/);
+  assert.throws(()=>validateArchived(sectorFixture.model,JSON.stringify(schema),true),/field changed/);
   for(const mutate of [
     value=>{dataset(value).PH[1].DM1[0].S[2].T=3;},
     value=>{value.results[0].result.data.descriptor.Select[2].GroupKeys[0].Source.Property='Industry_Business_Type__c';},
@@ -70,14 +81,14 @@ test("VEU sector source drift, compression errors, truncated windows and duplica
     value=>{dataset(value).PH[1].DM1.push({R:31,C:[]});},
     value=>{dataset(value).PH[1].DM1=Array.from({length:15000},()=>dataset(value).PH[1].DM1[0]);},
     value=>{dataset(value).PH[0].DM0[0].C[1]++;},
-  ]){const response=JSON.parse(sectorFixture.response);mutate(response);assert.throws(()=>contract.parseCouncilVeuResponse(JSON.stringify(response),sectorFixture.postcodes));}
+  ]){const response=JSON.parse(sectorFixture.response);mutate(response);assert.throws(()=>parseArchived(JSON.stringify(response),sectorFixture.postcodes));}
   const query=contract.councilVeuQuery(sectorFixture.postcodes,contract.councilVeuPeriod("all"));
   assert.equal(query.Query.Select[2].Column.Property,"Sector__c");assert.equal(query.Binding.DataReduction.Primary.Window.Count,15000);
   assert.doesNotMatch(JSON.stringify(query),/ABN__c|OwnerId|Contact__c|Business_Company_Name|Address__c/);
 });
 
 test("VEU sector snapshots reject forged classification and retain missing scope as unavailable",async()=>{
-  const snapshot=await fetchCouncilVeuSnapshot(sectorFixture.postcodes,"all",{now:Date.parse(sectorFixture.extractedAt),loadEvidence:async()=>({model:sectorFixture.model,schema:sectorFixture.schema,sourceRefreshedAt:sectorFixture.refreshed,responses:[sectorFixture.response]})});
+  const snapshot = await archivedSectorSnapshot();
   const bad=structuredClone(snapshot);bad.rows[0].sector=bad.rows[0].sector==='business' ? 'residential' : 'business';assert.equal(contract.isCouncilVeuSnapshot(bad),false);
   const missingBasis=structuredClone(snapshot);delete missingBasis.sectorBasis;assert.equal(contract.isCouncilVeuSnapshot(missingBasis),false);
   const report=contract.councilVeuReport(snapshot,{...scope,postcodes:["3805","3999"]},{checkedAt:snapshot.fetchedAt,refreshFailed:false,dataOrigin:"cache"},Date.parse(snapshot.fetchedAt));
@@ -104,8 +115,8 @@ test("incomplete pages, schema drift, malformed masks, duplicate/outside scope g
     value => { dataset(value).PH[1].DM1.push({ R: 15, C: [] }); },
     value => { dataset(value).PH[1].DM1[0].C.push(1); },
   ];
-  for (const mutate of mutations) assert.throws(() => contract.parseCouncilVeuResponse(changed(mutate), area));
-  assert.throws(() => contract.parseCouncilVeuResponse(fixture.responses.all, area.slice(1)), /postcode/);
+  for (const mutate of mutations) assert.throws(() => parseArchived(changed(mutate), area));
+  assert.throws(() => parseArchived(fixture.responses.all, area.slice(1)), /postcode/);
 });
 
 test("Power BI numeric strings decode only inside typed decimal cells and still reconcile", () => {
@@ -114,19 +125,19 @@ test("Power BI numeric strings decode only inside typed decimal cells and still 
       dataset(value).PH[1].DM1[0].C[2] = encoded;
       dataset(value).PH[0].DM0[0].C[0] = "1378258.6";
     });
-    assert.deepEqual(contract.parseCouncilVeuResponse(response, area).totals, { activities: 159161, reportedVeecEquivalents: 1378258.6 });
+    assert.deepEqual(parseArchived(response, area).totals, { activities: 159161, reportedVeecEquivalents: 1378258.6 });
   }
   for (const encoded of ["", " ", " 576", "576 ", "0x240", "0576", "NaN", "Infinity", "1e309", "-1", "1000000000001", "577"]) {
-    assert.throws(() => contract.parseCouncilVeuResponse(changed(value => { dataset(value).PH[1].DM1[0].C[2] = encoded; }), area), encoded);
+    assert.throws(() => parseArchived(changed(value => { dataset(value).PH[1].DM1[0].C[2] = encoded; }), area), encoded);
   }
-  assert.throws(() => contract.parseCouncilVeuResponse(changed(value => {
+  assert.throws(() => parseArchived(changed(value => {
     dataset(value).PH[1].DM1[0].C[3] = String(dataset(value).PH[1].DM1[0].C[3]);
   }), area), /activity count/);
 });
 
 test("the official 72-postcode response preserves precision strings and reconciles the full history", () => {
   const large = JSON.parse(fs.readFileSync(new URL("./fixtures/council-veu/official-activities-72-postcodes.json", import.meta.url), "utf8"));
-  const parsed = contract.parseCouncilVeuResponse(large.response, large.postcodes);
+  const parsed = parseArchived(large.response, large.postcodes);
   assert.equal(large.postcodes.length, 72);
   assert.equal(parsed.rows.length, 1701);
   assert.deepEqual(parsed.totals, { activities: 606390, reportedVeecEquivalents: 6299643.38 });
@@ -135,7 +146,7 @@ test("the official 72-postcode response preserves precision strings and reconcil
 });
 
 test("unreported VEEC groups remain unavailable instead of being silently counted as zero", () => {
-  const partial = contract.parseCouncilVeuResponse(changed(value => {
+  const partial = parseArchived(changed(value => {
     dataset(value).PH[1].DM1[0].C[2] = null;
     dataset(value).PH[0].DM0[0].C[0] -= 576;
   }), area);
@@ -147,16 +158,21 @@ test("calendar periods follow Melbourne and query only approved aggregate activi
   const period = contract.councilVeuPeriod("year", new Date(now));
   const query = contract.councilVeuQuery(area, period);
   assert.equal(query.Query.Where[0].Condition.In.Values[0][0].Literal.Value, "'Approved'");
-  assert.deepEqual(query.Query.Where.slice(2).map(item => [item.Condition.Comparison.ComparisonKind, item.Condition.Comparison.Right.Literal.Value]), [[2, "datetime'2026-01-01T00:00:00'"], [3, "datetime'2026-10-06T00:00:00'"]]);
-  assert.equal(contract.councilVeuQuery(area, contract.councilVeuPeriod("all")).Query.Where.length, 2);
+  assert.deepEqual(query.Query.From.map(item => [item.Name, item.Entity]), [["f", "VEU_PR_Fact_Activity"], ["r", "VEU_PR_Ref_Address"], ["a", "VEU_PR_Dim_Account"]]);
+  const accounts = query.Query.Where[1].Condition.In;
+  assert.deepEqual(accounts.Expressions, [{ Column: { Expression: { SourceRef: { Source: "a" } }, Property: "Account_Status__c" } }]);
+  assert.deepEqual(accounts.Values.map(value => value[0].Literal.Value), ["'Suspended'", "'Current'"]);
+  assert.deepEqual(query.Query.Where[2].Condition.In.Values.map(value => value[0].Literal.Value), area.map(code => "'" + code + "'"));
+  assert.deepEqual(query.Query.Where.slice(3).map(item => [item.Condition.Comparison.ComparisonKind, item.Condition.Comparison.Right.Literal.Value]), [[2, "datetime'2026-01-01T00:00:00'"], [3, "datetime'2026-10-06T00:00:00'"]]);
+  assert.equal(contract.councilVeuQuery(area, contract.councilVeuPeriod("all")).Query.Where.length, 3);
   assert.doesNotMatch(JSON.stringify(query), /ABN|Owner__c|Creator|Customer|Address__c|Name__c/);
   for (const postcodes of [[], ["3805'"], Array.from({ length: 101 }, () => "3805")]) assert.throws(() => contract.councilVeuQuery(postcodes, period));
 });
 
-test("official model identity, approved filter, displayed aggregation and source field types are enforced", () => {
-  validateCouncilVeuControls(fixture.model, fixture.schema);
+test("October model identity, locked approved filter, displayed aggregation and field types remain pinned for replay", () => {
+  validateArchived(fixture.model, fixture.schema);
   const badModel = JSON.parse(fixture.model); badModel.models[0].id++;
-  assert.throws(() => validateCouncilVeuControls(JSON.stringify(badModel), fixture.schema));
+  assert.throws(() => validateArchived(JSON.stringify(badModel), fixture.schema));
   for (const change of [
     page => { page.content.filterConfig.filters.at(-1).isLockedInViewMode = false; },
     page => { page.content.filterConfig.filters.at(-1).filter.Where[0].Condition.In.Values[0][0].Literal.Value = "'Pending'"; },
@@ -164,10 +180,45 @@ test("official model identity, approved filter, displayed aggregation and source
   ]) {
     const model = JSON.parse(fixture.model), document = JSON.parse(model.exploration.explorationContent.explorationDocument);
     change(document.pages.pages[0]); model.exploration.explorationContent.explorationDocument = JSON.stringify(document);
-    assert.throws(() => validateCouncilVeuControls(JSON.stringify(model), fixture.schema));
+    assert.throws(() => validateArchived(JSON.stringify(model), fixture.schema));
   }
   const schema = JSON.parse(fixture.schema); schema.schemas[0].schema.Entities[0].Properties.find(item => item.Name === "VEECs__c").DataType = 1;
-  assert.throws(() => validateCouncilVeuControls(fixture.model, JSON.stringify(schema)));
+  assert.throws(() => validateArchived(fixture.model, JSON.stringify(schema)));
+});
+
+test("current VEU controls reject changed filters, measures and account fields", () => {
+  validateCouncilVeuControls(current.model, current.schema);
+  for (const mutate of [
+    filters => { filters.pop(); },
+    filters => { filters.at(-1).filter.Where[0].Condition.In.Values.pop(); },
+    filters => { filters.at(-1).isHiddenInViewMode = false; },
+    filters => { filters.at(-2).filter.Where[0].Condition.In.Values[0][0].Literal.Value = "'Pending'"; },
+    filters => { filters.push(filters.at(-1)); },
+    (_, table) => { table.filterConfig.filters[0].filter = {}; },
+    (_, table) => { table.visual.query.queryState.Values.projections[3].field.Aggregation.Function = 0; },
+  ]) {
+    const model = JSON.parse(current.model);
+    const definition = JSON.parse(model.exploration.explorationContent.explorationDocument);
+    const page = definition.pages.pages[0];
+    mutate(page.content.filterConfig.filters, page.visualContainers[0].content);
+    model.exploration.explorationContent.explorationDocument = JSON.stringify(definition);
+    assert.throws(() => validateCouncilVeuControls(JSON.stringify(model), current.schema), /changed/);
+  }
+  const schema = JSON.parse(current.schema);
+  schema.schemas[0].schema.Entities.find(item => item.Name === "VEU_PR_Dim_Account").Properties = [];
+  assert.throws(() => validateCouncilVeuControls(current.model, JSON.stringify(schema)), /field changed/);
+});
+
+test("archived and current models, schemas and aggregates cannot be interchanged", async () => {
+  assert.throws(() => validateArchived(current.model, current.schema), /identity/);
+  assert.throws(() => validateCouncilVeuControls(current.model, fixture.schema), /identity/);
+  for (const response of [fixture.responses.all, sectorFixture.response]) {
+    assert.throws(() => contract.parseCouncilVeuResponse(response, area), /projections changed|group source changed/);
+  }
+  assert.throws(() => parseArchived(current.response, area), /group source changed/);
+  await assert.rejects(fetchCouncilVeuSnapshot(area, "all", { now, loadEvidence: async () => ({
+    model: fixture.model, schema: fixture.schema, sourceRefreshedAt: fixture.refreshed, responses: [fixture.responses.all],
+  }) }), /identity/);
 });
 
 test("captured baselines are valid and reports keep source totals, missing areas and installer uncertainty explicit", async () => {
@@ -175,6 +226,7 @@ test("captured baselines are valid and reports keep source totals, missing areas
   const snapshot = baseline.find(item => item.period.key === "all");
   const report = contract.councilVeuReport(snapshot, scope, { checkedAt: snapshot.fetchedAt, refreshFailed: false, dataOrigin: "baseline" }, now);
   assert.equal(report.totals.activities, 159161); assert.equal(report.totals.estimatedLifetimeTonnesCo2e, 1378258.6);
+  assert.match(report.notes[0], /archived snapshot/);
   assert.equal(report.coverage.installerLocality, "unavailable");
   assert.equal(report.postcodes.reduce((sum, row) => sum + row.activities, 0), report.totals.activities);
   assert.equal(report.activities.reduce((sum, row) => sum + row.activities, 0), report.totals.activities);
@@ -220,11 +272,18 @@ test("retained Port Phillip official sectors cover its10approved postcodes and s
 });
 
 test("source acquisition retains four integrity hashes and refuses future source refresh timestamps", async () => {
+  const now = Date.parse(current.extractedAt);
   let query;
   const snapshot = await fetchCouncilVeuSnapshot(area, "all", { now, loadEvidence: async (_fetch, commands) => { query = commands[0]; return evidence(); } });
-  assert.deepEqual(snapshot.totals, { activities: 159161, reportedVeecEquivalents: 1378258.6 });
+  assert.deepEqual(snapshot.totals, { activities: 128453, reportedVeecEquivalents: 1232229.6 });
+  assert.equal(snapshot.rows.length, 134);
+  assert.equal(snapshot.sectorBasis, "official_activity_sector");
+  const report = contract.councilVeuReport(snapshot, scope, { checkedAt: snapshot.fetchedAt, refreshFailed: false, dataOrigin: "live" }, now);
+  assert.match(report.notes[0], /Current or Suspended/);
+  assert.equal(contract.isCouncilVeuSnapshot({ ...snapshot, accountScope: "all" }), false);
+  assert.deepEqual(query, current.query);
   assert.ok(Object.values(snapshot.provenance).every(hash => /^[a-f0-9]{64}$/.test(hash)));
-  assert.equal(query.Query.Where.length, 2);
+  assert.equal(query.Query.Where.length, 3);
   await assert.rejects(fetchCouncilVeuSnapshot(area, "all", { now, loadEvidence: async () => ({ ...evidence(), sourceRefreshedAt: { local: "", utc: "2099-01-01T00:00:00Z" } }) }), /snapshot/);
 });
 
@@ -255,6 +314,7 @@ test("postcode activity breakdowns use only their source groups and preserve unk
 });
 
 test("daily cache avoids repeat downloads, retains last good on failure and accepts reconciled downward corrections", async () => {
+  const now = Date.parse(current.extractedAt);
   const cache = memoryCache(); let calls = 0;
   const loadEvidence = async () => { calls++; return evidence(); };
   const first = await loadCouncilVeuSnapshot(area, "all", { now, cache, baseline: [], loadEvidence });
@@ -266,12 +326,15 @@ test("daily cache avoids repeat downloads, retains last good on failure and acce
   const report = contract.councilVeuReport(failed.snapshot, scope, failed, now + 86400_001); assert.equal(report.source.stale, true);
   const failedAgain = await loadCouncilVeuSnapshot(area, "all", { now: now + 86400_002, cache, baseline: [], loadEvidence });
   assert.equal(failedAgain.refreshFailed, true); assert.equal(calls, 2);
-  const corrected = changed(value => { dataset(value).PH[1].DM1[0].C[2] -= 1; dataset(value).PH[0].DM0[0].C[0] -= 1; });
-  const accepted = await loadCouncilVeuSnapshot(area, "all", { now: now + 90_001_000, cache, baseline: [], loadEvidence: async () => ({ ...evidence(), responses: [corrected] }) });
+  const corrected = JSON.parse(current.response);
+  dataset(corrected).PH[1].DM1[0].C[3] -= 1;
+  dataset(corrected).PH[0].DM0[0].C[0] -= 1;
+  const accepted = await loadCouncilVeuSnapshot(area, "all", { now: now + 90_001_000, cache, baseline: [], loadEvidence: async () => ({ ...evidence(), responses: [JSON.stringify(corrected)] }) });
   assert.equal(accepted.refreshFailed, false); assert.equal(accepted.snapshot.totals.reportedVeecEquivalents, first.snapshot.totals.reportedVeecEquivalents - 1);
 });
 
 test("forged or different-scope cached snapshots never become council data; absent source data is an error", async () => {
+  const now = Date.parse(current.extractedAt);
   const cache = memoryCache();
   await loadCouncilVeuSnapshot(area, "all", { now, cache, baseline: [], loadEvidence: async () => evidence() });
   const [key, response] = [...cache.values][0], bad = await response.json(); bad.snapshot.rows[0].activities += 100;

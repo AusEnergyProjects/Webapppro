@@ -7,6 +7,7 @@
 .home svg { flex-shrink: 0; width: 20px; height: 20px; }
 .heading, .headerActions, .cardHeading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .heading h2 { color: var(--home-ink); font-size: clamp(23px, 2.2vw, 30px); letter-spacing: -.045em; line-height: 1.12; margin: 5px 0 8px; font-weight: 750; }
+.heading h2 span { display: inline-block; margin-left: 12px; color: var(--home-muted); font-size: 13px; letter-spacing: 0; font-weight: 500; }
 .eyebrow { font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--home-accent); font-weight: 800; }
 .headerActions { gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .trends { min-width: 0; border-block: 1px solid var(--home-line); }
@@ -14,7 +15,7 @@
 .trends summary:focus-visible { outline: 3px solid var(--home-accent); }
 .trends[open] { padding-bottom: 16px; }
 .lowerGrid { align-items: start; }
-.lowerGrid .card { border-radius: 14px; }
+.lowerGrid .card { border-radius: 14px; padding: clamp(14px, 1.5vw, 20px); }
 .lowerGrid .cardHeading h3 { margin-top: 0; }
 .lowerGrid :is(.range, .footnote, .scheduleCopy > span, .actionRow small, .attentionList small) { font-size: 12px; }
 .lowerGrid .scheduleCopy strong, .lowerGrid .actionRow strong { font-size: 14px; }
@@ -83,18 +84,19 @@
 .workloadTotals strong { font-size: 21px; letter-spacing: -.035em; font-weight: 730; }
 .workloadTotals span { font-size: 10px; color: var(--home-muted); }
 .workloadTotals .textButton { margin-left: auto; }
-.scheduleList, .attentionList { list-style: none; padding: 0; margin: 14px 0 0; }
+.scheduleList, .attentionList { list-style: none; padding: 0; margin: 10px 0 0; }
 .scheduleList li + li { border-top: 1px solid var(--home-line); }
-.scheduleItem { display: flex; align-items: center; gap: 14px; padding: 15px 0; width: 100%; color: var(--home-ink); border: 0; background: transparent; text-align: left; }
+.scheduleItem { display: flex; align-items: center; gap: 12px; padding: 10px 0; width: 100%; color: var(--home-ink); border: 0; background: transparent; text-align: left; }
 .scheduleItem:hover .scheduleCopy > strong { color: var(--home-accent); text-decoration: underline; }
-.dateBadge { display: flex; align-items: center; justify-content: center; flex-direction: column; min-width: 45px; height: 50px; background: var(--home-soft); border: 1px solid var(--home-line); border-radius: 10px; }
-.dateBadge b { font-size: 19px; line-height: 1.15; font-weight: 750; }
-.dateBadge > span { font-size: 9px; color: var(--home-muted); text-transform: uppercase; margin-top: 3px; }
+.dateBadge { display: grid; gap: 2px; flex: 0 0 min(108px, 38%); padding: 6px; background: var(--home-soft); border-radius: 8px; text-align: center; font-size: 12px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.dateBadge b { color: var(--home-accent); font-weight: 700; }
+.scheduleList li:first-child .dateBadge { box-shadow: inset 3px 0 var(--home-accent); }
 .scheduleCopy { min-width: 0; display: grid; gap: 4px; }
 .scheduleCopy strong { font-size: 12px; font-weight: 720; line-height: 1.4; overflow-wrap: anywhere; }
 .scheduleCopy > span { color: var(--home-muted); font-size: 10px; }
-.scheduleCopy small { color: var(--home-muted); font-size: 9px; }
-.actionList { display: grid; gap: 8px; margin-top: 20px; }
+.scheduleCopy, .financeActions button > span:first-child { overflow-wrap: anywhere; min-width: 0; }
+.actionList { display: grid; gap: 8px; margin-top: 14px; }
+.actionList:empty { display: none; }
 .actionRow { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--home-line); background: var(--home-soft); color: var(--home-ink); border-radius: 10px; text-align: left; width: 100%; }
 .actionRow:hover { border-color: var(--home-accent); }
 .actionCount { width: 33px; height: 33px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: var(--home-surface); color: var(--home-accent); font-size: 15px; font-weight: 750; }
@@ -112,6 +114,7 @@
 .empty { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 30px 10px; color: var(--home-muted); }
 .empty > svg { width: 30px; height: 30px; color: var(--home-accent); margin-bottom: 12px; }
 .empty > strong { font-weight: 700; color: var(--home-ink); font-size: 14px; }
+.empty > strong + button { margin-top: 10px; }
 .empty p { max-width: 290px; margin: 6px 0 13px; font-size: 12px; }
 .empty button, .error button { min-height: 40px; padding: 9px 15px; color: var(--home-ink); background: var(--home-soft); border: 1px solid var(--home-line); border-radius: 8px; font-weight: 700; font-size: 12px; }
 .updated { font-size: 10px; color: var(--home-muted); text-align: right; }
@@ -121,12 +124,15 @@
 .srOnly { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 @media (max-width: 1200px) { .revenueVisual { gap: 12px; } .doughnut { min-width: 145px; } .summaryCard { padding: 18px; } .card { padding: 20px; } .weekColumns { gap: 12px; } .revenueLegend li { grid-template-columns: 7px minmax(0, 1fr); } .revenueLegend li strong { grid-column: 2; margin-top: -5px; } }
 @media (max-width: 1000px) { .chartGrid, .lowerGrid { grid-template-columns: 1fr; } .revenueVisual { justify-content: space-evenly; gap: 35px; } .doughnut { flex-basis: 220px; } .revenueLegend { flex: 0 1 270px; } .revenueLegend li { grid-template-columns: 8px minmax(0, 1fr) auto; font-size: 12px; } .revenueLegend li strong { grid-column: auto; margin-top: 0; } .doughnutCentre strong { font-size: 29px; } }
-@media (max-width: 680px) { .home { padding: 16px; gap: 16px; } .heading { flex-wrap: wrap; gap: 8px; } .heading h2 { font-size: 22px; } .eyebrow { font-size: 10px; letter-spacing: .1em; } .headerActions { gap: 6px; } .primaryButton, .secondaryButton { padding: 9px 12px; gap: 5px; } .primaryButton svg { width: 16px; } .iconButton { padding: 9px; width: 40px; } .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .summaryCard { padding: 15px 14px; border-radius: 12px; } .summaryLabel { font-size: 11px; } .summaryValue { font-size: 28px; margin: 10px 0 7px; } .summaryDetail, .summaryAttention { font-size: 9px; line-height: 1.5; } .summaryIcon { padding: 5px; margin-right: -2px; } .summaryIcon svg { width: 14px; height: 14px; } .card { padding: 18px; border-radius: 14px; } .card h3 { font-size: 18px; } .cardHeading { gap: 10px; } .cardHeading > .textButton { max-width: 115px; padding-top: 4px; } .revenueVisual { gap: 17px; margin-top: 14px; align-items: center; } .doughnut { flex-basis: 170px; min-width: 140px; } .doughnutCentre strong { font-size: 21px; } .doughnutCentre span, .doughnutCentre small { font-size: 8px; } .revenueLegend { flex: 1; } .revenueLegend li { grid-template-columns: 6px minmax(0, 1fr); gap: 6px; font-size: 10px; } .revenueLegend li strong { grid-column: 2; margin-top: -4px; } .revenueLegend ul { gap: 9px; } .legendDot { width: 6px; height: 6px; } .revenueLegend .comparison, .revenueLegend .chartNote { font-size: 9px; margin-top: 12px; } .financeDetails { gap: 12px; } .financeDetails > div { flex-basis: 120px; } .financeDetails strong { font-size: 18px; } .periodPicker select { max-width: 117px; font-size: 10px; padding-left: 7px; } .range { font-size: 10px; } .smallBadge { font-size: 9px; gap: 4px; white-space: normal; text-align: right; max-width: 85px; } .workloadChart { margin-top: 31px; padding-left: 21px; } .chartGridlines span::after { left: 21px; } .weekColumns { gap: 12px; } .barArea { height: 145px; } .bar { width: 76%; } .weekLabel { font-size: 9px; } .weekColumn > small { font-size: 8px; } .workloadTotals { gap: 17px; } .workloadTotals strong { font-size: 19px; } .workloadTotals span { font-size: 9px; } .workloadTotals .textButton { font-size: 10px !important; } .footnote { font-size: 9px; } .scheduleItem { gap: 11px; } .scheduleCopy > span { font-size: 9px; } .dateBadge { min-width: 41px; height: 47px; } .updated { font-size: 9px; text-align: left; } }
+@media (max-width: 680px) { .home { padding: 16px; gap: 16px; } .heading { flex-wrap: wrap; gap: 8px; } .heading h2 { font-size: 22px; } .eyebrow { font-size: 10px; letter-spacing: .1em; } .headerActions { gap: 6px; } .primaryButton, .secondaryButton { padding: 9px 12px; gap: 5px; } .primaryButton svg { width: 16px; } .iconButton { padding: 9px; width: 40px; } .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .summaryCard { padding: 15px 14px; border-radius: 12px; } .summaryLabel { font-size: 11px; } .summaryValue { font-size: 28px; margin: 10px 0 7px; } .summaryDetail, .summaryAttention { font-size: 9px; line-height: 1.5; } .summaryIcon { padding: 5px; margin-right: -2px; } .summaryIcon svg { width: 14px; height: 14px; } .card { padding: 18px; border-radius: 14px; } .card h3 { font-size: 18px; } .cardHeading { gap: 10px; } .cardHeading > .textButton { max-width: 115px; padding-top: 4px; } .revenueVisual { gap: 17px; margin-top: 14px; align-items: center; } .doughnut { flex-basis: 170px; min-width: 140px; } .doughnutCentre strong { font-size: 21px; } .doughnutCentre span, .doughnutCentre small { font-size: 8px; } .revenueLegend { flex: 1; } .revenueLegend li { grid-template-columns: 6px minmax(0, 1fr); gap: 6px; font-size: 10px; } .revenueLegend li strong { grid-column: 2; margin-top: -4px; } .revenueLegend ul { gap: 9px; } .legendDot { width: 6px; height: 6px; } .revenueLegend .comparison, .revenueLegend .chartNote { font-size: 9px; margin-top: 12px; } .financeDetails { gap: 12px; } .financeDetails > div { flex-basis: 120px; } .financeDetails strong { font-size: 18px; } .periodPicker select { max-width: 117px; font-size: 10px; padding-left: 7px; } .range { font-size: 10px; } .smallBadge { font-size: 9px; gap: 4px; white-space: normal; text-align: right; max-width: 85px; } .workloadChart { margin-top: 31px; padding-left: 21px; } .chartGridlines span::after { left: 21px; } .weekColumns { gap: 12px; } .barArea { height: 145px; } .bar { width: 76%; } .weekLabel { font-size: 9px; } .weekColumn > small { font-size: 8px; } .workloadTotals { gap: 17px; } .workloadTotals strong { font-size: 19px; } .workloadTotals span { font-size: 9px; } .workloadTotals .textButton { font-size: 10px !important; } .footnote { font-size: 9px; } .scheduleItem { gap: 11px; } .scheduleCopy > span { font-size: 9px; } .updated { font-size: 9px; text-align: left; } }
 @media (max-width: 370px) { .home { padding: 12px; } .headerActions { gap: 4px; } .home .primaryButton, .home .secondaryButton { padding-inline: 8px; font-size: 13px; } .revenueVisual { flex-direction: column; } .doughnut { width: 190px; flex-basis: auto; } .revenueLegend { width: 100%; } .revenueLegend li { grid-template-columns: 8px minmax(0, 1fr) auto; } .revenueLegend li strong { grid-column: auto; margin-top: 0; } }
 .financeActions { list-style: none; margin: 8px 0; padding: 0; }
-.financeActions li + li { border-top: 1px solid var(--color-aea-line, #d7e5df); }
+.cardHeading:has(.attentionHeading) { align-items: center; margin-top: 12px; }
+.cardHeading .attentionHeading { margin: 0; }
+.financeActions li + li { border-top: 1px solid var(--home-line); }
 .financeActions button { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 12px 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; min-height: 52px; }
 .financeActions strong, .financeActions small { display: block; }
-.financeActions small { margin-top: 4px; color: var(--trade-muted, #637a7b); font-size: .8rem; }
-.financeActions b { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.financeActions small { margin-top: 2px; color: var(--home-muted); font-size: 12px; }
+.financeActions b { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: right; }
+.financeActions button:hover strong { color: var(--home-accent); text-decoration: underline; }
 .deliveryAttention { margin-top: 18px; }

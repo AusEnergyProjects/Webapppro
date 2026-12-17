@@ -2,6 +2,7 @@ export const CREDITEX_WA_PRODUCT_SOURCE_CONTRACT =
   "creditex-wa-product-sources/v1" as const;
 
 export const CREDITEX_WA_PRODUCT_SOURCES_VERIFIED_AT = "2026-08-08" as const;
+const SYNERGY_SSL_VERIFIED_AT = "2026-12-18" as const;
 
 export type WaSupportedSolutionSource = Readonly<{
   registryCode: "wa-synergy-supported-solutions";
@@ -17,7 +18,7 @@ export type WaSupportedSolutionSource = Readonly<{
   expectedHeaderRows: readonly (readonly string[])[];
   reviewedSnapshotDate: string;
   verifiedRecordCount: number;
-  verifiedAt: typeof CREDITEX_WA_PRODUCT_SOURCES_VERIFIED_AT;
+  verifiedAt: typeof SYNERGY_SSL_VERIFIED_AT;
   stableKeyFields: readonly string[];
   licence: Readonly<{
     status: "permission_required_for_commercial_reuse";
@@ -63,13 +64,13 @@ export const WA_SYNERGY_SUPPORTED_SOLUTIONS_SOURCE:
         "Series",
         "Model",
         "DER - Generator",
-        "DER - Storage",
+        "DER - Storage (required for WA Residential Battery Scheme)",
       ],
       ["Provisional", "Full Listing", "Provisional", "Full Listing"],
     ],
-    reviewedSnapshotDate: "2026-08-06",
-    verifiedRecordCount: 2_024,
-    verifiedAt: CREDITEX_WA_PRODUCT_SOURCES_VERIFIED_AT,
+    reviewedSnapshotDate: "2026-12-10",
+    verifiedRecordCount: 3_467,
+    verifiedAt: SYNERGY_SSL_VERIFIED_AT,
     stableKeyFields: ["Brand", "Inverter OEM", "Series", "Model"],
     licence: {
       status: "permission_required_for_commercial_reuse",

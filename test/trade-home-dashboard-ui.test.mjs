@@ -71,7 +71,9 @@ test("Home puts today's work before optional charts and routes only the supplied
 test("Home loads scoped data with a token and no fake zero cards while loading", async () => {
   const h = harness(async () => response(fixture())); const initial = h.render();
   assert.match(text(initial), /Loading your dashboard/); assert.doesNotMatch(text(initial), /\$0|Net invoiced|Jobs this week/);
-  await flush(); const tree = h.render(); assert.match(text(tree), /Home dashboard/); assert.match(text(tree), /\$100/);
+  await flush(); const tree = h.render(); assert.equal(tree.props["aria-label"], "Home dashboard");
+  assert.match(text(nodes(tree, node => node.type === "h2")[0]), /Today\s+1 Oct\s+·\s+Sydney\s+time/);
+  assert.match(text(tree), /\$100/);
   assert.equal(h.requests[0].url, "/api/trade-crm?mode=home&period=monthly"); assert.equal(h.requests[0].init.headers.Authorization, "Bearer token"); assert.equal(h.requests[0].init.cache, "no-store"); h.cleanup();
 });
 
@@ -127,12 +129,12 @@ test("Home shows today workload and routes financial follow-ups to their specifi
   data.financial.profitability.completeJobs=1;
   data.financial.profitability.attentionItems=[{id:'cost-job',number:'TLJ-COST',status:'costs_needed',missingCosts:2},{id:'invoice-job',number:'TLJ-INVOICE',status:'invoice_needed',missingCosts:0}];
   const h=harness(async()=>response(data),{onOpenJobInvoice:id=>calls.push(['invoice',id]),onOpenJobCosts:id=>calls.push(['cost',id])});
-  const tree=await h.mount(); assert.match(text(tree),/Today:\s+2 jobs\s+·\s+2 visits/); assert.match(text(tree),/30 days overdue/); assert.match(text(tree),/2 cost items missing/);
+  const tree=await h.mount(); assert.match(text(tree),/2 jobs\s+·\s+2 visits\s+today/); assert.match(text(tree),/30 days overdue/); assert.match(text(tree),/2 cost items missing/);
   for(const id of ['TLJ-LATE','TLJ-COST','TLJ-INVOICE']) nodes(tree,node=>node.type==='button'&&text(node).includes(id))[0].props.onClick();
   assert.deepEqual(calls,[['invoice','late-job'],['cost','cost-job'],['invoice','invoice-job']]);
   assert.doesNotMatch(text(tree),/Completed-job gross margin/); h.cleanup();
   const apprentice=harness(async()=>response(data),{staffPermissions:{canRunReports:false,canViewInvoices:false}}); const hidden=await apprentice.mount();
-  assert.doesNotMatch(text(hidden),/TLJ-LATE|TLJ-COST|Payment follow-up|Completed job costs/); apprentice.cleanup();
+  assert.doesNotMatch(text(hidden),/TLJ-LATE|TLJ-COST|Money to collect|All invoices|Completed job costs/); apprentice.cleanup();
 });
 
 test("no active jobs offers permitted creators a new job without treating existing history as first-time setup", async () => {
@@ -218,6 +220,61 @@ test("week chart exposes real counts, dates and missing-duration limitations", a
   assert.equal(columns.length, 4); assert.match(columns[0].props["aria-label"], /4 jobs, 5 visits, 4 h booked, 2 visits without a duration/); assert.match(text(tree), /excluded from booked time/); h.cleanup();
 });
 
+test("Today opens the next call and permitted quote without duplicating visits or revealing protected labels", async () => {
+  const data = fixture();
+  const visit = data.upcomingAppointments[0];
+  data.upcomingAppointments = [
+    { ...visit, id: "past", startsAt: "2026-10-01T08:00", endsAt: "2026-10-01T09:00" },
+    { ...visit, id: "active", startsAt: "2026-10-01T10:30", status: "in_progress" },
+    { ...visit, id: "call", startsAt: "2026-10-01T13:00", appointmentType: "phone_call", job: { ...job, id: "phone" } },
+    { ...visit, id: "quote", startsAt: "2026-10-01T14:00", appointmentType: "quote_review", job: { ...job, id: "quote" } },
+    { ...visit, id: "private", startsAt: "2026-10-01T15:00", appointmentType: "quote_review", title: "Private appointment",
+      assigneeLabel: "Private name", job: { id: "private", title: "Private address", workNumber: "REF-01", protected: true } },
+    visit,
+  ];
+  for (const staffPermissions of [undefined, { canViewQuotes: true }, { canViewQuotes: false }]) {
+    const h = harness(async () => response(data), { staffPermissions });
+    const tree = await h.mount();
+    const entries = nodes(tree, node => node.type === "button" && node.props.className === "scheduleItem");
+    assert.equal(entries.length, 5);
+    assert.match(text(entries[0]), /In progress/);
+    assert.match(text(entries[1]), /Next.*1:00 pm.*Phone call/);
+    assert.match(text(entries[2]), /Later today/);
+    assert.match(text(entries[3]), /Protected job.*REF-01/);
+    assert.match(text(entries[4]), /Earlier today/);
+    assert.doesNotMatch(text(tree), /Private appointment|Private name|Private address/);
+    const canQuote = !staffPermissions || staffPermissions.canViewQuotes;
+    assert.equal(entries.filter(row => text(row).includes("Review quote")).length, canQuote ? 1 : 0);
+    for (const entry of entries.slice(1, 4)) entry.props.onClick();
+    assert.deepEqual(h.calls, [["job", "phone"], canQuote ? ["job", "quote", "quote"] : ["job", "quote"], ["job", "private"]]);
+    assert.equal(h.requests.length, 1);
+    h.cleanup();
+  }
+});
+
+test("Money to collect puts overdue jobs and balances due today before larger future amounts", async () => {
+  const data = fixture();
+  data.financial.receivables.items = [
+    { jobId: "future", dueAt: "2026-10-18", overdueDays: 0, number: "FUTURE", balanceCents: 12009 },
+    { jobId: "undated", dueAt: "", overdueDays: null, number: "UNDATED", balanceCents: 9000 },
+    { jobId: "today", dueAt: data.today, overdueDays: 0, number: "TODAY", balanceCents: 1 },
+    { jobId: "late", dueAt: "2026-09-30", overdueDays: 1, number: "LATE", balanceCents: 11990 },
+  ];
+  const h = harness(async () => response(data));
+  const tree = await h.mount();
+  const rows = nodes(tree, node => node.type === "ul" && node.props.className === "financeActions")[0];
+  const items = nodes(rows, node => node.type === "button");
+  assert.equal(items.length, 3);
+  assert.match(text(items[0]), /LATE.*1 day overdue.*\$119\.90/);
+  assert.match(text(items[1]), /TODAY.*Due today.*\$0\.01/);
+  assert.match(text(items[2]), /FUTURE.*Due 18 Oct.*\$120\.09/);
+  assert.match(text(tree), /Outstanding.*\$330\.00/);
+  items[1].props.onClick(); button(tree, "All invoices").props.onClick();
+  assert.deepEqual(h.calls, [["job", "today"], ["invoices"]]);
+  assert.equal(data.financial.receivables.items[0].jobId, "future");
+  h.cleanup();
+});
+
 test("upcoming business-local dates and times do not shift with the viewer timezone", async () => {
   const originalZone = process.env.TZ;
   try {
@@ -228,14 +285,17 @@ test("upcoming business-local dates and times do not shift with the viewer timez
         { zone: "Australia/Sydney", value: "2026-10-05T00:15", expected: /Mon, 5 Oct\s*·\s*12:15 am/, day: "5" },
         { zone: "Australia/Adelaide", value: "2026-06-14T23:45", expected: /Sun, 14 June\s*·\s*11:45 pm/, day: "14" },
       ]) {
-        const data = fixture(); data.timeZone = scenario.zone; data.upcomingAppointments[0].startsAt = scenario.value;
+        const data = fixture(); data.timeZone = scenario.zone;
+        data.today = "2026-06-13"; data.generatedAt = "2026-06-13T02:00:00Z";
+        data.upcomingAppointments[0].startsAt = scenario.value;
         const h = harness(async () => response(data));
         try {
           const tree = await h.mount(); const appointmentTime = nodes(tree, node => node.type === "time")[0];
           assert.match(text(appointmentTime), scenario.expected, `${viewerZone} viewer, ${scenario.zone} business`);
           assert.equal(appointmentTime.props.dateTime, scenario.value);
           const badge = nodes(tree, node => node.props.className === "dateBadge")[0];
-          assert.equal(text(nodes(badge, node => node.type === "b")[0]), scenario.day);
+          assert.equal(text(nodes(badge, node => node.type === "b")[0]), "Next");
+          assert.ok(text(badge).includes(scenario.day));
         } finally { h.cleanup(); }
       }
     }

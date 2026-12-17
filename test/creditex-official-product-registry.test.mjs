@@ -3417,6 +3417,31 @@ test("UTC activation timestamps keep Australian regulator-date boundaries", asyn
   assert.equal(australianTenth.products[0].attributes.watts, 415);
 });
 
+test("a resumed import clears an intermediate failure without redating its source check", async () => {
+  const { d1, artifactStore, database } = fixture();
+  const checkedAt = "2026-08-08T00:00:00.000Z";
+  function fail(id, time) {
+    database.prepare(`INSERT INTO compliance_official_product_sync_runs (
+      id, registry_code, status, snapshot_id, source_manifest_json,
+      source_sha256, record_count, checked_at, message
+    ) VALUES (?, 'cer-cec-products', 'failed', NULL, NULL, NULL, 0, ?, 'Refresh interrupted')`)
+      .run(id, time);
+  }
+  fail("interrupted", "2026-08-08T00:02:00.000Z");
+  await syncOfficialProductRegistry(d1, definition, {
+    fetchImpl: fetchFixture(), artifactStore, now: new Date(checkedAt),
+  });
+  const read = now => loadOfficialProductRegistryStatus(d1, "cer-cec-products", { now: new Date(now) });
+  const recovered = await read("2026-08-08T00:05:00.000Z");
+  assert.equal(recovered.status, "current");
+  assert.equal(recovered.lastAttempt.status, "success");
+  assert.equal(recovered.lastCheckedAt, checkedAt);
+  assert.equal((await read("2026-08-10T00:01:00.000Z")).status, "stale");
+  fail("later-failure", "2026-08-08T00:07:00.000Z");
+  assert.equal((await read("2026-08-08T00:08:00.000Z")).lastAttempt.status, "failed");
+  assert.equal(database.prepare("SELECT COUNT(*) AS n FROM compliance_official_product_sync_runs WHERE status = 'failed'").get().n, 2);
+});
+
 test("failed refreshes stay auditable while the calculator can use the last accepted snapshot", async () => {
   const { d1, artifactStore } = fixture();
   await syncOfficialProductRegistry(d1, definition, {

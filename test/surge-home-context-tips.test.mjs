@@ -15,7 +15,7 @@ const reviewedProfile = (overrides = {}) => parseSurgeStarterProfile({
   ...overrides,
 });
 
-const reviewedTips = (profile) => homeContextTips(profile, { asOf: "2026-10-13" });
+const reviewedTips = (profile) => homeContextTips(profile, { asOf: "2026-12-17" });
 
 const text = (profile) => reviewedTips(profile)
   .map((tip) => `${tip.title} ${tip.detail}`)
@@ -79,12 +79,13 @@ test("early tips prefer practical low-cost actions supported by the saved home c
 
   assert.deepEqual(tips.map((tip) => tip.title), [
     "Stop the easy draughts first",
-    "Avoid portable heaters for whole rooms",
+    "Compare room heating options",
     "Check unused evaporative outlets",
   ]);
   const guidance = tips.map((tip) => tip.detail).join(" ");
   assert.match(guidance, /door snake/i);
-  assert.match(guidance, /reverse-cycle/i);
+  assert.match(guidance, /reverse-cycle.*less electricity.*resistance heater/i);
+  assert.match(tips[1].safetyNotes.join(" "), /one metre from heaters/);
   assert.match(guidance, /removable outlet covers/i);
   assert.doesNotMatch(guidance, /Duck|Renshade/i);
 });
@@ -98,6 +99,7 @@ test("solar and tariff tips explain load shifting without promoting a plan", () 
 
   assert.match(guidance, /Use more of your solar directly/i);
   assert.match(guidance, /heat-pump dryer/i);
+  assert.match(tips.flatMap(tip => tip.safetyNotes).join(" "), /Never leave a clothes dryer running/);
   assert.match(guidance, /free-use windows/i);
   assert.match(guidance, /complete tariff/i);
 });
@@ -105,12 +107,11 @@ test("solar and tariff tips explain load shifting without promoting a plan", () 
 
 test("solar guidance is shown through its review date and suppressed afterwards", () => {
   const profile = reviewedProfile({ features: ["solar"], billPressure: "hard-to-manage" });
-  const guidance = SURGE_REVIEWED_GUIDANCE.map((item) => item.id === "solar-load-shift"
-    ? { ...item, reviewedOn: "2026-10-13", reviewDue: "2026-11-13" }
-    : item);
+  const guidance = SURGE_REVIEWED_GUIDANCE;
   const ids = (asOf) => homeContextTips(profile, { asOf, guidance }).map((tip) => tip.id);
-  assert.deepEqual(ids("2026-11-13"), ["solar-load-shift", "tariff-load-shift"]);
-  assert.deepEqual(ids("2026-11-14"), ["tariff-load-shift"]);
-  assert.deepEqual(ids("2026-11-20"), ["tariff-load-shift"]);
-  assert.deepEqual(ids("2026-10-12"), ["tariff-load-shift"]);
+  assert.deepEqual(ids("2027-01-17"), ["solar-load-shift", "tariff-load-shift"]);
+  assert.deepEqual(ids("2027-01-18"), ["tariff-load-shift"]);
+  assert.deepEqual(ids("2027-03-17"), ["tariff-load-shift"]);
+  assert.deepEqual(ids("2026-12-16"), []);
+  assert.deepEqual(ids("2027-03-18"), []);
 });

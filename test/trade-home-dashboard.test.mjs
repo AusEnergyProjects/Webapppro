@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import ts from "typescript";
+import { homeAgenda } from "../src/lib/trade-home-dashboard.ts";
 import { loadHomeDashboard } from "../src/lib/trade-home-dashboard-server.ts";
 import { ReportInputError } from "../src/lib/trade-business-reports.ts";
 import { requireAdminJobReadAccess } from "./helpers/admin-job-read-fixture.mjs";
@@ -315,6 +316,23 @@ test("finance requires reports plus invoice access, with separate recorded-cost 
   assert.equal(report.profitability, null); assert.equal(report.current.wonCents, null);
   assert.ok((await f.home({ ...allowed, canViewPriceBook: true })).financial.profitability);
   for (const period of ["weekly", "monthly", "quarterly", "fytd"]) assert.equal((await f.home(allowed, { period })).financial.period.preset, period);
+});
+
+test("the local agenda keeps active work ahead of stale bookings across the daylight saving change", async t => {
+  const f = fixture(); t.after(() => f.database.close());
+  f.job("one");
+  f.visit("finished", "one", "2026-10-05T06:00", { status: "completed" });
+  f.visit("past", "one", "2026-10-05T07:00", { ends_at: "2026-10-05T08:00" });
+  f.visit("meeting", "one", "2026-10-05T08:30", { ends_at: "2026-10-05T09:00", appointment_type: "phone_call" });
+  f.visit("later", "one", "2026-10-05T09:00");
+  f.visit("tomorrow", "one", "2026-10-06T09:00");
+  const agenda = async at => homeAgenda(await f.home({}, {}, new Date(at))).map(row => [row.visit.id, row.label]);
+  assert.deepEqual(await agenda("2026-10-04T21:30:00Z"), [
+    ["meeting", "Scheduled now"], ["later", "Next"], ["past", "Earlier today"],
+  ]);
+  assert.deepEqual(await agenda("2026-10-04T23:00:00Z"), [
+    ["tomorrow", "Next"], ["past", "Earlier today"], ["meeting", "Earlier today"], ["later", "Earlier today"],
+  ]);
 });
 
 test("local dates roll through DST and invalid report periods fail before querying", async t => {

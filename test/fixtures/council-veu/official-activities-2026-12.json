@@ -1,0 +1,244 @@
+{
+  "url": "https://veu.esc.vic.gov.au/vpr/s/public-registry",
+  "description": "Public Activities page filters, table projections, schema fields and model binding only. Unmodified all-history aggregate response.",
+  "extractedAt": "2026-12-17T17:54:24.395Z",
+  "postcodes": [
+    "3805",
+    "3806",
+    "3977",
+    "3980"
+  ],
+  "refreshed": {
+    "local": "17/12/2026 6:15:03 AM",
+    "utc": "2026-12-16T19:15:03.000Z"
+  },
+  "model": "{\"models\":[{\"id\":1725085,\"dbName\":\"0fd4428d-ad4c-48a8-ba6c-8f46bd2493b0\"}],\"exploration\":{\"report\":{\"objectId\":\"d4705c2a-63c9-43fc-9530-4ba99dfde58a\",\"modelId\":1725085,\"model\":{\"id\":1725085,\"dbName\":\"0fd4428d-ad4c-48a8-ba6c-8f46bd2493b0\"}},\"explorationContent\":{\"explorationDocument\":\"{\\\"pages\\\":{\\\"pages\\\":[{\\\"content\\\":{\\\"name\\\":\\\"bd06cbfb601714686762\\\",\\\"displayName\\\":\\\"Activities\\\",\\\"filterConfig\\\":{\\\"filters\\\":[{\\\"name\\\":\\\"d86a2978892225005ba1\\\",\\\"displayName\\\":\\\"Activity Type\\\",\\\"ordinal\\\":0,\\\"field\\\":{\\\"Column\\\":{\\\"Expression\\\":{\\\"SourceRef\\\":{\\\"Entity\\\":\\\"VEU_PR_Fact_Activity\\\"}},\\\"Property\\\":\\\"Activity_Type__c\\\"}},\\\"type\\\":\\\"Categorical\\\",\\\"howCreated\\\":\\\"User\\\"},{\\\"name\\\":\\\"7b6b85d674a5e1788391\\\",\\\"displayName\\\":\\\"Postcode\\\",\\\"ordinal\\\":1,\\\"field\\\":{\\\"Column\\\":{\\\"Expression\\\":{\\\"SourceRef\\\":{\\\"Entity\\\":\\\"VEU_PR_Ref_Address\\\"}},\\\"Property\\\":\\\"Postcode__c\\\"}},\\\"type\\\":\\\"Categorical\\\",\\\"howCreated\\\":\\\"User\\\"},{\\\"name\\\":\\\"02790fb35be65a598019\\\",\\\"ordinal\\\":2,\\\"field\\\":{\\\"Column\\\":{\\\"Expression\\\":{\\\"SourceRef\\\":{\\\"Entity\\\":\\\"VEU_PR_Dim_PostCode\\\"}},\\\"Property\\\":\\\"Region\\\"}},\\\"type\\\":\\\"Categorical\\\",\\\"howCreated\\\":\\\"User\\\"},{\\\"name\\\":\\\"9e165b10a04045005cbe\\\",\\\"displayName\\\":\\\"Sector\\\",\\\"ordinal\\\":3,\\\"field\\\":{\\\"Column\\\":{\\\"Expression\\\":{\\\"SourceRef\\\":{\\\"Entity\\\":\\\"VEU_PR_Fact_Activity\\\"}},\\\"Property\\\":\\\"Sector__c\\\"}},\\\"type\\\":\\\"Categorical\\\",\\\"howCreated\\\":\\\"User\\\"},{\\\"name\\\":\\\"a9c1db6200d3ebc80de7\\\",\\\"displayName\\\":\\\"Activity Date\\\",\\\"ordinal\\\":4,\\\"field\\\":{\\\"Column\\\":{\\\"Expression\\\":{\\\"SourceRef\\\":{\\\"Entity\\\":\\\"VEU_PR_Fact_Activity\\\"}},\\\"Property\\\":\\\"Activity_Date__c\\\"}},\\\"type\\\":\\\"Categorical\\\",\\\"howCreated\\\":\\\"User\\\"},{\\\"name\\\":\\\"bc159c53c307c236584d\\\",\\\"ordinal\\\":5,\\\"field\\\":{\\\"Column\\\":{\\\"Expression\\\":{\\\"SourceRef\\\":{\\\"Entity\\\":\\\"VEU_PR_Fact_Activity\\\"}},\\\"Property\\\":\\\"Activity_Status__c\\\"}},\\\"type\\\":\\\"Categorical\\\",\\\"filter\\\":{\\\"Version\\\":2,\\\"From\\\":[{\\\"Name\\\":\\\"v\\\",\\\"Entity\\\":\\\"VEU_PR_Fact_Activity\\\",\\\"Type\\\":0}],\\\"Where\\\":[{\\\"Condition\\\":{\\\"In\\\":{\\\"Expressions\\\":[{\\\"Column\\\":{\\\"Expression\\\":{\\\"SourceRef\\\":{\\\"Source\\\":\\\"v\\\"}},\\\"Property\\\":\\\"Activity_Status__c\\\"}}],\\\"Values\\\":[[{\\\"Literal\\\":{\\\"Value\\\":\\\"'Approved'\\\"}}]]}}}]},\\\"howCreated\\\":\\\"User\\\",\\\"isHiddenInViewMode\\\":true},{\\\"name\\\":\\\"8cb0d29edc88a054d474\\\",\\\"ordinal\\\":6,\\\"field\\\":{\\\"Column\\\":{\\\"Expression\\\":{\\\"SourceRef\\\":{\\\"Entity\\\":\\\"VEU_PR_Dim_Account\\\"}},\\\"Property\\\":\\\"Account_Status__c\\\"}},\\\"type\\\":\\\"Categorical\\\",\\\"filter\\\":{\\\"Version\\\":2,\\\"From\\\":[{\\\"Name\\\":\\\"v\\\",\\\"Entity\\\":\\\"VEU_PR_Dim_Account\\\",\\\"Type\\\":0}],\\\"Where\\\":[{\\\"Condition\\\":{\\\"In\\\":{\\\"Expressions\\\":[{\\\"Column\\\":{\\\"Expression\\\":{\\\"SourceRef\\\":{\\\"Source\\\":\\\"v\\\"}},\\\"Property\\\":\\\"Account_Status__c\\\"}}],\\\"Values\\\":[[{\\\"Literal\\\":{\\\"Value\\\":\\\"'Suspended'\\\"}}],[{\\\"Literal\\\":{\\\"Value\\\":\\\"'Current'\\\"}}]]}}}]},\\\"howCreated\\\":\\\"User\\\",\\\"isHiddenInViewMode\\\":true}],\\\"filterSortOrder\\\":\\\"Custom\\\"}},\\\"visualContainers\\\":[{\\\"content\\\":{\\\"name\\\":\\\"b6007595bee42b98f99f\\\",\\\"filterConfig\\\":{\\\"filters\\\":[{\\\"name\\\":\\\"1667476f2c989939408a\\\",\\\"ordinal\\\":0,\\\"field\\\":{\\\"Column\\\":{\\\"Expression\\\":{\\\"SourceRef\\\":{\\\"Entity\\\":\\\"VEU_PR_Fact_Activity\\\"}},\\\"Property\\\":\\\"Activity_Type__c\\\"}},\\\"type\\\":\\\"Categorical\\\"},{\\\"name\\\":\\\"61400af3b943e212b992\\\",\\\"ordinal\\\":1,\\\"field\\\":{\\\"Column\\\":{\\\"Expression\\\":{\\\"SourceRef\\\":{\\\"Entity\\\":\\\"VEU_PR_Ref_Address\\\"}},\\\"Property\\\":\\\"Postcode__c\\\"}},\\\"type\\\":\\\"Categorical\\\"},{\\\"name\\\":\\\"4735ff5ecdd4eb01dd55\\\",\\\"ordinal\\\":2,\\\"field\\\":{\\\"Aggregation\\\":{\\\"Expression\\\":{\\\"Column\\\":{\\\"Expression\\\":{\\\"SourceRef\\\":{\\\"Entity\\\":\\\"VEU_PR_Fact_Activity\\\"}},\\\"Property\\\":\\\"VEECs__c\\\"}},\\\"Function\\\":0}},\\\"type\\\":\\\"Advanced\\\"},{\\\"name\\\":\\\"1cd7169023820e377782\\\",\\\"ordinal\\\":3,\\\"field\\\":{\\\"Aggregation\\\":{\\\"Expression\\\":{\\\"Column\\\":{\\\"Expression\\\":{\\\"SourceRef\\\":{\\\"Entity\\\":\\\"VEU_PR_Fact_Activity\\\"}},\\\"Property\\\":\\\"Activity_Type__c\\\"}},\\\"Function\\\":5}},\\\"type\\\":\\\"Advanced\\\"},{\\\"name\\\":\\\"626a333e4b7ed0060ae1\\\",\\\"ordinal\\\":4,\\\"field\\\":{\\\"Column\\\":{\\\"Expression\\\":{\\\"SourceRef\\\":{\\\"Entity\\\":\\\"VEU_PR_Dim_PostCode\\\"}},\\\"Property\\\":\\\"Region\\\"}},\\\"type\\\":\\\"Categorical\\\"}],\\\"filterSortOrder\\\":\\\"Custom\\\"},\\\"visual\\\":{\\\"visualType\\\":\\\"tableEx\\\",\\\"query\\\":{\\\"queryState\\\":{\\\"Values\\\":{\\\"projections\\\":[{\\\"field\\\":{\\\"Column\\\":{\\\"Expression\\\":{\\\"SourceRef\\\":{\\\"Entity\\\":\\\"VEU_PR_Fact_Activity\\\"}},\\\"Property\\\":\\\"Activity_Type__c\\\"}},\\\"queryRef\\\":\\\"VEU_PR_Fact_Activity.Activity_Type__c\\\",\\\"nativeQueryRef\\\":\\\"Activity Type\\\",\\\"displayName\\\":\\\"Activity Type\\\"},{\\\"field\\\":{\\\"Column\\\":{\\\"Expression\\\":{\\\"SourceRef\\\":{\\\"Entity\\\":\\\"VEU_PR_Ref_Address\\\"}},\\\"Property\\\":\\\"Postcode__c\\\"}},\\\"queryRef\\\":\\\"VEU_PR_Ref_Address.Postcode__c\\\",\\\"nativeQueryRef\\\":\\\"Postcode\\\",\\\"displayName\\\":\\\"Postcode\\\"},{\\\"field\\\":{\\\"Aggregation\\\":{\\\"Expression\\\":{\\\"Column\\\":{\\\"Expression\\\":{\\\"SourceRef\\\":{\\\"Entity\\\":\\\"VEU_PR_Fact_Activity\\\"}},\\\"Property\\\":\\\"VEECs__c\\\"}},\\\"Function\\\":0}},\\\"queryRef\\\":\\\"Sum(VEU_PR_Fact_Activity.VEECs__c)\\\",\\\"nativeQueryRef\\\":\\\"No. of VEECs\\\",\\\"displayName\\\":\\\"No. of VEECs\\\"},{\\\"field\\\":{\\\"Aggregation\\\":{\\\"Expression\\\":{\\\"Column\\\":{\\\"Expression\\\":{\\\"SourceRef\\\":{\\\"Entity\\\":\\\"VEU_PR_Fact_Activity\\\"}},\\\"Property\\\":\\\"Activity_Type__c\\\"}},\\\"Function\\\":5}},\\\"queryRef\\\":\\\"CountNonNull(VEU_PR_Fact_Activity.Activity_Type__c)\\\",\\\"nativeQueryRef\\\":\\\"No. of Activities\\\",\\\"displayName\\\":\\\"No. of Activities\\\"},{\\\"field\\\":{\\\"Column\\\":{\\\"Expression\\\":{\\\"SourceRef\\\":{\\\"Entity\\\":\\\"VEU_PR_Dim_PostCode\\\"}},\\\"Property\\\":\\\"Region\\\"}},\\\"queryRef\\\":\\\"VEU_PR_Dim_PostCode.Region\\\",\\\"nativeQueryRef\\\":\\\"Region\\\"}]}}}}}}]}]}}\"}}}",
+  "schema": "{\"schemas\":[{\"modelId\":1725085,\"error\":null,\"schema\":{\"Entities\":[{\"Name\":\"VEU_PR_Dim_Account\",\"Properties\":[{\"Name\":\"Account_Status__c\",\"DataType\":1}]},{\"Name\":\"VEU_PR_Fact_Activity\",\"Properties\":[{\"Name\":\"Activity_Status__c\",\"DataType\":1},{\"Name\":\"Activity_Type__c\",\"DataType\":1},{\"Name\":\"Sector__c\",\"DataType\":1},{\"Name\":\"Activity_Date__c\",\"DataType\":7},{\"Name\":\"VEECs__c\",\"DataType\":3}]},{\"Name\":\"VEU_PR_Ref_Address\",\"Properties\":[{\"Name\":\"Postcode__c\",\"DataType\":1}]}]}}]}",
+  "query": {
+    "Query": {
+      "Version": 2,
+      "From": [
+        {
+          "Name": "f",
+          "Entity": "VEU_PR_Fact_Activity",
+          "Type": 0
+        },
+        {
+          "Name": "r",
+          "Entity": "VEU_PR_Ref_Address",
+          "Type": 0
+        },
+        {
+          "Name": "a",
+          "Entity": "VEU_PR_Dim_Account",
+          "Type": 0
+        }
+      ],
+      "Select": [
+        {
+          "Column": {
+            "Expression": {
+              "SourceRef": {
+                "Source": "f"
+              }
+            },
+            "Property": "Activity_Type__c"
+          },
+          "Name": "activity"
+        },
+        {
+          "Column": {
+            "Expression": {
+              "SourceRef": {
+                "Source": "r"
+              }
+            },
+            "Property": "Postcode__c"
+          },
+          "Name": "postcode"
+        },
+        {
+          "Column": {
+            "Expression": {
+              "SourceRef": {
+                "Source": "f"
+              }
+            },
+            "Property": "Sector__c"
+          },
+          "Name": "sector"
+        },
+        {
+          "Aggregation": {
+            "Expression": {
+              "Column": {
+                "Expression": {
+                  "SourceRef": {
+                    "Source": "f"
+                  }
+                },
+                "Property": "VEECs__c"
+              }
+            },
+            "Function": 0
+          },
+          "Name": "certificates"
+        },
+        {
+          "Aggregation": {
+            "Expression": {
+              "Column": {
+                "Expression": {
+                  "SourceRef": {
+                    "Source": "f"
+                  }
+                },
+                "Property": "Activity_Type__c"
+              }
+            },
+            "Function": 5
+          },
+          "Name": "activities"
+        }
+      ],
+      "Where": [
+        {
+          "Condition": {
+            "In": {
+              "Expressions": [
+                {
+                  "Column": {
+                    "Expression": {
+                      "SourceRef": {
+                        "Source": "f"
+                      }
+                    },
+                    "Property": "Activity_Status__c"
+                  }
+                }
+              ],
+              "Values": [
+                [
+                  {
+                    "Literal": {
+                      "Value": "'Approved'"
+                    }
+                  }
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "Condition": {
+            "In": {
+              "Expressions": [
+                {
+                  "Column": {
+                    "Expression": {
+                      "SourceRef": {
+                        "Source": "a"
+                      }
+                    },
+                    "Property": "Account_Status__c"
+                  }
+                }
+              ],
+              "Values": [
+                [
+                  {
+                    "Literal": {
+                      "Value": "'Suspended'"
+                    }
+                  }
+                ],
+                [
+                  {
+                    "Literal": {
+                      "Value": "'Current'"
+                    }
+                  }
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "Condition": {
+            "In": {
+              "Expressions": [
+                {
+                  "Column": {
+                    "Expression": {
+                      "SourceRef": {
+                        "Source": "r"
+                      }
+                    },
+                    "Property": "Postcode__c"
+                  }
+                }
+              ],
+              "Values": [
+                [
+                  {
+                    "Literal": {
+                      "Value": "'3805'"
+                    }
+                  }
+                ],
+                [
+                  {
+                    "Literal": {
+                      "Value": "'3806'"
+                    }
+                  }
+                ],
+                [
+                  {
+                    "Literal": {
+                      "Value": "'3977'"
+                    }
+                  }
+                ],
+                [
+                  {
+                    "Literal": {
+                      "Value": "'3980'"
+                    }
+                  }
+                ]
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "Binding": {
+      "DataReduction": {
+        "DataVolume": 6,
+        "Primary": {
+          "Window": {
+            "Count": 15000
+          }
+        }
+      },
+      "Primary": {
+        "Groupings": [
+          {
+            "Projections": [
+              0,
+              1,
+              2,
+              3,
+              4
+            ],
+            "Subtotal": 1
+          }
+        ]
+      },
+      "Version": 1
+    },
+    "ExecutionMetricsKind": 1
+  },
+  "response": "{\"jobIds\":[\"fd6e6554-63e6-4540-8fda-09094f8134bc\"],\"results\":[{\"jobId\":\"fd6e6554-63e6-4540-8fda-09094f8134bc\",\"result\":{\"data\":{\"timestamp\":\"2026-12-17T17:54:25.941Z\",\"rootActivityId\":\"86f68283-7ad6-4bd6-a7c1-49dbbeddd73a\",\"descriptor\":{\"Select\":[{\"Kind\":1,\"Depth\":0,\"Value\":\"G0\",\"GroupKeys\":[{\"Source\":{\"Entity\":\"VEU_PR_Fact_Activity\",\"Property\":\"Activity_Type__c\"},\"Calc\":\"G0\",\"IsSameAsSelect\":true}],\"Name\":\"activity\"},{\"Kind\":1,\"Depth\":0,\"Value\":\"G1\",\"GroupKeys\":[{\"Source\":{\"Entity\":\"VEU_PR_Ref_Address\",\"Property\":\"Postcode__c\"},\"Calc\":\"G1\",\"IsSameAsSelect\":true}],\"Name\":\"postcode\"},{\"Kind\":1,\"Depth\":0,\"Value\":\"G2\",\"GroupKeys\":[{\"Source\":{\"Entity\":\"VEU_PR_Fact_Activity\",\"Property\":\"Sector__c\"},\"Calc\":\"G2\",\"IsSameAsSelect\":true}],\"Name\":\"sector\"},{\"Kind\":2,\"Value\":\"M0\",\"Format\":\"0\",\"Subtotal\":[\"A0\"],\"Name\":\"certificates\"},{\"Kind\":2,\"Value\":\"M1\",\"Subtotal\":[\"A1\"],\"Name\":\"activities\"}],\"Expressions\":{\"Primary\":{\"Groupings\":[{\"Keys\":[{\"Source\":{\"Entity\":\"VEU_PR_Fact_Activity\",\"Property\":\"Activity_Type__c\"},\"Select\":0},{\"Source\":{\"Entity\":\"VEU_PR_Ref_Address\",\"Property\":\"Postcode__c\"},\"Select\":1},{\"Source\":{\"Entity\":\"VEU_PR_Fact_Activity\",\"Property\":\"Sector__c\"},\"Select\":2}],\"Member\":\"DM1\",\"SubtotalMember\":\"DM0\"}]}},\"Version\":2},\"metrics\":{\"Version\":\"1.0.0\",\"Events\":[{\"Id\":\"88f92375-a3a2-4ccd-9043-ba62c52322a0\",\"Name\":\"Execute Semantic Query\",\"Component\":\"DSE\",\"Start\":\"2026-12-17T17:54:25.941486Z\",\"End\":\"2026-12-17T17:54:26.0820849Z\"},{\"Id\":\"35ce5ae1-bfcd-48f7-94e6-c0cbe2b42e9d\",\"ParentId\":\"88f92375-a3a2-4ccd-9043-ba62c52322a0\",\"Name\":\"Execute DAX Query\",\"Component\":\"DSE\",\"Start\":\"2026-12-17T17:54:25.941486Z\",\"End\":\"2026-12-17T17:54:26.0820849Z\",\"Metrics\":{\"RowCount\":135}},{\"Id\":\"EE1DDD03-904A-4025-9B3E-0ADC1F9E6340\",\"ParentId\":\"35ce5ae1-bfcd-48f7-94e6-c0cbe2b42e9d\",\"Name\":\"Execute Query\",\"Component\":\"AS\",\"Start\":\"2026-12-17T17:54:25.977Z\",\"End\":\"2026-12-17T17:54:26.077Z\"},{\"Id\":\"10F0A529-4D73-49C6-94B6-EF984E8603B1\",\"ParentId\":\"EE1DDD03-904A-4025-9B3E-0ADC1F9E6340\",\"Name\":\"Serialize Rowset\",\"Component\":\"AS\",\"Start\":\"2026-12-17T17:54:26.077Z\",\"End\":\"2026-12-17T17:54:26.077Z\"}]},\"fromCache\":false,\"dsr\":{\"Version\":2,\"MinorVersion\":1,\"DS\":[{\"N\":\"DS0\",\"PH\":[{\"DM0\":[{\"S\":[{\"N\":\"A0\",\"T\":3},{\"N\":\"A1\",\"T\":4}],\"C\":[1232229.6,128453]}]},{\"DM1\":[{\"S\":[{\"N\":\"G0\",\"T\":1,\"DN\":\"D0\"},{\"N\":\"G1\",\"T\":1,\"DN\":\"D1\"},{\"N\":\"G2\",\"T\":1,\"DN\":\"D2\"},{\"N\":\"M0\",\"T\":3},{\"N\":\"M1\",\"T\":4}],\"C\":[0,0,0,576,58]},{\"C\":[1,260,28],\"R\":5},{\"C\":[2,959,96],\"R\":5},{\"C\":[3,73,5],\"R\":5},{\"C\":[1,0,39],\"R\":20},{\"C\":[1,70.01,10],\"R\":5},{\"C\":[2,46.59,7],\"R\":5},{\"C\":[2,0,23785,10450],\"R\":4},{\"C\":[1,18246,8616],\"R\":5},{\"C\":[2,41608,20974],\"R\":5},{\"C\":[3,701,313],\"R\":5},{\"C\":[3,0,1,129,115]},{\"C\":[0,10651,5571],\"R\":3},{\"C\":[1,1,28,2],\"R\":1},{\"C\":[0,8949,4644],\"R\":3},{\"C\":[2,1,36,34],\"R\":1},{\"C\":[0,25736,13654],\"R\":3},{\"C\":[3,474,254],\"R\":5},{\"C\":[4,2,74,2],\"R\":4},{\"C\":[5,0,68],\"R\":20},{\"C\":[1,67],\"R\":21},{\"C\":[2,91,3],\"R\":5},{\"C\":[6,0,66],\"R\":20},{\"C\":[1,12,1],\"R\":5},{\"C\":[2,48,2],\"R\":5},{\"C\":[3,34,1],\"R\":5},{\"C\":[7,0,1,126,5]},{\"C\":[0,1533,71],\"R\":3},{\"C\":[1,1,316,11],\"R\":1},{\"C\":[0,2417,107],\"R\":3},{\"C\":[2,1,1686,51],\"R\":1},{\"C\":[0,11770,542],\"R\":3},{\"C\":[3,1,326,10],\"R\":1},{\"C\":[0,7616,297],\"R\":3},{\"C\":[8,0,1,23,3]},{\"C\":[0,38967,4255],\"R\":3},{\"C\":[1,1,200,4],\"R\":1},{\"C\":[0,32077,3554],\"R\":3},{\"C\":[2,1,1117,27],\"R\":1},{\"C\":[0,67147,8240],\"R\":3},{\"C\":[3,1622,182],\"R\":5},{\"C\":[9,0,1,9,4]},{\"C\":[0,7377,2449],\"R\":3},{\"C\":[1,1,8,2],\"R\":1},{\"C\":[0,6647,2249],\"R\":3},{\"C\":[2,1,24,5],\"R\":1},{\"C\":[0,10244,3854],\"R\":3},{\"C\":[3,413,132],\"R\":5},{\"C\":[10,0,6274,803],\"R\":4},{\"C\":[1,1,42,3],\"R\":1},{\"C\":[0,9074,858],\"R\":3},{\"C\":[2,1,22,3],\"R\":1},{\"C\":[0,9964,1082],\"R\":3},{\"C\":[3,334,43],\"R\":5},{\"C\":[11,0,231,14],\"R\":4},{\"C\":[1,619,40],\"R\":5},{\"C\":[2,945,66],\"R\":5},{\"C\":[3,81,1],\"R\":5},{\"C\":[12,0,1,2],\"R\":16},{\"C\":[0,3417,585],\"R\":3},{\"C\":[1,3399,551],\"R\":5},{\"C\":[2,1,26,3],\"R\":1},{\"C\":[0,6364,962],\"R\":3},{\"C\":[3,171,36],\"R\":5},{\"C\":[13,1,12,1],\"R\":4},{\"C\":[2,1,28,2],\"R\":1},{\"C\":[0,160,5],\"R\":3},{\"C\":[14,1,1,1,1]},{\"C\":[0,2,2],\"R\":3},{\"C\":[2,1,1],\"R\":5},{\"C\":[15,1,3,3],\"R\":4},{\"C\":[16,0,7,7],\"R\":4},{\"C\":[1],\"R\":29},{\"C\":[2,12,12],\"R\":5},{\"C\":[17,0,7173,4262],\"R\":4},{\"C\":[1,6481,3751],\"R\":5},{\"C\":[2,15211,8717],\"R\":5},{\"C\":[3,214,121],\"R\":5},{\"C\":[18,0,1,359,12]},{\"C\":[1,1131,9],\"R\":5},{\"C\":[2,3936,31],\"R\":5},{\"C\":[3,380,2],\"R\":5},{\"C\":[19,0,9207,169],\"R\":4},{\"C\":[1,11789,123],\"R\":5},{\"C\":[2,21097,295],\"R\":5},{\"C\":[3,2827,23],\"R\":5},{\"C\":[20,0,36870,175],\"R\":4},{\"C\":[1,16031,122],\"R\":5},{\"C\":[2,44908,324],\"R\":5},{\"C\":[3,2793,23],\"R\":5},{\"C\":[21,0,1299,6],\"R\":4},{\"C\":[1,2952,9],\"R\":5},{\"C\":[2,4904,26],\"R\":5},{\"C\":[3,3383,5],\"R\":5},{\"C\":[22,0,396,84],\"R\":4},{\"C\":[1,236,58],\"R\":5},{\"C\":[2,573,126],\"R\":5},{\"C\":[3,38,10],\"R\":5},{\"C\":[23,0,0,10,1]},{\"C\":[1,20,2],\"R\":5},{\"C\":[2,28,3],\"R\":5},{\"C\":[24,0,11110,1341],\"R\":4},{\"C\":[1,1,9,1],\"R\":1},{\"C\":[0,9265,1139],\"R\":3},{\"C\":[2,1,26,3],\"R\":1},{\"C\":[0,21736,2607],\"R\":3},{\"C\":[3,169,18],\"R\":5},{\"C\":[25,1,1,132,3]},{\"C\":[2,360,5],\"R\":5},{\"C\":[26,0,2580,36],\"R\":4},{\"C\":[1,3497,26],\"R\":5},{\"C\":[2,13524,154],\"R\":5},{\"C\":[3,1053,14],\"R\":5},{\"C\":[27,0,0,30,15]},{\"C\":[1,54,27],\"R\":5},{\"C\":[2,24,12],\"R\":5},{\"C\":[3,2,1],\"R\":5},{\"C\":[28,0,20,10],\"R\":4},{\"C\":[1,14,7],\"R\":5},{\"C\":[2,26,13],\"R\":5},{\"C\":[29,1,260,2],\"R\":2},{\"C\":[30,0,0,760,60]},{\"C\":[1,657,50],\"R\":5},{\"C\":[2,726,54],\"R\":5},{\"C\":[31,0,1,35,3]},{\"C\":[0,166795,2271],\"R\":3},{\"C\":[1,1,196,1],\"R\":1},{\"C\":[0,131971,1932],\"R\":3},{\"C\":[2,1,490,17],\"R\":1},{\"C\":[0,290722,4105],\"R\":3},{\"C\":[3,1218,26],\"R\":5},{\"C\":[32,0,1,6865,7]},{\"C\":[1,4737,2],\"R\":5},{\"C\":[2,3231,4],\"R\":5}]}],\"IC\":true,\"HAD\":true,\"ValueDicts\":{\"D0\":[\"10(18) - Space heating - Room air to air heat pump\",\"13 - Double glazed window\",\"15 - Weather sealing\",\"17 - Low flow shower rose\",\"1A - Water heating - Gas/LPG storage replacing electric resistance\",\"1B - Water heating - Gas/LPG instantaneous replacing electric resistance\",\"1C(18) - Water heating - Electric boosted solar replacing electric resistance\",\"1D(18) - Water heating - Heat pump replacing electric resistance\",\"21A(18) - Lighting - Incandescent GLS or CFL replacement\",\"21B - Lighting - Incandescent reflector lamp replacement\",\"21C - Lighting - 12V halogen lamp replacement\",\"21D - Lighting - 12V downlight and transformer replacement\",\"21E - Lighting - Mains voltage GU10 halogen lamp replaced with GU10 lamp\",\"21F - Lighting - Mains voltage GU10 downlight replaced with integrated downlight\",\"22 - High efficiency refrigerator and freezer\",\"24 - High efficiency television\",\"25 - Energy efficient clothes dryer\",\"30 - In-home display unit\",\"32(18) - HE Refrigerated Display Cabinet\",\"32(21) - Refrigerated cabinet\",\"34 Non J6(18) - Building based lighting upgrade\",\"35(18) - Non building based lighting upgrade\",\"36 - Water efficient pre-rinse spray valve\",\"3B - Water heating - Gas/LPG boosted solar replacing gas/LPG\",\"3C - Water heating - Heat pump replacing gas\",\"43 - Cold Room\",\"44 - Commercial and industrial heat pump water heater\",\"45 - Home energy rating assessment\",\"46 - Induction cooktops\",\"47 - Commercial and industrial solar PV system\",\"5(18) - Space heating - Ducted gas heater\",\"6(23) - Space heating and cooling - High efficiency air conditioner\",\"PBA measurement and verification\"],\"D1\":[\"3805\",\"3806\",\"3977\",\"3980\"],\"D2\":[\"Residential\",\"Business\"]}}]}}}}]}"
+}

@@ -7853,13 +7853,13 @@ export function composeEnergyAssistantAnswer(
   if (/\bHome Energy Saver\b/i.test(query)) {
     return structured("rebates_certificates", {
       directAnswer:
-        "NSW Home Energy Saver zero-interest loan applications are open for eligible homeowners and landlords as reviewed on 20 August 2026. The separate household discounts are still coming soon, so they must not be shown as open. Applicant, income, property, product, supplier and any landlord or strata permission rules still need checking; this support also remains separate from ESS, PDRS and federal STCs.",
+        "NSW Home Energy Saver zero-interest loan applications are open to eligible homeowners and landlords. Discounts are open to eligible homeowners and renters. If you qualify for both, you can combine them on one purchase. Check income, property, product and supplier rules, landlord consent and any strata approval. ESS, PDRS and federal STCs have separate rules.",
       status: "needs_context",
       citations: officialCitationsById(["nsw-home-energy-saver-current"]),
       confidence: "high",
       assumptions: ["The applicant, income, property, product, supplier, contribution and permission conditions have not been checked."],
       practicalSteps: [
-        "Treat the loan and future discount as separate offers.",
+        "Check the separate requirements for the loan and the discount.",
         "Check the current applicant and property conditions before purchase or commitment.",
         "Calculate any ESS, PDRS or STC outcome separately.",
       ],
@@ -8730,7 +8730,7 @@ export function composeEnergyAssistantAnswer(
         ? "The Household Energy Upgrades Fund currently supports discounted finance through participating lenders; lender credit, product, property and evidence rules apply, and it is not a cash rebate."
         : "",
       includedProgramIds.has("nsw-home-energy-saver")
-        ? "For NSW Home Energy Saver, zero-interest loan applications are open as reviewed on 20 August 2026, while the separate household discounts are still coming soon."
+        ? "NSW Home Energy Saver zero-interest loan applications are open to eligible homeowners and landlords. Discounts are open to eligible homeowners and renters."
         : "",
     ].filter(Boolean).join(" ");
     const hotWaterIntent = /\b(?:hot water|water heater|HWS)\b/i.test(userConversation);

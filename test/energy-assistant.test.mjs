@@ -18,7 +18,7 @@ import {
 } from "../src/lib/energy-assistant.ts";
 import { normalizeEnergyAssistantBrandText } from "../src/lib/energy-assistant-brand.ts";
 
-const CURRENT_AS_OF = "2026-10-13T03:00:00.000Z";
+const CURRENT_AS_OF = "2026-12-17T03:00:00.000Z";
 // Programme-directory behavior uses its actual historical review window.
 // Renewal of the official knowledge registry does not renew this separate catalogue.
 const CATALOGUE_AS_OF = "2026-09-07T03:00:00.000Z";
@@ -1088,7 +1088,7 @@ test("generic decision families handle unseen vehicles, quotes, comfort, program
     ["Why is an uninsulated brick wall cold to sit beside even when the air thermometer says 21 degrees?", /radiant heat.*21/i],
     ["What no-cost habits cut cooking, laundry and hot-water energy while keeping the home comfortable?", /full dishwasher.*cooler cycles.*air-dry/i],
     ["What can the SEC help a Victorian household with today?", /guidance, savings modelling.*not itself a universal cash rebate/i],
-    ["Is Home Energy Saver open in NSW?", /zero-interest loan applications are open.*discounts are still coming soon/i],
+    ["Is Home Energy Saver open in NSW?", /zero-interest loan applications are open.*homeowners and landlords.*discounts are open.*homeowners and renters/i],
     ["Should I get double glazing or external shading for west-facing lounge?", /low-angle afternoon sun.*outside first/i],
     ["Our windows are wet every morning after showers and there is mould behind the wardrobe. Why is that happening?", /dew point.*restricted air behind furniture/i],
     ["Which goes further and uses less energy, a Polestar 2 or Cupra Born?", /Green Vehicle Guide.*range.*energy use/i],
@@ -1209,13 +1209,13 @@ test("knowledge health stays ready only while every official topic is current an
   assert.equal(current.topicsReady, ENERGY_ASSISTANT_TOPICS.length);
   assert.deepEqual(current.uncoveredTopics, []);
   assert.deepEqual(current.overdueOfficialSourceIds, []);
-  assert.equal(current.nextReviewDue, "2026-10-20");
+  assert.equal(current.nextReviewDue, "2027-01-17");
   assert.equal(
     Object.values(current.volatilityCounts).reduce((total, count) => total + count, 0),
     ENERGY_ASSISTANT_KNOWLEDGE.length,
   );
 
-  const overdue = energyAssistantKnowledgeHealth("2027-01-01T00:00:00.000Z");
+  const overdue = energyAssistantKnowledgeHealth("2027-01-18T00:00:00.000Z");
   assert.equal(overdue.ready, false);
   assert.ok(overdue.overdueOfficialSourceIds.includes("nathers-existing-homes"));
   assert.ok(overdue.topicsReady <= ENERGY_ASSISTANT_TOPICS.length);
@@ -1240,7 +1240,7 @@ test("knowledge health excludes edited volatile evidence even inside valid revie
   assert.equal(edited.uncoveredTopics.includes(source.topic), true);
   assert.deepEqual(edited.overdueOfficialSourceIds, []);
 
-  const beforeReview = energyAssistantKnowledgeHealth("2026-10-12", [source]);
+  const beforeReview = energyAssistantKnowledgeHealth("2026-12-16", [source]);
   assert.equal(beforeReview.currentOfficialSourceCount, 0);
   assert.equal(beforeReview.uncoveredTopics.includes(source.topic), true);
 });

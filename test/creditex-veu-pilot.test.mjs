@@ -2418,10 +2418,13 @@ test("Retained calculators, audit views and server priorities preserve their saf
   assert.match(manualEvidenceWorkspace, /Installer preview/);
   assert.match(manualEvidenceWorkspace, /Submit for Creditex audit/);
   assert.match(calculationWorkspace, /Calculate STCs/);
-  assert.match(calculationWorkspace, /REBATE CALCULATOR/);
-  assert.match(calculationWorkspace, /NSW-PDRS-2026/);
-  assert.match(calculationWorkspace, /NSW-ESS-2026/);
-  assert.match(calculationWorkspace, /Victorian Energy Upgrades/);
+  const programPicker = sourceSection(allProgramCalculator, "<section className={styles.allProgramCalculator}>", "</header>");
+  assert.match(programPicker, /<label>\s*Program\s*<select\s+value=\{programCode\}/);
+  assert.match(programPicker, /setProgramCode\(event\.target\.value\);\s*invalidateLatestEstimate\(\)/);
+  assert.match(programPicker, /<option value="SRES">Solar, batteries and hot water/);
+  assert.match(programPicker, /<option value="NSW-PDRS-2026">Peak Demand Reduction Scheme/);
+  assert.match(programPicker, /<option value="NSW-ESS-2026">Energy Savings Scheme/);
+  assert.match(programPicker, /<option value="VEU">Victorian Energy Upgrades/);
   assert.match(calculationWorkspace, /Choose brand/);
   assert.match(calculationWorkspace, /Choose model/);
   assert.match(calculationWorkspace, /\/api\/creditex\/official-products/);

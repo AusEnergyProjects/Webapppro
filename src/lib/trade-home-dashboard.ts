@@ -38,3 +38,34 @@ export type HomeDashboard = {
   financial: BusinessReport | null;
 };
 export type HomeDashboardResponse = { ok: true; dashboard: HomeDashboard };
+
+/** The schedule preview is already scoped and ordered by start time. Compare
+ * its local clock with the server snapshot, even when the viewer is interstate. */
+export function homeAgenda({ upcomingAppointments, generatedAt, today, timeZone }: HomeDashboard) {
+  const clock = new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone,
+  }).format(new Date(generatedAt));
+  const now = `${today}T${clock}`;
+  const active: HomeAppointment[] = [];
+  const scheduled: HomeAppointment[] = [];
+  const earlier: HomeAppointment[] = [];
+  for (const visit of upcomingAppointments) {
+    if (visit.startsAt.slice(0, 10) !== today) continue;
+    if (visit.status !== "scheduled") active.push(visit);
+    else if (visit.startsAt > now) scheduled.push(visit);
+    else if (visit.startsAt === now || visit.endsAt > now) active.push(visit);
+    else earlier.push(visit);
+  }
+  // Keep one next booking visible on quiet days. The full schedule is always available.
+  if (!scheduled.length) {
+    const next = upcomingAppointments.find(visit => visit.startsAt.slice(0, 10) > today);
+    if (next) scheduled.push(next);
+  }
+  return [
+    ...active.map(visit => ({
+      visit, label: visit.status === "in_progress" ? "In progress" : visit.status === "arrived" ? "On site" : visit.status === "en_route" ? "On the way" : "Scheduled now",
+    })),
+    ...scheduled.map((visit, index) => ({ visit, label: index === 0 ? "Next" : "Later today" })),
+    ...earlier.map(visit => ({ visit, label: "Earlier today" })),
+  ];
+}

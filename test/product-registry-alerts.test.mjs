@@ -32,6 +32,20 @@ test("a failed update appears even if the last published snapshot can still serv
   assert.equal(productRegistryAlerts(body)[0].reason, "update overdue");
 });
 
+test("a confirmed GEMS review hold has an actionable reason for both dashboard projections", () => {
+  const body = healthy();
+  const gems = body.registries.find(row => row.registryCode === "gems-products");
+  gems.lastAttempt = { status: "failed", checkedAt: "2026-12-17T00:00:00Z" };
+  assert.equal(productRegistryAlerts(body)[0].reason, "update failed");
+  gems.countReviewRequired = true;
+  const reason = productRegistryAlerts(body)[0].reason;
+  assert.match(reason, /Administrator review required/);
+  delete gems.countReviewRequired;
+  gems.recordCount = 50;
+  gems.lastAttempt.message = "Official source counts decreased (gems-chillers:33->31). Exact reviewed approval is required.";
+  assert.equal(productRegistryAlerts(body)[0].reason, reason);
+});
+
 test("missing, duplicated and malformed registry responses cannot look healthy", () => {
   const body = healthy();
   body.registries = body.registries.filter(row => row.registryCode !== "nsw-tessa-products");

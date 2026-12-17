@@ -1,3 +1,5 @@
+import { gemsCountReview } from "./creditex-gems-count-review.ts";
+
 export type CreditexCalculatorReadAccessType =
   | "compliance"
   | "installer"
@@ -116,6 +118,9 @@ function projectedRegistryStatus(value: unknown) {
     lastCheckedAt: status.lastCheckedAt,
     lastAttempt: projectedLastAttempt(status.lastAttempt),
   };
+  if (status.registryCode === "gems-products" && gemsCountReview([status])?.sources.length) {
+    projected.countReviewRequired = true;
+  }
   const progress = record(status.refreshProgress);
   if (Object.hasOwn(status, "refreshProgress")) {
     projected.refreshProgress = progress ? {
