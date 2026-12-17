@@ -96,8 +96,11 @@ export function MessageMediaComposer({ threadId, disabled, callsBusy, count, onA
     });
     return () => {
       alive.current = false; abort.current?.abort(); listener.remove();
-      const clean = () => { deleteCacheFile(localAudio.current); if (recorder.uri) deleteCacheFile(new File(recorder.uri)); };
-      if (recording.current) { recording.current = false; void recorder.stop().then(clean).catch(clean); } else clean();
+      // useAudioRecorder releases the native handle before this effect is cleaned up.
+      // Keep the file independently so closing a chat never reads the released recorder.
+      recording.current = false;
+      deleteCacheFile(localAudio.current);
+      localAudio.current = null;
     };
     // A composer belongs to exactly one mounted conversation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -140,8 +143,16 @@ export function MessageMediaComposer({ threadId, disabled, callsBusy, count, onA
       if (!permission.granted) throw new Error('Microphone access is off. Allow TLink microphone access in your device settings to record a voice note.');
       if (!alive.current || callsBusyRef.current || AppState.currentState !== 'active') return;
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, shouldPlayInBackground: false, allowsBackgroundRecording: false });
+      if (!alive.current || callsBusyRef.current || AppState.currentState !== 'active') return;
       await recorder.prepareToRecordAsync();
-      if (!alive.current || callsBusyRef.current || AppState.currentState !== 'active') { await recorder.stop(); return; }
+      if (!alive.current) return;
+      localAudio.current = recorder.uri ? new File(recorder.uri) : null;
+      if (callsBusyRef.current || AppState.currentState !== 'active') {
+        await recorder.stop();
+        deleteCacheFile(localAudio.current);
+        localAudio.current = null;
+        return;
+      }
       recorder.record({ forDuration: 120 }); recording.current = true; onBusyChange(true);
     } catch (caught) { report(caught instanceof Error ? caught.message : 'Recording could not start. Try again.'); }
     finally { markBusy(false); }
@@ -154,6 +165,7 @@ export function MessageMediaComposer({ threadId, disabled, callsBusy, count, onA
       if (!alive.current || !recorder.uri) return;
       localAudio.current = new File(recorder.uri); setHasRecording(true);
       await setAudioModeAsync({ allowsRecording: false, shouldPlayInBackground: false });
+      if (!alive.current) return;
       await upload(localAudio.current, 'audio/mp4', 'voice-note.m4a');
       deleteCacheFile(localAudio.current); localAudio.current = null;
       if (alive.current) setHasRecording(false);
@@ -165,7 +177,8 @@ export function MessageMediaComposer({ threadId, disabled, callsBusy, count, onA
     markBusy(true);
     try {
       if (recording.current) { await recorder.stop(); recording.current = false; }
-      if (recorder.uri) deleteCacheFile(new File(recorder.uri));
+      if (!alive.current) return;
+      deleteCacheFile(localAudio.current);
       localAudio.current = null;
       if (alive.current) setHasRecording(false);
       if (!callsBusyRef.current) await setAudioModeAsync({ allowsRecording: false, shouldPlayInBackground: false });

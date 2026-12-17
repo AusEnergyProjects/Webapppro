@@ -409,3 +409,54 @@ test('DM inbox dots use the other member and acknowledge received summaries with
   const row = list.props.renderItem({ item: list.props.data[0] }); assert.equal(nodes(row).find(node => node.type === 'MessageAvatar').props.presence, 'offline');
   assert.deepEqual(f.requests.filter(item => item.body).map(item => item.body), [{ action: 'delivered', threadId: thread.id, throughSequence: 2 }]);
 });
+
+function composerHarness() {
+  const h = hooks(), removed = [], errors = [];
+  let released = false, prepared = false;
+  const check = () => { if (released) throw new Error('recorder was already released'); };
+  const recorder = {
+    get uri() { check(); return prepared ? 'file:///cache/sample.m4a' : null; },
+    async prepareToRecordAsync() { check(); prepared = true; },
+    record() { check(); },
+    stop() { check(); return Promise.resolve(); },
+  };
+  class CacheFile {
+    constructor(uri) { this.uri = uri; this.exists = true; }
+    delete() { removed.push(this.uri); this.exists = false; }
+  }
+  const audio = {
+    RecordingPresets: { HIGH_QUALITY: {} },
+    AudioModule: { requestRecordingPermissionsAsync: async () => ({ granted: true }) },
+    setAudioModeAsync: async () => {},
+    useAudioRecorder() {
+      h.dependencies.react.useEffect(() => () => { released = true; }, []);
+      return recorder;
+    },
+    useAudioRecorderState: () => ({ isRecording: false, durationMillis: 0 }),
+  };
+  const { MessageMediaComposer } = load('../src/components/messages-media.tsx', { ...h.dependencies,
+    'expo-audio': audio, 'expo-crypto': {}, 'expo-file-system': { File: CacheFile },
+    'expo-image-manipulator': {}, 'expo-image-picker': {}, 'react-native-safe-area-context': {},
+    '@/lib/api': {}, '@/lib/messages-client': {}, '@/components/field-button': {},
+    '@/components/messages-ui': { MessageIconButton: 'IconButton', messageStyles: {} },
+  });
+  const tree = h.render(() => MessageMediaComposer({ threadId: 'sample', count: 0, callsBusy: false, disabled: false,
+    onAdd: () => assert.fail('unexpected upload'), onBusyChange: () => {}, onError: value => { if (value) errors.push(value); } }));
+  return { h, removed, errors, start: () => nodes(tree).find(n => n.props.label === 'Record voice note').props.onPress() };
+}
+
+test('closing a chat after a block never accesses a released idle recorder', () => {
+  const { h, removed } = composerHarness();
+  h.unmount();
+  assert.deepEqual(removed, []);
+  assert.equal(h.listeners.size, 0);
+});
+
+test('leaving during a voice note removes its cached file without calling the released recorder', async () => {
+  const { h, removed, errors, start } = composerHarness();
+  start(); await tick();
+  h.unmount(); await tick();
+  assert.deepEqual(removed, ['file:///cache/sample.m4a']);
+  assert.deepEqual(errors, []);
+  assert.equal(h.lateWrites, 0);
+});
