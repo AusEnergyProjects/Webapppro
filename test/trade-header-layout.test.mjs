@@ -25,6 +25,7 @@ const context = {
   tradeBusinessThemeGradient: () => "linear-gradient(135deg,#093d45,#0d635b)",
   TLinkBrand: ({ context }) => jsx.jsxs("span", { className: "tlink-brand", children: [jsx.jsx("svg", { className: "tlink-brand-mark" }), jsx.jsxs("span", { children: [jsx.jsx("strong", { children: "TLink" }), jsx.jsx("small", { children: context })] })] }),
   AeaProductLink: () => jsx.jsxs("a", { className: "tlink-aea-product-link", href: "/", children: [jsx.jsx("span", { className: "tlink-aea-product-mark" }), jsx.jsx("span", { className: "tlink-aea-product-name", children: "Australian Energy Assessments" })] }),
+  TLinkAccountTrigger: () => jsx.jsx("button", {className:"tlink-account-trigger", "aria-expanded": false, children:"Account +"}),
   TLinkCommandCentre: () => jsx.jsxs("button", { className: "tlink-command-launcher", children: [jsx.jsx("span", { className: "tlink-command-search-icon" }), jsx.jsx("span", { children: "Search TLink" }), jsx.jsx("kbd", { children: "Ctrl K" })] }),
   TradeJobNotifications: () => jsx.jsx("div", { className: "tlink-job-notifications", children: jsx.jsx("button", { "aria-label": "Work updates", children: "!" }) }),
   TradeTeamPresence: () => jsx.jsx("div", { className: "tlink-presence-presence", children: jsx.jsxs("label", { className: "tlink-presence-control", children: [jsx.jsx("span", { className: "tlink-presence-dot online" }), jsx.jsx("select", { "aria-label": "My call status", children: jsx.jsx("option", { value: "online", children: "Online" }) })] }) }),

@@ -40,8 +40,8 @@ async function jobForms(read: JobAnswersRequest, workOrderId: string): Promise<F
   return { forms, errors, removed: history.value.removed };
 }
 
-export function TradeJobAnswersPanel({ user, workOrderId, onOpen, onAdd, onAddActivity, canManage, onChanged, supportReadOnly }: {
-  supportReadOnly?: boolean; user: User; workOrderId: string; onOpen?: (key: string) => void; onAdd?: () => void;
+export function TradeJobAnswersPanel({ active: visiblePage, refreshKey, user, workOrderId, onOpen, onAdd, onAddActivity, canManage, onChanged, supportReadOnly }: {
+  active: boolean; refreshKey: number; supportReadOnly?: boolean; user: User; workOrderId: string; onOpen?: (key: string) => void; onAdd?: () => void;
   onAddActivity?: () => void; canManage?: boolean; onChanged?: () => Promise<void>;
 }) {
   const request = useTradeBusinessFetch();
@@ -49,7 +49,12 @@ export function TradeJobAnswersPanel({ user, workOrderId, onOpen, onAdd, onAddAc
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [load, setLoad] = useState<{ workOrderId: string; request: typeof request; uid: string; result: FormList } | null>(null);
-  const [selected, setSelected] = useState('');
+  const [selected, setSelected] = useState("");
+  useEffect(() => {
+    if (visiblePage || !selected) return;
+    const frame = window.requestAnimationFrame(() => setSelected(""));
+    return () => window.cancelAnimationFrame(frame);
+  }, [visiblePage, selected]);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -67,7 +72,7 @@ export function TradeJobAnswersPanel({ user, workOrderId, onOpen, onAdd, onAddAc
       if (active) setLoad({ workOrderId, request, uid: user.uid, result: { forms: [], errors: [error instanceof Error ? error.message : 'The saved forms could not be loaded.'] } });
     });
     return () => { active = false; controller.abort(); };
-  }, [request, retry, user, workOrderId]);
+  }, [request, retry, user, workOrderId, refreshKey]);
   const result = load?.workOrderId === workOrderId && load.request === request && load.uid === user.uid ? load.result : null;
   const form = result?.forms.find(item => item.key === selected);
   function refresh() { setLoad(null); setRetry(value => value + 1); }

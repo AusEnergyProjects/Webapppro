@@ -21,6 +21,7 @@ const bundled = await build({
     import React, {useCallback, useState} from 'react';
     import {createRoot} from 'react-dom/client';
     import {AeaProductLink,TLinkBrand,TLinkMark} from './src/components/TLinkChrome';
+    import {TLinkAccountTrigger,TLinkMenuTrigger} from './src/components/TLinkMenuTrigger';
     import {TLinkNavigationIcon} from './src/components/TLinkNavigationIcon';
     const TradeMessageUnreadBadge=()=>null;
     const TradeTeamPresence=()=> <label className="tlink-presence-control"><select aria-label="Call status" defaultValue="online"><option value="online">Online</option></select></label>;
@@ -86,6 +87,7 @@ test('staff inherit the shared branded shell with scoped desktop and mobile navi
         } else {
           assert.equal(geometry.navWidth, width); assert.ok(geometry.contentX < 30);
         }
+        if (width <= 780) await page.getByRole('button', { name: 'Menu', exact: true }).click();
         await page.getByRole('button', { name: 'Jobs', exact: true }).click();
         await page.getByRole('heading', { name: 'jobs', exact: true }).waitFor();
         assert.equal(await page.getByRole('button', { name: 'Jobs', exact: true }).getAttribute('aria-current'), 'page');
@@ -95,6 +97,7 @@ test('staff inherit the shared branded shell with scoped desktop and mobile navi
         assert.equal(await page.locator('main').getAttribute('data-trade-theme'), 'violet_sunset');
         assert.equal(await page.locator('main').getAttribute('data-trade-colour-mode'), 'night');
         assert.equal(await page.getByRole('button', { name: 'Night mode' }).getAttribute('aria-pressed'), 'true');
+        if (width <= 780) await page.getByRole('button', { name: 'Menu', exact: true }).click();
         await page.getByRole('button', { name: 'Wattzun', exact: true }).click();
         await page.getByRole('heading', { name: 'wattzun', exact: true }).waitFor();
         await page.locator('header').getByRole('button', { name: 'My profile', exact: true }).click();

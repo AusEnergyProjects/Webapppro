@@ -16,7 +16,7 @@ import { FirebaseAccountSecurity, FirebaseMfaChallenge, useFirebaseMfaChallenge 
 import { SiteFooter } from "./ComparatorChrome";
 import { AeaProductLink, TLinkBrand, TLinkHeader, TLinkMark } from "./TLinkChrome";
 import { DEFAULT_TRADE_BRAND_THEME, type TradeBrandThemeKey } from "@/lib/trade-business-branding";
-import { TLinkMenuTrigger } from "./TLinkMenuTrigger";
+import { TLinkAccountTrigger, TLinkMenuTrigger } from "./TLinkMenuTrigger";
 import { TLinkNavigationIcon } from "./TLinkNavigationIcon";
 import type { TLinkColourMode } from "@/lib/trade-device-client";
 import { DEFAULT_TRADE_PERSONAL_APPEARANCE, readTradePersonalAppearance, tradePersonalAppearanceStorageKey, writeTradePersonalAppearance, type TradePersonalAppearance } from "@/lib/trade-personal-appearance";
@@ -121,6 +121,7 @@ function TeamWorkspaceHeader({ businessName, colourMode, onToggleColourMode, onP
       <span className="tlink-colour-mode-sun" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><circle cx="12" cy="12" r="3.25" /><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42" /></svg></span>
       <span className="tlink-colour-mode-moon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M20.4 15.1A8.7 8.7 0 0 1 8.9 3.6 8.8 8.8 0 1 0 20.4 15.1Z" /></svg></span>
     </button>
+    <TLinkAccountTrigger />
     <div className="dashboard-account-actions">
       <AeaProductLink placement="trade-portal" />
       <div className="dashboard-account-summary"><small>Team account</small><strong>{businessName}</strong></div>

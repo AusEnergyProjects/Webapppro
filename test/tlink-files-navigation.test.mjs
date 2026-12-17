@@ -517,7 +517,8 @@ test("each file menu item opens one page while restricted staff cannot add forms
     else if (key === "activity") list.onAddActivity();
     else list.onOpen(key);
     const tree = h.render();
-    assert.equal(component(tree, "TradeJobAnswersPanel"), undefined);
+    assert.equal(byId(tree, "job-forms-list").props.hidden, true);
+    assert.equal(component(tree, "TradeJobAnswersPanel").props.active, false);
     assert.equal(tabButton(tree, "Forms").props["aria-current"], "page");
     const visible = ["archive", "rental", "forms", "field", "add-activity"].filter(name => byId(tree, "job-files-" + name)?.props.hidden === false);
     assert.deepEqual(visible, [id], key);
@@ -543,7 +544,7 @@ test("the job menu lives in the rail and a selected file survives page changes o
       import React, {useState, useCallback, useEffect} from "react";
       import {createRoot} from "react-dom/client";
       import {createPortal} from "react-dom";
-      import {TLinkMenuTrigger} from "./src/components/TLinkMenuTrigger";
+      import {TLinkAccountTrigger,TLinkMenuTrigger} from "./src/components/TLinkMenuTrigger";
       const useTradeBusiness = () => null, useTradeBusinessFetch = () => null, useJobTimeTracking = () => {};
       const nextAppointmentSlot = () => "", lifecycleLabel = value => value, scheduleProposalKey = () => "";
       const jobCustomerBillingStatus = () => "", serviceLabels = {}, pipelineLabels = {}, workStageLabels = {}, registerStyles = {};
@@ -555,7 +556,10 @@ test("the job menu lives in the rail and a selected file survives page changes o
       function Fixture(){
         const [menu, setMenu] = useState(null);
         return <main className="trade-portal-shell is-installer">
-          <header className="dashboard-hero">TLink</header>
+          <header className="dashboard-hero"><div className="trade-portal-brand">TLink</div>
+            <button className="tlink-command-launcher">Search</button>
+            <TLinkAccountTrigger/><div className="dashboard-account-actions"><button>Sign out</button></div>
+          </header>
           <nav className="dashboard-workspace-nav tlink-workspace-nav">
             <TLinkMenuTrigger/><div className="tlink-job-menu" ref={setMenu}/>
             <div className="tlink-nav-group"><button className="active">Jobs</button></div>
@@ -587,11 +591,22 @@ test("the job menu lives in the rail and a selected file survives page changes o
       };
       await page.locator(".tlink-job-menu .crm-job-tabs").waitFor({state: "attached"}).catch(error => assert.fail(errors.join(" ") || error.message));
       assert.equal(await page.locator(".crm-job-card nav").count(), 0);
+      const account = page.locator(".tlink-account-trigger");
+      const signOut = page.getByRole("button", {name:"Sign out"});
+      assert.equal(await account.isVisible(), width === 390);
+      assert.equal(await signOut.isVisible(), width !== 390);
+      if (width === 390) {
+        await account.click(); assert.ok(await signOut.isVisible());
+        await account.click(); assert.ok(!await signOut.isVisible());
+      }
       await choose("Forms");
-      await page.getByRole("button",{name:"Rental assessment"}).click();
+      const rentalRow = page.getByRole("button",{name:"Rental assessment"});
+      const firstRow = await rentalRow.elementHandle();
+      await rentalRow.click();
       const photo = page.getByLabel("Test photo");
       await photo.setInputFiles({name: "draft.jpg", mimeType: "image/jpeg", buffer: Buffer.from("pending")});
       await choose("Forms");
+      assert.ok(await firstRow.isVisible(), "Returning to Forms retains the loaded list");
       await page.getByRole("button",{name:"Gas",exact:true}).click();
       assert.equal(await photo.isVisible(), false);
       await choose("Forms");

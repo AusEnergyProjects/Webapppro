@@ -21,7 +21,7 @@ import { firebaseAuth } from "@/lib/firebase-client";
 import { disableTradeDeviceNotifications } from "@/lib/trade-device-client";
 import { isMfaRequiredResponse, MFA_SETUP_URL } from "@/lib/firebase-mfa";
 import type { FinanceView } from "./TradeFinanceWorkspace";
-import { TLinkMenuTrigger } from "./TLinkMenuTrigger";
+import { TLinkAccountTrigger, TLinkMenuTrigger } from "./TLinkMenuTrigger";
 import { TLinkNavigationIcon } from "./TLinkNavigationIcon";
 import { SiteFooter } from "./SiteFooter";
 import { TradeBusinessHub } from "./TradeBusinessHub";
@@ -2417,6 +2417,7 @@ function DirectTradeDashboardContent() {
                 </svg>
               </span>
             </button>
+            <TLinkAccountTrigger />
             <div className="dashboard-account-actions">
               <AeaProductLink placement="trade-portal" />
               <div className="dashboard-account-summary">

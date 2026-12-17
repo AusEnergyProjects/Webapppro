@@ -43,3 +43,9 @@ export function TLinkMenuTrigger() {
     {menuOpen ? "Close menu" : "Menu"}
   </button>;
 }
+
+export function TLinkAccountTrigger() {
+  const [expanded, setExpanded] = useState(false);
+  return <button type="button" className="tlink-account-trigger" aria-expanded={expanded}
+    onClick={() => setExpanded(value => !value)}>Account {expanded ? "−" : "+"}</button>;
+}

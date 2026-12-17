@@ -1783,6 +1783,7 @@ export function JobDetail({ jobMenu, backButton, job, customer, sites, user, bus
   type FilePage = "job-files-archive" | "job-files-field" | "job-files-rental" | "job-files-safety" | "job-files-forms"
     | "job-files-activity-records" | "job-files-add-activity" | "job-files-form-library" | "job-files-request";
   const [filePage, setFilePage] = useState<FilePage>(initialTab === "field" ? "job-files-field" : "job-files-archive");
+  const [formsOpened, setFormsOpened] = useState(initialTab === "forms" || initialTab === "answers");
   const [formTarget, setFormTarget] = useState("");
   const [rentalOpened, setRentalOpened] = useState(false);
   const [workPlanOpen, setWorkPlanOpen] = useState(initialTab === "field");
@@ -1972,6 +1973,7 @@ export function JobDetail({ jobMenu, backButton, job, customer, sites, user, bus
     });
   }
   function openForms() {
+    setFormsOpened(true);
     setTab("forms");
     setFilePage("job-files-archive");
     setFormTarget("");
@@ -2098,10 +2100,12 @@ export function JobDetail({ jobMenu, backButton, job, customer, sites, user, bus
       {complianceCases.length > 0 && <section className="crm-job-compliance"><header><div><span>Compliance intake</span><h4>{complianceCases.length} linked case{complianceCases.length === 1 ? "" : "s"}</h4></div><strong>Compliance review required</strong></header><div>{complianceCases.map((item) => <article key={item.id}><div><span>{item.caseNumber} | activity date {item.activityDate}</span><strong>{item.programCode} | {item.registryActivityCode || item.activityKey} | {item.title} | v{item.version}</strong><p>{[item.productCategory, item.scenarioCode ? `scenario ${item.scenarioCode}` : "", item.scenario].filter(Boolean).join(" | ")}</p></div><dl><div><dt>Case</dt><dd>{item.status.replaceAll("_", " ")}</dd></div><div><dt>Evidence</dt><dd>{item.evidenceStatus.replaceAll("_", " ")}</dd></div></dl>{item.officialSourceUrl && <a href={item.officialSourceUrl} target="_blank" rel="noreferrer">Open official {item.officialSourceVersion || item.officialSourceTitle || "activity"} source</a>}</article>)}</div><p>TLink has preserved the selected rule version for intake. This is not an eligibility decision, certificate calculation, evidence acceptance or rebate promise.</p></section>}
     </section>}
     {canViewFieldEvidence && <section className="crm-job-section" hidden={activeTab !== "files" && activeTab !== "forms"} aria-label="Job files and forms">
-      {formList && <TradeJobAnswersPanel supportReadOnly={supportReadOnly} key={job.id} user={user} workOrderId={job.id}
+      {formsOpened && <div hidden={!formList} id="job-forms-list">
+        <TradeJobAnswersPanel active={formList} refreshKey={job.revision + filesRevision} supportReadOnly={supportReadOnly} key={job.id} user={user} workOrderId={job.id}
         canManage={canManageFieldEvidence && job.stage !== "cancelled"} onChanged={refreshJobFiles}
         onOpen={openAttachedForm} onAdd={canAddForms ? () => openFileSection("job-files-form-library") : undefined}
-        onAddActivity={canAddForms ? () => openFileSection("job-files-add-activity") : undefined} />}
+        onAddActivity={canAddForms ? () => openFileSection("job-files-add-activity") : undefined} />
+      </div>}
       {activeTab === "files" && <div id="job-files-field" tabIndex={-1} hidden={!showFilePage("job-files-field")}>
         <section id="job-files-electrical-assessments">
           <TradeVeuElectricalAssessmentPanel user={user} workOrderId={job.id} readOnly={!canManageFieldEvidence} refreshKey={filesRevision} />

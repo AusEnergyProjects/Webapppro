@@ -24,7 +24,8 @@ const bundle = await build({
     import {TradePersonalProfileSettings} from './src/components/TradePersonalProfileSettings';
     import {DEFAULT_TRADE_PERSONAL_APPEARANCE,readTradePersonalAppearance,tradePersonalAppearanceStorageKey,writeTradePersonalAppearance} from './src/lib/trade-personal-appearance';
     import {DEFAULT_TRADE_BRAND_THEME} from './src/lib/trade-business-branding';
-    import {AeaProductLink,TLinkBrand,TLinkMark} from './src/components/TLinkChrome';import {TLinkNavigationIcon} from './src/components/TLinkNavigationIcon';
+    import {AeaProductLink,TLinkBrand,TLinkMark} from './src/components/TLinkChrome';import {TLinkAccountTrigger,TLinkMenuTrigger} from './src/components/TLinkMenuTrigger';
+    import {TLinkNavigationIcon} from './src/components/TLinkNavigationIcon';
     const TradeMessageUnreadBadge=()=>null,TradeTeamPresence=()=> <span>Online</span>;
     ${functions.map(node => node.getText(portal)).join('\n')}
     function Fixture(){
