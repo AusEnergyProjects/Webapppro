@@ -20,7 +20,9 @@ test('versioned switchboard capture has exactly two authoritative results and on
   for (const outcome of ['meets', 'does_not_meet']) assert.equal(rentalAssessorEvidenceRequirement(check, outcome).minimumPhotos, 1);
   const frozen = { ...check, credentialGate: 'licensed_electrician' };
   delete frozen.verificationBasis;
-  assert.ok(rentalAssessorCheckPresentation(frozen).outcomeOptions.some((entry) => entry.value === 'specialist_verification_required'));
+  const earlierOptions = rentalAssessorCheckPresentation(frozen).outcomeOptions;
+  assert.ok(earlierOptions.some((entry) => entry.value === 'not_accessible'));
+  assert.ok(!earlierOptions.some((entry) => entry.value === 'specialist_verification_required'));
   assert.equal(rentalAssessorEvidenceRequirement(frozen, 'does_not_meet').minimumPhotos, 2);
 });
 
@@ -140,4 +142,24 @@ test('ceiling quoting guidance asks for the safe inside-face gap rather than joi
   assert.match(help, /Only measure from a safe access point/);
   assert.match(help, /choose Not accessible or Unsafe to measure and give a brief reason/);
   assert.match(help, /Existing insulation need not be upgraded solely because it is below R5/);
+});
+
+test('current and frozen assessments never offer the retired result, including previously saved answers', () => {
+  const template = rentalAssessmentTemplateSnapshot(['minimum_standards']).modules.minimum_standards;
+  const retired = 'specialist_verification_required';
+  for (const check of template.sections.flatMap(section => section.checks)) {
+    for (const response of [{}, { hotWaterSupplyType: 'Shared building system' }]) {
+      const view = rentalAssessorCheckPresentation(check, { outcome: retired, response });
+      assert.ok(!view.outcomeOptions.some(choice => choice.value === retired), check.key);
+      assert.doesNotMatch(view.help, /needs (?:ventilation )?verification|specialist verification required/i);
+    }
+  }
+  const masterQuestion = { label: 'Custom cooktop question', help: 'Record only what you observed or tested. Use Specialist verification required when the answer needs a licensed or suitably qualified person.',
+    options: [{ value: 'meets', label: 'Two burners checked' }, { value: retired, label: 'Needs verification' }] };
+  const view = rentalAssessorCheckPresentation({ key: 'cooktop_function', masterQuestion }, { outcome: retired });
+  assert.equal(view.prompt, masterQuestion.label);
+  assert.equal(view.outcomeOptions[0].label, 'Two burners checked');
+  assert.ok(view.outcomeOptions.some(choice => choice.value === 'not_accessible'));
+  assert.doesNotMatch(JSON.stringify(view), /verification/i);
+  assert.equal(masterQuestion.options.length, 2);
 });

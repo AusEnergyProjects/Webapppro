@@ -198,7 +198,6 @@ export function rentalJobWithResult(job: FieldJob, result: RentalAssessmentResul
 export const RENTAL_OUTCOMES = [
   { value: 'meets', label: 'Meets the standard' },
   { value: 'does_not_meet', label: 'Does not meet' },
-  { value: 'specialist_verification_required', label: 'Specialist verification needed' },
   { value: 'not_accessible', label: 'Not accessible' },
   { value: 'not_applicable', label: 'Not applicable' },
   { value: 'exemption_evidence_pending', label: 'Exemption evidence pending' },

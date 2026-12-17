@@ -134,7 +134,7 @@ function check(key, prompt, options = {}) {
     ] : rentalObservationFields(key),
     repeatBy: options.repeatBy || "property",
     photoGuidance: options.photoGuidance || "Take one clear overview and one close photo of anything that affects the answer.",
-    help: options.help || "Record only what you observed or tested. Use Specialist verification required when the answer needs a licensed or suitably qualified person.",
+    help: options.help || "Record only what you observed or tested. If you could not check something, explain why.",
     credentialGate: options.credentialGate || "assigned_assessor",
     effectiveFrom: options.effectiveFrom || "",
     trigger: options.trigger || "",
@@ -203,7 +203,7 @@ const minimumStandardsSections = Object.freeze([
     checks: Object.freeze([
       check("bathroom_facilities", "The bathroom has a washbasin and a shower or bath.", { photoGuidance: "Photograph the whole bathroom from the doorway, then the basin and shower or bath." }),
       check("bathroom_water", "Hot and cold water are available at the required bathroom fixtures.", { photoGuidance: "Photograph the taps and capture the water running. Do not photograph occupants." }),
-      check("showerhead_rating", "This showerhead has a verified 3-star WELS rating, or an evidenced permitted alternative.", { repeatBy: "shower", help: "Record the make, model and rating for each shower. A 1 or 2-star alternative needs evidence that a 3-star showerhead cannot be installed or operate effectively. An unknown rating needs verification.", photoGuidance: "Photograph the complete showerhead, its make and model, and the WELS label or supporting product evidence." }),
+      check("showerhead_rating", "This showerhead has a verified 3-star WELS rating, or an evidenced permitted alternative.", { repeatBy: "shower", help: "Record the make, model and rating for each shower. A 1 or 2-star alternative needs evidence that a 3-star showerhead cannot be installed or operate effectively. Record an unknown rating as unconfirmed.", photoGuidance: "Photograph the complete showerhead, its make and model, and the WELS label or supporting product evidence." }),
     ]),
   }),
   Object.freeze({
@@ -221,7 +221,7 @@ const minimumStandardsSections = Object.freeze([
     checks: Object.freeze([
       check("main_living_heater", "A qualifying fixed heater is installed in the main living area.", { photoGuidance: "Photograph the main living area showing the heater location, then photograph the heater front and data plate." }),
       check("heater_operation", "The main living area heater operates as intended.", { photoGuidance: "Photograph the operating display or control and record the heating mode used for the function test." }),
-      check("heater_efficiency", "The heater satisfies the efficiency rule that applies to this property and agreement.", { help: "For agreements from 29 March 2023: qualifying non-ducted heat pumps or gas space heaters need at least 2 stars; accepted ducted or hydronic systems need a main-living-area outlet, and domestic solid-fuel heaters are included. A supported apartment exception still needs a working fixed heater. Unknown rating or applicability needs verification.", photoGuidance: "Photograph the energy rating, make, model and serial. Record the property class and agreement trigger used." }),
+      check("heater_efficiency", "The heater satisfies the efficiency rule that applies to this property and agreement.", { help: "For agreements from 29 March 2023: qualifying non-ducted heat pumps or gas space heaters need at least 2 stars; accepted ducted or hydronic systems need a main-living-area outlet, and domestic solid-fuel heaters are included. A supported apartment exception still needs a working fixed heater. If the rating or applicable rule is unknown, record what you could not check.", photoGuidance: "Photograph the energy rating, make, model and serial. Record the property class and agreement trigger used." }),
     ]),
   }),
   Object.freeze({
@@ -281,7 +281,7 @@ const minimumStandardsSections = Object.freeze([
     title: "Toilets",
     summary: "Check each toilet, flush operation, waste connection and room configuration.",
     checks: Object.freeze([
-      check("toilet_function", "This toilet works, connects to an accepted wastewater system and is in an appropriate enclosed area.", { repeatBy: "toilet", help: "The toilet may be in a toilet room, bathroom, combined bathroom/laundry or separate enclosed structure. Record the wastewater connection; uncertainty needs verification.", photoGuidance: "Photograph the whole toilet room, pan and cistern, visible waste connection and the flush operating." }),
+      check("toilet_function", "This toilet works, connects to an accepted wastewater system and is in an appropriate enclosed area.", { repeatBy: "toilet", help: "The toilet may be in a toilet room, bathroom, combined bathroom/laundry or separate enclosed structure. Record the wastewater connection or explain why you could not check it.", photoGuidance: "Photograph the whole toilet room, pan and cistern, visible waste connection and the flush operating." }),
     ]),
   }),
   Object.freeze({
@@ -289,7 +289,7 @@ const minimumStandardsSections = Object.freeze([
     title: "Ventilation",
     summary: "Check natural or mechanical ventilation in habitable rooms and wet areas.",
     checks: Object.freeze([
-      check("room_ventilation", "This room meets the ventilation requirement for its building class, supported by recorded evidence.", { repeatBy: "room", help: "Record building class, room use and the measurement, specification or competent verification against Schedule 4 clause 13 / BCA 2019. A running fan or open window alone does not establish compliance. Select specialist verification when the basis is unknown.", photoGuidance: "Photograph openable windows, permanent vents and exhaust fans. Show the window open or the fan operating." }),
+      check("room_ventilation", "This room meets the ventilation requirement for its building class, supported by recorded evidence.", { repeatBy: "room", help: "Record building class, room use and the measurement, specification or competent verification against Schedule 4 clause 13 / BCA 2019. A running fan or open window alone does not establish compliance. Choose Could not check if the required evidence is unavailable.", photoGuidance: "Photograph openable windows, permanent vents and exhaust fans. Show the window open or the fan operating." }),
     ]),
   }),
   Object.freeze({
@@ -550,7 +550,7 @@ const energyReadinessSections = Object.freeze([
   {
     key: "showers", title: "Shower heads", summary: "Check each shower head.", checks: [
       energyCheck("shower_2027_readiness", "Does this shower head have a verified 4-star WELS rating?",
-        "From 1 March 2027 this applies on a new agreement or conversion to periodic. If the plumbing prevents a 4-star head being installed or working properly, record the supporting evidence and the required 3-star alternative. An unverified model needs verification, not a guessed rating.",
+        "From 1 March 2027 this applies on a new agreement or conversion to periodic. If the plumbing prevents a 4-star head being installed or working properly, record the supporting evidence and the required 3-star alternative. Leave an unknown rating unconfirmed.",
         { repeatBy: "shower", trigger: "New agreement or periodic conversion from 1 March 2027", photoGuidance: "Capture the shower head and its model or WELS evidence. Add one entry per shower." }),
     ],
   },

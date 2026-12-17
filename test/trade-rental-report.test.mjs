@@ -648,7 +648,7 @@ test("PDF and viewer show the selected answers with polarity, ratings, limitatio
     ["oven_function", "meets", {}, "Oven works"],
     ["mould_damp_observation", "meets", {}, "No mould or damp seen"],
     ["mould_damp_observation", "does_not_meet", {}, "Mould or damp seen"],
-    ["mould_damp_observation", "specialist_verification_required", {}, "Needs verification"],
+    ["mould_damp_observation", "specialist_verification_required", {}, "Result not confirmed"],
     ["windows_2027_readiness", "meets", {}, "Yes, all edges are sealed"],
     ["doors_2027_readiness", "does_not_meet", { sealLengthMetres: 14.5 }, "Seals are missing or damaged"],
     ["vents_2027_readiness", "not_applicable", {}, "No wall vents"],

@@ -152,9 +152,9 @@ test("historical electrical uncertainty stays unverified when the current captur
   assessmentModule.sections = [section];
   const snapshot = reportWithModule(assessmentModule);
   const before = structuredClone(snapshot);
-  assert.equal(rentalReportAnswerPresentation(section.items[0], { moduleKey: assessmentModule.key }).label, "Needs verification");
+  assert.equal(rentalReportAnswerPresentation(section.items[0], { moduleKey: assessmentModule.key }).label, "Result not confirmed");
   const content = pdfText(await PDFDocument.load(await createRentalAssessmentPdfBytes(snapshot)));
-  assert.match(content, /Earlier result: Needs verification/);
+  assert.match(content, /Earlier result: Result not confirmed/);
   assert.doesNotMatch(content, /Meets assessed standard|Yes, meets requirement/);
   assert.deepEqual(snapshot, before);
 });
@@ -273,7 +273,11 @@ test("category rollups distinguish evidence limits, incomplete checks, future up
   assert.equal(rentalReportSectionResult(kitchen, { ...options, applicabilityLimitation: "Regime unconfirmed" }).label, "Legal applicability unconfirmed");
   assert.equal(rentalReportSectionResult(groups.current.find((section) => section.key === "mould_damp"), options).label, "No issue observed");
   const uncertain = { ...kitchen, items: kitchen.items.map((item, index) => index === 0 ? { ...item, outcome: "specialist_verification_required" } : item) };
-  assert.equal(rentalReportSectionResult(uncertain, options).label, "Needs verification");
+  assert.equal(rentalReportSectionResult(uncertain, options).label, "Result not confirmed");
+  const oldCheck = { key: "cooktop_function", outcomeOptions: [{ value: "specialist_verification_required", label: "Needs verification" }] };
+  const earlier = { checkKey: oldCheck.key, outcome: "specialist_verification_required" };
+  assert.equal(rentalReportAnswerPresentation(earlier, { check: oldCheck, moduleKey: "minimum_standards" }).label, "Result not confirmed");
+  assert.equal(rentalReportAnswerPresentation({ ...earlier, answerLabel: "Issued wording" }, { check: oldCheck }).label, "Issued wording");
   const failed = { ...kitchen, items: [{ ...kitchen.items[0], outcome: "does_not_meet" }] };
   assert.equal(rentalReportSectionResult(failed, options).label, "Action required");
   assert.equal(rentalReportSectionResult({ ...failed, readiness: true }, options).label, "Upgrade planning needed");

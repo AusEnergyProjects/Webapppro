@@ -405,3 +405,62 @@ test("v5 web asks for each identifiable model, indoor and outdoor photos, and an
     absent.unmount();
   }
 });
+
+test("cooktop save explains missing cable details and keeps the model and selected photo for correction", async () => {
+  const saves = [], dirty = [];
+  const data = fixtures("cooktop_function", { modelIdentified1: "Yes", applianceModel1: "QA-CT-003" }, "meets", 5);
+  const h = card("cooktop_function", {}, { ...data,
+    onSave(body, photos) { saves.push({ body, photos }); },
+    onDirtyChange(_key, value) { dirty.push(value); },
+  });
+  const answer = tree => nodes(tree, node => node.type === "form" && node.props.ref)[0];
+  const error = tree => nodes(tree, node => node.props?.role === "alert")[0];
+  let tree = h.render();
+  const form = answer(tree).props.ref.current;
+  const submit = () => answer(tree).props.onSubmit({ preventDefault() {}, currentTarget: form });
+  const edit = (name, value) => {
+    form.values.set(name, value);
+    input(tree, name).props.onChange?.({ target: { value } });
+    answer(tree).props.onChange({ currentTarget: form });
+    tree = h.render();
+  };
+  const modelPhoto = nodes(tree, node => node.props?.type === "file" && /model number/.test(node.props.name))[0];
+  const photo = new File(["test image"], "model.jpg", { type: "image/jpeg" });
+  form.values.set(modelPhoto.props.name, photo);
+  answer(tree).props.onChange({ currentTarget: form });
+  assert.equal(input(tree, "cableMeasurementStatus").props["aria-required"], true);
+  assert.doesNotMatch(text(input(tree, "cableMeasurementStatus")), /Select if known/);
+  await submit();
+  tree = h.render();
+  assert.match(text(error(tree)), /cable length was measured/);
+  assert.equal(dirty.at(-1), true);
+  assert.equal(saves.length, 0);
+  edit("cableMeasurementStatus", "Unable to determine");
+  assert.equal(error(tree), undefined);
+  await submit();
+  tree = h.render();
+  assert.match(text(error(tree)), /Explain why the cable length/);
+  assert.equal(saves.length, 0);
+  edit("cableLimitationReason", "Route concealed");
+  await submit();
+  assert.equal(saves.length, 1);
+  assert.equal(saves[0].body.response.applianceModel1, "QA-CT-003");
+  assert.equal(saves[0].body.response.cableLimitationReason, "Route concealed");
+  assert.deepEqual(saves[0].photos, [{ purpose: modelPhoto.props.name, file: photo }]);
+  assert.equal(error(h.render()), undefined);
+  assert.equal(dirty.at(-1), false);
+  assert.equal(input(card("cooktop_function", {}, fixtures("cooktop_function", {}, "meets", 3)).render(), "cableMeasurementStatus").props["aria-required"], undefined);
+});
+
+test("a rejected answer save shows the API error without marking the draft clean", async () => {
+  const dirty = [];
+  const h = card("kitchen_preparation", {}, {
+    async onSave() { throw new Error("Reload this assessment before saving."); },
+    onDirtyChange(_key, value) { dirty.push(value); },
+  });
+  const form = nodes(h.render(), node => node.type === "form" && node.props.ref)[0];
+  form.props.onChange({ currentTarget: form.props.ref.current });
+  await form.props.onSubmit({ preventDefault() {}, currentTarget: form.props.ref.current });
+  assert.match(text(nodes(h.render(), node => node.props?.role === "alert")[0]), /Reload this assessment/);
+  assert.equal(dirty.at(-1), true);
+});

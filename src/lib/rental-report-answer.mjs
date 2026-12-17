@@ -5,7 +5,7 @@ import { RENTAL_SHOWER_CHOICES, rentalAssessorCheckPresentation, rentalWindowIsF
 const recordedOutcomes = Object.freeze({
   meets: "Meets",
   does_not_meet: "Does not meet",
-  specialist_verification_required: "Needs verification",
+  specialist_verification_required: "Result not confirmed",
   not_accessible: "Could not check",
   not_applicable: "Does not apply",
   exemption_evidence_pending: "Possible exception; evidence needed",
@@ -78,7 +78,7 @@ export function rentalReportSectionResult(section, options = {}) {
   if (!items.length) return result("No current assessment", "caution");
   if (items.some((item) => item.outcome === "does_not_meet")) return result(section.readiness ? "Upgrade planning needed" : "Action required", section.readiness ? "caution" : "bad");
   if (items.every((item) => item.outcome === "not_accessible")) return result("Could not check", "caution");
-  if (items.some((item) => !["meets", "not_applicable"].includes(item.outcome))) return result("Needs verification", "caution");
+  if (items.some((item) => !["meets", "not_applicable"].includes(item.outcome))) return result("Result not confirmed", "caution");
   if (options.applicabilityLimitation) return result("Legal applicability unconfirmed", "caution");
   if (items.every((item) => item.outcome === "not_applicable")) return result("Does not apply", "good");
   if (items.some((item) => !knownReportCheck(item, options.moduleKey))) return result("Recorded result; see details", "caution");
@@ -183,6 +183,7 @@ export function rentalReportAnswerPresentation(value, options = {}) {
     } else if (outcome === "specialist_verification_required") answer = "Rating not confirmed";
     else if (outcome === "not_applicable" && response.showerCaptureVersion === 1) answer = "No shower";
   }
+  if (!answer && outcome === "specialist_verification_required") answer = fallback;
   if (!answer && typeof frozenChoice?.label === "string" && !genericStatusLabels.has(frozenChoice.label.trim().toLowerCase())) answer = frozenChoice.label;
   if (!answer && key === "window_operation_security" && rentalWindowIsFixed(outcome, item.publicNotes)) {
     answer = String(item.publicNotes).includes("this window is not designed to open")

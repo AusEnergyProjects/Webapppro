@@ -725,7 +725,8 @@ test("frozen v3 observations save without specialist credentials while their cir
     assert.equal(blocked.checkKey, "outlet_lighting_protection");
     assert.equal(blocked.checkLabel, checks.find(({ check }) => check.key === blocked.checkKey).check.prompt);
     assert.equal(blocked.requiredCapability, "licensed_electrician");
-    assert.match(blocked.error, /Specialist verification needed/);
+    assert.match(blocked.error, /choose Could not check and explain why/);
+    assert.doesNotMatch(blocked.error, /Specialist verification needed/);
     assert.doesNotMatch(blocked.error, /module can be completed/);
     assert.equal(fixture.sql.prepare("SELECT revision FROM trade_rental_inspection_modules").get().revision, revision);
     assert.equal(fixture.sql.prepare("SELECT COUNT(*) count FROM trade_rental_inspection_items WHERE check_key = 'outlet_lighting_protection'").get().count, 0);

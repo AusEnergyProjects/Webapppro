@@ -91,7 +91,7 @@ const heaterOptions = choices(["Split system", "Ducted", "Gas heater", "Wood / s
 const coolingOptions = choices(["Split system", "Ducted", "Evaporative", "Other", "No fixed cooling", "Unknown"]);
 const hotWaterOptions = choices(["Heat pump", "Electric storage", "Gas storage", "Instant gas", "Solar", "Other", "Unknown"]);
 
-/** @typedef {{ key: string, label: string, required: boolean, input: 'text'|'number'|'select'|'textarea', captureVersion?: number, help?: string, unit?: string, min?: number, max?: number, step?: number, options?: Array<{value:string,label:string}>, showIf?: {key:string,values:string[]}, showIfAll?: Array<{key:string,values:string[]}>, showForOutcomes?: string[], shared?: boolean, legacy?: boolean, requiredForAdverse?: boolean }} RentalObservationField */
+/** @typedef {{ key: string, label: string, required: boolean, input: 'text'|'number'|'select'|'textarea', captureVersion?: number, help?: string, unit?: string, min?: number, max?: number, step?: number, options?: Array<{value:string,label:string}>, showIf?: {key:string,values:string[]}, showIfAll?: Array<{key:string,values:string[]}>, showForOutcomes?: string[], shared?: boolean, legacy?: boolean, requiredForAdverse?: boolean, requiredForQuote?: boolean }} RentalObservationField */
 /** @returns {RentalObservationField} */
 const shortText = (key, label, extra = {}) => ({ key, label, required: false, input: "text", ...extra });
 /** @returns {RentalObservationField} */
@@ -226,6 +226,10 @@ export function rentalAssessorFields(assessmentCheck, { templateVersion = 4 } = 
   const cableKeys = new Set(lengthKey ? heatingChecks.includes(assessmentCheck?.key) ? rcacCableKeys : ["cableMeasurementStatus", lengthKey, "cableRouteBasis", "cableLimitationReason"] : []);
   const observations = fields.length ? fields.filter((field) => !field.captureVersion || templateVersion >= field.captureVersion || cableKeys.has(field.key))
     : (assessmentCheck?.responseFields || []).map((field) => shortText(field.key, field.label, field));
+  // Only the visible branch is required. Earlier drafts predate mandatory cable capture.
+  if (assessmentCheck.key === "cooktop_function" && templateVersion >= 4) {
+    for (const field of observations) if (cableKeys.has(field.key)) field.requiredForQuote = true;
+  }
   for (const extra of assessmentCheck.masterQuestion?.extras || []) {
     observations.push(extra.type === "select" ? selectField(extra.key, extra.label, choices(extra.options), { required: extra.required })
       : shortText(extra.key, extra.label, { required: extra.required, input: extra.type === "notes" ? "textarea" : "text" }));
@@ -331,7 +335,7 @@ export function rentalObservationBlockers({ checkKey, outcome, response, finding
       if (!RENTAL_OBSERVATION_SELECT_OPTIONS.sharedHotWaterServiceStatus.some((option) => option.value === response.sharedHotWaterServiceStatus)) blockers.push("Record only the hot-water supply observed in this apartment.");
       if (!String(response.sharedHotWaterLimitation || "").trim()) blockers.push("Record that the shared building plant was not inspected and what needs confirmation.");
       if (outcome === "meets" && response.sharedHotWaterServiceStatus === "No hot water when checked") blockers.push("No hot water was supplied when checked. Record the apartment supply as needing action.");
-      if (outcome === "meets" && response.sharedHotWaterServiceStatus === "Not checked") blockers.push("The apartment hot-water supply was not checked. Record that it could not be checked or needs verification.");
+      if (outcome === "meets" && response.sharedHotWaterServiceStatus === "Not checked") blockers.push("If the apartment hot-water supply could not be checked, choose Could not check apartment supply.");
     }
   }
   return blockers;

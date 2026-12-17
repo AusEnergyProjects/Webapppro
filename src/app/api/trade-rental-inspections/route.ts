@@ -790,7 +790,7 @@ async function saveItem(context: InspectionContext, body: Row) {
         : gate === "licensed_gasfitter" ? "gasfitting credential" : "smoke alarm qualification";
       return adminJson({ ok: false, code: "RENTAL_ITEM_CREDENTIAL_REQUIRED", moduleId, sectionKey, checkKey,
         checkLabel: String(assessmentCheck.prompt), requiredCapability: gate,
-        error: `${String(parsedObject(located.section).title)}: marking this result as meeting the standard needs the assigned assessor's current ${credentialLabel}. Choose Specialist verification needed to save observations and photos for a professional to check.` }, 409);
+        error: `${String(parsedObject(located.section).title)}: marking this result as meeting the standard needs the assigned assessor's current ${credentialLabel}. If you could not complete the check, choose Could not check and explain why.` }, 409);
     }
     response.credentialVerified = true;
     response.credentialNumber = credentialNumber;

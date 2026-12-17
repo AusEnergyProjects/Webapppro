@@ -122,13 +122,14 @@ function RentalObservationInput({ field, value, editable, onChange }: {
   field: ObservationField; value: unknown; editable: boolean; onChange: (value: string) => void;
 }) {
   const text = String(value ?? '');
+  const label = field.label + (field.required || field.requiredForQuote ? ' *' : '');
   const decimal = field.input === 'number' && field.step !== 1;
   if (field.input === 'select') {
     const options = field.options || [];
-    return <View style={styles.field}><FieldSelect label={field.label} value={text} disabled={!editable} onChange={onChange}
+    return <View style={styles.field}><FieldSelect label={label} value={text} disabled={!editable} onChange={onChange}
       options={text && !options.some((option) => option.value === text) ? [...options, { value: text, label: text }] : options} />{field.help ? <Text style={styles.small}>{field.help}</Text> : null}</View>;
   }
-  return <View style={styles.field}><Text style={styles.label}>{field.label}{field.unit ? ' (' + field.unit + ')' : ''}</Text>
+  return <View style={styles.field}><Text style={styles.label}>{label}{field.unit ? ' (' + field.unit + ')' : ''}</Text>
     <TextInput accessibilityLabel={field.label} editable={editable} style={[styles.input, field.input === 'textarea' && styles.notes]}
       value={text} onChangeText={(value) => onChange(decimal && /^(?:\d+,\d*|,\d+)$/.test(value.trim()) ? value.trim().replace(',', '.') : value)} multiline={field.input === 'textarea'}
       keyboardType={field.step === 1 ? 'number-pad' : decimal ? Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'decimal-pad' : 'default'}
@@ -136,7 +137,7 @@ function RentalObservationInput({ field, value, editable, onChange }: {
       maxLength={field.input === 'number' ? 12 : 500} />{field.help ? <Text style={styles.small}>{field.help}</Text> : null}</View>;
 }
 function findingChoices(outcome: string): string[] {
-  if (outcome === 'specialist_verification_required') return ['Visible condition recorded; specialist verification needed', 'Label unreadable', 'Could not safely check'];
+  if (outcome === 'specialist_verification_required') return ['Unable to confirm from the available evidence', 'Label unreadable', 'Could not safely check'];
   if (outcome === 'not_accessible') return ['Access blocked', 'Area locked', 'Unsafe to access', 'Occupant did not allow access'];
   if (outcome === 'exemption_evidence_pending') return ['Supporting document not available', 'Exemption evidence not provided'];
   return ['Missing', 'Not working when checked', 'Visible damage', 'Worn or deteriorated', 'Gaps visible'];
@@ -1042,9 +1043,10 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
           {check.requiredPdfCount && editable ? <FieldButton disabled={Boolean(busy) || !online} onPress={() => void perform('professional-pdf', attachProfessionalPdf)}>Save answer and attach professional PDF</FieldButton> : null}
           {documents.filter((entry) => entry.itemId === item?.id).map((entry) => <View key={entry.id}><Text style={styles.small}>PDF retained: {entry.name}</Text><FieldButton disabled={Boolean(busy) || !online} onPress={() => void perform('professional-pdf', () => retryProfessionalPdf(entry))}>Retry retained PDF</FieldButton><FieldButton variant="quiet" disabled={Boolean(busy)} onPress={() => void perform('remove-pdf', async () => { await discardRentalDocument(workOrderId, entry.id); setDocuments(await pendingRentalDocuments(workOrderId)); })}>Remove retained PDF</FieldButton></View>)}
           {check.assessmentPhase === 'energy_readiness_2027' ? <Text style={styles.small}>2027 energy readiness · {check.trigger}</Text> : null}
-          <View style={styles.options}>{(showerCheck ? RENTAL_SHOWER_CHOICES : presentation?.outcomeOptions || []).map((option) => <Pressable key={option.value} disabled={!editable || Boolean(busy)} onPress={() => change(showerCheck ? rentalShowerChoicePatch(check, option.value, draft.response, draft.publicNotes) : { ...rentalAssessorOutcomePatch(check, option.value, draft.publicNotes), ...(option.value === 'specialist_verification_required' && check.key === 'room_ventilation' ? { findingDescription: 'Ventilation requirement not verified during this assessment.' } : {}) })} style={[styles.option, (showerCheck ? rentalShowerChoiceValue(draft) : draft.outcome) === option.value && styles.selected]}><Text style={styles.categoryTitle}>{option.label}</Text></Pressable>)}</View>
+          {!showerCheck && draft.outcome === 'specialist_verification_required' ? <Text style={styles.small}>Earlier result was not confirmed.{editable ? ' Select a result to update it.' : ''}</Text> : null}
+          <View style={styles.options}>{(showerCheck ? RENTAL_SHOWER_CHOICES : presentation?.outcomeOptions || []).map((option) => <Pressable key={option.value} disabled={!editable || Boolean(busy)} onPress={() => change(showerCheck ? rentalShowerChoicePatch(check, option.value, draft.response, draft.publicNotes) : rentalAssessorOutcomePatch(check, option.value, draft.publicNotes))} style={[styles.option, (showerCheck ? rentalShowerChoiceValue(draft) : draft.outcome) === option.value && styles.selected]}><Text style={styles.categoryTitle}>{option.label}</Text></Pressable>)}</View>
           {draft.outcome === 'not_applicable' && check.key !== 'vents_2027_readiness' && !(check.key === 'window_operation_security' && rentalWindowIsFixed(draft.outcome, draft.publicNotes)) ? <RentalTextField label="Why does this not apply?" value={draft.publicNotes} editable={editable && !busy} onChange={(v) => change({ publicNotes: v })} /> : null}
-          {check.credentialGate && !['assigned_assessor', 'qualified_assessor'].includes(check.credentialGate) ? <Text style={styles.small}>Record what you can see and choose Specialist verification needed when licensed verification is needed.</Text> : null}
+          {check.credentialGate && !['assigned_assessor', 'qualified_assessor'].includes(check.credentialGate) ? <Text style={styles.small}>Only record a pass if the required credentials and evidence are available.</Text> : null}
           {check.responseType === 'outcome' && draft.outcome && draft.outcome !== 'not_applicable' ? <>
             {sharedObservation.recordedKeys.length ? <View style={styles.syncNotice}>
               <Text style={styles.small}>Equipment details already recorded{sharedObservation.recordedKeys.map((fieldKey) => String(draft.response[fieldKey] ?? '')).filter(Boolean).length ? ': ' + sharedObservation.recordedKeys.map((fieldKey) => String(draft.response[fieldKey] ?? '')).filter(Boolean).join(' · ') : '.'}</Text>

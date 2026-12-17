@@ -513,6 +513,11 @@ function AssessmentItemCard({
   const cameraInput = useRef<HTMLInputElement>(null);
   const galleryInput = useRef<HTMLInputElement>(null);
   const photoUploadInFlight = useRef(false);
+  const [saveError, setSaveError] = useState("");
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (saveError) errorRef.current?.focus();
+  }, [saveError]);
 
   function responseFromForm(values: FormData) {
     const formLocation = String(values.get("locationLabel") ?? locationLabel).trim().replace(/\s+/g, " ").toLowerCase();
@@ -611,8 +616,14 @@ function AssessmentItemCard({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    await onSave(mutationBody(event.currentTarget), appliancePhotos(event.currentTarget));
-    onDirtyChange(dirtyKey, false);
+    const form = event.currentTarget;
+    try {
+      await onSave(mutationBody(form), appliancePhotos(form));
+      setSaveError("");
+      onDirtyChange(dirtyKey, false);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "The assessment answer could not be saved.");
+    }
   }
 
   async function upload(event: FormEvent<HTMLFormElement>) {
@@ -654,6 +665,7 @@ function AssessmentItemCard({
       <strong>{item.id ? `Saved v${item.revision}` : "Not saved"}</strong>
     </header>
     <form ref={formRef} className={styles.itemForm} onSubmit={submit} onChange={(event) => {
+      setSaveError("");
       onDirtyChange(dirtyKey, true);
       const values = new FormData(event.currentTarget);
       const response = responseFromForm(values);
@@ -669,6 +681,7 @@ function AssessmentItemCard({
       </label>}
       <fieldset className={styles.outcomes} disabled={readOnly}>
         <legend>{shower ? "WELS rating *" : "Result *"}</legend>
+        {!shower && outcome === "specialist_verification_required" && <p>Earlier result was not confirmed.{!readOnly && " Select a result to update it."}</p>}
         {shower ? RENTAL_SHOWER_CHOICES.map(({ value, label }) => <label className={rentalShowerChoiceValue({ outcome, response: shared.response }) === value ? styles.selectedOutcome : ""} key={value}>
           <input type="radio" name="showerChoice" value={value} checked={rentalShowerChoiceValue({ outcome, response: shared.response }) === value} onChange={() => {
             const patch = rentalShowerChoicePatch(check, value, shared.response, publicNotes);
@@ -704,15 +717,16 @@ function AssessmentItemCard({
       </aside>}
       <div className={styles.detailGrid}>{visibleFields.map((field) => {
         const value = String(shared.response[field.key] ?? "");
+        const quoteRequired = field.requiredForQuote && Boolean(outcome) && !["not_applicable", "not_assessed"].includes(outcome);
         const required = field.required && (field.key.startsWith("extra_") || ["meets", "does_not_meet"].includes(outcome));
         const change = (next: string) => setResponseValues((current) => ({ ...current, [field.key]: next }));
-        return <label key={field.key}><span>{field.label}{field.unit ? ` (${field.unit})` : ""}</span>
-          {field.input === "select" ? <select name={field.key} value={value} onChange={(event) => change(event.target.value)} disabled={readOnly} required={required}>
-            <option value="">Select if known</option>
+        return <label key={field.key}><span>{field.label}{field.unit ? ` (${field.unit})` : ""}{required || quoteRequired ? " *" : ""}</span>
+          {field.input === "select" ? <select name={field.key} aria-required={quoteRequired || undefined} value={value} onChange={(event) => change(event.target.value)} disabled={readOnly} required={required}>
+            <option value="">{required || quoteRequired ? "Select an answer" : "Select if known"}</option>
             {value && !field.options?.some((option) => option.value === value) && <option value={value}>{value}</option>}
             {field.options?.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select> : field.input === "textarea" ? <textarea name={field.key} rows={2} maxLength={500} value={value} onChange={(event) => change(event.target.value)} required={required} disabled={readOnly} />
-            : <input name={field.key} type={field.input === "number" ? "number" : "text"} inputMode={field.step === 1 ? "numeric" : field.input === "number" ? "decimal" : undefined} min={field.input === "number" ? field.min ?? 0 : undefined} max={field.input === "number" ? field.max : undefined} step={field.input === "number" ? field.step ?? "any" : undefined} maxLength={500} value={value} onChange={(event) => change(event.target.value)} required={required} disabled={readOnly} />}
+            : <input name={field.key} aria-required={quoteRequired || undefined} type={field.input === "number" ? "number" : "text"} inputMode={field.step === 1 ? "numeric" : field.input === "number" ? "decimal" : undefined} min={field.input === "number" ? field.min ?? 0 : undefined} max={field.input === "number" ? field.max : undefined} step={field.input === "number" ? field.step ?? "any" : undefined} maxLength={500} value={value} onChange={(event) => change(event.target.value)} required={required} disabled={readOnly} />}
           {field.help && <small>{field.help}</small>}
         </label>;
       })}</div>
@@ -766,7 +780,7 @@ function AssessmentItemCard({
         <header><span>Observation</span><strong>{evidenceRequirement.minimumPhotos > 0 ? "Include an overview and close photo" : "Record what needs follow-up"}</strong></header>
         <div className={styles.detailGrid}>
           <label><span>Severity *</span><select name="severity" value={severity} onChange={(event) => setSeverity(event.target.value)} disabled={readOnly}>{severityOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
-          <label><span>Finding status</span><input value={severity === "immediate_safety_risk" ? "Safety issue" : outcome === "does_not_meet" ? readiness ? "Upgrade planning" : "Does not meet this check" : "Requires verification"} readOnly aria-describedby={`status-${item.instanceKey}`} /><small id={`status-${item.instanceKey}`}>Set automatically from the assessment result and safety severity.</small></label>
+          <label><span>Finding status</span><input value={severity === "immediate_safety_risk" ? "Safety issue" : outcome === "does_not_meet" ? readiness ? "Upgrade planning" : "Does not meet this check" : presentation.outcomeOptions.find(option => option.value === outcome)?.label || "Result not confirmed"} readOnly aria-describedby={`status-${item.instanceKey}`} /><small id={`status-${item.instanceKey}`}>Set automatically from the assessment result and safety severity.</small></label>
         </div>
         <small>Record what you can safely see and measure. The trade uses your observations and photos to decide the work and prepare a quote.</small>
         {(finding?.scopeSummary || RENTAL_QUOTATION_FIELDS.some((field) => quotation[field.key])) && <details className={styles.technicalDetails}>
@@ -790,6 +804,7 @@ function AssessmentItemCard({
         <textarea name="internalNotes" rows={2} maxLength={4000} defaultValue={item.internalNotes} placeholder="Private coordination, costing or follow-up notes" disabled={readOnly} />
         <small>Private to your business. Never included in the public report or PDF.</small>
       </label></details>
+      {saveError && <p className={styles.safetyStop} role="alert" tabIndex={-1} ref={errorRef}>{saveError}</p>}
       {!readOnly && <button className={styles.primaryButton} disabled={itemBusy || !outcome}>{itemBusy ? "Saving..." : item.id ? "Save changes" : "Save this answer"}</button>}
     </form>
 
@@ -948,7 +963,7 @@ export function TradeRentalInspectionPanel({ user, workOrderId, readOnly = false
     if (photos.length) {
       setBusy("appliance-photos");
       try { await uploadAppliancePhotos(saved, item, photos); }
-      catch (error) { setStatus(error instanceof Error ? error.message : "Answer saved. Check the missing photos and attach them again."); }
+      catch (error) { setStatus(error instanceof Error ? `Answer saved. Photo upload failed. ${error.message}` : "Answer saved. Check the missing photos and attach them again."); }
       finally { setBusy(""); }
     }
     if (item.localOnly) {

@@ -377,6 +377,33 @@ test("rental masters require the publishing role, freeze labels and enforce vali
       assert.equal(rentalReportAnswerPresentation(answer, { check, moduleKey: kind }).label, target.options[0].label);
       assert.equal(rentalReportObservationEntries(answer).find(([key]) => key === extra.key)[1], "Unit A");
       assert.equal(rentalObservationResponseLabel(extra.key, check.key, { [extra.key]: extra.label }), extra.label);
+
+      // A master published before retirement must still pass integrity checks and be editable.
+      const legacy = structuredClone(first);
+      const cooktop = legacy.questions.find(q => q.key === target.key);
+      cooktop.options.splice(2, 0, { value: "specialist_verification_required", label: "Needs verification" });
+      cooktop.help = "Record only what you observed or tested. Use Specialist verification required when the answer needs a licensed or suitably qualified person.";
+      const insert = database.prepare(`INSERT INTO trade_activity_field_masters
+        (id, organisation_id, activity_template_id, variant_id, version, form_json, form_sha256, published_by_uid, published_at)
+        SELECT ?, organisation_id, activity_template_id, variant_id, ?, ?, ?, published_by_uid, published_at
+        FROM trade_activity_field_masters WHERE activity_template_id='tlink-rental-minimum_standards' AND version=1`);
+      legacy.version = 2;
+      insert.run(crypto.randomUUID(), legacy.version, JSON.stringify(legacy), core.activityHash(first));
+      await assert.rejects(rentalMasters.rentalMaster(d1, kind), /ACTIVITY_MASTER_INTEGRITY_FAILED/);
+      legacy.version = 3;
+      insert.run(crypto.randomUUID(), legacy.version, JSON.stringify(legacy), core.activityHash(legacy));
+      const edited = (await (await get(kind, "admin")).json()).master;
+      const current = edited.questions.find(q => q.key === target.key);
+      assert.deepEqual(current.options, target.options);
+      assert.doesNotMatch(current.help, /specialist verification/i);
+      assert.equal(current.notes, false);
+      assert.deepEqual(current.extras, target.extras);
+      current.label = "Updated after retirement";
+      assert.equal((await publish(edited, "admin")).status, 200);
+      const next = await rentalMasters.publishedRentalSnapshot(d1, [kind], "current_minimum_standards");
+      const nextCooktop = next.modules[kind].sections.flatMap(section => section.checks).find(q => q.key === target.key);
+      assert.deepEqual(nextCooktop.outcomeOptions, target.options);
+      assert.equal(nextCooktop.prompt, current.label);
     } else {
       const form = await rentalMasters.publishedSafetyForm(d1, kind);
       assert.equal(form.version, 3);

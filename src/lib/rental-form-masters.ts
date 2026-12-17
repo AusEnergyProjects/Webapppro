@@ -2,7 +2,7 @@ import { activityCanonical, activityHash } from './trade-activity-forms.ts';
 import { activityOptionLabel } from './trade-activity-form-flow.ts';
 import { createOfficialSafetyCheckForm } from './official-safety-check-forms.ts';
 import { rentalAssessmentTemplateSnapshot } from './trade-rental-assessment.mjs';
-import { rentalAssessorCheckPresentation } from './rental-assessor-workflow.mjs';
+import { rentalAssessorCheckPresentation, rentalAssessorHelp } from './rental-assessor-workflow.mjs';
 import type { ActivityField, ActivityForm } from './trade-activity-form-types';
 import type { SafetyCheckKind } from './job-safety-check';
 
@@ -81,6 +81,11 @@ export async function rentalMaster(db: D1Database, rawKind: unknown, version?: n
   }
   const saved: RentalMaster = JSON.parse(row.form_json);
   if (activityHash(saved) !== row.form_sha256 || saved.kind !== kind || saved.version !== row.version) throw new Error('ACTIVITY_MASTER_INTEGRITY_FAILED');
+  // Verify the original bytes before projecting retired choices out of the editor and new jobs.
+  if (kind === 'minimum_standards') return { ...saved, questions: saved.questions.map(question => ({
+    ...question, help: rentalAssessorHelp(question.help),
+    options: question.options.filter(choice => choice.value !== 'specialist_verification_required'),
+  })) };
   return saved;
 }
 

@@ -186,7 +186,7 @@ function baseEvidenceRequirement(check, outcome, response) {
   }
   if (outcome === "does_not_meet") return { minimumFiles: Math.max(2, requiredFiles), minimumPhotos: 2, reason: "Add an overview and a close photo of the issue, where safe. If it cannot be inspected safely, record that it could not be checked." };
   if (outcome === "not_accessible") return { minimumFiles: 0, minimumPhotos: 0, reason: "Describe what could not be reached and why. Add any safe supporting evidence available." };
-  if (outcome === "specialist_verification_required" || outcome === "exemption_evidence_pending") return { minimumFiles: 0, minimumPhotos: 0, reason: "Record what is known and what needs verification. Attach any available photo or document; do not invent missing evidence." };
+  if (outcome === "specialist_verification_required" || outcome === "exemption_evidence_pending") return { minimumFiles: 0, minimumPhotos: 0, reason: "Record what you could confirm and any limitations. Attach any available photo or document." };
   if (outcome !== "meets" && outcome !== "not_applicable") return { minimumFiles: 0, minimumPhotos: 0, reason: "Choose an answer before adding supporting evidence." };
   if (key === "hot_water_2027_readiness" && record(response).hotWaterSupplyType === "Shared building system" && outcome === "meets") return {
     minimumFiles: Math.max(1, requiredFiles), minimumPhotos: 1,
@@ -196,14 +196,14 @@ function baseEvidenceRequirement(check, outcome, response) {
   if (outcome === "not_applicable") return { minimumFiles: 0, minimumPhotos: 0, reason: "Explain why this check does not apply. No photo is required just to show an absent item." };
   if (ordinaryClearChecks.has(key)) return { minimumFiles: 0, minimumPhotos: 0, reason: "No photo is required for this clear observation. Add one if it would help explain the record." };
   if (equipmentChecks.has(key)) return { minimumFiles: Math.max(1, requiredFiles), minimumPhotos: 1, reason: "Add a clear photo identifying the equipment or measured area, with any label or document supporting the result." };
-  return { minimumFiles: requiredFiles, minimumPhotos: 0, reason: "Attach the evidence supporting this result. Record a need for verification when it cannot be established." };
+  return { minimumFiles: requiredFiles, minimumPhotos: 0, reason: "Attach the evidence supporting this result. Describe any limitations." };
 }
 
-/** @type {Record<string, {prompt:string, meets?:string, adverse?:string, specialist?:string, help?:string}>} */
+/** @type {Record<string, {prompt:string, meets?:string, adverse?:string, help?:string}>} */
 const presentation = {
   bathroom_facilities: { prompt: "Is there a basin and a shower or bath?", meets: "Yes, both are present", adverse: "A required fixture is missing" },
   bathroom_water: { prompt: "Do the bathroom fixtures have hot and cold water?", meets: "Yes, water works", adverse: "Water supply problem" },
-  showerhead_rating: { prompt: "What WELS rating is confirmed for the main shower?", meets: "3 stars or higher confirmed", adverse: "Below 3 stars", specialist: "Rating not confirmed", help: "Choose the rating once and measure the flow in litres per minute. TLink records today's 3-star requirement and the 2027 4-star requirement from this answer. Use a WELS label or confirmed model rating. Flow alone does not prove its WELS rating. Note any other shower needing attention." },
+  showerhead_rating: { prompt: "What WELS rating is confirmed for the main shower?", meets: "3 stars or higher confirmed", adverse: "Below 3 stars", help: "Choose the rating once and measure the flow in litres per minute. TLink records today's 3-star requirement and the 2027 4-star requirement from this answer. Use a WELS label or confirmed model rating. Flow alone does not prove its WELS rating. Note any other shower needing attention." },
   switchboard_observation: { prompt: "Can you record the switchboard and its labels?", meets: "Board and labels recorded", adverse: "A visible issue needs attention" },
   outlet_lighting_protection: { prompt: "Has an electrician verified the required circuit protection?", meets: "Required protection verified", adverse: "Protection does not meet requirements" },
   main_living_heater: { prompt: "Is the required fixed heater in the main living room?", meets: "Qualifying heater is present", adverse: "Required heater missing or unsuitable" },
@@ -220,7 +220,7 @@ const presentation = {
   structure_weatherproofing: { prompt: "Are there visible leaks, damage or building problems?", meets: "No visible issue seen", adverse: "Visible issue needs attention", help: "Look for water entry, cracks or visible deterioration. Photograph problems and briefly describe what you see." },
   external_door_lock: { prompt: "Do the outside entry doors have working locks?", meets: "Required locks work", adverse: "A lock is missing or not working", help: "Check the entry doors once. Confirm the deadlock or permitted locking device works. Photograph any problem." },
   toilet_function: { prompt: "Does the property have a working toilet?", meets: "Yes, a working toilet is provided", adverse: "No working toilet", help: "Flush the toilet and check for an obvious problem. It must be in an enclosed space and connected to wastewater. Record only what you can see; no plumbing test is required here." },
-  room_ventilation: { prompt: "Is the property adequately ventilated?", meets: "Ventilation requirement verified with evidence", adverse: "A ventilation problem is confirmed", specialist: "Needs ventilation verification", help: "Look at opening windows, vents and exhaust fans across the property. A working fan or opening window does not by itself prove compliance. Record visible issues, or use Needs ventilation verification when the required assessment is unavailable." },
+  room_ventilation: { prompt: "Is the property adequately ventilated?", meets: "Ventilation requirement verified with evidence", adverse: "A ventilation problem is confirmed", help: "Look at opening windows, vents and exhaust fans across the property. A working fan or opening window does not by itself prove compliance. Record any visible issues. If the required assessment is unavailable, choose Could not check and explain why." },
   bins: { prompt: "Are suitable rubbish and recycling bins provided with lids that keep vermin out?", meets: "Both suitable bins are provided", adverse: "A bin is missing or unsuitable" },
   window_operation_security: { prompt: "Do the openable windows work and latch securely?", meets: "All openable windows work and latch", adverse: "A window or latch needs attention", help: "Check all openable windows once. They must open, close, stay in place and latch or lock securely. Fixed glass does not need an opening check." },
   window_covering: { prompt: "Do bedroom and living-area windows have suitable curtains or blinds?", meets: "Yes, privacy and light blocking are adequate", adverse: "Missing, broken or inadequate", help: "Close the coverings and check privacy and light blocking. Photograph any that need attention. No separate window entries or dimensions are needed." },
@@ -228,12 +228,19 @@ const presentation = {
   heating_2027_readiness: { prompt: "Is the main living room heater ready for the 2027 requirement?" },
   cooling_2027_readiness: { prompt: "Is the main living room cooling ready for the 2027 requirement?" },
   hot_water_2027_readiness: { prompt: "Is the hot water system ready for its 2027 replacement requirement?" },
-  shower_2027_readiness: { prompt: "What WELS rating is confirmed for the main shower?", meets: "4 stars or higher confirmed", adverse: "A showerhead needs replacement", specialist: "Rating not confirmed", help: "Choose the rating and measure the flow in litres per minute. From 1 March 2027 the new-agreement or periodic-conversion requirement is 4 stars. Use a WELS label or confirmed model rating; flow alone does not prove the rating." },
+  shower_2027_readiness: { prompt: "What WELS rating is confirmed for the main shower?", meets: "4 stars or higher confirmed", adverse: "A showerhead needs replacement", help: "Choose the rating and measure the flow in litres per minute. From 1 March 2027 the new-agreement or periodic-conversion requirement is 4 stars. Use a WELS label or confirmed model rating; flow alone does not prove the rating." },
   ceiling_2027_readiness: { prompt: "Is roof insulation present?", meets: "Present throughout the accessible ceiling", adverse: "None, or some bare areas", help: "Choose the existing R-value if known and record the total area needing insulation. For insulation quotes, measure the clear gap between the inside faces of adjacent ceiling joists in whole millimetres, not centre to centre. If the gap varies, record the other measurements and locations in the observation notes. Only measure from a safe access point; if you cannot, choose Not accessible or Unsafe to measure and give a brief reason. Existing insulation need not be upgraded solely because it is below R5. Bare ceiling areas require R5 insulation when the new rule applies." },
-  doors_2027_readiness: { prompt: "Are the outside doors sealed around every edge?", meets: "Yes, all edges are sealed", adverse: "Seals are missing or damaged", specialist: "Not sure", help: "Close each outside door. Look along the top, sides and bottom for gaps or damaged seals. If work is needed, record the doors, total seal length and photos. Doors must still open and close normally." },
-  windows_2027_readiness: { prompt: "Are the outside windows sealed around every edge?", meets: "Yes, all edges are sealed", adverse: "Seals are missing or damaged", specialist: "Not sure", help: "Close the windows and check their edges. Photograph the existing seals. If work is needed, add the total length needing tape or caulking in metres. No window widths or heights are needed." },
-  vents_2027_readiness: { prompt: "Are there wall vents that need sealing?", meets: "Wall vents are already sealed", adverse: "Unsealed wall vents seen", specialist: "Not sure what the vent is for", help: "Count the unsealed wall vents and photograph each vent type. Choose No wall vents if none are present. Do not block them; the installer must check gas and ventilation requirements first." },
+  doors_2027_readiness: { prompt: "Are the outside doors sealed around every edge?", meets: "Yes, all edges are sealed", adverse: "Seals are missing or damaged", help: "Close each outside door. Look along the top, sides and bottom for gaps or damaged seals. If work is needed, record the doors, total seal length and photos. Doors must still open and close normally." },
+  windows_2027_readiness: { prompt: "Are the outside windows sealed around every edge?", meets: "Yes, all edges are sealed", adverse: "Seals are missing or damaged", help: "Close the windows and check their edges. Photograph the existing seals. If work is needed, add the total length needing tape or caulking in metres. No window widths or heights are needed." },
+  vents_2027_readiness: { prompt: "Are there wall vents that need sealing?", meets: "Wall vents are already sealed", adverse: "Unsealed wall vents seen", help: "Count the unsealed wall vents and photograph each vent type. Choose No wall vents if none are present. Do not block them; the installer must check gas and ventilation requirements first." },
 };
+
+// Older published masters and in-progress assessments retain their original help text.
+export function rentalAssessorHelp(help) {
+  return help.replace("Record only what you observed or tested. Use Specialist verification required when the answer needs a licensed or suitably qualified person.", "Record only what you observed or tested. If you could not check something, explain why.")
+    .replace("Record visible issues, or use Needs ventilation verification when the required assessment is unavailable.", "Record any visible issues. If the required assessment is unavailable, choose Could not check and explain why.")
+    .replace("Unknown rating or applicability needs verification.", "If the rating or applicable rule is unknown, record what you could not check.");
+}
 
 /** Plain labels preserve every stored outcome's direction and current/future distinction.
  * Existing legal help remains available wherever a short observation cannot state all criteria.
@@ -245,7 +252,7 @@ export function rentalAssessorCheckPresentation(check, options = {}) {
   const view = baseCheckPresentation(check, options);
   const question = record(check).masterQuestion;
   if (!question || checkKey(check) === "hot_water_2027_readiness" && record(options.response).hotWaterSupplyType === "Shared building system") return view;
-  return { ...view, prompt: question.label, help: question.help, outcomeOptions: view.outcomeOptions.map((option) =>
+  return { ...view, prompt: question.label, help: rentalAssessorHelp(question.help), outcomeOptions: view.outcomeOptions.map((option) =>
     question.options.find((choice) => choice.value === option.value) || option) };
 }
 
@@ -259,7 +266,6 @@ function baseCheckPresentation(check, options) {
     prompt: String(definition.prompt), help: String(definition.help || ""), phaseLabel: "This visit",
     outcomeOptions: [
       { value: "meets", label: "Checked, satisfactory" }, { value: "does_not_meet", label: "Fault found" },
-      { value: "specialist_verification_required", label: "Needs further verification" },
       { value: "not_accessible", label: "Could not inspect safely / no access" },
       { value: "not_applicable", label: "Does not apply" },
       ...(options.outcome === "exemption_evidence_pending" ? [{ value: "exemption_evidence_pending", label: "Exception evidence pending" }] : []),
@@ -273,7 +279,6 @@ function baseCheckPresentation(check, options) {
     outcomeOptions: [
       { value: "meets", label: "Hot water supplied; shared plant not inspected" },
       { value: "does_not_meet", label: "No hot water supplied" },
-      { value: "specialist_verification_required", label: "Apartment supply needs checking" },
       { value: "not_accessible", label: "Could not check apartment supply" },
       { value: "not_applicable", label: "Does not apply" },
       { value: "exemption_evidence_pending", label: "Possible exception; evidence needed" },
@@ -284,21 +289,20 @@ function baseCheckPresentation(check, options) {
   const observationsOnly = options.assessmentScope === "observations_only";
   const meets = observationsOnly ? "Observation recorded; compliance not assessed"
     : wording?.meets || (future ? "Ready for the applicable 2027 requirement" : "Requirement verified");
+  const key = checkKey(check);
+  const notApplicable = key === "window_operation_security" ? "No openable windows" : key === "vents_2027_readiness" ? "No wall vents" : "Does not apply";
   const outcomeOptions = [
     { value: "meets", label: meets },
     { value: "does_not_meet", label: wording?.adverse || (future ? "Work needed for the applicable 2027 requirement" : "Requirement not met") },
-    { value: "specialist_verification_required", label: wording?.specialist || "Needs verification" },
     { value: "not_accessible", label: "Could not check" },
-    { value: "not_applicable", label: "Does not apply" },
+    { value: "not_applicable", label: notApplicable },
     { value: "exemption_evidence_pending", label: "Possible exception; evidence needed" },
   ];
   const simpleWindow = ["window_operation_security", "window_covering"].includes(checkKey(check));
-  if (checkKey(check) === "window_operation_security") outcomeOptions[4].label = "No openable windows";
-  if (checkKey(check) === "vents_2027_readiness") outcomeOptions[4].label = "No wall vents";
   return {
     prompt: wording?.prompt || String(definition.prompt || "Record the assessment result"),
-    help: wording?.help || String(definition.help || "Record what you can confirm. Choose Needs verification when the result is not established."),
+    help: wording?.help || rentalAssessorHelp(String(definition.help || "Record what you can confirm. Explain anything you could not check.")),
     phaseLabel: future ? "2027 readiness" : "Current requirement",
-    outcomeOptions: outcomeOptions.filter((option) => !simpleWindow || !["specialist_verification_required", "exemption_evidence_pending"].includes(option.value) || option.value === options.outcome),
+    outcomeOptions: outcomeOptions.filter((option) => !simpleWindow || option.value !== "exemption_evidence_pending" || option.value === options.outcome),
   };
 }
