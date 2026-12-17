@@ -1,7 +1,9 @@
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
+import { SignJWT } from 'jose';
 import { Response as WorkerResponse } from 'miniflare';
 import { migratedDataforceD1 } from './helpers/trade-dataforce-database.mjs';
 
@@ -13,7 +15,8 @@ const headers = {
   'X-TLink-Review-Approver':'c'.repeat(64),
 };
 const path = 'https://review.example.invalid/api/';
-const bundle = async entry => (await build({
+const bundle = async (entry,plugins=[]) => (await build({
+  plugins,
   ...(typeof entry === "string" ? {entryPoints:[entry]} : {stdin:entry}),bundle:true,format:'esm',platform:'neutral',mainFields:['module','main'],
   conditions:['worker','browser'],loader:{'.png':'dataurl','.ttf':'dataurl','.pdf':'dataurl'},
   external:['cloudflare:workers','node:*'],target:'es2022',minify:true,write:false,
@@ -50,6 +53,8 @@ test('review service isolates devices and runs real field, job, form and chat AP
   assert.equal(access.mode,'trade_team');
   assert.equal(access.isOwner,false);
   assert.equal(access.permissions.canSendQuotes,false);
+  assert.equal(access.permissions.canManageQuotes,false);
+  assert.equal(access.permissions.canManageInvoices,false);
   const sync = await read(await call('trade-team/sync'));
   assert.equal(sync.changes.length,1);
   const job = sync.changes[0].entity;
@@ -86,10 +91,29 @@ test('review service isolates devices and runs real field, job, form and chat AP
   assert.ok([401,403].includes((await call('field/access',again)).status));
 });
 
+function namedIssuer() {
+  const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});
+  const project='australian-energy-assessments';
+  const token=(sub='test-office',verified=true)=>new SignJWT({email:'sample@example.invalid',email_verified:verified})
+    .setProtectedHeader({alg:'RS256',kid:'fixture'}).setIssuer('https://securetoken.google.com/'+project)
+    .setSubject(sub).setAudience(project).setIssuedAt().setExpirationTime('10m').sign(privateKey);
+  // Only the test account digest changes. Both services verify the signed token using the test issuer.
+  const pinFixture={name:'test-review-account',setup(b){
+    b.onLoad({filter:/store-review-identity\.ts$/},async args=>{
+      const src=await readFile(args.path,'utf8');
+      const hash=createHash('sha256').update('test-office').digest('hex');
+      return {contents:src.replace(/const accountHash = "[a-f0-9]{64}";/,'const accountHash = "'+hash+'";'),loader:'ts'};
+    });
+  }};
+  const keys=()=>WorkerResponse.json({keys:[{...publicKey.export({format:'jwk'}),kid:'fixture',alg:'RS256',use:'sig'}]});
+  return {token,pinFixture,keys};
+}
+
 test('gateway requires active ABR evidence and never forwards a live login or cookies', {timeout:120000}, async t => {
   const name='review-'+'9'.repeat(32);
   const credential=createHash('sha256').update(name+':123456').digest('hex');
   const outbound=[];
+  const {token,pinFixture,keys}=namedIssuer();
   const f=await migratedDataforceD1({
     workerScript:await bundle({resolveDir:process.cwd(),contents:`
       import {routeStoreReview} from "./src/lib/store-review-gateway";
@@ -97,10 +121,11 @@ test('gateway requires active ABR evidence and never forwards a live login or co
         // Production ingress can expose a zero-byte stream on a GET.
         if (request.method==='GET') Object.defineProperty(request,'body',{get(){return new ReadableStream({start(c){c.close()}})}});
         return routeStoreReview(request,request.method==='POST'?await request.json():undefined);
-      }}`}),
+      }}`},[pinFixture]),
     bindings:{TLINK_REVIEW_KEY:key,TLINK_REVIEW_LOGIN_SHA256:credential,TLINK_REVIEW_SERVICE_TOKEN:'private-test'},
     compatibilityFlags:['nodejs_compat','nodejs_compat_populate_process_env'],
     outboundService:async req=>{
+      if(new URL(req.url).hostname==='www.googleapis.com') return keys();
       outbound.push({url:req.url,headers:req.headers,body:await req.text()});
       if (new URL(req.url).search === '?redirect') return new WorkerResponse(null,{status:302,headers:{Location:'https://other.invalid'}});
       return new WorkerResponse('ok',{headers:{'Set-Cookie':'prevent=this'}});
@@ -140,8 +165,94 @@ test('gateway requires active ABR evidence and never forwards a live login or co
   assert.equal(outbound[1].headers.get('x-aea-device-id'),device);
   assert.equal(outbound[1].body,'');
   assert.equal((await f.dispatch(path+'field/access?redirect',{headers:{authorization:review}})).status,403);
+  const named='Bearer '+await token();
+  for(const invalid of [await token('other'),await token('test-office',false)]) {
+    assert.equal((await request('Bearer '+invalid)).status,403);
+  }
+  assert.equal((await request(named,{'x-tlink-business':'live'})).status,403);
+  assert.equal(outbound.length,3);
+  assert.equal((await request(named,{'x-tlink-business':'store-review',Cookie:'session=private'})).status,200);
+  assert.equal(outbound[3].headers.get('authorization'),named);
+  assert.equal(outbound[3].headers.get('x-tlink-business'),'store-review');
+  assert.equal(outbound[3].headers.has('cookie'),false);
   await db.prepare("UPDATE trade_accounts SET account_status='suspended'").run();
   assert.equal((await request(review)).status,403);
   assert.equal((await login()).status,403);
-  assert.equal(outbound.length,3);
+  assert.equal((await request(named)).status,403);
+  assert.equal(outbound.length,4);
+});
+
+test('verified named login supports assigned office drafts and a separate Creditex sample membership', {timeout:120000}, async t => {
+  const {token,pinFixture,keys}=namedIssuer();
+  const f=await migratedDataforceD1({
+    workerScript:await bundle('store-review/worker.ts',[pinFixture]),
+    bindings:{TLINK_REVIEW_KEY:key, TLINK_FIELD_PIN_PEPPER:'z'.repeat(64)},
+    compatibilityFlags:['nodejs_compat','nodejs_compat_populate_process_env'],r2Buckets:['EVIDENCE'],
+    outboundService: async req=>{
+      assert.equal(new URL(req.url).hostname,'www.googleapis.com');
+      return keys();
+    },
+  });
+  t.after(f.close);
+  const auth=await token();
+  const office=(route,body,bearer=auth,extra={})=>f.dispatch(path+route,{method:body?'POST':'GET',
+    headers:{...headers,Authorization:'Bearer '+bearer,'content-type':'application/json',
+      'x-aea-platform':'android','x-aea-app-version':'1.3.4','x-aea-device-id':'device-review-office-01',...extra},
+    body:body?JSON.stringify(body):undefined});
+  const read=async (response,status=200)=>{
+    const body=await response.text();
+    assert.equal(response.status,status,response.ok?'ok':body.slice(0,410));
+    return JSON.parse(body);
+  };
+  for(const bearer of ['bad',await token('someone-else'),await token('test-office',false)]){
+    assert.equal((await office('trade-businesses',null,bearer)).status,403);
+  }
+  assert.equal((await office('trade-businesses',null,auth,{'x-tlink-business':'live'})).status,403);
+  assert.equal((await f.db.prepare('SELECT count(*) n FROM compliance_users').first()).n,0);
+  // A new D1 database installs the governed Creditex triggers one batch per request.
+  let business=await office('trade-businesses');
+  for (let i=0; i<10 && business.status===503; i++) {
+    assert.equal((await business.json()).code,'CREDITEX_SCHEMA_GUARDS_INSTALLING');
+    business=await office('trade-businesses');
+  }
+  assert.equal((await read(business)).businesses[0].memberId,'office-review');
+  const access=await read(await office('field/access'));
+  assert.equal(access.permissions.canManageInvoices,true);
+  assert.equal(access.permissions.canManageQuotes,true);
+  assert.equal(access.permissions.canCreateJobs,true);
+  assert.equal(access.permissions.canSendQuotes,false);
+  const registration={deviceId:'device-review-office-01',platform:'android',appVersion:'1.3.4',deviceName:'Sample',
+    pushToken:'',pushProvider:'fcm',nativeCallCapable:false,voipPushToken:''};
+  assert.equal((await office('trade-team/devices',{...registration,deviceId:device})).status,403);
+  assert.equal((await read(await office('trade-team/devices',registration),201)).registered,true);
+  const synced=await read(await office('trade-team/sync?deviceId='+registration.deviceId));
+  assert.equal(synced.changes.length,1);
+  assert.equal(synced.changes[0].entity.id,'office-job');
+  const creditex=await read(await office('creditex/app-access'));
+  assert.equal(creditex.member.organisationId,'review-creditex');
+  assert.equal(creditex.capabilities.jobs,true);
+  assert.equal(creditex.capabilities.tasks,true);
+  assert.equal((await read(await office('creditex/job-intents'))).items.length,1);
+  await read(await office('creditex/job-audit?view=dashboard'));
+  await read(await office('creditex/customers'));
+  assert.match(JSON.stringify(await read(await office('portal-team-workspace?workspace=creditex&mode=tasks'))),/Review the sample job/);
+  for (const path of ['admin/accounts','trade-messages','trade-sms','portal-team-workspace?workspace=admin&mode=people']){
+    assert.equal((await office(path)).status,403);
+  }
+  assert.equal((await office('trade-crm',{action:'delete_job'})).status,403);
+  const commercial=(route,body)=>office(route,{workOrderId:'office-job',...body});
+  for (const route of ['trade-quotes','trade-quick-invoices']) {
+    await read(await office(route+'?workOrderId=office-job'));
+    for (const action of ['issue_quote','send_quote','retry_delivery','issue_credit']) {
+      assert.equal((await commercial(route,{action})).status,403);
+    }
+  }
+  const date=new Date(Date.now()+14*86400000).toISOString().slice(0,10);
+  const draft=await read(await commercial('trade-quotes',{action:'save_draft',validUntil:date,
+    lines:[{description:'Sample assessment',quantity:'1',unitPrice:'100',taxCode:'gst',lineType:'product',sectionHeading:'Included work'}],
+    choices:[],terms:'Sample service',customerMessage:'Sample only',customerEmail:''}));
+  assert.ok(draft.quote);
+  const bill=await read(await commercial('trade-quick-invoices',{action:'create_draft',dueAt:date,discountCents:0,
+    lines:[{description:'Sample assessment',unitPriceCentsExGst:10000,taxCode:'gst',priceBookItemId:''}]}),201);
+  assert.equal(bill.invoice.status,'draft');
 });

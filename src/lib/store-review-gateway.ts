@@ -1,3 +1,5 @@
+import { requireFirebaseIdentity, FirebaseAuthError } from "./firebase-server";
+import { isReviewUid } from "./store-review-identity";
 import { getD1 } from "../../db";
 import { PUBLIC_SITE } from "./public-site";
 import { verifiedTradeAccountPredicate } from "./trade-account-predicates";
@@ -20,11 +22,13 @@ type Login = {
 // This endpoint never creates a trade account, team member or field session in the live DB.
 export async function routeStoreReview(request: Request, login?: Login): Promise<Response> {
   const url = new URL(request.url);
+  const named = !login && request.headers.get("authorization")?.startsWith("Bearer ");
+  const business = request.headers.get("x-tlink-business");
   const key = process.env.TLINK_REVIEW_KEY;
   const credential = process.env.TLINK_REVIEW_LOGIN_SHA256;
   const serviceToken = process.env.TLINK_REVIEW_SERVICE_TOKEN;
   if (!serviceToken || !key || key.length < 43 || !credential || !/^[0-9a-f]{64}$/.test(credential)
-    || !url.pathname.startsWith("/api/") || request.headers.has("x-tlink-business")
+    || !url.pathname.startsWith("/api/") || (business !== null && (!named || business !== "store-review"))
     || (request.headers.has("origin") && request.headers.get("origin") !== url.origin)) return denied();
 
   const headers = new Headers({ "X-TLink-Review-Key": key, "OAI-Sites-Authorization": "Bearer " + serviceToken });
@@ -37,9 +41,22 @@ export async function routeStoreReview(request: Request, login?: Login): Promise
     headers.set("Content-Type", "application/json");
     body = JSON.stringify({ deviceId: login.deviceId, platform: login.platform, appVersion: login.appVersion });
   } else {
-    const token = /^TLinkField review\.([A-Za-z0-9_-]{43})$/.exec(request.headers.get("authorization") || "");
-    if (!token || (request.method === "POST" && url.pathname === "/api/field/session")) return denied();
-    headers.set("Authorization", "TLinkField " + token[1]);
+    const authorization = request.headers.get("authorization") || "";
+    if (named) {
+      try {
+        const identity = await requireFirebaseIdentity(request);
+        if (!identity.emailVerified || !await isReviewUid(identity.uid)) return denied();
+      } catch (error) {
+        if (error instanceof FirebaseAuthError) return denied();
+        throw error;
+      }
+      headers.set("Authorization", authorization);
+      if (business) headers.set("X-TLink-Business", business);
+    } else {
+      const token = /^TLinkField review\.([A-Za-z0-9_-]{43})$/.exec(authorization);
+      if (!token || (request.method === "POST" && url.pathname === "/api/field/session")) return denied();
+      headers.set("Authorization", "TLinkField " + token[1]);
+    }
     for (const name of ["x-aea-device-id", "x-aea-platform", "x-aea-app-version", "content-type", "range", "if-none-match"]) {
       const value = request.headers.get(name);
       if (value) headers.set(name, value);
@@ -59,7 +76,7 @@ export async function routeStoreReview(request: Request, login?: Login): Promise
   if (!approval) return denied();
   const ref = await digest(approval.verification_review_id);
   headers.set("X-TLink-Review-Reference", ref);
-  if (login) {
+  if (login || named) {
     headers.set("X-TLink-Review-Business", encodeURIComponent(approval.business_name));
     headers.set("X-TLink-Review-Date", approval.verification_reviewed_at);
     headers.set("X-TLink-Review-Approver", await digest(approval.verification_reviewed_by_uid));

@@ -1,6 +1,7 @@
 import { getD1 } from "../db";
 import { revokeCurrentFieldSession } from "../src/lib/trade-field-session-server";
 import { startReview } from "./workspace";
+import { namedReviewRequest } from "./named";
 import * as fieldAccess from "../src/app/api/field/access/route";
 import * as fieldAppointmentActions from "../src/app/api/field/appointment-actions/route";
 import * as fieldJobActivities from "../src/app/api/field/job-activities/route";
@@ -29,7 +30,7 @@ import * as tradeActivityForms from "../src/app/api/trade-activity-forms/route";
 import * as tradeVeuElectricalAssessments from "../src/app/api/trade-veu-electrical-assessments/route";
 
 type Handler = (request: Request) => Promise<Response>;
-type Route = Partial<Record<"GET" | "POST" | "PUT" | "DELETE" | "PATCH", Handler>>;
+export type Route = Partial<Record<"GET" | "POST" | "PUT" | "DELETE" | "PATCH", Handler>>;
 // No general app router, admin APIs, live customer communications, billing or account management.
 const routes = new Map<string, Route>([
   ["/api/field/access", fieldAccess],
@@ -67,12 +68,17 @@ export default {
     const key = env.TLINK_REVIEW_KEY;
     const reference = request.headers.get("X-TLink-Review-Reference") || "";
     if (!key || key.length < 43 || request.headers.get("X-TLink-Review-Key") !== key
-      || !/^[a-f0-9]{64}$/.test(reference) || request.headers.has("cookie")
-      || request.headers.has("x-tlink-business")) return deny();
+      || !/^[a-f0-9]{64}$/.test(reference) || request.headers.has("cookie")) return deny();
+    const named = request.headers.get("authorization")?.startsWith("Bearer ");
+    const business = request.headers.get("x-tlink-business");
+    if (business !== null && (!named || business !== "store-review")) return deny();
     const path = new URL(request.url).pathname;
     const { method } = request;
     if (path === "/api/field/session" && method === "POST" && !request.headers.has("authorization")) {
       return startReview(request, reference);
+    }
+    if (named) {
+      return namedReviewRequest(request, reference, routes);
     }
     if (!/^TLinkField [A-Za-z0-9_-]{43}$/.test(request.headers.get("authorization") || "")) return deny();
     const current = await getD1().prepare("SELECT 1 FROM trade_accounts WHERE firebase_uid='store-review' AND verification_review_id=?")

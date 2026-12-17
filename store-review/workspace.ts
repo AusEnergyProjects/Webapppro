@@ -13,38 +13,14 @@ export async function startReview(request: Request, reference: string) {
     return new Response(null, { status: 400 });
   }
   const { deviceId, platform, appVersion } = input;
-  const business = decodeURIComponent(request.headers.get("X-TLink-Review-Business") || "");
-  const reviewed = request.headers.get("X-TLink-Review-Date") || "";
-  const approver = request.headers.get("X-TLink-Review-Approver") || "";
-  if (!business || !Number.isFinite(Date.parse(reviewed)) || !/^[a-f0-9]{64}$/.test(approver)
-    || typeof deviceId !== "string" || !MOBILE_CLIENT_ID_PATTERN.test(deviceId)
+  if (typeof deviceId !== "string" || !MOBILE_CLIENT_ID_PATTERN.test(deviceId)
     || (platform !== "android" && platform !== "ios") || !MOBILE_PLATFORMS.has(platform)
     || typeof appVersion !== "string" || !appVersion || appVersion.length > 40) {
     return new Response(null, { status: 400 });
   }
-  const db = getD1();
-  const owner = "store-review";
-  const current = await db.prepare("SELECT verification_review_id FROM trade_accounts WHERE firebase_uid=?")
-    .bind(owner).first<{ verification_review_id: string }>();
-  if (current && current.verification_review_id !== reference) return new Response(null, { status: 403 });
-  const abn = normalizeAbn(PUBLIC_SITE.abn);
-  const now = new Date().toISOString();
-  // Project the existing ABR review into this database with pseudonymous identifiers.
-  // There is no new approval and no account that can sign in as owner.
-  if (!current) {
-    await db.batch([
-      db.prepare(`INSERT INTO trade_accounts (firebase_uid,email,business_name,contact_name,consent_version,consent_at,
-        created_at,updated_at,abn,partner_type,account_status,verification_status,verified_abn,verification_review_id,
-        verification_reviewed_at,verification_reviewed_by_uid)
-        VALUES (?,'workspace@example.invalid',?,'Store review','', '',?,?,?,'installer','active','approved',?,?,?,?)
-        ON CONFLICT(firebase_uid) DO NOTHING`).bind(owner,business,now,now,abn,abn,reference,reviewed,approver),
-      db.prepare(`INSERT INTO trade_account_verification_reviews (id,firebase_uid,abn,business_name,partner_type,
-        legal_entity_name,decision,review_method,note,reviewed_by_uid,reviewed_at)
-        VALUES (?,?,?,?,'installer',?,'approved','official_abr_lookup','Read-only reference to the live ABR review',?,?)
-        ON CONFLICT(id) DO NOTHING`).bind(reference,owner,abn,business,PUBLIC_SITE.legalName,approver,reviewed),
-    ]);
-  }
-
+  const workspace = await ensureReviewBusiness(request, reference);
+  if (workspace instanceof Response) return workspace;
+  const { db, owner, now } = workspace;
   // Each review device gets its own assigned work and private two-person crew.
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(platform + ":" + deviceId));
   const id = Array.from(new Uint8Array(bytes).slice(0, 16), b => b.toString(16).padStart(2,"0")).join("");
@@ -92,4 +68,36 @@ export async function startReview(request: Request, reference: string) {
   const session = await redeemFieldSetupPin({ request, displayName: setup.username, pin: setup.pin,
     deviceId, platform, appVersion, deviceName: "Review device" });
   return Response.json({ ok: true, ...session, token: "review." + session.token, policy: mobileAppPolicy(platform) });
+}
+
+export async function ensureReviewBusiness(request: Request, reference: string) {
+  const business = decodeURIComponent(request.headers.get("X-TLink-Review-Business") || "");
+  const reviewed = request.headers.get("X-TLink-Review-Date") || "";
+  const approver = request.headers.get("X-TLink-Review-Approver") || "";
+  if (!business || !Number.isFinite(Date.parse(reviewed)) || !/^[a-f0-9]{64}$/.test(approver)) {
+    return new Response(null, { status: 400 });
+  }
+  const db = getD1();
+  const owner = "store-review";
+  const current = await db.prepare("SELECT verification_review_id FROM trade_accounts WHERE firebase_uid=?")
+    .bind(owner).first<{ verification_review_id: string }>();
+  if (current && current.verification_review_id !== reference) return new Response(null, { status: 403 });
+  const abn = normalizeAbn(PUBLIC_SITE.abn);
+  const now = new Date().toISOString();
+  // Project the existing ABR review into this database with pseudonymous identifiers.
+  // There is no new approval and no account that can sign in as owner.
+  if (!current) {
+    await db.batch([
+      db.prepare(`INSERT INTO trade_accounts (firebase_uid,email,business_name,contact_name,consent_version,consent_at,
+        created_at,updated_at,abn,partner_type,account_status,verification_status,verified_abn,verification_review_id,
+        verification_reviewed_at,verification_reviewed_by_uid)
+        VALUES (?,'workspace@example.invalid',?,'Store review','', '',?,?,?,'installer','active','approved',?,?,?,?)
+        ON CONFLICT(firebase_uid) DO NOTHING`).bind(owner,business,now,now,abn,abn,reference,reviewed,approver),
+      db.prepare(`INSERT INTO trade_account_verification_reviews (id,firebase_uid,abn,business_name,partner_type,
+        legal_entity_name,decision,review_method,note,reviewed_by_uid,reviewed_at)
+        VALUES (?,?,?,?,'installer',?,'approved','official_abr_lookup','Read-only reference to the live ABR review',?,?)
+        ON CONFLICT(id) DO NOTHING`).bind(reference,owner,abn,business,PUBLIC_SITE.legalName,approver,reviewed),
+    ]);
+  }
+  return { db, owner, now };
 }
