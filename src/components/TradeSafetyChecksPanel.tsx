@@ -28,6 +28,9 @@ function SafetyChecks({ target, user, workOrderId, readOnly, canManageDelivery, 
   const fetch = useTradeBusinessFetch();
   const [records, setRecords] = useState<SafetyCheckPresentation[]>([]);
   const [record, setRecord] = useState<SafetyCheckPresentation | null>(null);
+  // A revision can have a different record ID while the original row is still selected.
+  const [openedFor, setOpenedFor] = useState('');
+  const requested = useRef('');
   const [answers, setAnswers] = useState<ActivityAnswers>({});
   const [canManage, setCanManage] = useState(false), [busy, setBusy] = useState('load');
   const [error, setError] = useState(''), [notice, setNotice] = useState(''), [section, setSection] = useState('');
@@ -102,23 +105,27 @@ function SafetyChecks({ target, user, workOrderId, readOnly, canManageDelivery, 
     const result = await request('', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'start', workOrderId, kind, instance }) });
     setInk({}); setAccepted({});
     if (!result.record || result.record.workOrderId !== workOrderId) throw new Error('The new safety check could not be confirmed.');
-    adopt(result.record); setSection(result.record.form.fields[0]?.section || 'Sign off');
+    adopt(result.record); setOpenedFor(result.record.id); setSection(result.record.form.fields[0]?.section || 'Sign off');
     await onChanged?.();
   }
-  async function open(next: SafetyCheckPresentation) {
-    if (dirty) { await saved(); }
-    const result = await request(`?recordId=${encodeURIComponent(next.id)}`);
-    if (!result.record || result.record.workOrderId !== workOrderId) throw new Error('This safety check was not found on this job.');
-    adopt(result.record); setSection(result.record.status === 'complete' ? 'Finish' : result.record.form.fields[0]?.section || 'Sign off'); setInk({}); setAccepted({});
+  async function open(id: string) {
+    if (dirty) await saved();
+    const result = await request(`?recordId=${encodeURIComponent(id)}`);
+    if (!result.record || result.record.id !== id || result.record.workOrderId !== workOrderId) throw new Error('This safety check was not found on this job.');
+    adopt(result.record); setOpenedFor(id);
+    setSection(result.record.status === 'complete' ? 'Finish' : result.record.form.fields[0]?.section || 'Sign off');
+    setInk({}); setAccepted({}); setGuidance(false);
   }
   const openTarget = useEffectEvent((id: string) => {
-    const item = records.find(candidate => candidate.id === id);
-    if (item && current.current.record?.id !== id) void run(id, () => open(item));
+    void run(id, () => open(id));
   });
-  const targetAvailable = busy !== "load" && records.some(item => item.id === target);
+  const switching = Boolean(target && target !== openedFor && target !== record?.id);
   useEffect(() => {
-    if (target && targetAvailable) openTarget(target);
-  }, [target, targetAvailable]);
+    if (requested.current !== target) requested.current = '';
+    if (!target || !switching || busy || requested.current === target) return;
+    requested.current = target;
+    openTarget(target);
+  }, [target, busy, switching]);
 
   async function revise() {
     const next = await mutate("revise");
@@ -147,7 +154,7 @@ function SafetyChecks({ target, user, workOrderId, readOnly, canManageDelivery, 
     <header className={styles.heading}><h4>Electrical and gas safety checks</h4></header>
     {readOnly && !records.length && !busy && <p>No safety checks have been added to this job.</p>}
     <div className={styles.choices}>
-      {records.map(item => <button key={item.id} type="button" aria-pressed={record?.id === item.id} disabled={Boolean(busy)} onClick={() => void run(item.id, () => open(item))}>
+      {records.map(item => <button key={item.id} type="button" aria-pressed={record?.id === item.id} disabled={Boolean(busy)} onClick={() => void run(item.id, () => open(item.id))}>
         <strong>{item.form.title}</strong><span>{item.status === 'complete' ? 'Completed PDF' : 'Continue form'} · {item.recordNumber}</span>
       </button>)}
       {!readOnly && canManage && safetyKinds.map(kind =>
@@ -157,7 +164,10 @@ function SafetyChecks({ target, user, workOrderId, readOnly, canManageDelivery, 
         </button>)}
     </div>
     </>}
-    {record && <div className={styles.form}>
+    {switching && (error && !busy
+      ? <button type="button" onClick={() => target && void run(target, () => open(target))}>Try again</button>
+      : <p role="status">Opening safety check…</p>)}
+    {!switching && record && <div className={styles.form}>
       <header><h5 tabIndex={-1} ref={formHeading}>{record.form.title}</h5><span>{record.recordNumber} · {record.status === 'complete' ? 'Completed' : dirty ? 'Unsaved answers' : 'Saved'}</span></header>
       {record.amendment && <p>Revision {record.amendment.number} of {record.amendment.sourceNumber}. Original assessment {record.amendment.assessmentDate.slice(0,10)}.</p>}
       {record.kind === "electrical_visual" && <p>A visual inspection alone cannot certify the two-yearly electrical check.</p>}
@@ -204,6 +214,6 @@ function SafetyChecks({ target, user, workOrderId, readOnly, canManageDelivery, 
         </button>}
       </div>
     </div>}
-    {notice && <p role="status">{notice}</p>}{error && <p className={styles.error} role="alert">{error}</p>}
+    {!switching && notice && <p role="status">{notice}</p>}{error && <p className={styles.error} role="alert">{error}</p>}
   </section>;
 }

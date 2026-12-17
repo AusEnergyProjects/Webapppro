@@ -1324,7 +1324,7 @@ export function TradeRentalInspectionPanel({ moduleId, user, workOrderId, readOn
     }
   }
 
-  if (loading) return <section className={styles.loading}><strong>Opening the rental assessment...</strong><span>Loading the frozen form and saved evidence.</span></section>;
+  if (loading) return <section className={styles.loading}><strong role="status">Opening rental assessment…</strong></section>;
   if (!data.inspection || !activeModule) return <section className={styles.loading}><strong>Rental assessment unavailable</strong><span>{status || "No assessment is attached to this job."}</span></section>;
 
   return <section className={styles.workspace} aria-label="Rental inspection workflow" {...timing.bind}>

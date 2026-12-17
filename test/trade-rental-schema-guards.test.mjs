@@ -60,6 +60,7 @@ test("rental guard verification does not inherit another request's stalled or ca
   const { database } = await fixture();
   const base = testD1(database);
   const parked = Promise.withResolvers();
+  const pendingTables = new Set();
   let reads = 0;
   const d1 = {
     ...base,
@@ -69,6 +70,7 @@ test("rental guard verification does not inherit another request's stalled or ca
         ...statement,
         async all() {
           reads += 1;
+          if (sql.startsWith("PRAGMA table_xinfo")) pendingTables.add(sql);
           if (reads === 1) await parked.promise;
           return statement.all();
         },
@@ -78,6 +80,7 @@ test("rental guard verification does not inherit another request's stalled or ca
   const interrupted = ensureTradeRentalSchemaGuards(d1).catch((error) => error);
   let timer;
   try {
+    assert.ok(pendingTables.size > 1, "One slow table must not delay the other metadata reads");
     await Promise.race([
       ensureTradeRentalSchemaGuards(d1),
       new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("The new request inherited stalled rental I/O")), 1000); }),

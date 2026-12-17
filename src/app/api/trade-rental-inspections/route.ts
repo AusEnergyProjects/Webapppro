@@ -400,7 +400,9 @@ function presentEvidence(row: Row) {
 async function assessmentPayload(context: InspectionContext, origin = "") {
   const db = getD1();
   const inspectionId = String(context.inspection.id);
-  const [moduleRows, itemRows, findingRows, evidenceRows, reports] = await Promise.all([
+  const reportInspectionId = context.correction ? String(context.inspection.source_inspection_id) : inspectionId;
+  const canReadDelivery = context.access.canRunReports || context.access.supportWorkOrderId;
+  const [moduleRows, itemRows, findingRows, evidenceRows, reports, deliveryRecipient, reportDelivery, deliveryReview] = await Promise.all([
     db.prepare(`SELECT * FROM ${rentalAssessmentTables(context.correction).modules}
       WHERE inspection_id = ? AND firebase_uid = ? ORDER BY COALESCE(selected_required, 1) DESC, created_at, id`)
       .bind(inspectionId, context.access.ownerUid).all<Row>(),
@@ -419,12 +421,16 @@ async function assessmentPayload(context: InspectionContext, origin = "") {
       .bind(inspectionId, context.access.ownerUid).all<Row>(),
     ownerRentalReportPresentation({
       ownerUid: context.access.ownerUid,
-      inspectionId: context.correction ? String(context.inspection.source_inspection_id) : inspectionId,
+      inspectionId: reportInspectionId,
       origin,
       includeSecret: context.access.canRunReports
         && (context.access.isOwner || context.access.memberId === String(context.inspection.assessor_member_id || "")),
       includeInternalPdf: Boolean(context.access.supportWorkOrderId),
     }),
+    canReadDelivery ? rentalReportDeliveryRecipient(context.access.ownerUid, context.workOrderId) : null,
+    canReadDelivery && (!context.correction || context.inspection.status === "issued")
+      ? rentalReportDeliveryState(context.access.ownerUid, reportInspectionId) : null,
+    canReadDelivery ? rentalReportDeliveryReview(context.access.ownerUid, reportInspectionId) : null,
   ]);
   const modules = await Promise.all(moduleRows.results.map(async (row) => {
     const assessmentModule = presentModule(row);
@@ -483,10 +489,9 @@ async function assessmentPayload(context: InspectionContext, origin = "") {
     completion,
     reports,
     formattingRevisionPending: reports.some((report) => report.status === "staged"),
-    deliveryRecipient: context.access.canRunReports || context.access.supportWorkOrderId ? await rentalReportDeliveryRecipient(context.access.ownerUid, context.workOrderId) : null,
-    reportDelivery: (!context.correction || context.inspection.status === "issued") && (context.access.canRunReports || context.access.supportWorkOrderId)
-      ? await rentalReportDeliveryState(context.access.ownerUid, context.correction ? String(context.inspection.source_inspection_id) : inspectionId) : null,
-    deliveryReview: context.access.canRunReports || context.access.supportWorkOrderId ? await rentalReportDeliveryReview(context.access.ownerUid, context.correction ? String(context.inspection.source_inspection_id) : inspectionId) : null,
+    deliveryRecipient,
+    reportDelivery,
+    deliveryReview,
     permissions: {
       canCorrectReport: !context.access.supportWorkOrderId && context.access.canManageFieldEvidence && context.access.canRunReports
         && context.access.memberId === String(context.inspection.assessor_member_id || "")

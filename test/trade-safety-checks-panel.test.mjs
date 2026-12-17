@@ -124,6 +124,53 @@ async function opened(h) {
 }
 const activeSection = tree => nodes(tree, node => node.type === 'button' && node.props['aria-current'] === 'step').map(text);
 
+test('switching checks hides old answers, handles a failed load and follows the latest selection', async () => {
+  const first = fixtureRecord();
+  const second = fixtureRecord({ id: 'second', recordNumber: 'ESC-SECOND' });
+  const third = fixtureRecord({ id: 'third', recordNumber: 'ESC-THIRD' });
+  const secondLoad = Promise.withResolvers();
+  let attempts = 0;
+  const h = harness({ record: first, target: first.id, respond({ url }) {
+    if (url.includes('workOrderId=')) return Response.json({ ok: true, records: [first, second, third], canManage: true });
+    if (url.includes('recordId=second')) {
+      if (++attempts === 1) return Response.json({ ok: true, record: first });
+      return secondLoad.promise;
+    }
+    if (url.includes('recordId=third')) return Response.json({ ok: true, record: third });
+  } });
+  assert.match(text(await h.settle()), /ESC-EXAMPLE/);
+  h.update({ target: second.id });
+  const changing = h.render();
+  assert.match(text(changing), /Opening safety check/);
+  assert.doesNotMatch(text(changing), /ESC-EXAMPLE/);
+  assert.equal(nodes(changing, node => node.type === 'input').length, 0);
+  const failed = await h.settle();
+  assert.match(text(failed), /not found on this job/);
+  assert.equal(attempts, 1);
+  await click(h, failed, 'Try again');
+  h.update({ target: third.id });
+  assert.doesNotMatch(text(h.render()), /ESC-(EXAMPLE|SECOND)/);
+  secondLoad.resolve(Response.json({ ok: true, record: second }));
+  const latest = await h.settle();
+  assert.match(text(latest), /ESC-THIRD/);
+  assert.doesNotMatch(text(latest), /ESC-SECOND/);
+  assert.equal(attempts, 2);
+  assert.equal(h.requests.some(request => request.body), false);
+});
+
+test('a revision remains open when launched from the completed record', async () => {
+  const source = fixtureRecord({ complete: true });
+  const draft = fixtureRecord({ id: 'revision', recordNumber: 'ESC-REV',
+    amendment: { number: 1, sourceId: source.id, sourceNumber: source.recordNumber, assessmentDate: '2026-10-13' } });
+  const h = harness({ record: source, target: source.id, respond({ body }) {
+    if (body?.action === 'revise') return Response.json({ ok: true, record: draft });
+  } });
+  const tree = await click(h, await h.settle(), 'Edit completed check');
+  assert.match(text(tree), /ESC-REV/);
+  assert.match(text(tree), /Revision 1 of ESC-EXAMPLE/);
+  assert.doesNotMatch(text(tree), /Opening safety check/);
+});
+
 test('opening a completed row by id exposes a revision only for an authorised editor', async () => {
   const record = fixtureRecord({complete:true});
   const h = harness({record, target:record.id,readOnly:true,canManageDelivery:true});

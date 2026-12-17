@@ -70,6 +70,7 @@ function fixture(accessOverrides = {}) {
   database.exec(read('drizzle/0160_trade_rental_inspections.sql'));
   database.exec(read('drizzle/0161_trade_field_access_and_rental_scope.sql'));
   database.exec(read('drizzle/0171_trade_rental_assessment_scope.sql'));
+  database.exec(read('drizzle/0266_trade_job_form_history.sql'));
   database.exec(read('drizzle/0115_trade_creditex_job_intent.sql'));
   database.exec(read('drizzle/0119_trade_multi_activity_jobs.sql').split('ALTER TABLE `compliance_cases`')[0]);
   database.exec(`CREATE TABLE trade_accounts(firebase_uid TEXT PRIMARY KEY, abn TEXT, business_name TEXT);
@@ -239,9 +240,19 @@ test('rental attach uses canonical snapshots on the same job and customer and re
   const attachedTemplate = JSON.parse(attachedModule.template_snapshot);
   assert.deepEqual(attachedTemplate, rental.rentalAssessmentTemplateSnapshot(['minimum_standards']).modules.minimum_standards);
   assert.ok(attachedTemplate.sections.flatMap((section) => section.checks).some((check) => check.assessmentPhase === 'energy_readiness_2027'));
-  const completionQuery = read('src/app/api/trade-field-work/route.ts').match(/db\.prepare\(`(SELECT COUNT\(\*\) count FROM trade_rental_inspections\s+WHERE work_order_id = \? AND firebase_uid = \? AND status <> 'issued')`\)/)?.[1];
+  const completionQuery = read('src/app/api/trade-field-work/route.ts').match(/db\.prepare\(`(SELECT COUNT\(\*\) count FROM trade_rental_inspections\s+WHERE work_order_id = \? AND firebase_uid = \? AND status <> 'issued'[^\x60]*)`\)/)?.[1];
   assert.ok(completionQuery, 'The authoritative completion gate must include attached rental reports');
-  assert.equal(f.database.prepare(completionQuery).get('job', 'owner').count, 1, 'The mixed electrical job cannot finish without its rental report');
+  const outstanding = () => f.database.prepare(completionQuery).get('job', 'owner').count;
+  assert.equal(outstanding(), 1, 'The mixed electrical job cannot finish without its rental report');
+  const remove = f.database.prepare("INSERT INTO trade_job_form_removals VALUES(?, ?, ?, 'worker', datetime('now'))");
+  const key = 'rental:' + inspection.id;
+  remove.run('another-owner', 'job', key);
+  remove.run('owner', 'another-job', key);
+  assert.equal(outstanding(), 1, 'Other jobs and businesses cannot remove the requirement');
+  remove.run('owner', 'job', key);
+  assert.equal(outstanding(), 0, 'A removed rental form does not block completion');
+  f.database.prepare("DELETE FROM trade_job_form_removals WHERE owner_uid = 'owner' AND work_order_id = 'job' AND form_key = ?").run(key);
+  assert.equal(outstanding(), 1, 'Restoring the form reinstates the requirement');
   assert.equal(f.database.prepare('SELECT service_category FROM trade_work_orders').get().service_category, 'electrical');
   assert.equal((await f.post({ kind: 'rental', moduleKey: 'minimum_standards' })).status, 200);
   assert.equal(f.database.prepare('SELECT count(*) n FROM trade_rental_inspections').get().n, 1);
@@ -330,7 +341,9 @@ test('native entry exposes activities before supporting forms and uses the exist
   const job = read('mobile/src/app/job/[id].tsx');
   assert.match(job, /job\.rentalInspection && activeFormId === 'rental'/);
   assert.match(job, /job\.rentalInspection && job\.rentalInspection\.status !== 'issued'/);
-  assert.match(job, /Add work or a form/);
+  assert.match(job, /onPress=\{\(\) => setActiveFormId\('form-library'\)\}>Add form<\/FieldButton>/);
+  assert.match(job, /activeFormId === 'form-library' \? <FieldFormLibrary workOrderId=\{job\.id\}/);
+  assert.match(job, /onOpenElectricalAssessment=\{setElectricalAssessmentId\} onOpenSafetyCheck=\{setSafetyCheckId\}/);
 });
 
 function qualifyVisit(f, gate = 'licensed_electrician') {

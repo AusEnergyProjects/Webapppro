@@ -78,9 +78,13 @@ export async function ensureTradeRentalCorrectionSchemaGuards(db: D1Database) {
   if (ready.has(db)) return;
   await ensureTradeRentalSchemaGuards(db);
   let headerColumns: string[] = [];
-  for (const [original, corrected] of Object.entries(families)) {
-    const originalColumns = (await db.prepare(`PRAGMA table_xinfo(\`${original}\`)`).all<{name:string}>()).results.map(row => row.name);
-    const columns = (await db.prepare(`PRAGMA table_xinfo(\`${corrected}\`)`).all<{name:string}>()).results.map(row => row.name);
+  const readColumns = async (table: string) =>
+    (await db.prepare(`PRAGMA table_xinfo(\`${table}\`)`).all<{ name: string }>()).results.map(row => row.name);
+  const pairs = await Promise.all(Object.entries(families).map(async ([original, corrected]) => {
+    const [originalColumns, columns] = await Promise.all([readColumns(original), readColumns(corrected)]);
+    return { original, originalColumns, columns };
+  }));
+  for (const { original, originalColumns, columns } of pairs) {
     const required = original === 'trade_rental_inspections' ? [...originalColumns, 'source_inspection_id', 'source_report_id', 'source_report_sha256', 'source_snapshot_sha256', 'correction_reason'] : originalColumns;
     if (!columns.length || required.some(column => !columns.includes(column))) throw new Error('TRADE_RENTAL_CORRECTION_MIGRATION_REQUIRED');
     if (original === 'trade_rental_inspections') headerColumns=columns;

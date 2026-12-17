@@ -464,9 +464,11 @@ const readinessByDatabase = new WeakSet<object>();
 
 async function requireRentalSchemaMigration(database: D1Database) {
   const missing: string[] = [];
-  for (const [table, required] of Object.entries(REQUIRED_COLUMNS)) {
-    const columns = await database.prepare(`PRAGMA table_xinfo(\`${table}\`)`).all<{ name: string }>();
-    const installed = new Set(columns.results.map((row) => String(row.name)));
+  const tables = Object.entries(REQUIRED_COLUMNS);
+  const columns = await Promise.all(tables.map(([table]) =>
+    database.prepare(`PRAGMA table_xinfo(\`${table}\`)`).all<{ name: string }>()));
+  for (const [index, [table, required]] of tables.entries()) {
+    const installed = new Set(columns[index].results.map((row) => String(row.name)));
     if (!installed.size) {
       missing.push(`table:${table}`);
       continue;
