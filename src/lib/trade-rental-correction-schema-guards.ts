@@ -1,5 +1,5 @@
 import { canonicalTlinkSchemaGuardSql } from './tlink-schema-guards.ts';
-import { ensureTradeRentalSchemaGuards, TRADE_RENTAL_SCHEMA_GUARD_DEFINITIONS } from './trade-rental-schema-guards.ts';
+import { ensureTradeRentalSchemaGuards, readRentalSchemaGuards, TRADE_RENTAL_SCHEMA_GUARD_DEFINITIONS } from './trade-rental-schema-guards.ts';
 
 import { guard, correctionSourceValid, snapshotLineage, rentalCorrectionReportGuardDefinition, type Definition } from './trade-rental-correction-report-guards.ts';
 
@@ -80,16 +80,16 @@ export async function ensureTradeRentalCorrectionSchemaGuards(db: D1Database) {
   let headerColumns: string[] = [];
   const readColumns = async (table: string) =>
     (await db.prepare(`PRAGMA table_xinfo(\`${table}\`)`).all<{ name: string }>()).results.map(row => row.name);
-  const pairs = await Promise.all(Object.entries(families).map(async ([original, corrected]) => {
+  const columnPairs = Object.entries(families).map(async ([original, corrected]) => {
     const [originalColumns, columns] = await Promise.all([readColumns(original), readColumns(corrected)]);
     return { original, originalColumns, columns };
-  }));
+  });
+  const [pairs, installed] = await Promise.all([Promise.all(columnPairs), readRentalSchemaGuards(db)]);
   for (const { original, originalColumns, columns } of pairs) {
     const required = original === 'trade_rental_inspections' ? [...originalColumns, 'source_inspection_id', 'source_report_id', 'source_report_sha256', 'source_snapshot_sha256', 'correction_reason'] : originalColumns;
     if (!columns.length || required.some(column => !columns.includes(column))) throw new Error('TRADE_RENTAL_CORRECTION_MIGRATION_REQUIRED');
     if (original === 'trade_rental_inspections') headerColumns=columns;
   }
-  const installed = new Map((await db.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger'").all<{name:string;sql:string}>()).results.map(row => [row.name,row.sql]));
   const replacements = TRADE_RENTAL_SCHEMA_GUARD_DEFINITIONS.flatMap(base => { const extended=rentalCorrectionReportGuardDefinition(base); return extended ? [{base,extended}] : []; });
   const commands: D1PreparedStatement[]=[];
   for (const {base,extended} of replacements) {
@@ -105,7 +105,7 @@ export async function ensureTradeRentalCorrectionSchemaGuards(db: D1Database) {
     if (!sql) commands.push(db.prepare(definition.sql));
   }
   if (commands.length) await db.batch(commands);
-  const verified=new Map((await db.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger'").all<{name:string;sql:string}>()).results.map(row=>[row.name,row.sql]));
+  const verified = commands.length ? await readRentalSchemaGuards(db) : installed;
   for (const definition of [...definitions,...replacements.map(({extended})=>extended)]) {
     if (canonicalTlinkSchemaGuardSql(verified.get(definition.name)||'')!==canonicalTlinkSchemaGuardSql(definition.sql)) throw new Error(`TRADE_RENTAL_SCHEMA_GUARDS_UNAVAILABLE:${definition.name}`);
   }

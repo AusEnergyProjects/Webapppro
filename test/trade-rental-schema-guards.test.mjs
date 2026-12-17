@@ -101,6 +101,32 @@ test("rental guard verification does not inherit another request's stalled or ca
   }
 });
 
+test("current rental guards use one scoped read and exclude unrelated trigger bodies", async () => {
+  const { database } = await fixture();
+  database.exec("CREATE TRIGGER unrelated AFTER INSERT ON trade_work_orders BEGIN SELECT 1; END");
+  const base = testD1(database);
+  let reads = 0;
+  const db = {
+    ...base,
+    prepare(sql) {
+      const statement = base.prepare(sql);
+      if (!sql.includes("sqlite_schema")) return statement;
+      return { async all() {
+        reads++;
+        const rows = await statement.all();
+        assert.equal(rows.results.length, TRADE_RENTAL_SCHEMA_GUARD_DEFINITIONS.length);
+        assert.ok(rows.results.every(row => row.name.startsWith("trade_rental_")));
+        return rows;
+      } };
+    },
+    async batch() { assert.fail("An up-to-date schema requires no writes"); },
+  };
+  try {
+    await ensureTradeRentalSchemaGuards(db);
+    assert.equal(reads, 1);
+  } finally { database.close(); }
+});
+
 test("rental guard verification caches only completed checks and retries a failed request", async () => {
   const { database } = await fixture();
   const base = testD1(database);

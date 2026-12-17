@@ -478,12 +478,20 @@ async function requireRentalSchemaMigration(database: D1Database) {
   if (missing.length) throw new Error(`TRADE_RENTAL_SCHEMA_MIGRATION_REQUIRED:${missing.join(",")}`);
 }
 
-async function installRentalSchemaGuards(database: D1Database) {
-  await requireRentalSchemaMigration(database);
-  await upgradeJobDeletionGuards(database, JOB_DELETION_SCHEMA_GUARDS.filter((definition) => definition.name === "trade_rental_events_append_only_delete"), canonicalTlinkSchemaGuardSql);
-  const rows = await database.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'trigger'")
+export async function readRentalSchemaGuards(database: D1Database) {
+  const rows = await database.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'trade_rental_*'")
     .all<{ name: string; sql: string | null }>();
-  const installed = new Map(rows.results.map((row) => [String(row.name), String(row.sql || "")]));
+  return new Map(rows.results.map((row) => [String(row.name), String(row.sql || "")]));
+}
+
+async function installRentalSchemaGuards(database: D1Database) {
+  const [snapshot] = await Promise.all([readRentalSchemaGuards(database), requireRentalSchemaMigration(database)]);
+  let installed = snapshot;
+  const deletionGuards = JOB_DELETION_SCHEMA_GUARDS.filter(definition => definition.name === "trade_rental_events_append_only_delete");
+  if (deletionGuards.some(guard => canonicalTlinkSchemaGuardSql(installed.get(guard.name) || "") !== canonicalTlinkSchemaGuardSql(guard.sql))) {
+    await upgradeJobDeletionGuards(database, deletionGuards, canonicalTlinkSchemaGuardSql);
+    installed = await readRentalSchemaGuards(database);
+  }
   const upgrades: D1PreparedStatement[] = [];
   for (const definition of TRADE_RENTAL_SCHEMA_GUARD_DEFINITIONS) {
     const current = installed.get(definition.name);
@@ -502,9 +510,7 @@ async function installRentalSchemaGuards(database: D1Database) {
   const missing = TRADE_RENTAL_SCHEMA_GUARD_DEFINITIONS.filter((definition) => !installed.has(definition.name));
   upgrades.push(...missing.map((definition) => database.prepare(definition.sql)));
   if (upgrades.length) await database.batch(upgrades);
-  const verified = await database.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'trigger'")
-    .all<{ name: string; sql: string | null }>();
-  const verifiedMap = new Map(verified.results.map((row) => [String(row.name), String(row.sql || "")]));
+  const verifiedMap = upgrades.length ? await readRentalSchemaGuards(database) : installed;
   const unavailable = TRADE_RENTAL_SCHEMA_GUARD_DEFINITIONS.filter((definition) =>
     canonicalTlinkSchemaGuardSql(verifiedMap.get(definition.name) || "") !== canonicalTlinkSchemaGuardSql(definition.sql)
       && !isRentalCorrectionReportGuardSql(verifiedMap.get(definition.name) || "", definition));
