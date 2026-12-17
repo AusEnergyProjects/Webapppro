@@ -21,6 +21,7 @@ import * as tradePush from "../src/app/api/trade-push/route";
 import * as tradeMessageMedia from "../src/app/api/trade-message-media/route";
 import * as tradeTeamPresence from "../src/app/api/trade-team-presence/route";
 import * as tradeTeamCalls from "../src/app/api/trade-team-calls/route";
+import { sampleCall } from "./sample-calls";
 import * as tradePersonalProfile from "../src/app/api/trade-personal-profile/route";
 import * as tradeTraining from "../src/app/api/trade-training/route";
 import * as tradeWorkTime from "../src/app/api/trade-work-time/route";
@@ -52,7 +53,7 @@ const routes = new Map<string, Route>([
   ["/api/trade-push", { GET:tradePush.GET }],
   ["/api/trade-message-media", tradeMessageMedia],
   ["/api/trade-team-presence", tradeTeamPresence],
-  ["/api/trade-team-calls", tradeTeamCalls],
+  ["/api/trade-team-calls", {GET:tradeTeamCalls.GET,POST:sampleCall}],
   ["/api/trade-personal-profile", tradePersonalProfile],
   ["/api/trade-training", tradeTraining],
   ["/api/trade-work-time", tradeWorkTime],

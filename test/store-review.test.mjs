@@ -80,10 +80,27 @@ test('review service isolates devices and runs real field, job, form and chat AP
   assert.equal(otherChat.threads.length,1);
   assert.notEqual(otherChat.threads[0].id,inbox.threads[0].id);
   assert.ok(!otherChat.members.some(member=>member.id===first.principal.memberId));
+  const ring=(payload,session=first,id=device)=>call('trade-team-calls',session,id,{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+  const start={action:'start',threadId:inbox.threads[0].id,mode:'audio',sessionId:'sample-session-01',requestId:'sample-call-01'};
+  const outgoing=await read(await ring(start));
+  assert.equal(outgoing.call.status,'active');
+  assert.equal(outgoing.call.participants.length,1);
+  assert.equal(outgoing.memberId,first.principal.memberId);
+  const ice={action:'ice',callId:outgoing.call.id,sessionId:start.sessionId};
+  assert.equal((await ring(start,other,secondDevice)).status,403);
+  assert.equal((await ring(ice,other,secondDevice)).status,403);
+  assert.equal((await ring({...ice,sessionId:'another-session-id'})).status,403);
+  assert.equal((await ring({...ice,action:'join'})).status,403);
+  assert.equal((await ring({...ice,action:'signal'})).status,403);
+  assert.deepEqual((await read(await ring(ice))).iceServers,[{urls:'stun:global.stun.twilio.com:3478'}]);
+  assert.equal((await read(await ring({...ice,action:'leave'}))).call.status,'ended');
+  assert.notEqual((await ring(ice)).status,200);
   const target=inbox.threads[0].members.find(m=>m.id!==first.principal.memberId);
   const change=(action)=>call('trade-messages',first,device,{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({action,memberId:target.id,threadId:inbox.threads[0].id})});
   assert.equal((await change('block')).status,200);
+  assert.equal((await ring({...start,requestId:'sample-blocked-call'})).status,403);
   assert.equal((await read(await call('trade-messages'))).threads.length,0);
   assert.equal((await change('unblock')).status,200);
   assert.equal((await read(await call('trade-messages'))).threads.length,1);
