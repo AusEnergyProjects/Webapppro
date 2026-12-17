@@ -1,3 +1,4 @@
+import * as formIndex from '../src/lib/trade-job-form-index.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs';
@@ -17,6 +18,7 @@ const read = path => fs.readFileSync(new URL('../' + path, import.meta.url), 'ut
 const compiled = ts.transpileModule(read('src/lib/trade-rental-correction-drafts.ts'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const moduleRecord = { exports: {} };
 new Function('require', 'module', 'exports', compiled)(name => {
+  if (name === './trade-job-form-index') return formIndex;
   if (name === './trade-message-media-access') return actorGuards;
   if (name === './trade-account-predicates') return accountPredicates;
   assert.equal(name, './trade-rental-correction-schema-guards');

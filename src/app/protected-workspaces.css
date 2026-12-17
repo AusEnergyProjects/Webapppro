@@ -2802,18 +2802,46 @@ html:not([data-tlink-colour-mode="night"]) .trade-portal-shell :is(.crm-page-hea
   .trade-portal-shell .tlink-menu-trigger[aria-expanded="false"] ~ .tlink-job-menu .crm-file-pages ~ .crm-job-tabs .active { display: none; }
 }
 
-.trade-portal-shell > .dashboard-hero > .tlink-account-trigger { display: none; }
+.trade-portal-shell > .dashboard-hero > .tlink-account-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--trade-header-control-border);
+  background: var(--trade-header-control);
+  color: white;
+  border-radius: 9px;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.trade-portal-shell .tlink-account-trigger[aria-expanded="true"] svg { transform: rotate(180deg); }
+.trade-portal-shell .tlink-account-trigger[aria-expanded="false"] + .dashboard-account-actions { display: none; }
+.trade-portal-shell .tlink-account-trigger:focus-visible { outline: 2px solid white; outline-offset: 3px; }
+.trade-portal-shell > .dashboard-hero { padding-block: 8px; min-height: 60px; gap: 10px; }
+.trade-portal-shell .trade-portal-brand .tlink-brand-mark { width: 38px; height: 38px; }
+.trade-portal-shell .trade-portal-brand .tlink-brand > span > small { display: none; }
+.trade-portal-shell .tlink-command-launcher > span:nth-child(2) { font-size: .84rem; font-weight: 550; }
+.trade-portal-shell .tlink-command-launcher kbd { font-size: .71rem; }
+.trade-portal-shell .crm-hero { padding-block: 13px; }
+.trade-portal-shell .crm-view { padding-block: 16px; }
+.trade-portal-shell .crm-page-heading { margin-block: 0 14px; }
+.trade-portal-shell .dashboard-panel-heading h2 { margin-block: 0; }
+.trade-portal-shell .dashboard-panel-heading { margin-bottom: 14px; }
+.trade-portal-shell .crm-job-card .crm-job-section { min-width: 0; }
+@media (min-width: 781px) {
+  .trade-portal-shell .dashboard-hero > .trade-portal-brand { flex-basis: 135px; }
+  .trade-portal-shell > .dashboard-hero > .tlink-command-launcher { flex: 1 1 160px; max-width: 600px; margin: 0 auto; order: 0; }
+  .trade-portal-shell .dashboard-workspace-nav .tlink-nav-group button,
+  .trade-portal-shell .tlink-job-menu .crm-job-tabs button { padding-block: 8px; font-size: .9rem; min-height: 39px; }
+  .trade-portal-shell .tlink-nav-group { gap: 2px; }
+  .trade-portal-shell .tlink-job-menu .crm-job-tabs { gap: 2px; }
+}
 @media (max-width: 780px) {
-  .trade-portal-shell:has(.tlink-job-menu:not(:empty)) > .dashboard-hero > .tlink-account-trigger {
-    grid-column: 2; grid-row: 2; display: inline-flex; align-items: center; justify-content: center;
-    min-height: 44px; padding-inline: 12px; border: 1px solid var(--trade-header-control-border);
-    background: var(--trade-header-control-bg, #0e325c); color: white; border-radius: 9px;
-    font: inherit; font-weight: 700; cursor: pointer;
-  }
-  .trade-portal-shell:has(.tlink-job-menu:not(:empty)) > .dashboard-hero > .tlink-command-launcher {
-    grid-column: 1; min-width: 0;
-  }
-  .trade-portal-shell:has(.tlink-job-menu:not(:empty)) .tlink-account-trigger[aria-expanded="false"] + .dashboard-account-actions {
-    display: none;
-  }
+  .trade-portal-shell > .dashboard-hero > .tlink-account-trigger { grid-column: 2; grid-row: 2; }
+  .trade-portal-shell > .dashboard-hero > .tlink-command-launcher { grid-column: 1; min-width: 0; }
+  .trade-portal-shell > .dashboard-hero { gap: 12px 10px; }
+  .trade-portal-shell .dashboard-hero .trade-portal-brand { min-height: 44px; }
 }

@@ -531,6 +531,7 @@ function syncDatabase(stage = "in_progress", revision = 5) {
     "utf8",
   ));
   database.exec(fs.readFileSync(new URL("../drizzle/0256_trade_veu_electrical_assessments.sql", import.meta.url), "utf8"));
+  database.exec(fs.readFileSync(new URL("../drizzle/0266_trade_job_form_history.sql", import.meta.url), "utf8"));
   database.exec(fs.readFileSync(new URL("../drizzle/0262_trade_official_safety_checks.sql", import.meta.url), "utf8"));
   database.prepare(`INSERT INTO trade_work_orders
     (id, firebase_uid, partner_type, record_status, stage, revision, updated_at)
@@ -1723,6 +1724,21 @@ test("a scheduled form-less visit still completes directly without inferred trav
     assert.equal(appointment.arrived_at, "");
     assert.equal(appointment.work_started_at, "");
   } finally { database.close(); }
+});
+
+test("an archived draft stops blocking the job and restoring it reinstates the requirement", async () => {
+  for (const restore of [false, true]) {
+    const database = formlessJobDatabase();
+    try {
+      addGeneralForm(database);
+      database.exec("INSERT INTO trade_job_form_removals VALUES ('owner-1','job-1','business:attached-form','owner-1','2026-12-17')");
+      if (restore) database.exec("DELETE FROM trade_job_form_removals WHERE form_key='business:attached-form'");
+      const {route} = routeHarness(database);
+      const result = (await postActions(route, [formlessFinish()])).payload.results[0];
+      assert.equal(result.status, restore ? "rejected" : "applied");
+      assert.equal(database.prepare("SELECT status FROM trade_job_forms WHERE id='attached-form'").get().status, "draft");
+    } finally { database.close(); }
+  }
 });
 
 test("saved forms and governed work never acquire the no-form appointment exception", async () => {

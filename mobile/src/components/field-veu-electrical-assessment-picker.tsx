@@ -10,7 +10,8 @@ type Result = { records: Assessment[]; canManage: boolean };
 export type FieldElectricalAssessmentState = { workOrderId: string; state: 'loading' | 'attached' | 'empty' | 'unavailable' };
 const endpoint = '/api/trade-veu-electrical-assessments';
 
-export function FieldVeuElectricalAssessmentPicker({ workOrderId, online, onChanged, onOpen, mode = 'library', onStateChange }: {
+export function FieldVeuElectricalAssessmentPicker({ workOrderId, online, onChanged, onOpen, mode = 'library', onStateChange, index }: {
+  index?: import("../../../src/lib/trade-job-form-summary").JobFormIndex;
   workOrderId: string; online: boolean; onChanged: () => Promise<void>; onOpen: (recordId: string) => void; mode?: 'library' | 'attached' | 'files';
   onStateChange?: (state: FieldElectricalAssessmentState) => void;
 }) {
@@ -25,7 +26,11 @@ export function FieldVeuElectricalAssessmentPicker({ workOrderId, online, onChan
   const load = useCallback((signal: AbortSignal) => {
     onStateChange?.({ workOrderId, state: online ? 'loading' : 'unavailable' });
     if (!online) return Promise.resolve();
-    return apiRequest<Result>(`${endpoint}?workOrderId=${encodeURIComponent(workOrderId)}`, { signal })
+    return (index ? Promise.resolve<Result>({canManage:index.canManage,records:index.forms
+      .filter(item => item.key.startsWith('piesa:')).map(item => ({
+        id:item.key.slice(6), workOrderId:index.workOrderId, recordNumber:item.source,
+        status:item.status === 'Complete' ? 'complete' : 'draft',
+      }))}) : apiRequest<Result>(`${endpoint}?workOrderId=${encodeURIComponent(workOrderId)}`, { signal }))
       .then(result => {
         if (signal.aborted) return;
         if (!Array.isArray(result.records) || result.records.some(record => record.workOrderId !== workOrderId)) throw new Error('The assessment list could not be verified for this job.');
@@ -34,7 +39,7 @@ export function FieldVeuElectricalAssessmentPicker({ workOrderId, online, onChan
       })
       .catch(caught => { if (!signal.aborted) { setCanManage(false); setError(caught instanceof Error ? caught.message : 'The electrical safety form could not be loaded.'); onStateChange?.({ workOrderId, state: 'unavailable' }); } })
       .finally(() => { if (!signal.aborted) setLoadedFor(loadKey); });
-  }, [apiRequest, online, workOrderId, loadKey, onStateChange]);
+  }, [apiRequest, online, workOrderId, loadKey, onStateChange, index]);
   useEffect(() => { const controller = new AbortController(); void load(controller.signal); return () => controller.abort(); }, [load]);
   useEffect(() => {
     const state = current.current; state.alive = true;
@@ -65,6 +70,7 @@ export function FieldVeuElectricalAssessmentPicker({ workOrderId, online, onChan
   }
   const visibleRecords = mode === 'files' ? records.filter(record => record.status === 'complete') : records;
   if (mode !== 'library' && !visibleRecords.length && !loading && !error && online) return null;
+  if (mode === "attached" && index && !error) return <>{visibleRecords.map(record => <FieldButton key={record.id} variant="secondary" disabled={busy || !online} onPress={() => onOpen(record.id)}>{`PIESA · ${record.status === "complete" ? "Complete" : "Draft"}\n${record.recordNumber}`}</FieldButton>)}</>;
   return <View style={styles.section}>
     <Text style={styles.title}>PIESA · Insulation electrical safety assessment</Text>
     <Text style={styles.help}>PIESA: the official Victorian form for insulation electrical safety checks, evidence and signatures.</Text>

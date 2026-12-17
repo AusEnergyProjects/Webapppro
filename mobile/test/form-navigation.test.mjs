@@ -136,7 +136,7 @@ test('supporting forms return to their question list before saving and returning
   const calls = [];
   const answers = { heating: 'working' };
   const environment = {
-    overview: false, busy: false, leaving: { current: false }, dirty: true, answers, form: { id: 'form-1' },
+    overview: false, busy: false, revising: false, leaving: { current: false }, dirty: true, answers, form: { id: 'form-1' },
     setOverview: (value) => { environment.overview = value; },
     onSave: async (form, values, complete) => { calls.push('save'); assert.equal(values, answers); assert.equal(complete, false); },
     onReturnToJob: () => calls.push('job'),
@@ -154,7 +154,7 @@ test('supporting forms return to their question list before saving and returning
 test('a failed supporting-form save retains the question list and answers', async () => {
   const errors = [];
   const environment = {
-    busy: false, leaving: { current: false }, dirty: true, answers: { condition: 'working' }, form: { id: 'form-1' },
+    busy: false, revising: false, leaving: { current: false }, dirty: true, answers: { condition: 'working' }, form: { id: 'form-1' },
     onSave: async () => { throw new Error('Storage unavailable'); },
     onReturnToJob: () => assert.fail('Must not leave after a failed local save'),
     Alert: { alert: (_title, error) => errors.push(error) },

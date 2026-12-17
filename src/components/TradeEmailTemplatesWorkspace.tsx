@@ -155,7 +155,7 @@ export function TradeEmailTemplatesWorkspace({ user }: { user: User }) {
 
   return <section className={styles.workspace} aria-labelledby={headingId} aria-busy={loading || busy}>
     <header className={styles.heading}>
-      <div><h2 id={headingId}>Follow-ups</h2><p>Automatic texts, email templates and reminders for your customers.</p></div>
+      <div><h2 id={headingId}>Follow-ups</h2></div>
       {tab !== "sms" && !loading && data && <span className={connected ? styles.connectionReady : styles.connectionPaused}>{connected ? data.connection?.email : "Email not connected"}</span>}
     </header>
     <nav className={styles.tabs} aria-label="Follow-up channels">

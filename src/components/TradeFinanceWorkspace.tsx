@@ -23,7 +23,7 @@ export function TradeFinanceWorkspace({ user, view, priceBookView, onViewChange,
   onOpenSchedule: () => void;
 }) {
   return <section className={styles.workspace} aria-labelledby="finance-title">
-    <header className={styles.heading}><div><h2 id="finance-title">Finance</h2><p>Pricing, quotes, invoices and business performance in one place.</p></div></header>
+    <header className={styles.heading}><div><h2 id="finance-title">Finance</h2></div></header>
     <nav className={styles.navigation} aria-label="Finance sections">
       {sections.map(([key, label]) => <button key={key} type="button" aria-current={view === key ? "page" : undefined} onClick={() => onViewChange(key)}>{label}</button>)}
     </nav>

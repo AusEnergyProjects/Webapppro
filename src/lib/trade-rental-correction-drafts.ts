@@ -1,3 +1,4 @@
+import { latestCorrectionSql } from "./trade-job-form-index";
 import type { TeamAccess } from "./trade-team-server";
 import { ensureRentalCorrectionSchemaGuards } from "./trade-rental-correction-schema-guards";
 import { messageActorGuard } from "./trade-message-media-access";
@@ -31,11 +32,7 @@ export function rentalCorrectionActorGuard(access: TeamAccess) {
 
 export async function latestRentalCorrection(db: D1Database, ownerUid: string, workOrderId: string) {
   await ensureRentalCorrectionSchemaGuards(db);
-  return await db.prepare(`SELECT * FROM trade_rental_corrections correction WHERE firebase_uid=? AND work_order_id=?
-    AND status NOT IN ('withdrawn','superseded') AND (status<>'issued' OR issued_report_id=(SELECT report.id
-      FROM trade_rental_reports report WHERE report.inspection_id=correction.source_inspection_id
-        AND report.firebase_uid=correction.firebase_uid AND report.status='issued' ORDER BY report.revision DESC LIMIT 1))
-    ORDER BY CASE WHEN status='issued' THEN 1 ELSE 0 END, created_at DESC, rowid DESC LIMIT 1`).bind(ownerUid, workOrderId).first<Row>();
+  return await db.prepare(latestCorrectionSql).bind(ownerUid, workOrderId).first<Row>();
 }
 
 function insertClonedRow(db: D1Database, table: string, row: Row) {

@@ -1,5 +1,5 @@
 .workspace { padding:clamp(18px,2.5vw,34px); min-width:0; color:var(--trade-ink,#123b40);background:var(--trade-surface,#fff);border:1px solid var(--trade-line,#d2e1df);border-radius:18px; }
-.workspace>header { margin-bottom:24px; }.workspace>header>span { font-size:11px;font-weight:800;letter-spacing:.16em;color:var(--trade-accent-readable,#71569a); }.workspace h1 { font-size:30px;margin:8px 0; }.workspace p { line-height:1.55; }
+.workspace>header { margin-bottom:10px; }.workspace h1 { font-size:30px;margin:8px 0; }.workspace p { line-height:1.55; }
 .tabs { display:flex;flex-wrap:wrap;gap:8px;padding:8px 0 18px; }
 .workspace button { cursor:pointer;min-height:42px;border:1px solid var(--trade-line,#c8dad8);border-radius:10px;padding:9px 15px;background:var(--trade-surface,#fff);color:inherit;font:inherit;font-weight:650; }
 .workspace button:disabled { opacity:.5;cursor:default; }.workspace button:focus-visible,.workspace input:focus-visible,.workspace select:focus-visible,.workspace textarea:focus-visible { outline:3px solid #8a6bb2;outline-offset:2px; }

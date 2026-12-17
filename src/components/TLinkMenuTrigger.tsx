@@ -46,6 +46,36 @@ export function TLinkMenuTrigger() {
 
 export function TLinkAccountTrigger() {
   const [expanded, setExpanded] = useState(false);
-  return <button type="button" className="tlink-account-trigger" aria-expanded={expanded}
-    onClick={() => setExpanded(value => !value)}>Account {expanded ? "−" : "+"}</button>;
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const button = trigger.current;
+    const actions = button?.nextElementSibling;
+    if (!button || !actions || !expanded) return;
+    function dismiss(event: Event) {
+      if (event.target instanceof Node && !actions?.contains(event.target) && !button?.contains(event.target)) setExpanded(false);
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setExpanded(false);
+        button?.focus({ preventScroll: true });
+      }
+    }
+    function selected(event: Event) {
+      if (event.target instanceof Element && event.target.closest("button,a")) setExpanded(false);
+    }
+    actions.addEventListener("click", selected);
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("focusin", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      actions.removeEventListener("click", selected);
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("focusin", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [expanded]);
+  return <button ref={trigger} type="button" className="tlink-account-trigger" aria-expanded={expanded}
+    onClick={() => setExpanded(value => !value)}>Account
+    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.8" /></svg>
+  </button>;
 }

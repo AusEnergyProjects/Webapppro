@@ -29,7 +29,6 @@ export function MessageSafety({ target, onClose, onChanged, callBusy }: Props) {
     const controller = new AbortController();
     request.current = controller;
     if (!target) {
-      setError('');
       void blockedMembers(controller.signal).then(result => {
         if (!controller.signal.aborted) setPeople(result.members);
       }).catch(() => {
@@ -65,7 +64,7 @@ export function MessageSafety({ target, onClose, onChanged, callBusy }: Props) {
         <MessageIconButton icon="close" label="Close safety options" disabled={busy} onPress={onClose} />
       </View>
       {error ? <MessageNotice error>{error}</MessageNotice> : null}
-      {!people ? error ? <FieldButton onPress={() => setRetry(value => value + 1)}>Try again</FieldButton> : <MessageLoading /> : null}
+      {!people ? error ? <FieldButton onPress={() => { setError(''); setRetry(value => value + 1); }}>Try again</FieldButton> : <MessageLoading /> : null}
       {!person && people ? <>
         <Text style={messageStyles.body}>{people.length ? 'Choose a team member.' : target ? 'No other team members in this chat.' : 'You haven’t blocked anyone in this business.'}</Text>
         {people.map(member => <FieldButton key={member.id} variant="secondary" onPress={() => select(member)}>{member.name}</FieldButton>)}

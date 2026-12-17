@@ -94,14 +94,14 @@ export function TradeHomeDashboard({ user, staffPermissions, onOpenJob, onOpenSc
 
   return <section className={styles.home} aria-label="Home dashboard" data-tlink-home>
     <header className={styles.heading}>
-      <div><span className={styles.eyebrow}>Your business at a glance</span><h2>Home dashboard</h2><p>See what is happening. Know what comes next.</p></div>
+      <div><h2>Home dashboard</h2></div>
       <div className={styles.headerActions}>
         <button className={styles.iconButton} type="button" aria-label="Refresh dashboard" disabled={loading} onClick={() => setRefresh(value => value + 1)}><Icon kind="refresh" /></button>
         {canCreate && <button className={styles.primaryButton} type="button" onClick={onNewJob}><Icon kind="plus" />New job</button>}
       </div>
     </header>
 
-    {loading && <div className={styles.loading} role="status"><span className={styles.loadingDot} />Loading your dashboard<span className={styles.loadingHint}>Bringing your jobs and schedule together.</span></div>}
+    {loading && <div className={styles.loading} role="status"><span className={styles.loadingDot} />Loading your dashboard</div>}
     {error && <div className={styles.error} role="alert"><strong>Home could not be loaded</strong><p>{error}</p><button type="button" onClick={() => setRefresh(value => value + 1)}>Try again</button></div>}
 
     {dashboard && !error && <>

@@ -39,7 +39,7 @@ test("Team is a routed first-class workspace and Business links to it", () => {
     assert.ok(Array.from(workspaceRegistry[1].matchAll(/"([^"]+)"/g), match => match[1]).includes(name));
   }
   assert.match(dashboard, /workspace === "team"/);
-  assert.match(dashboard, /People, access and member records/);
+  assert.match(dashboard, /<h2 id="team-workspace-title">Team<\/h2>/);
   assert.match(dashboard, /window\.addEventListener\("popstate"/);
   assert.match(dashboard, /window\.history\.pushState/);
   assert.match(dashboard, /aria-current=\{workspace === "team"/);

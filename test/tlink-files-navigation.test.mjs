@@ -593,12 +593,13 @@ test("the job menu lives in the rail and a selected file survives page changes o
       assert.equal(await page.locator(".crm-job-card nav").count(), 0);
       const account = page.locator(".tlink-account-trigger");
       const signOut = page.getByRole("button", {name:"Sign out"});
-      assert.equal(await account.isVisible(), width === 390);
-      assert.equal(await signOut.isVisible(), width !== 390);
-      if (width === 390) {
-        await account.click(); assert.ok(await signOut.isVisible());
-        await account.click(); assert.ok(!await signOut.isVisible());
-      }
+      assert.ok(await account.isVisible());
+      assert.ok(!await signOut.isVisible());
+      await account.click(); assert.ok(await signOut.isVisible());
+      await page.keyboard.press("Escape"); assert.ok(!await signOut.isVisible());
+      assert.ok(await account.evaluate(button => button === document.activeElement));
+      await account.click(); assert.ok(await signOut.isVisible());
+      await account.click(); assert.ok(!await signOut.isVisible());
       await choose("Forms");
       const rentalRow = page.getByRole("button",{name:"Rental assessment"});
       const firstRow = await rentalRow.elementHandle();

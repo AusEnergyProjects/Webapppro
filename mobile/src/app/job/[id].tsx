@@ -1,3 +1,4 @@
+import { JobFormManagement, CompletedJobForm, useJobForms } from '@/components/job-form-management';
 import { useBusinessApi } from '@/lib/use-business-api';
 import { normalizeTradeFormAnswers, tradeFormCompletion, visibleTradeFormFields } from '../../../../src/lib/trade-form-library.mjs';
 import { useFormTimeTracking, useJobTimeTracking, WorkTimeStatus } from '@/components/work-time-tracking';
@@ -325,7 +326,7 @@ export default function JobScreen() {
     sync,
     syncNow,
   } = useApp();
-  const [job, setJob] = useState<FieldJob | null>(null);
+  const [syncedJob, setJob] = useState<FieldJob | null>(null);
   const [loadingJob, setLoadingJob] = useState(true);
   const [jobLoadError, setJobLoadError] = useState('');
   const [savedMessage, setSavedMessage] = useState('');
@@ -344,6 +345,8 @@ export default function JobScreen() {
   const [electricalAssessmentId, setElectricalAssessmentId] = useState<string | null>(null);
   const [safetyCheckState, setSafetyCheckState] = useState<FieldSafetyCheckState | null>(null);
   const [safetyCheckId, setSafetyCheckId] = useState<string | null>(null);
+  const jobForms = useJobForms(syncedJob, sync.online, !activeFormId && !safetyCheckId && !electricalAssessmentId);
+  const job = jobForms.visible;
   const [completionQueue, setCompletionQueue] = useState<{ workOrderId: string; state: JobCompletionQueueState } | null>(null);
   const finishingJob = useRef(false);
   const recoveringPhoto = useRef(false);
@@ -551,9 +554,10 @@ export default function JobScreen() {
     setBusy('finish');
     setSavedMessage('');
     try {
-      const [currentJob, currentQueue] = await Promise.all([
+      const [savedJob, currentQueue] = await Promise.all([
         findJob(job.id), getJobCompletionQueueState(job.id),
       ]);
+      const currentJob = jobForms.project(savedJob);
       if (!currentJob || currentJob.id !== job.id) throw new Error('This job is no longer available. Sync to check your assignment.');
       setCompletionQueue({ workOrderId: job.id, state: currentQueue });
       if (currentQueue.finish && ['queued', 'retry'].includes(currentQueue.finish.status)) {
@@ -1398,6 +1402,16 @@ export default function JobScreen() {
   if (!creditexManual && safetyCheckId) return <Screen scroll={false} style={{ padding: 0 }}><FieldSafetyCheckWizard key={`${job.id}:${safetyCheckId}`} workOrderId={job.id} recordId={safetyCheckId} online={sync.online} onReturnToJob={() => { setSafetyCheckId(null); void load(); }} onChanged={async () => { await syncNow(); await load(); }} /></Screen>;
   if (!creditexManual && complianceIntents.some((intent) => intent.id === activeFormId)) return <Screen scroll={false} style={{ padding: 0 }}><ActivityFieldFormWizard key={activeFormId} workOrderId={job.id} intentId={activeFormId!} variantId={complianceIntents.find((intent) => intent.id === activeFormId)?.variantId || ''} online={sync.online} onReturnToJob={() => { setActiveFormId(null); void load(); }} onChanged={async () => { await syncNow(); await load(); }} /></Screen>;
   const selectedBusinessForm = fieldForms.find((form) => form.id === activeFormId);
+  if (selectedBusinessForm?.status === 'complete') {
+    const entry = jobForms.index?.forms.find(item => item.key === 'business:' + selectedBusinessForm.id);
+    const onBack = () => setActiveFormId(null);
+    return <Screen><CompletedJobForm key={selectedBusinessForm.id} workOrderId={job.id} form={selectedBusinessForm} entry={entry}
+      canManage={Boolean(jobForms.index?.canManage && !['cancelled','imported'].includes(job.stage))} online={sync.online} onBack={onBack}>
+      {(form,revising,save,pending) => <JobFieldForm key={form.id + (revising ? ':edit' : ':view')} workOrderId={job.id}
+        busy={pending} form={revising ? {...form,status:'draft'} : form} revising={revising} onReturnToJob={onBack}
+        onSave={async (_form,answers,complete) => { if (revising && complete) await save(answers); }} />}
+    </CompletedJobForm></Screen>;
+  }
   if (selectedBusinessForm) return <Screen><JobFieldForm key={selectedBusinessForm.id} form={selectedBusinessForm} workOrderId={job.id} busy={busy === 'form:' + selectedBusinessForm.id} onSave={saveForm} onReturnToJob={() => setActiveFormId(null)} /></Screen>;
   if (job.rentalInspection && activeFormId === 'rental') return <Screen scroll={false} style={{ padding: 0 }}><RentalInspectionWorkflow workOrderId={job.id} summary={job.rentalInspection} online={sync.online} onReturnToJob={() => { setActiveFormId(null); void load(false); }} onChanged={async () => { await load(false); await syncNow(); await load(false); }} /></Screen>;
   return (
@@ -1429,9 +1443,10 @@ export default function JobScreen() {
       {!creditexManual ? <FieldCommercialWorkspace workOrderId={job.id} selected={activeFormId} onSelect={setActiveFormId} online={sync.online} protectedJob={job.protectedJob} /> : null}
 
       {!activeFormId ? <View style={styles.card}>
-        <Text style={styles.cardTitle}>{['completed', 'cancelled'].includes(job.stage) ? 'Job forms' : 'Forms to complete'}</Text>
-        {!creditexManual ? <FieldVeuElectricalAssessmentPicker key={job.id} workOrderId={job.id} online={sync.online} mode="attached" onStateChange={setElectricalAssessmentState} onOpen={setElectricalAssessmentId} onChanged={async () => { await syncNow(); await load(); }} /> : null}
-        {!creditexManual ? <FieldSafetyCheckPicker key={`safety:${job.id}`} workOrderId={job.id} online={sync.online} mode="attached" onStateChange={setSafetyCheckState} onOpen={setSafetyCheckId} onChanged={async () => { await syncNow(); await load(); }} /> : null}
+        <Text style={styles.cardTitle}>Forms</Text>
+        {!creditexManual && sync.online && !jobForms.index && !jobForms.error ? <Text style={styles.meta}>Loading forms…</Text> : null}
+        {!creditexManual && jobForms.index ? <FieldVeuElectricalAssessmentPicker key={job.id} workOrderId={job.id} online={sync.online} mode="attached" index={jobForms.index} onStateChange={setElectricalAssessmentState} onOpen={setElectricalAssessmentId} onChanged={async () => { await syncNow(); await load(); }} /> : null}
+        {!creditexManual && jobForms.index ? <FieldSafetyCheckPicker key={`safety:${job.id}`} workOrderId={job.id} online={sync.online} mode="attached" index={jobForms.index} onStateChange={setSafetyCheckState} onOpen={setSafetyCheckId} onChanged={async () => { await syncNow(); await load(); }} /> : null}
         {activityLoadError ? <Text style={styles.meta}>{activityLoadError}</Text> : null}
         {complianceIntents.map((intent) => {
           const pack = (job.activityWorkPacks || []).find((item) => item.instance.complianceIntentId === intent.id);
@@ -1448,10 +1463,12 @@ export default function JobScreen() {
             <MaterialCommunityIcons name="chevron-right" size={24} color={colours.green} />
           </Pressable>;
         })}
-        {job.rentalInspection ? <Pressable accessibilityRole="button" onPress={() => setActiveFormId('rental')} style={styles.formRow}><MaterialCommunityIcons name={job.rentalInspection.status === 'issued' ? 'check-circle-outline' : 'home-search-outline'} size={27} color={colours.green} /><View style={styles.flex}><Text style={styles.taskTitle}>Rental inspections and safety checks</Text><Text style={styles.meta}>{job.rentalInspection.progress.completeModules}/{job.rentalInspection.progress.moduleTotal} complete</Text></View><MaterialCommunityIcons name="chevron-right" size={24} color={colours.green} /></Pressable> : null}
+        {job.rentalInspection ? <Pressable accessibilityRole="button" onPress={() => setActiveFormId('rental')} style={styles.formRow}><MaterialCommunityIcons name={job.rentalInspection.status === 'issued' ? 'check-circle-outline' : 'home-search-outline'} size={27} color={colours.green} /><View style={styles.flex}><Text style={styles.taskTitle}>Rental assessment</Text><Text style={styles.meta}>{job.rentalInspection.progress.completeModules}/{job.rentalInspection.progress.moduleTotal} complete</Text></View><MaterialCommunityIcons name="chevron-right" size={24} color={colours.green} /></Pressable> : null}
         {fieldForms.map((form) => <Pressable key={form.id} accessibilityRole="button" onPress={() => setActiveFormId(form.id)} style={styles.formRow}><MaterialCommunityIcons name={form.status === 'complete' ? 'check-circle-outline' : 'alert-circle-outline'} size={27} color={form.status === 'complete' ? colours.green : colours.amber} /><View style={styles.flex}><Text style={styles.taskTitle}>{form.name}</Text><Text style={styles.meta}>{form.status === 'complete' ? 'Complete' : form.missing.length ? `${form.missing.length} required fields remaining` : 'Ready to complete'}</Text></View><MaterialCommunityIcons name="chevron-right" size={24} color={colours.green} /></Pressable>)}
         {!complianceIntents.length && !fieldForms.length && !job.rentalInspection && (creditexManual || electricalAssessmentState?.workOrderId === job.id && electricalAssessmentState.state === 'empty' && safetyCheckState?.workOrderId === job.id && safetyCheckState.state === 'empty') ? <Text style={styles.body}>No forms are attached to this job.</Text> : null}
-        {!creditexManual && !['completed', 'cancelled'].includes(job.stage) ? <FieldButton variant="secondary" onPress={() => setActiveFormId('form-library')}>Add work or a form</FieldButton> : null}
+        {!creditexManual && !['completed', 'cancelled'].includes(job.stage) ? <FieldButton variant="secondary" onPress={() => setActiveFormId('form-library')}>Add form</FieldButton> : null}
+        {!creditexManual && sync.online && !['imported','cancelled'].includes(job.stage) ?
+          <JobFormManagement forms={jobForms} onOpenSafety={setSafetyCheckId} /> : null}
       </View> : null}
 
       {complianceIntents.some((intent) => intent.id === activeFormId) ? <View style={styles.card}>
@@ -1534,7 +1551,7 @@ export default function JobScreen() {
         <Text style={styles.meta}>{job.media.length} field file{job.media.length === 1 ? '' : 's'} already synced</Text>
         {job.media.map(file => <View key={file.id}><Text style={styles.taskTitle}>{file.fileName}</Text>{file.caption ? <Text style={styles.meta}>{file.caption}</Text> : null}</View>)}
         {!creditexManual ? <FieldSwmsFiles key={job.id} workOrderId={job.id} online={sync.online} onOpen={data => { setSwmsDraft(data); setActiveFormId('swms'); }} /> : null}
-        {!creditexManual ? <><Text style={styles.meta}>Form activity is timestamped automatically. Add manual time only for work that is not captured by forms.</Text><FieldButton variant="secondary" onPress={() => setActiveFormId('time')}>Add manual time</FieldButton></> : null}
+        {!creditexManual ? <><Text style={styles.meta}>Add manual time only for work that is not captured by forms.</Text><FieldButton variant="secondary" onPress={() => setActiveFormId('time')}>Add manual time</FieldButton></> : null}
       </View> : null}
 
       {!creditexManual && activeFormId === 'time' ? <View style={styles.card}>
@@ -1694,7 +1711,7 @@ function ComplianceCaseEvidence({
   </View>;
 }
 
-function JobFieldForm({ form, workOrderId, busy, onSave, onReturnToJob }: { form: FieldForm; workOrderId: string; busy: boolean; onReturnToJob: () => void; onSave: (form: FieldForm, answers: Record<string, string | boolean>, complete: boolean) => Promise<void> }) {
+function JobFieldForm({ form, workOrderId, busy, onSave, onReturnToJob, revising = false }: { revising?: boolean; form: FieldForm; workOrderId: string; busy: boolean; onReturnToJob: () => void; onSave: (form: FieldForm, answers: Record<string, string | boolean>, complete: boolean) => Promise<void> }) {
   const [answers, setAnswers] = useState<Record<string, string | boolean>>(form.answers || {});
   const [questionIndex, setQuestionIndex] = useState(0);
   const [overview, setOverview] = useState(false);
@@ -1703,10 +1720,16 @@ function JobFieldForm({ form, workOrderId, busy, onSave, onReturnToJob }: { form
   const leaving = useRef(false);
   const timing = useFormTimeTracking({ formKind: 'job_form', formId: form.id, workOrderId,
     pageKey: fields[activeQuestionIndex]?.key || 'form', pageTitle: fields[activeQuestionIndex]?.label || form.name,
-    enabled: !overview && form.status !== 'complete' });
+    enabled: !revising && !overview && form.status !== 'complete' });
   const dirty = form.status !== 'complete' && JSON.stringify(answers) !== JSON.stringify(form.answers || {});
   async function leave() {
     if (busy || leaving.current) return;
+    if (revising && dirty) {
+      Alert.alert('Discard revision?', 'The issued report will stay unchanged.', [
+        { text: 'Keep editing', style: 'cancel' }, { text: 'Discard', style: 'destructive', onPress: onReturnToJob },
+      ]);
+      return;
+    }
     leaving.current = true;
     try { if (dirty) await onSave(form, answers, false); onReturnToJob(); }
     catch (error) { Alert.alert('Form not saved', error instanceof Error ? error.message : 'Try again before leaving this form.'); }
@@ -1727,10 +1750,10 @@ function JobFieldForm({ form, workOrderId, busy, onSave, onReturnToJob }: { form
   usePreventRemove(true, () => backToSectionsOrJob());
   return <View style={styles.formBlock}>
     <WorkTimeStatus />
-    <FieldButton variant="secondary" disabled={overview && busy} onPress={backToSectionsOrJob}>{overview ? 'Save and return to job' : 'Sections'}</FieldButton>
+    <FieldButton variant="secondary" disabled={overview && busy} onPress={backToSectionsOrJob}>{overview ? revising ? 'Cancel revision' : form.status === 'complete' ? 'Back to job' : 'Save and return to job' : 'Sections'}</FieldButton>
     <View style={styles.formRow}>
       <MaterialCommunityIcons name={form.status === 'complete' ? 'check-decagram-outline' : 'clipboard-text-outline'} size={25} color={form.status === 'complete' ? colours.green : colours.muted} />
-      <View style={styles.flex}><Text style={styles.taskTitle}>{form.name}</Text><Text style={styles.meta}>{form.jurisdiction} | Version {form.templateVersion} | {form.status === 'complete' ? 'Complete and locked' : form.ready ? 'Ready to complete' : `${form.missing.length} required`}</Text></View>
+      <View style={styles.flex}><Text style={styles.taskTitle}>{form.name}</Text><Text style={styles.meta}>{form.jurisdiction} | Version {form.templateVersion} | {form.status === 'complete' ? 'Complete' : revising ? 'Editing revision' : form.ready ? 'Ready to complete' : `${form.missing.length} required`}</Text></View>
     </View>
     {overview ? <View style={styles.formBody}><Text style={styles.taskTitle}>Sections</Text>{fields.map((field, index) => <FieldButton key={field.key} variant="secondary" onPress={() => { setQuestionIndex(index); setOverview(false); }}>{field.label}</FieldButton>)}</View> : <View style={styles.formBody}><Text style={styles.meta}>Question {activeQuestionIndex + 1} of {fields.length}</Text>{activeQuestionIndex === 0 && form.template.guidance ? <Text style={styles.body}>{form.template.guidance}</Text> : null}{fields.slice(activeQuestionIndex, activeQuestionIndex + 1).map((field) => <View key={field.key} style={styles.formField}>
       <Text style={styles.inputLabel}>{field.label}{field.required ? ' *' : ''}</Text>
@@ -1745,10 +1768,10 @@ function JobFieldForm({ form, workOrderId, busy, onSave, onReturnToJob }: { form
         if (field?.required && (clean[field.key] === undefined || clean[field.key] === '' || (field.type === 'checkbox' && clean[field.key] !== true))) return Alert.alert('Answer required', 'Complete this question before continuing.');
         const complete = activeQuestionIndex === fields.length - 1;
         await onSave(form, answers, complete);
-        if (complete) timing.markCompleted();
+        if (complete && !revising) timing.markCompleted();
       }
       setQuestionIndex(Math.min(fields.length - 1, activeQuestionIndex + 1));
-    })().catch((error) => Alert.alert('Form not saved', error instanceof Error ? error.message : 'Try again.'))}>{activeQuestionIndex === fields.length - 1 ? form.status === 'complete' ? 'Complete' : 'Complete form' : 'Next'}</FieldButton></View></View>}
+    })().catch((error) => Alert.alert('Form not saved', error instanceof Error ? error.message : 'Try again.'))}>{activeQuestionIndex === fields.length - 1 ? form.status === 'complete' ? 'Complete' : revising ? 'Save revision' : 'Complete form' : 'Next'}</FieldButton></View></View>}
   </View>;
 }
 

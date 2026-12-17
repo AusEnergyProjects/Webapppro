@@ -1312,7 +1312,7 @@ async function crmDetail(identity: CrmIdentity, resource: string, id: string) {
   if (!row) throw new Error("JOB_NOT_FOUND");
   const protectedCustomer = String(row.customer_source || "") === "platform_private";
   const customerId = protectedCustomer ? "" : String(row.crm_customer_id || "");
-  const [tasks, appointments, notes, customer, sites, siteContacts, complianceCases, complianceIntents] = await Promise.all([
+  const [tasks, appointments, notes, customer, sites, siteContacts, complianceCases, complianceIntents, formIndex] = await Promise.all([
     db.prepare("SELECT * FROM trade_work_order_tasks WHERE work_order_id = ? AND firebase_uid = ? ORDER BY status = 'done', due_at = '', due_at, created_at").bind(id, identity.uid).all<Record<string, unknown>>(),
     db.prepare(`SELECT * FROM trade_crm_appointments
       WHERE work_order_id = ? AND firebase_uid = ?
@@ -1351,6 +1351,7 @@ async function crmDetail(identity: CrmIdentity, resource: string, id: string) {
       LIMIT 50`)
       .bind(id, identity.uid)
       .all<Record<string, unknown>>(),
+    identity.access.canViewFieldEvidence ? (await import("@/lib/trade-job-form-index")).jobFormIndex(db, identity.access, id) : undefined,
   ]);
   const salesOutcomes = await loadJobSalesOutcomes(db, identity.access, [id]);
   row.sales_outcome = salesOutcomes[id];
@@ -1377,7 +1378,7 @@ async function crmDetail(identity: CrmIdentity, resource: string, id: string) {
     activities: scheduledDocumentActivities,
   });
   return { customer: customer ? indexedCustomer(identity.access.crewId ? { ...customer, private_notes: "", tags: "[]" } : customer) : null,
-    sites: sites.results.filter(site => !identity.access.crewId || site.id === row.service_site_id).map((site: Record<string, unknown>) => indexedServiceSite(site, siteContacts.results)), job: { ...job,
+    sites: sites.results.filter(site => !identity.access.crewId || site.id === row.service_site_id).map((site: Record<string, unknown>) => indexedServiceSite(site, siteContacts.results)), job: { ...job, formIndex,
     sourceReference: importedSource?.source_job_id || "",
     importedDataforce: visibleDataforceSource(importedSource?.raw_json, { protectedCustomer, canViewInvoices: identity.access.canViewInvoices }),
     tasks: tasks.results.map((item: Record<string, unknown>) => ({ id: item.id, title: item.title, dueAt: item.due_at, status: item.status, completedAt: item.completed_at })),

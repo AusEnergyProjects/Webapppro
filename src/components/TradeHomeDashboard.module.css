@@ -6,7 +6,7 @@
 .home :is(button, select):focus-visible { outline: 3px solid var(--home-accent); outline-offset: 4px; }
 .home svg { flex-shrink: 0; width: 20px; height: 20px; }
 .heading, .headerActions, .cardHeading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.heading h2 { color: var(--home-ink); font-size: clamp(28px, 3vw, 38px); letter-spacing: -.045em; line-height: 1.12; margin: 5px 0 8px; font-weight: 750; }
+.heading h2 { color: var(--home-ink); font-size: clamp(23px, 2.2vw, 30px); letter-spacing: -.045em; line-height: 1.12; margin: 5px 0 8px; font-weight: 750; }
 .heading p { color: var(--home-muted); margin: 0; }
 .eyebrow { font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--home-accent); font-weight: 800; }
 .headerActions { gap: 9px; flex-shrink: 0; }
@@ -106,7 +106,6 @@
 .empty button, .error button { min-height: 40px; padding: 9px 15px; color: var(--home-ink); background: var(--home-soft); border: 1px solid var(--home-line); border-radius: 8px; font-weight: 700; font-size: 12px; }
 .updated { font-size: 10px; color: var(--home-muted); text-align: right; }
 .loading, .error { min-height: 230px; display: flex; align-items: center; justify-content: center; flex-direction: column; background: var(--home-surface); border: 1px solid var(--home-line); border-radius: 16px; color: var(--home-ink); padding: 30px; text-align: center; }
-.loadingHint { font-size: 12px; color: var(--home-muted); margin-top: 6px; }
 .loadingDot { width: 12px; height: 12px; border-radius: 50%; background: var(--home-accent); box-shadow: 0 0 0 8px var(--home-soft); margin: 0 0 24px; }
 .error p { font-size: 13px; color: var(--home-muted); max-width: 420px; }
 .srOnly { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }

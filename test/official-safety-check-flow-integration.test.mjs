@@ -334,18 +334,33 @@ test('removed forms restore in scope and completed business revisions preserve o
     template_version:1,template_name:'Appliance assessment',template_snapshot:JSON.stringify(template),status:'complete',
     answers:'{"model":"original"}',completed_by_uid:worker.actorUid,completed_at:date,created_at:date,updated_at:date});
   const formKey='business:form1';
+  const {jobFormIndex} = load('../src/lib/trade-job-form-index.ts');
+  let batches = 0;
+  const indexDb = {prepare: h.db.prepare, batch: statements => { batches++; return Promise.all(statements.map(item => item.all())); }};
+  const index = () => jobFormIndex(indexDb,worker,jobId);
+  const originalList = await index();
+  assert.equal(batches,1);
+  assert.equal(originalList.forms[0].title,'Appliance assessment');
+  assert.equal(originalList.forms[0].removed,false);
+  assert.equal(JSON.stringify(originalList).includes('original'),false);
+  assert.deepEqual((await jobFormIndex(indexDb,{...worker,ownerUid:'other'},jobId)).forms,[]);
+  await assert.rejects(jobFormIndex(indexDb,{...worker,canViewFieldEvidence:false},jobId), /VIEW_REQUIRED/);
+  await assert.rejects(jobFormIndex(indexDb,{...worker,supportWorkOrderId:'another'},jobId), /VIEW_REQUIRED/);
   const update = body => history.changeJobForm(h.db, worker, job, {formKey,...body});
   await assert.rejects(update({action:'remove',formKey:'business:other-job'}),/CONFLICT/);
   await assert.rejects(history.changeJobForm(h.db,{...worker,canManageFieldEvidence:false},job,{action:'remove',formKey}),/cannot change/);
   await update({action:'remove'});
+  assert.equal((await index()).forms[0].removed,true);
   const change = {action:'revise',version:0,answers:{model:'revised'}};
   await assert.rejects(update(change),/CONFLICT/);
   await update({action:'restore'});
+  assert.equal((await index()).forms[0].removed,false);
   await assert.rejects(update({...change,answers:{model:''}}), /required/);
   await assert.rejects(update({...change,answers:{model:'user@example.com'}}), /contact/);
   await update(change);
   await assert.rejects(update(change),/CONFLICT/);
   await update({...change,version:1,answers:{model:'final'}});
+  assert.equal((await index()).forms[0].amendmentNumber,2);
   assert.equal(h.sqlite.prepare('SELECT answers FROM trade_job_forms WHERE id=?').get('form1').answers,'{"model":"original"}');
   for (const version of [0,1,2]) {
     const query = new URLSearchParams({formId:'form1',version:String(version)});
@@ -372,6 +387,16 @@ test('corrections on a finished job require fresh consent, keep the assessment d
   assert.deepEqual(draft.signatures, []);
   assert.deepEqual(draft.evidence, original.evidence);
   assert.equal(draft.amendment.assessmentDate, '2026-10-13');
+  const {jobFormIndex} = load('../src/lib/trade-job-form-index.ts');
+  const index = await jobFormIndex({prepare:h.db.prepare,batch:statements=>Promise.all(statements.map(s=>s.all()))},worker,jobId);
+  const first = index.forms.find(item=>item.key==='safety:'+original.id);
+  const latest = index.forms.find(item=>item.key==='safety:'+draft.id);
+  assert.equal(first.status,'Previous report');
+  assert.equal(latest.status,'Draft');
+  assert.equal(latest.safetyKind,'gas');
+  assert.equal(latest.title,draft.form.title);
+  assert.equal(latest.amendmentNumber,1);
+  assert.equal('answers' in latest,false);
   await assert.rejects(service.completeSafetyCheckRecord(worker, draft.id, draft.revision), /required/);
   draft = await service.saveSafetyCheckAnswers(worker, draft.id, draft.revision, {...draft.answers, property_address:'Corrected synthetic address'});
   for (const declaration of draft.form.declarations) draft = await service.signSafetyCheckDeclaration(worker, draft.id, draft.revision, {

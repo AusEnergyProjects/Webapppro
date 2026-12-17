@@ -152,6 +152,40 @@ export async function loadJobAnswers(request: JobAnswersRequest, workOrderId: st
       catch { errors.push(`A business form could not be displayed${form.templateName ? `: ${form.templateName}` : '.'}`); }
     }
   } else errors.push(`Business forms could not be loaded. ${business.status === 'rejected' ? failureMessage(business.reason) : 'Please try again.'}`);
+  await appendActivityAnswers(request, workOrderId, packs, activities, forms, errors);
+  if (rental.status === 'fulfilled') {
+    try {
+      if (!rental.value.inspection || !Array.isArray(rental.value.modules)) throw new Error('Please try again.');
+      forms.push(...rentalInspectionAnswers(rental.value));
+    } catch (error) { errors.push(`Assessment answers could not be displayed. ${failureMessage(error)}`); }
+  } else if (!(rental.reason instanceof JobAnswersHttpError && rental.reason.status === 404 && rental.reason.message === 'Rental inspection not found.')) {
+    errors.push(`Assessment forms could not be loaded. ${failureMessage(rental.reason)}`);
+  }
+  if (swms.status === 'fulfilled') {
+    try {
+      if (!('record' in swms.value)) throw new Error('Please try again.');
+      const form = swmsAnswers(swms.value);
+      if (form) forms.push(form);
+    } catch (error) { errors.push(`Safe work method statement could not be displayed. ${failureMessage(error)}`); }
+  } else errors.push(`Safe work method statement could not be loaded. ${failureMessage(swms.reason)}`);
+  return { forms, errors };
+}
+
+export async function loadJobActivities(request: JobAnswersRequest, workOrderId: string) {
+  const id = encodeURIComponent(workOrderId);
+  const [packs, activities] = await Promise.allSettled([
+    request<{ instances: CreditexAssignedActivityWorkPackProjection[] }>(`/api/trade-team/work-packs?workOrderId=${id}`),
+    request<{ records: ActivityAnswerSummary[] }>(`/api/trade-activity-forms?workOrderId=${id}`),
+  ]);
+  const forms: JobAnswerForm[] = [], errors: string[] = [];
+  await appendActivityAnswers(request, workOrderId, packs, activities, forms, errors);
+  return { forms, errors };
+}
+
+async function appendActivityAnswers(request: JobAnswersRequest, workOrderId: string,
+  packs: PromiseSettledResult<{ instances: CreditexAssignedActivityWorkPackProjection[] }>,
+  activities: PromiseSettledResult<{ records: ActivityAnswerSummary[] }>,
+  forms: JobAnswerForm[], errors: string[]) {
   const packIntents = new Set<string>();
   if (packs.status === 'fulfilled' && Array.isArray(packs.value.instances)) {
     for (const pack of packs.value.instances) {
@@ -174,20 +208,4 @@ export async function loadJobAnswers(request: JobAnswersRequest, workOrderId: st
       else errors.push(`${activities.value.records[index].title || 'Activity form'} could not be loaded. ${failureMessage(result.reason)}`);
     });
   } else errors.push(`Activity forms could not be loaded. ${activities.status === 'rejected' ? failureMessage(activities.reason) : 'Please try again.'}`);
-  if (rental.status === 'fulfilled') {
-    try {
-      if (!rental.value.inspection || !Array.isArray(rental.value.modules)) throw new Error('Please try again.');
-      forms.push(...rentalInspectionAnswers(rental.value));
-    } catch (error) { errors.push(`Assessment answers could not be displayed. ${failureMessage(error)}`); }
-  } else if (!(rental.reason instanceof JobAnswersHttpError && rental.reason.status === 404 && rental.reason.message === 'Rental inspection not found.')) {
-    errors.push(`Assessment forms could not be loaded. ${failureMessage(rental.reason)}`);
-  }
-  if (swms.status === 'fulfilled') {
-    try {
-      if (!('record' in swms.value)) throw new Error('Please try again.');
-      const form = swmsAnswers(swms.value);
-      if (form) forms.push(form);
-    } catch (error) { errors.push(`Safe work method statement could not be displayed. ${failureMessage(error)}`); }
-  } else errors.push(`Safe work method statement could not be loaded. ${failureMessage(swms.reason)}`);
-  return { forms, errors };
 }

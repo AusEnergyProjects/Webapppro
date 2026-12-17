@@ -70,7 +70,7 @@ export default function SettingsScreen() {
   }
   return (
     <Screen>
-      <View style={styles.hero}><Text style={styles.eyebrow}>ACCOUNT</Text><Text style={styles.heading}>Field access</Text><Text style={styles.intro}>This device is registered to your installer team and can be revoked by the business owner.</Text></View>
+      <Text accessibilityRole="header" style={styles.heading}>Settings</Text>
       <View style={styles.card}>
         <View style={styles.icon}><MaterialCommunityIcons name="account-hard-hat-outline" color={colours.white} size={30} /></View>
         <Text style={styles.title}>{user?.displayName || 'Installer team member'}</Text>
@@ -83,8 +83,6 @@ export default function SettingsScreen() {
       <DeviceNotificationSettings />
       <View style={styles.card}>
         <Text style={styles.label}>APP UPDATES</Text>
-        <Text style={styles.title}>Keep this phone current</Text>
-        <Text style={styles.body}>App improvements download automatically on your dashboard. An Install now button appears when they are ready. You can also check here.</Text>
         {updateMessage ? <Text accessibilityLiveRegion="polite" style={styles.updateMessage}>{updateMessage}</Text> : null}
         <FieldButton loading={checkingUpdate} onPress={() => void checkUpdate()}>Check for update</FieldButton>
       </View>
@@ -96,7 +94,7 @@ export default function SettingsScreen() {
         <View style={styles.fact}><Text style={styles.body}>Update channel</Text><Text style={styles.value}>{Updates.channel || 'Development'}</Text></View>
         <View style={styles.fact}><Text style={styles.body}>Device reference</Text><Text numberOfLines={1} style={[styles.value, styles.reference]}>{deviceId.slice(-12) || 'Preparing...'}</Text></View>
       </View>
-      <View style={styles.privacy}><MaterialCommunityIcons name="shield-lock-outline" size={26} color={colours.green} /><View style={styles.flex}><Text style={styles.title}>Privacy by design</Text><Text style={styles.body}>Offline records are encrypted. Signing out or remote revocation removes cached jobs, queued files and addresses from this device.</Text></View></View>
+      <View style={styles.privacy}><MaterialCommunityIcons name="shield-lock-outline" size={26} color={colours.green} /><View style={styles.flex}><Text style={styles.title}>Device privacy</Text><Text style={styles.body}>Offline records are encrypted. Signing out or remote revocation removes cached jobs, queued files and addresses from this device.</Text></View></View>
       <FieldButton variant="danger" onPress={() => Alert.alert('Sign out of TLink?', 'All offline work on this device will be removed. Sync saved changes first if possible.', [{ text: 'Stay signed in', style: 'cancel' }, { text: 'Sign out', style: 'destructive', onPress: () => void signOut() }])}>Sign out and remove local work</FieldButton>
       <Text style={styles.footer}>TLink | Secure field service</Text>
     </Screen>
@@ -104,10 +102,7 @@ export default function SettingsScreen() {
 }
 
 const styles = StyleSheet.create({
-  hero: { gap: spacing.xs },
-  eyebrow: { color: colours.green, fontSize: 12, fontWeight: '800', letterSpacing: 1.2 },
   heading: { color: colours.ink, fontSize: 28, fontWeight: '800' },
-  intro: { color: colours.muted, fontSize: 16, lineHeight: 23 },
   card: { backgroundColor: colours.surface, borderRadius: radius.lg, padding: spacing.lg, borderWidth: 1, borderColor: colours.line, gap: spacing.sm },
   icon: { width: 54, height: 54, borderRadius: 18, backgroundColor: colours.forest, alignItems: 'center', justifyContent: 'center' },
   title: { color: colours.ink, fontSize: 19, fontWeight: '800' },

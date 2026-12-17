@@ -179,7 +179,7 @@ test('Files lists completed assessment records and opens their native PDF summar
 
 test('job overview mounts the shared attached-only assessment before the empty state', () => {
   const job = fs.readFileSync(new URL('../src/app/job/[id].tsx', import.meta.url), 'utf8');
-  const marker = job.indexOf('mode="attached"'); assert.ok(marker > job.indexOf('Forms to complete'));
+  const marker = job.indexOf('mode="attached"'); const title = job.indexOf('>Forms</Text>'); assert.ok(title >= 0 && marker > title);
   assert.ok(marker < job.indexOf('No forms are attached to this job.'));
   assert.match(job, /electricalAssessmentState\?\.workOrderId === job\.id && electricalAssessmentState\.state === 'empty'/);
 });

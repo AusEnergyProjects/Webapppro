@@ -90,7 +90,7 @@ export default function SyncScreen() {
 
   return (
     <Screen>
-      <View style={styles.hero}><Text style={styles.eyebrow}>OFFLINE SAFETY</Text><Text style={styles.heading}>Your work is protected</Text><Text style={styles.intro}>Changes save on this device first, then sync automatically when a connection is available.</Text></View>
+      <Text accessibilityRole="header" style={styles.heading}>Sync</Text>
       {sync.updateRequired ? <View style={styles.update}><MaterialCommunityIcons name="cellphone-arrow-down" size={28} color={colours.red} /><View style={styles.flex}><Text style={styles.cardTitle}>App update required</Text><Text style={styles.body}>Install version {sync.updateRequired} or later to resume sync. Saved work has not been deleted.</Text></View></View> : null}
       <View style={styles.summary}>
         <View style={styles.summaryTop}><MaterialCommunityIcons name={sync.online ? 'cloud-check-outline' : 'cloud-off-outline'} size={34} color={colours.green} /><View style={styles.flex}><Text style={styles.cardTitle}>{sync.online ? 'Ready to sync' : 'Working offline'}</Text><Text style={styles.body}>Last completed: {timeLabel(sync.lastSyncedAt)}</Text></View></View>
@@ -113,10 +113,7 @@ export default function SyncScreen() {
 }
 
 const styles = StyleSheet.create({
-  hero: { gap: spacing.xs },
-  eyebrow: { color: colours.green, fontSize: 12, fontWeight: '800', letterSpacing: 1.2 },
   heading: { color: colours.ink, fontSize: 28, fontWeight: '800' },
-  intro: { color: colours.muted, fontSize: 16, lineHeight: 23 },
   summary: { backgroundColor: colours.surface, borderRadius: radius.lg, padding: spacing.lg, borderWidth: 1, borderColor: colours.line, gap: spacing.md },
   summaryTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   flex: { flex: 1 },

@@ -1761,12 +1761,16 @@ async function fieldFinishState(ownerUid: string, workOrderId: string) {
   const db = getD1();
   const [tasks, forms, issues, plan, rentalReport, photo] = await Promise.all([
     db.prepare("SELECT COUNT(*) count FROM trade_work_order_tasks WHERE work_order_id = ? AND firebase_uid = ? AND status <> 'done'").bind(workOrderId, ownerUid).first<Record<string, unknown>>(),
-    db.prepare("SELECT COUNT(*) count FROM trade_job_forms WHERE work_order_id = ? AND firebase_uid = ? AND status <> 'complete'").bind(workOrderId, ownerUid).first<Record<string, unknown>>(),
+    db.prepare(`SELECT COUNT(*) count FROM trade_job_forms WHERE work_order_id = ? AND firebase_uid = ? AND status <> 'complete'
+      AND NOT EXISTS (SELECT 1 FROM trade_job_form_removals removed WHERE removed.owner_uid=trade_job_forms.firebase_uid
+        AND removed.work_order_id=trade_job_forms.work_order_id AND removed.form_key='business:' || trade_job_forms.id)`).bind(workOrderId, ownerUid).first<Record<string, unknown>>(),
     db.prepare("SELECT COUNT(*) count FROM trade_crm_job_notes WHERE work_order_id = ? AND firebase_uid = ? AND note_type = 'issue' AND issue_status = 'open'").bind(workOrderId, ownerUid).first<Record<string, unknown>>(),
     db.prepare(`SELECT COUNT(*) count FROM trade_crm_job_plan_requirements r JOIN trade_crm_job_plans p ON p.id = r.job_plan_id AND p.firebase_uid = r.firebase_uid
       WHERE p.work_order_id = ? AND p.firebase_uid = ? AND r.status NOT IN ('installed', 'complete', 'completed', 'done', 'not_required')`).bind(workOrderId, ownerUid).first<Record<string, unknown>>(),
     db.prepare(`SELECT COUNT(*) count FROM trade_rental_inspections
-      WHERE work_order_id = ? AND firebase_uid = ? AND status <> 'issued'`)
+      WHERE work_order_id = ? AND firebase_uid = ? AND status <> 'issued'
+      AND NOT EXISTS (SELECT 1 FROM trade_job_form_removals removed WHERE removed.owner_uid=trade_rental_inspections.firebase_uid
+        AND removed.work_order_id=trade_rental_inspections.work_order_id AND removed.form_key='rental:' || trade_rental_inspections.id)`)
       .bind(workOrderId, ownerUid)
       .first<Record<string, unknown>>(),
     photoFinishState(db, ownerUid, workOrderId),
@@ -2274,6 +2278,8 @@ async function applyAction(access: TeamAccess, deviceId: string, action: Offline
           SELECT 1 FROM trade_job_forms blocker
           WHERE blocker.work_order_id = ? AND blocker.firebase_uid = ?
             AND blocker.status <> 'complete'
+            AND NOT EXISTS (SELECT 1 FROM trade_job_form_removals removed WHERE removed.owner_uid=blocker.firebase_uid
+        AND removed.work_order_id=blocker.work_order_id AND removed.form_key='business:' || blocker.id)
         )
         AND NOT EXISTS (
           SELECT 1 FROM trade_crm_job_notes blocker
@@ -2295,6 +2301,8 @@ async function applyAction(access: TeamAccess, deviceId: string, action: Offline
           SELECT 1 FROM trade_rental_inspections blocker
           WHERE blocker.work_order_id = ? AND blocker.firebase_uid = ?
             AND blocker.status <> 'issued'
+            AND NOT EXISTS (SELECT 1 FROM trade_job_form_removals removed WHERE removed.owner_uid=blocker.firebase_uid
+        AND removed.work_order_id=blocker.work_order_id AND removed.form_key='rental:' || blocker.id)
         )
         AND (
           (

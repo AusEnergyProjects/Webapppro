@@ -88,10 +88,16 @@ export async function GET(request: Request) {
     const workOrderId = cleanAdminText(parameters.get("workOrderId"), 180);
     const { access } = await accessAndJob(request, workOrderId);
     if (!access.canViewFieldEvidence) throw new Error("FIELD_EVIDENCE_VIEW_REQUIRED");
+    if (parameters.get("mode") === "index") return adminJson(await (await import("@/lib/trade-job-form-index")).jobFormIndex(getD1(), access, workOrderId));
     if (parameters.get("mode") === "history") {
       const removed = await getD1().prepare("SELECT form_key FROM trade_job_form_removals WHERE owner_uid=? AND work_order_id=?")
         .bind(access.ownerUid, workOrderId).all<{ form_key: string }>();
       return adminJson({ ok: true, removed: removed.results.map(row => row.form_key) });
+    }
+    if (parameters.get("mode") === "revision") {
+      const { completedForm } = await import("@/lib/trade-job-form-history");
+      const form = await completedForm(getD1(), access.ownerUid, workOrderId, parameters.get("formId") || "", Number(parameters.get("version")));
+      return adminJson({ ok: true, form });
     }
     if (parameters.get("mode") === "pdf") {
       const { businessReport } = await import("@/lib/trade-job-form-history");

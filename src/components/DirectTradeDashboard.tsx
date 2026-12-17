@@ -2435,11 +2435,6 @@ function DirectTradeDashboardContent() {
             </div>
           </header>
 
-          {isSupplier && workspace !== "map" && workspace !== "design" && workspace !== "network" && workspace !== "email-templates" && workspace !== "messages" && <div className="trade-portal-intro">
-            <span>Wholesale operations</span>
-            <h1>Products, orders and supply in one place</h1>
-            <p>Manage the catalogue, trade requests, fulfilment and business settings from one clear workspace.</p>
-            </div>}
 
           {isSupplier ? (
             <>
@@ -2598,9 +2593,7 @@ function DirectTradeDashboardContent() {
               {workspace === "team" && (hasBusinessOperations && hasTeamAccess ? (
                 <section className="dashboard-panel" aria-labelledby="team-workspace-title">
                   <div className="dashboard-panel-heading">
-                    <span>Team</span>
-                    <h2 id="team-workspace-title">People, access and member records</h2>
-                    <p>Add staff, set practical access, availability, schedule colours and private documents.</p>
+                    <h2 id="team-workspace-title">Team</h2>
                   </div>
                   <TradeTeamSettings user={user} navigationTarget={commandTarget} onOpenOwnTraining={() => setWorkspace("training")} onOpenSchedule={() => setWorkspace("work", () => { setActiveWorkView("schedule"); setCommandTarget({ workspace: "work", kind: "crm-view", id: "schedule", query: "", nonce: Date.now() }); })} />
                 </section>

@@ -151,7 +151,7 @@ test('server-assigned office-only roles have no installation training without im
 
 test('owners and sole traders are told that a personal pass also serves the business', async () => {
   const tree = await harness().mount();
-  assert.match(text(tree), /owner or sole trader completes each module once: that pass covers the business and their own field work/);
+  assert.match(text(tree), /owner or sole trader completes each module once\. That pass covers the business and their own field work/);
   assert.match(text(tree), /Each field technician passes the modules for the government program activities they carry out/);
 });
 

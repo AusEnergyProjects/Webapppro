@@ -190,7 +190,13 @@ test('job form list has scoped actions, optional read-only answer detail and sta
   assert.match(source, /current\.map\(item => row\(item\)\)/);
   assert.match(source, /canManage && managed/);
   assert.match(source, /await request\("\/api\/trade-job-forms", \{ method: "PATCH"/);
-  assert.match(source, /trade-safety-checks/);
+  assert.match(source, /mode=index/);
+  assert.match(source, /embedded \?\? await read<JobFormIndex>/);
+  assert.match(source, /Confirm removal/);
+  assert.doesNotMatch(source, /window\.confirm/);
+  const index = readFileSync(new URL('../src/lib/trade-job-form-index.ts', import.meta.url), 'utf8');
+  assert.match(index, /FROM trade_safety_checks/);
+  assert.match(index, /FROM trade_veu_electrical_assessments/);
   assert.match(source, /<dt>/); assert.match(source, /<dd>/);
   assert.doesNotMatch(source, /<textarea|<input|useFormTimeTracking|method: ['"](?:POST|DELETE)|localStorage|sessionStorage/);
   assert.match(source, /method: 'GET'/);

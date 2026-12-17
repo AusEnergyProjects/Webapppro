@@ -38,16 +38,22 @@ const renderHeader = overrides => {
 const styles = ["../src/app/globals.css", "../src/app/protected-workspaces.css", "../src/components/TLinkChrome.css", "../src/app/tlink-colour-mode.css"].map(read).join("\n").replace("@theme inline {", ":root {");
 const executablePath = [process.env.TEST_BROWSER_PATH, "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "/usr/bin/chromium", "/usr/bin/google-chrome"].find(path => path && existsSync(path));
 
-test("business header shows identity and account controls directly without a menu at desktop and phone widths", { skip: !executablePath }, async () => {
+test("compact business header expands to show accessible account controls at desktop and phone widths", { skip: !executablePath }, async () => {
   const browser = await chromium.launch({ executablePath, headless: true, args: ['--disable-gpu'] });
   try {
     for (const [width, isSupplier] of [320, 390, 768, 960, 1280, 1601, 1920, 2276].flatMap(width => [[width, false], [width, true]])) {
       const page = await browser.newPage({ viewport: { width, height: 850 } });
       await page.setContent(`<style>${styles}</style><body class="aea-platform"><main class="wrap direct-trade-dashboard-page"><div class="trade-portal-shell ${isSupplier ? "is-supplier" : "is-installer"}">${renderHeader({ isSupplier })}<section>Jobs and forms</section></div></main></body>`);
+      const closed = await page.locator(".dashboard-hero").boundingBox();
+      assert.ok(closed.height <= (width <= 780 ? 128 : 86), `Collapsed header at ${width}px is ${closed.height}px`);
+      assert.equal(await page.locator(".dashboard-account-actions").isVisible(), false);
+      const account = page.locator(".tlink-account-trigger");
+      assert.equal(await account.isVisible(), true);
+      await account.evaluate(button => button.setAttribute('aria-expanded', 'true'));
       const bounds = await page.locator(".dashboard-hero").boundingBox();
       if (width < 780) assert.ok(bounds.height < 360, `Header uses ${bounds.height}px at ${width}px`);
       else assert.ok(bounds.height < 200, `Header only occupies its content height at ${width}px (${bounds.height}px)`);
-      assert.equal(await page.locator(".dashboard-hero details").count(), 0, "Business controls do not require opening a disclosure");
+      assert.equal(await page.locator(".dashboard-hero details").count(), 0, "Account uses a button with an explicit expanded state");
       const controls = [".tlink-command-launcher", ".tlink-colour-mode-toggle", ".tlink-aea-product-link", ".dashboard-account-summary", ".dashboard-account-actions > button"];
       if (!isSupplier) controls.push(".tlink-job-notifications > button", ".tlink-presence-control", ".tlink-get-app");
       const rectangles = [];
@@ -57,13 +63,13 @@ test("business header shows identity and account controls directly without a men
           const rectangle = await control.boundingBox();
           assert.ok(rectangle.x >= 0 && rectangle.x + rectangle.width <= width + 1, `${selector} stays within ${width}px viewport`);
           assert.ok(rectangle.y >= bounds.y && rectangle.y + rectangle.height <= bounds.y + bounds.height + 1, `${selector} stays inside header at ${width}px (${JSON.stringify({ rectangle, bounds })})`);
-          rectangles.push(rectangle);
+          rectangles.push({ ...rectangle, selector });
         }
       }
       for (let a = 0; a < rectangles.length; a++) for (let b = a + 1; b < rectangles.length; b++) {
         const left = rectangles[a], right = rectangles[b];
         assert.ok(left.x + left.width <= right.x + 1 || right.x + right.width <= left.x + 1
-          || left.y + left.height <= right.y + 1 || right.y + right.height <= left.y + 1, "Header controls do not overlap");
+          || left.y + left.height <= right.y + 1 || right.y + right.height <= left.y + 1, `Header controls do not overlap at ${width}: ${JSON.stringify([left, right])}`);
       }
       const labels = ["Business settings", "Sign out", "Australian Energy Assessments", context.profile.businessName];
       if (!isSupplier) labels.push("Get the app");

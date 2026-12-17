@@ -166,9 +166,14 @@ export async function downloadSafetyCheckFile(
   return downloadOfficialAssessmentFile('/api/trade-safety-checks', 'SAFETY_CHECK', recordId, view, expectedBusinessKey, evidenceId);
 }
 
+export function downloadBusinessFormPdf(workOrderId: string, formId: string, version: number, businessKey: string) {
+  if (!workOrderId || !Number.isSafeInteger(version) || version < 0) throw new Error("Choose a saved report.");
+  return downloadOfficialAssessmentFile('/api/trade-job-forms', 'JOB_FORM', formId, 'pdf', businessKey, '', { workOrderId, version });
+}
+
 async function downloadOfficialAssessmentFile(
-  endpoint: '/api/trade-veu-electrical-assessments' | '/api/trade-safety-checks', code: 'PIESA' | 'SAFETY_CHECK',
-  recordId: string, view: 'pdf' | 'evidence', expectedBusinessKey: string, evidenceId: string,
+  endpoint: '/api/trade-veu-electrical-assessments' | '/api/trade-safety-checks' | '/api/trade-job-forms', code: 'PIESA' | 'SAFETY_CHECK' | 'JOB_FORM',
+  recordId: string, view: 'pdf' | 'evidence', expectedBusinessKey: string, evidenceId: string, business?: { workOrderId: string; version: number },
 ): Promise<{ bytes: Uint8Array; contentType: string }> {
   if (!/^[A-Za-z0-9_-]{1,160}$/.test(recordId) || !expectedBusinessKey || (view !== 'pdf' && view !== 'evidence')
     || (view === 'evidence' && !/^[A-Za-z0-9_-]{1,160}$/.test(evidenceId))) {
@@ -180,7 +185,8 @@ async function downloadOfficialAssessmentFile(
   };
   const headers = await authenticatedHeaders({}, undefined, false, expectedBusinessKey);
   assertBusiness();
-  const path = `${endpoint}?recordId=${encodeURIComponent(recordId)}&view=${view}${view === 'evidence' ? `&evidenceId=${encodeURIComponent(evidenceId)}` : ''}`;
+  const path = business ? `${endpoint}?mode=pdf&workOrderId=${encodeURIComponent(business.workOrderId)}&formId=${encodeURIComponent(recordId)}&version=${business.version}`
+    : `${endpoint}?recordId=${encodeURIComponent(recordId)}&view=${view}${view === 'evidence' ? `&evidenceId=${encodeURIComponent(evidenceId)}` : ''}`;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REPORT_REQUEST_TIMEOUT_MS);
   try {

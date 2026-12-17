@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { JobAnswersHttpError, loadJobAnswers, type JobAnswersRequest, type JobAnswerForm, type JobAnswersResult } from '@/lib/trade-job-answers';
+import { JobAnswersHttpError, loadJobAnswers, loadJobActivities, type JobAnswersRequest, type JobAnswerForm, type JobAnswersResult } from '@/lib/trade-job-answers';
+import type { JobFormIndex } from "@/lib/trade-job-form-summary";
 import { useTradeBusinessFetch } from './TradeBusinessProvider';
 import styles from './TradeJobAnswersPanel.module.css';
 
@@ -12,36 +13,13 @@ function displayedDate(value: string) {
 }
 
 type FormList = JobAnswersResult & { removed?: string[] };
-type Check = { id: string; recordNumber: string; form: { title: string }; status: string; updatedAt: string;
-  amendment?: { number: number; sourceId: string } };
-
-async function jobForms(read: JobAnswersRequest, workOrderId: string): Promise<FormList> {
-  const query = `?workOrderId=${encodeURIComponent(workOrderId)}`;
-  const [result, history, safety, piesa] = await Promise.allSettled([
-    loadJobAnswers(read, workOrderId),
-    read<{ removed: string[] }>(`/api/trade-job-forms${query}&mode=history`),
-    read<{ records: Check[] }>(`/api/trade-safety-checks${query}`),
-    read<{ records: Check[] }>(`/api/trade-veu-electrical-assessments${query}`),
-  ]);
-  if (history.status === "rejected") throw history.reason;
-  if (!Array.isArray(history.value.removed)) throw new Error("The list of removed forms is unavailable.");
-  if (result.status === "rejected") throw result.reason;
-  const { forms, errors } = result.value;
-  for (const [kind, list] of [["safety", safety], ["piesa", piesa]] as const) {
-    if (list.status === "rejected") { errors.push(list.reason.message || "Safety forms are unavailable."); continue; }
-    const parents = new Set(list.value.records.map(record => record.amendment?.sourceId));
-    for (const record of list.value.records) {
-      const revision = record.amendment ? ` · Revision ${record.amendment.number}` : "";
-      forms.push({ key: kind + ":" + record.id, title: record.form.title,
-        source: record.recordNumber + revision, recordedAt: record.updatedAt, sections: [],
-        status: parents.has(record.id) ? "Previous report" : record.status === "complete" ? "Complete" : "Draft" });
-    }
-  }
-  return { forms, errors, removed: history.value.removed };
+function summary(index: JobFormIndex): FormList {
+  return { forms: index.forms.map(item => ({ ...item, sections: [] })), errors: [],
+    removed: index.forms.filter(item => item.removed).map(item => item.removalKey) };
 }
 
-export function TradeJobAnswersPanel({ active: visiblePage, refreshKey, user, workOrderId, onOpen, onAdd, onAddActivity, canManage, onChanged, supportReadOnly }: {
-  active: boolean; refreshKey: number; supportReadOnly?: boolean; user: User; workOrderId: string; onOpen?: (key: string) => void; onAdd?: () => void;
+export function TradeJobAnswersPanel({ initialIndex, active: visiblePage, refreshKey, user, workOrderId, onOpen, onAdd, onAddActivity, canManage, onChanged, supportReadOnly }: {
+  initialIndex?: JobFormIndex; active: boolean; refreshKey: number; supportReadOnly?: boolean; user: User; workOrderId: string; onOpen?: (key: string) => void; onAdd?: () => void;
   onAddActivity?: () => void; canManage?: boolean; onChanged?: () => Promise<void>;
 }) {
   const request = useTradeBusinessFetch();
@@ -50,11 +28,14 @@ export function TradeJobAnswersPanel({ active: visiblePage, refreshKey, user, wo
   const [error, setError] = useState("");
   const [load, setLoad] = useState<{ workOrderId: string; request: typeof request; uid: string; result: FormList } | null>(null);
   const [selected, setSelected] = useState("");
+  const [confirming, setConfirming] = useState("");
+  const [notice, setNotice] = useState("");
+  const previousIndex = useRef<JobFormIndex | undefined>(undefined);
   useEffect(() => {
-    if (visiblePage || !selected) return;
-    const frame = window.requestAnimationFrame(() => setSelected(""));
+    if (visiblePage || (!selected && !confirming)) return;
+    const frame = window.requestAnimationFrame(() => { setSelected(""); setConfirming(""); });
     return () => window.cancelAnimationFrame(frame);
-  }, [visiblePage, selected]);
+  }, [visiblePage, selected, confirming]);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -66,14 +47,32 @@ export function TradeJobAnswersPanel({ active: visiblePage, refreshKey, user, wo
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('The saved forms response was invalid.');
       return body as T;
     };
-    void jobForms(read, workOrderId).then(result => {
-      if (active) setLoad({ workOrderId, request, uid: user.uid, result });
-    }).catch(error => {
+    const embedded = initialIndex?.workOrderId === workOrderId && previousIndex.current !== initialIndex ? initialIndex : null;
+    async function fetchList() {
+      const index = embedded ?? await read<JobFormIndex>(`/api/trade-job-forms?mode=index&workOrderId=${encodeURIComponent(workOrderId)}`);
+      if (!active) return;
+      if (index.workOrderId !== workOrderId || !Array.isArray(index.forms)) throw new Error("The forms did not match this job.");
+      previousIndex.current = initialIndex;
+      const result = summary(index);
+      const publish = (result: FormList) => { if (active) setLoad({ workOrderId, request, uid: user.uid, result }); };
+      publish(result);
+      if (!supportReadOnly && !index.hasActivities && !index.forms.some(form => form.key.startsWith("swms:"))) return;
+      // The older answer viewer is only needed for support, SWMS and governed activities.
+      const details = supportReadOnly || index.forms.some(form => form.key.startsWith("swms:"))
+        ? await loadJobAnswers(read, workOrderId) : await loadJobActivities(read, workOrderId);
+      const existing = new Map(details.forms.map(item => [item.key, item]));
+      publish({ ...result, errors: details.errors, forms: [
+        ...result.forms.map(item => existing.get(item.key) || item),
+        ...details.forms.filter(item => /^(pack|activity|planned):/.test(item.key)),
+      ] });
+    }
+    void fetchList().catch(error => {
       if (active) setLoad({ workOrderId, request, uid: user.uid, result: { forms: [], errors: [error instanceof Error ? error.message : 'The saved forms could not be loaded.'] } });
     });
     return () => { active = false; controller.abort(); };
-  }, [request, retry, user, workOrderId, refreshKey]);
-  const result = load?.workOrderId === workOrderId && load.request === request && load.uid === user.uid ? load.result : null;
+  }, [request, retry, user, workOrderId, refreshKey, initialIndex, supportReadOnly]);
+  const result = load?.workOrderId === workOrderId && load.request === request && load.uid === user.uid ? load.result
+    : initialIndex?.workOrderId === workOrderId && !retry ? summary(initialIndex) : null;
   const form = result?.forms.find(item => item.key === selected);
   function refresh() { setLoad(null); setRetry(value => value + 1); }
   const keyFor = (item: JobAnswerForm) => item.removalKey || item.key;
@@ -82,23 +81,27 @@ export function TradeJobAnswersPanel({ active: visiblePage, refreshKey, user, wo
   const archived = result?.forms.filter(item => removed.has(keyFor(item))) || [];
   async function change(item: JobAnswerForm, restore: boolean) {
     const formKey = keyFor(item);
-    const name = formKey.startsWith("rental:") ? "the rental assessment and all its modules" : item.title;
-    if (!restore && !window.confirm(`Remove ${name} from this job? You can restore it from Removed forms. Issued reports stay on file.`)) return;
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setNotice("");
     try {
       const response = await request("/api/trade-job-forms", { method: "PATCH",
         headers: { Authorization: `Bearer ${await user.getIdToken()}`, "Content-Type": "application/json" },
         body: JSON.stringify({ workOrderId, formKey, action: restore ? "restore" : "remove" }) });
       const body = await response.json();
       if (!response.ok || !body.ok) throw new Error(body.error || "The form could not be updated.");
-      setSelected(""); refresh(); await onChanged?.();
+      setSelected(""); setConfirming("");
+      setLoad(previous => previous && previous.workOrderId === workOrderId ? { ...previous,
+        result: { ...previous.result, removed: restore
+          ? previous.result.removed?.filter(key => key !== formKey)
+          : [...previous.result.removed || [], formKey] } } : previous);
+      setNotice(item.title + (restore ? " restored." : " removed. You can restore it from Removed forms."));
+      await onChanged?.();
     } catch (caught) { setError(caught instanceof Error ? caught.message : "The form could not be updated."); }
     finally { setBusy(false); }
   }
   function row(item: JobAnswerForm, restore = false) {
     const managed = /^(business|safety|rental):/.test(item.key);
     const editable = managed && canManage && item.status !== "Previous report";
-    const review = (supportReadOnly && item.sections.length > 0) || /^(swms|pack|planned|activity):/.test(item.key);
+    const review = (supportReadOnly && item.sections.length > 0) || item.key.startsWith("swms:") && item.sections.length > 0 || /^(pack|planned|activity):/.test(item.key);
     return <li className={styles.entry} key={item.key}>
       <div><strong>{item.title}</strong><small>{item.source}{item.recordedAt ? " · " + displayedDate(item.recordedAt) : ""}</small></div>
       <span className={styles.status}>{item.status}</span>
@@ -106,7 +109,13 @@ export function TradeJobAnswersPanel({ active: visiblePage, refreshKey, user, wo
         {!restore && review && <button type="button" onClick={() => setSelected(item.key)}>View</button>}
         {!restore && onOpen && !(supportReadOnly && review) && <button type="button" disabled={busy} onClick={() => onOpen(item.key)}>
           {editable ? item.status === "Complete" ? "View or revise" : "Edit" : "Open"}</button>}
-        {canManage && managed && <button type="button" disabled={busy} onClick={() => void change(item, restore)}>{restore ? "Restore" : "Remove"}</button>}
+        {canManage && managed && (confirming === item.key && !restore ?
+          <div role="group" aria-label="Confirm form removal" className={styles.actions}>
+            <span>{item.key.startsWith("rental:") ? "Remove the entire rental assessment?" : "Remove this form?"} Issued reports stay on file.</span>
+            <button type="button" disabled={busy} onClick={() => setConfirming("")}>Cancel</button>
+            <button type="button" disabled={busy} onClick={() => void change(item, false)}>{busy ? "Removing…" : "Confirm removal"}</button>
+          </div> :
+          <button type="button" disabled={busy} onClick={() => { setNotice(""); setError(""); if (restore) void change(item, true); else setConfirming(item.key); }}>{restore ? busy ? "Restoring…" : "Restore" : "Remove"}</button>)}
       </div>
     </li>;
   }
@@ -122,6 +131,7 @@ export function TradeJobAnswersPanel({ active: visiblePage, refreshKey, user, wo
       </div>
     </header>
     {error && <p role="alert">{error}</p>}
+    {notice && <p role="status" className={styles.message}>{notice}</p>}
     {!result ? <p role="status">Loading forms…</p> : <>
       {result.errors.length > 0 && <div className={styles.error} role="alert">{result.errors.map((error, index) => <p key={index}>{error}</p>)}<button type="button" onClick={refresh}>Try again</button></div>}
       {!form && <>

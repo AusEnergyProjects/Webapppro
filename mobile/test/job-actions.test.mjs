@@ -131,7 +131,7 @@ function completionHarness({ job = formlessFixture(), currentJob = job, currentQ
     findJob: async () => ++jobReads === 1 ? currentJob : updatedJob,
     getJobCompletionQueueState: async () => ++queueReads === 1 ? currentQueue : updatedQueue,
     setCompletionQueue: value => projections.push(value), setJob() {},
-    jobHasNoRequiredForms, electricalAssessmentState: emptyAssessment, safetyCheckState: emptyAssessment, jobFinishLocalBlockers, jobCompletionMessage,
+    jobForms: { project: value => value }, jobHasNoRequiredForms, electricalAssessmentState: emptyAssessment, safetyCheckState: emptyAssessment, jobFinishLocalBlockers, jobCompletionMessage,
     saveAction: async value => { writes.push(value); if (saveError) throw saveError; },
     Alert: { alert: (...args) => alerts.push(args) },
   });
@@ -204,7 +204,7 @@ test('completion double taps share one durable action', async () => {
     job, busy: '', finishingJob, setBusy() {}, setSavedMessage() {}, setCompletionQueue() {}, setJob() {},
     findJob: async () => { if (++reads === 1) await new Promise(resolve => { release = resolve; }); return job; },
     getJobCompletionQueueState: async () => ({ finish: null }),
-    jobHasNoRequiredForms, electricalAssessmentState: emptyAssessment, safetyCheckState: emptyAssessment, jobFinishLocalBlockers, jobCompletionMessage,
+    jobForms: { project: value => value }, jobHasNoRequiredForms, electricalAssessmentState: emptyAssessment, safetyCheckState: emptyAssessment, jobFinishLocalBlockers, jobCompletionMessage,
     saveAction: async value => writes.push(value), Alert: { alert: (...args) => assert.fail(args.join(': ')) },
   });
   const first = complete();

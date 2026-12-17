@@ -1,3 +1,4 @@
+import * as formIndex from '../src/lib/trade-job-form-index.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -124,7 +125,7 @@ async function fixture() {
   const issuedStore=load('src/lib/trade-issued-document-store.ts',{'cloudflare:workers':{env:{EVIDENCE:store}}});
   const sync=load('src/lib/trade-team-sync-server.ts',{'./trade-job-collaboration.ts':collaboration});
   const actors=load('src/lib/trade-message-media-access.ts',{});
-  const drafts=load('src/lib/trade-rental-correction-drafts.ts',{'./trade-rental-correction-schema-guards':guards,
+  const drafts=load('src/lib/trade-rental-correction-drafts.ts',{ './trade-job-form-index':formIndex, './trade-rental-correction-schema-guards':guards,
     './trade-message-media-access':actors,'./trade-account-predicates':predicates});
   const api=load('src/lib/trade-rental-report-server.ts',{
     'cloudflare:workers':{env:{EVIDENCE:store}},'../../db':{getD1:()=>d1},

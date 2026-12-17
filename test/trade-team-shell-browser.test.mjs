@@ -100,9 +100,12 @@ test('staff inherit the shared branded shell with scoped desktop and mobile navi
         if (width <= 780) await page.getByRole('button', { name: 'Menu', exact: true }).click();
         await page.getByRole('button', { name: 'Wattzun', exact: true }).click();
         await page.getByRole('heading', { name: 'wattzun', exact: true }).waitFor();
+        const account = page.locator('.tlink-account-trigger');
+        await account.click();
         await page.locator('header').getByRole('button', { name: 'My profile', exact: true }).click();
         await page.getByRole('heading', { name: 'profile', exact: true }).waitFor();
         assert.equal(await page.locator('nav').getByRole('button', { name: 'My profile', exact: true }).getAttribute('aria-current'), 'page');
+        await account.click();
         assert.equal(await page.getByRole('link', { name: 'Get the app', exact: true }).getAttribute('href'), '/direct-trade/field-app');
         await page.getByRole('button', { name: 'Sign out', exact: true }).click();
         assert.equal(await page.evaluate(() => window.fixtureSignedOut), true);

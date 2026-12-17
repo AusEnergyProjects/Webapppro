@@ -210,7 +210,7 @@ export function TradeDataImportWorkspace({ user, partnerType, onImported }: { us
 
   return <section className="trade-import-workspace" aria-labelledby="trade-import-title">
     <header className="trade-import-hero">
-      <div><span>Guided migration</span><h2 id="trade-import-title">Bring your business records across safely</h2><p>{partnerType === "installer" ? "Start with customer and job exports from your previous system. Match the columns, check duplicates and review before importing." : "Use a clear template, check every row, decide what to do with duplicates, then import."} A preview never changes your CRM.</p></div>
+      <div><h2 id="trade-import-title">Import data</h2><p>Preview and check duplicates before importing.</p></div>
       <aside><strong>Import safety</strong><span>{partnerType === "installer" ? "Keep your original exported files" : "Maximum 500 rows per batch"}</span><span>System IDs stay controlled by Australian Energy Assessments</span><span>{partnerType === "installer" ? "Review and resolve matches before importing" : "Seven-day rollback for unchanged records"}</span></aside>
     </header>
 

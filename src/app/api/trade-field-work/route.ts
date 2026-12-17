@@ -209,12 +209,16 @@ async function payload(access: TeamAccess, workOrderId: string, selectedVisitId 
     WHERE w.id = ? AND w.firebase_uid = ? AND w.record_status = 'active'`).bind(selectedVisit?.id || "", workOrderId, firebaseUid).first<Record<string, unknown>>();
   const [taskCount, formCount, assessmentCount, safetyCheckCount, issueCount, planCount, unsyncedCount, complianceCount, rentalReportCount, activityCount, workPackCount] = await Promise.all([
     db.prepare("SELECT COUNT(*) count FROM trade_work_order_tasks WHERE work_order_id = ? AND firebase_uid = ? AND status <> 'done'").bind(workOrderId, firebaseUid).first<Record<string, unknown>>(),
-    db.prepare("SELECT COUNT(*) count FROM trade_job_forms WHERE work_order_id = ? AND firebase_uid = ? AND status <> 'complete'").bind(workOrderId, firebaseUid).first<Record<string, unknown>>(),
+    db.prepare(`SELECT COUNT(*) count FROM trade_job_forms WHERE work_order_id = ? AND firebase_uid = ? AND status <> 'complete'
+      AND NOT EXISTS (SELECT 1 FROM trade_job_form_removals removed WHERE removed.owner_uid=trade_job_forms.firebase_uid
+        AND removed.work_order_id=trade_job_forms.work_order_id AND removed.form_key='business:' || trade_job_forms.id)`).bind(workOrderId, firebaseUid).first<Record<string, unknown>>(),
     db.prepare(`SELECT COUNT(*) count FROM trade_veu_electrical_assessments assessment
       WHERE assessment.work_order_id = ? AND assessment.owner_uid = ?
         AND NOT (${COMPLETED_ELECTRICAL_ASSESSMENT_SQL})`).bind(workOrderId, firebaseUid).first<Record<string, unknown>>(),
     db.prepare(`SELECT COUNT(*) count FROM trade_safety_checks assessment
       WHERE assessment.work_order_id = ? AND assessment.owner_uid = ?
+        AND NOT EXISTS (SELECT 1 FROM trade_job_form_removals removed WHERE removed.owner_uid=assessment.owner_uid
+        AND removed.work_order_id=assessment.work_order_id AND removed.form_key='safety:' || assessment.id)
         AND NOT (${COMPLETED_ELECTRICAL_ASSESSMENT_SQL})`).bind(workOrderId, firebaseUid).first<Record<string, unknown>>(),
     db.prepare("SELECT COUNT(*) count FROM trade_crm_job_notes WHERE work_order_id = ? AND firebase_uid = ? AND note_type = 'issue' AND issue_status = 'open'").bind(workOrderId, firebaseUid).first<Record<string, unknown>>(),
     db.prepare(`SELECT COUNT(*) count FROM trade_crm_job_plan_requirements r JOIN trade_crm_job_plans p ON p.id = r.job_plan_id AND p.firebase_uid = r.firebase_uid
@@ -223,7 +227,9 @@ async function payload(access: TeamAccess, workOrderId: string, selectedVisitId 
     db.prepare(`SELECT COUNT(*) count FROM (${UNSATISFIED_COMPLIANCE_REQUIREMENTS_SQL})`)
       .bind(workOrderId, firebaseUid).first<Record<string, unknown>>(),
     db.prepare(`SELECT COUNT(*) count FROM trade_rental_inspections
-      WHERE work_order_id = ? AND firebase_uid = ? AND status <> 'issued'`)
+      WHERE work_order_id = ? AND firebase_uid = ? AND status <> 'issued'
+      AND NOT EXISTS (SELECT 1 FROM trade_job_form_removals removed WHERE removed.owner_uid=trade_rental_inspections.firebase_uid
+        AND removed.work_order_id=trade_rental_inspections.work_order_id AND removed.form_key='rental:' || trade_rental_inspections.id)`)
       .bind(workOrderId, firebaseUid).first<Record<string, unknown>>(),
     db.prepare(`SELECT COUNT(*) count FROM (${UNFINISHED_ACTIVITY_FIELD_INTENTS_SQL})`).bind(workOrderId, firebaseUid).first<Record<string, unknown>>(),
     db.prepare(`SELECT COUNT(*) count FROM (${UNFINISHED_JOB_WORK_PACKS_SQL})`).bind(workOrderId, firebaseUid).first<Record<string, unknown>>(),

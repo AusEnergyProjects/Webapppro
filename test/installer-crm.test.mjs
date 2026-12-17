@@ -435,7 +435,7 @@ test("owner and staff CRM destinations follow the primary navigation and saved a
   assert.match(crm, /if \(staffPermissions\.canRunReports\) views\.push\("reports"\)/);
   assert.doesNotMatch(crm, /TradeTeamCentre|"team" as View/);
   assert.match(dashboard, /workspace === "team"/);
-  assert.match(dashboard, /People, access and member records/);
+  assert.match(dashboard, /<h2 id="team-workspace-title">Team<\/h2>/);
   assert.doesNotMatch(crm, /crm-more-nav/);
   assert.match(crm, /item === "import" \? "Import data"/);
   assert.match(crm, /if \(item === "jobs"\) \{ setFocusedJobId\(""\); setJobReturnTarget\(\{ kind: "jobs" \}\); \}/);

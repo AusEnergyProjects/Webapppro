@@ -122,6 +122,7 @@ type TeamMember = { id: string; displayName: string; status: string; isOwner: bo
 type AssigneeRoster = { page: number; pageSize: number; total: number; totalPages: number; search: string; capability: string };
 type AppointmentCalendarSync = { connected: number; synced: number; failed: number };
 export type Job = {
+  formIndex?: import("@/lib/trade-job-form-summary").JobFormIndex;
   id: string; workNumber: string; title: string; serviceCategory: string; siteArea: string; stage: string;
   priority: string; scheduledStart: string; scheduledEnd: string; revision: number; assigneeMemberId: string; assigneeLabel: string; sourceType: string; recordStatus?: string;
   customerSource: "trade_owned" | "public_lead_released" | "platform_private" | "internal"; crmCustomerId: string; serviceSiteId: string; pipelineStage: string; buildingType: string;
@@ -1456,7 +1457,7 @@ function InstallerCrmWorkspaceView({ jobMenu, user, teamAccess, staffPermissions
     </dialog>}
     {followUpJobId && <TradeFollowUpDialog user={user} workOrderId={followUpJobId} onClose={() => { const id=followUpJobId; setFollowUpJobId(""); requestAnimationFrame(() => { [...document.querySelectorAll<HTMLButtonElement>("[data-job-action-trigger]")].find(button => button.dataset.jobActionTrigger === id)?.focus(); }); }} />}
     {viewingJob ? <h2 className="crm-job-accessible-title" id="installer-crm-title" ref={crmHeadingRef} tabIndex={-1}>Job details</h2> : view !== "today" && <header className="crm-hero">
-      <div><h2 id="installer-crm-title" ref={crmHeadingRef} tabIndex={-1}>{mapWorkspace ? "Jobs & customer map" : view === "jobs" ? "Jobs" : view === "customers" ? "Customers" : view === "schedule" ? "Schedule" : "Business workspace"}</h2>{mapWorkspace && <p>Find your jobs and customers by location. Open Design &amp; Measure from the menu for solar designs and insulation tools.</p>}</div>
+      <div><h2 id="installer-crm-title" ref={crmHeadingRef} tabIndex={-1}>{mapWorkspace ? "Jobs & customer map" : view === "jobs" ? "Jobs" : view === "customers" ? "Customers" : view === "schedule" ? "Schedule" : view === "templates" ? "Templates" : view === "integrations" ? "Integrations" : view === "import" ? "Import data" : "Business workspace"}</h2></div>
       {!mapWorkspace && (canCreateJob || canCreateCustomer) && <div className="crm-primary-actions"><AccessibleMenu className="crm-quick-create" label="New">{(close) => <>{canCreateQuote && <button role="menuitem" type="button" onClick={() => { setNewJobSeed(null); setFocusedJobId(""); setView("jobs"); setCreating("quote"); close(); }}>Quote</button>}{canCreateJob && <button role="menuitem" type="button" onClick={() => { setNewJobSeed(null); setView("jobs"); setCreating("job"); close(); }}>Job</button>}{canCreateCustomer && allowedViews.includes("customers") && <button role="menuitem" type="button" onClick={() => { setView("customers"); setCreating("customer"); close(); }}>Customer</button>}</>}</AccessibleMenu></div>}
     </header>}
     {view !== "today" && !viewingJob && !hideNavigation && <nav className="crm-nav" aria-label={mapWorkspace ? "Map records" : "Installer CRM"}>
@@ -1509,7 +1510,7 @@ function InstallerCrmWorkspaceView({ jobMenu, user, teamAccess, staffPermissions
       onOpenReports={(!staffPermissions || staffPermissions.canRunReports) ? () => { if (onOpenFinance) onOpenFinance("reports"); else setView("reports"); } : undefined}
     />}
     {view === "jobs" && creating === "quote" && canCreateQuote && <div className="crm-view crm-create-screen">
-      <div className="crm-page-heading"><div><h3 ref={newJobHeadingRef} tabIndex={-1}>New quote</h3><p>Choose the customer and work, then add your price.</p></div><button type="button" className="crm-back-button" disabled={quickQuoteBusy} onClick={() => setCreating("")}>Back to all jobs</button></div>
+      <div className="crm-page-heading"><div><h3 ref={newJobHeadingRef} tabIndex={-1}>New quote</h3></div><button type="button" className="crm-back-button" disabled={quickQuoteBusy} onClick={() => setCreating("")}>Back to all jobs</button></div>
       <section className="crm-create-card"><TradeQuickQuoteForm user={user} canCreateCustomer={canCreateCustomer} onBusyChange={setQuickQuoteBusy} onCreated={id => { setCreating(""); setRefreshNonce(value => value + 1); openFocusedJob(id, "quote"); }} /></section>
     </div>}
     {view === "jobs" && creating === "job" && <div className="crm-view crm-create-screen">
@@ -1522,7 +1523,7 @@ function InstallerCrmWorkspaceView({ jobMenu, user, teamAccess, staffPermissions
     </div>}
 
     {!mapWorkspace && view === "jobs" && creating !== "job" && creating !== "quote" && !focusedJobId && <div className="crm-view">
-      <div className="crm-page-heading"><div><span>Job management</span><h3>{jobFilter === "lost" ? "Lost archive" : "Jobs"}</h3><p>{jobFilter === "lost" ? "Unwon opportunities, kept for reference. No scheduling or follow-up is required. Reopen one if the customer returns." : jobFilter === "awaiting_schedule" ? "Accepted or approved work without a future visit. Quotes awaiting a customer decision stay out of this list." : "Find work by customer, reference, activity, installer, suburb or status. Open only the job you need."}</p></div><button type="button" className="crm-back-button" onClick={() => openJobsForStage("", jobFilter === "lost" || jobFilter === "awaiting_schedule" ? "all" : "lost")}>{jobFilter === "lost" || jobFilter === "awaiting_schedule" ? "Back to current jobs" : "Lost archive"}</button></div>
+      <div className="crm-page-heading"><div>{jobFilter === "lost" ? <h3>Lost archive</h3> : jobFilter === "awaiting_schedule" ? <h3>Awaiting scheduling</h3> : null}</div><button type="button" className="crm-back-button" onClick={() => openJobsForStage("", jobFilter === "lost" || jobFilter === "awaiting_schedule" ? "all" : "lost")}>{jobFilter === "lost" || jobFilter === "awaiting_schedule" ? "Back to current jobs" : "Lost archive"}</button></div>
       <div className={`${registerStyles.toolbar} crm-job-toolbar`}>
         {canSearchCustomerFields && <label><span>Find a job</span><input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setJobPage(1); }} placeholder="Name, number, email, address or job ID" /></label>}
         {canSearchCustomerFields && <label><span>Last name</span><input value={jobLastName} onChange={(event) => { setJobLastName(event.target.value); setJobPage(1); }} placeholder="Filter surname" /></label>}
@@ -1563,12 +1564,12 @@ function InstallerCrmWorkspaceView({ jobMenu, user, teamAccess, staffPermissions
     {view === "schedule" && <div className="crm-view crm-dispatch-view"><TradeScheduleWorkspace user={user} permissions={staffPermissions} initialWeekStart={scheduleWeekStart} onOpenJob={(id) => openFocusedJob(id)} onOpenQuote={(!staffPermissions || staffPermissions.canViewQuotes) ? (id) => openFocusedJob(id, "quote") : undefined} /></div>}
 
     {view === "customers" && creating === "customer" && <div className="crm-view crm-create-screen">
-      <div className="crm-page-heading"><div><span>New direct customer</span><h3>Add a customer your business owns</h3><p>Contact details and the full service address remain private to your installer workspace.</p></div><button type="button" className="crm-back-button" onClick={() => setCreating("")}>Back to all customers</button></div>
+      <div className="crm-page-heading"><div><h3>New customer</h3><p>Contact details and the full service address remain private to your installer workspace.</p></div><button type="button" className="crm-back-button" onClick={() => setCreating("")}>Back to all customers</button></div>
       <section className="crm-create-card"><div className="crm-create-guidance"><strong>Privacy check</strong><p>Do not copy a person from an Australian Energy Assessments protected lead into this list. Australian Energy Assessments jobs remain redacted automatically.</p></div><CustomerForm user={user} busy={busy} onSubmit={createCustomer} /></section>
     </div>}
 
     {view === "customers" && creating !== "customer" && selectedCustomerId && <div className="crm-view crm-customer-focus">
-      <div className="crm-page-heading"><div><span>Customer workspace</span><h3>{selectedCustomerDetail?.id === selectedCustomerId ? selectedCustomerDetail.displayName : "Opening customer"}</h3><p>Contact details and linked jobs in one place.</p></div><button type="button" className="crm-back-button" onClick={() => { setSelectedCustomerId(""); setSelectedCustomerDetail(null); }}>{mapWorkspace ? "Back to map" : "Back to all customers"}</button></div>
+      <div className="crm-page-heading"><div><h3>{selectedCustomerDetail?.id === selectedCustomerId ? selectedCustomerDetail.displayName : "Opening customer"}</h3></div><button type="button" className="crm-back-button" onClick={() => { setSelectedCustomerId(""); setSelectedCustomerDetail(null); }}>{mapWorkspace ? "Back to map" : "Back to all customers"}</button></div>
       {selectedCustomerDetail?.id === selectedCustomerId ? <>
         <CustomerQa key={selectedCustomerDetail.id} customerId={selectedCustomerDetail.id} jobs={selectedCustomerJobs}
           target={navigationTarget?.kind === "customer" && navigationTarget.id === selectedCustomerId && navigationTarget.customerSection === "qa" ? navigationTarget : undefined} />
@@ -1577,7 +1578,7 @@ function InstallerCrmWorkspaceView({ jobMenu, user, teamAccess, staffPermissions
     </div>}
 
     {!mapWorkspace && view === "customers" && creating !== "customer" && !selectedCustomerId && <div className="crm-view">
-      <div className="crm-page-heading"><div><span>Contacts you own</span><h3>Your customers</h3><p>Search the customer index, then open only the record you need. Add customers from New. Australian Energy Assessments protected households never appear here.</p></div></div>
+      <p className="crm-form-note">Australian Energy Assessments protected households never appear here.</p>
       <div className="crm-customer-toolbar crm-customer-register-toolbar">
         <label><span>Created from</span><input type="date" value={customerCreatedFrom} data-date-range-group="installer-customer-created" data-date-range-role="start" onChange={(event) => { setCustomerCreatedFrom(event.target.value); setCustomerPage(1); setSelectedCustomerIds([]); }} /></label>
         <label><span>Created to</span><input type="date" value={customerCreatedTo} data-date-range-group="installer-customer-created" data-date-range-role="end" onChange={(event) => { setCustomerCreatedTo(event.target.value); setCustomerPage(1); setSelectedCustomerIds([]); }} /></label>
@@ -1642,7 +1643,7 @@ function InstallerCrmWorkspaceView({ jobMenu, user, teamAccess, staffPermissions
     </div>}
 
     {view === "templates" && <div className="crm-view crm-template-view">
-      <div className="crm-page-heading"><div><span>Repeatable quality</span><h3>Job templates</h3><p>Save the scope and checklist once, then start consistent jobs without rebuilding the same record in the office or field.</p></div><button type="button" className="crm-new-button" onClick={() => { setNewJobSeed(null); setView("jobs"); setCreating("job"); }}>Use a template</button></div>
+      <div className="crm-page-heading"><div><h3>Job templates</h3></div><button type="button" className="crm-new-button" onClick={() => { setNewJobSeed(null); setView("jobs"); setCreating("job"); }}>Use a template</button></div>
       <div className="crm-template-layout">
         <section className="crm-card crm-template-create"><header><div><span>New reusable workflow</span><h3>Create a template</h3></div></header><form className="crm-form" onSubmit={createTemplate}><div className="crm-form-grid"><label><span>Template name</span><input name="name" required maxLength={100} placeholder="Standard heat pump install" /></label><label><span>Default job title</span><input name="title" maxLength={160} placeholder="Heat pump hot water installation" /></label><label><span>Work type</span><select name="serviceCategory">{serviceOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label><label><span>Priority</span><select name="priority"><option value="standard">Standard</option><option value="low">Low</option><option value="high">High</option><option value="urgent">Urgent</option></select></label><label className="wide"><span>Default scope and access notes</span><textarea name="description" maxLength={3000} rows={4} placeholder="The repeatable scope, exclusions and site preparation" /></label><label className="wide"><span>Checklist, one item per line</span><textarea name="taskTitles" maxLength={4200} rows={7} placeholder={"Confirm isolation and site safety\nRecord installed model and serial\nPhotograph completed work\nComplete customer handover"} /><small>Up to 24 clear tasks are copied into every job created from this template.</small></label></div><button className="btn" disabled={busy === "create-template"}>{busy === "create-template" ? "Saving..." : "Save template"}</button></form></section>
         <section className="crm-card crm-template-library"><header><div><span>Template library</span><h3>{templates.length} saved workflow{templates.length === 1 ? "" : "s"}</h3></div></header>{templates.length ? <div>{templates.map((template) => <article key={template.id}><div><span>{serviceLabels[template.serviceCategory] || template.serviceCategory}</span><strong>{template.name}</strong><p>{template.title || "Job title added when used"}</p><small>{template.taskTitles.length} checklist item{template.taskTitles.length === 1 ? "" : "s"} | {template.priority} priority</small></div><button type="button" disabled={busy === `template:${template.id}`} onClick={() => void crmRequest("PATCH", { action: "archive_template", templateId: template.id }, `template:${template.id}`, "Template archived.")}>Archive</button></article>)}</div> : <div className="crm-empty"><strong>No templates yet</strong><span>Create the first repeatable workflow for your most common job.</span></div>}</section>
@@ -2101,7 +2102,7 @@ export function JobDetail({ jobMenu, backButton, job, customer, sites, user, bus
     </section>}
     {canViewFieldEvidence && <section className="crm-job-section" hidden={activeTab !== "files" && activeTab !== "forms"} aria-label="Job files and forms">
       {formsOpened && <div hidden={!formList} id="job-forms-list">
-        <TradeJobAnswersPanel active={formList} refreshKey={job.revision + filesRevision} supportReadOnly={supportReadOnly} key={job.id} user={user} workOrderId={job.id}
+        <TradeJobAnswersPanel initialIndex={job.formIndex} active={formList} refreshKey={job.revision + filesRevision} supportReadOnly={supportReadOnly} key={job.id} user={user} workOrderId={job.id}
         canManage={canManageFieldEvidence && job.stage !== "cancelled"} onChanged={refreshJobFiles}
         onOpen={openAttachedForm} onAdd={canAddForms ? () => openFileSection("job-files-form-library") : undefined}
         onAddActivity={canAddForms ? () => openFileSection("job-files-add-activity") : undefined} />

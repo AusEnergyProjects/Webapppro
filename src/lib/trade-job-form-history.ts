@@ -10,7 +10,7 @@ const sources = {
   rental: "SELECT id,work_order_id,firebase_uid owner_uid FROM trade_rental_inspections",
 };
 
-async function completedForm(db: D1Database, owner: string, job: string, id: string, version: number) {
+export async function completedForm(db: D1Database, owner: string, job: string, id: string, version: number) {
   if (!Number.isSafeInteger(version) || version < 0) throw new TradeJobFormError(400, "Choose a saved report.");
   const row = await db.prepare(`SELECT f.*, r.answers revised_answers, r.completed_at revised_at
     FROM trade_job_forms f LEFT JOIN trade_job_form_revisions r

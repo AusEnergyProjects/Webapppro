@@ -93,7 +93,10 @@ async function setup(browser, width, bundle) {
       case "/api/trade-team/work-packs": result = { ok: true, instances: [] }; break;
       case "/api/trade-rental-inspections": result = rental; break;
       case "/api/field/job-activities": result = { ok: true, revision: 1, canAdd: false, rentalModules: [{ id: "minimum_standards", title: assessmentModule.title, added: true, unavailableReason: "" }] }; break;
-      case "/api/trade-job-forms": result = { ok: true, templates: [], forms: [], removed: [] }; break;
+      case "/api/trade-job-forms": result = url.searchParams.get("mode") === "index"
+        ? { workOrderId: jobId, forms: [{ key: "rental:" + assessmentModule.id, title: assessmentModule.title,
+          status: "Complete", source: "Rental assessment", removed: false, removalKey: "rental:" + rental.inspection.id }], canManage: false, hasActivities: false }
+        : { ok: true, templates: [], forms: [], removed: [] }; break;
       case "/api/trade-safety-checks": result = { ok: true, records: [], canManage: false }; break;
       case "/api/trade-job-quote-photos": result = { ok: true, acceptedPhotos: [] }; break;
       case "/api/trade-swms": result = { ok: true, record: null, available: false, capabilities: { canEdit: false, canSign: false, reason: "No SWMS has been added to this job." } }; break;

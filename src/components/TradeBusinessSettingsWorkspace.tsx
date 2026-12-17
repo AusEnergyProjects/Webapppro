@@ -715,12 +715,7 @@ export function TradeBusinessSettingsWorkspace({
       aria-labelledby="business-settings-title"
     >
       <div className="dashboard-panel-heading">
-        <span>Business settings</span>
-        <h2 id="business-settings-title">Your account, brand and documents</h2>
-        <p>
-          Manage the business once. The same saved details flow into work,
-          customer documents and account communication.
-        </p>
+        <h2 id="business-settings-title">Business settings</h2>
       </div>
 
       <div style={settingsShellStyle}>
