@@ -29,6 +29,43 @@ test('schedule plus menu offers permission-aware job, quote and invoice actions'
   assert.doesNotMatch(work, /commercialJobs\.map/);
 });
 
+test('next visit opens the right job and offers phone and maps only with usable, unprotected details', async () => {
+  const component = work.slice(work.indexOf('function NextVisit('), work.indexOf('function JobCard('));
+  const compiled = ts.transpileModule(component, { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const contact = {};
+  new Function('exports', ts.transpileModule(read('../src/lib/appointment-actions.ts'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  }).outputText)(contact);
+  const routes = [], links = [], alerts = [];
+  const scope = {
+    React: { createElement: (type, props, ...children) => ({ type, props, children }) },
+    Text: 'text', Pressable: 'button', MaterialCommunityIcons: 'icon', View: 'view', styles: {}, colours: {},
+    router: { push: route => routes.push(route) }, Linking: { openURL: async url => links.push(url) },
+    Alert: { alert: message => alerts.push(message) }, appointmentContactLinks: contact.appointmentContactLinks,
+    dayLabel: () => 'Today', effectiveJobStart: () => '',
+  };
+  const render = Function(...Object.keys(scope), compiled + '\nreturn NextVisit;')(...Object.values(scope));
+  const job = { id: '42', title: 'Private address', workNumber: 'TL-123', protectedJob: false,
+    customerPhone: '04 1234 5678', serviceAddress: '14 Queen St & Lane' };
+  const buttons = row => row.children.filter(child => child?.type === 'button');
+  const [open, call, directions] = buttons(render({ job }));
+  assert.deepEqual(links, []);
+  open.props.onPress();
+  call.props.onPress();
+  directions.props.onPress();
+  assert.deepEqual(routes, ['/job/42']);
+  assert.deepEqual(links, ['tel:0412345678', 'https://www.google.com/maps/dir/?api=1&destination=14%20Queen%20St%20%26%20Lane']);
+  const protectedRow = render({ job: { ...job, protectedJob: true } });
+  assert.equal(buttons(protectedRow).length, 1);
+  assert.match(JSON.stringify(protectedRow), /TL-123/);
+  assert.doesNotMatch(JSON.stringify(protectedRow), /Private address|Queen|1234 5678/);
+  assert.equal(buttons(render({ job: { ...job, serviceAddress: '', customerPhone: '' } })).length, 1);
+  scope.Linking.openURL = async () => { throw new Error('No dialler'); };
+  call.props.onPress();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(alerts, ['Could not open the phone app']);
+});
+
 test('the create sheet uses fresh grants, isolates closed sheets and never offers assigned-only staff a standalone quote', async () => {
   const component = work.slice(work.indexOf('function NewActions('), work.indexOf('const styles = StyleSheet.create'));
   const compiled = ts.transpileModule(component, { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 } }).outputText;

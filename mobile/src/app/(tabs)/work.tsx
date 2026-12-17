@@ -1,16 +1,16 @@
 import { useBusinessApi } from '@/lib/use-business-api';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
-import { router } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
-import { Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, AppState, Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { KeyboardAwareScrollView } from '@/components/keyboard-aware-scroll-view';
 import { JobAppointmentActions } from '@/components/job-appointment-actions';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import type { FieldPermissions } from '@/components/job-work-selection';
 
-import { appointmentSavedMessage, type AppointmentAction, type AppointmentActionResult } from '@/lib/appointment-actions';
-import { addDays, effectiveJobStart, isUnscheduledJob, isVisibleScheduleJob, matchesJobSearch, startOfWeek } from '@/lib/schedule';
+import { appointmentContactLinks, appointmentSavedMessage, type AppointmentAction, type AppointmentActionResult } from '@/lib/appointment-actions';
+import { addDays, dailyAgenda, effectiveJobStart, isUnscheduledJob, isVisibleScheduleJob, localWorkDate, matchesJobSearch, startOfWeek } from '@/lib/schedule';
 import { colours, radius, spacing } from '@/lib/theme';
 import type { FieldJob } from '@/lib/types';
 import { useApp } from '@/providers/app-provider';
@@ -44,15 +44,39 @@ function jobStatusLabel(job: FieldJob) {
   return status === 'audited' && outcome ? `Audited | ${outcome}` : stageLabel(status);
 }
 
-function dateKey(value: Date | string) {
-  const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+function NextVisit({ job }: { job: FieldJob }) {
+  const { call, directions } = appointmentContactLinks(job, null);
+  const title = job.protectedJob ? job.workNumber : job.title || job.workNumber;
+
+  async function openLink(url: string, fallback: string) {
+    try {
+      await Linking.openURL(url);
+    } catch {
+      Alert.alert(fallback, 'Open the job for details.');
+    }
+  }
+
+  return (
+    <View style={styles.nextVisit}>
+      <Pressable accessibilityRole="button" onPress={() => router.push(`/job/${job.id}`)} style={styles.visitIdentity}>
+        <Text style={styles.toggleText}>Next visit · {dayLabel(effectiveJobStart(job))}</Text>
+        <Text numberOfLines={2} style={styles.nextTitle}>{title}</Text>
+      </Pressable>
+      {call ? <Pressable accessibilityRole="link" accessibilityLabel="Call next customer" onPress={() => void openLink(call, 'Could not open the phone app')} style={styles.jobActions}>
+        <MaterialCommunityIcons name="phone-outline" size={24} color={colours.green} />
+      </Pressable> : null}
+      {directions ? <Pressable accessibilityRole="link" accessibilityLabel="Directions to next visit" onPress={() => void openLink(directions, 'Could not open directions')} style={styles.jobActions}>
+        <MaterialCommunityIcons name="directions" size={25} color={colours.green} />
+      </Pressable> : null}
+    </View>
+  );
 }
 
-function JobCard({ job, onActions }: { job: FieldJob; onActions: (job: FieldJob) => void }) {
+function JobCard({ job, reason, onActions }: { job: FieldJob; reason?: string; onActions: (job: FieldJob) => void }) {
   const done = job.tasks.filter((task) => task.status === 'done').length;
   const rental = job.rentalInspection;
+  const start = effectiveJobStart(job);
+  const reschedule = job.stage === 'no_show' || job.lifecycleStatus === 'no_show';
   return (
     <Pressable accessibilityRole="button" onPress={() => router.push(`/job/${job.id}`)} style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
       <View style={styles.cardTop}>
@@ -61,16 +85,16 @@ function JobCard({ job, onActions }: { job: FieldJob; onActions: (job: FieldJob)
         </View>
         <Pressable accessibilityRole="button" accessibilityLabel={`Actions for ${job.workNumber}`} onPress={(event) => { event.stopPropagation(); onActions(job); }} style={styles.jobActions}><MaterialCommunityIcons name="dots-vertical" color={colours.ink} size={26} /></Pressable>
       </View>
+      {reason ? <Text style={styles.reason}>{reason}</Text> : null}
       <Text style={styles.jobTitle}>{job.title || 'Field job'}</Text>
       {!job.protectedJob && job.customerName ? <Text style={styles.factText}>{job.customerName}</Text> : null}
-      <View style={styles.fact}><MaterialCommunityIcons name="clock-outline" color={colours.muted} size={19} /><Text style={styles.factText}>{job.stage === 'no_show' || job.lifecycleStatus === 'no_show' ? 'Ready to reschedule' : dayLabel(effectiveJobStart(job))}</Text></View>
+      {(!reason || start) ? <View style={styles.fact}><MaterialCommunityIcons name="clock-outline" color={colours.muted} size={19} /><Text style={styles.factText}>{reschedule ? 'Ready to reschedule' : dayLabel(start)}</Text></View> : null}
       <View style={styles.fact}><MaterialCommunityIcons name={job.protectedJob ? 'shield-lock-outline' : 'map-marker-outline'} color={job.protectedJob ? colours.green : colours.muted} size={19} /><Text numberOfLines={2} style={styles.factText}>{job.protectedJob ? `${job.siteArea || 'Service region'} | Australian Energy Assessments protected` : job.serviceAddress || job.siteArea || 'Address available when assigned'}</Text></View>
-      <View style={styles.progressRow}><Text style={styles.progressText}>{rental
+      {rental || job.tasks.length > 0 ? <View style={styles.progressRow}><Text style={styles.progressText}>{rental
         ? rental.status === 'issued'
           ? `Rental report issued | ${rental.progress.evidenceFiles} evidence files`
           : `${rental.progress.completeModules} of ${rental.progress.moduleTotal} assessment modules complete`
-        : job.tasks.length ? `${done} of ${job.tasks.length} checklist items complete`
-          : (job.complianceIntents?.length || job.forms?.length) ? 'Open job forms and details' : 'Open job details'}</Text><MaterialCommunityIcons name="chevron-right" color={colours.green} size={24} /></View>
+        : `${done} of ${job.tasks.length} checklist items complete`}</Text><MaterialCommunityIcons name="chevron-right" color={colours.green} size={24} /></View> : null}
     </Pressable>
   );
 }
@@ -85,20 +109,49 @@ export default function WorkScreen() {
     const patch = jobPatches[job.id];
     return patch && (patch.revision ?? 0) > job.revision ? { ...job, ...patch } : job;
   }).filter(isVisibleScheduleJob), [jobs, jobPatches, deletedJobs]);
-  const [selectedDate, setSelectedDate] = useState(() => new Date());
-  const weekStart = useMemo(() => startOfWeek(selectedDate), [selectedDate]);
-  const [showUnscheduled, setShowUnscheduled] = useState(false);
+  const [now, setNow] = useState(() => new Date());
+  const [pickedDate, setPickedDate] = useState<Date | null>(null);
+  const [filter, setFilter] = useState<'day' | 'unscheduled' | 'todo'>('day');
+  useFocusEffect(useCallback(() => {
+    const refreshTime = () => setNow(new Date());
+    refreshTime();
+    const timer = setInterval(refreshTime, 60_000);
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') refreshTime();
+    });
+    return () => { clearInterval(timer); subscription.remove(); };
+  }, []));
+  const today = localWorkDate(now);
+  const selectedDate = pickedDate ?? now;
+  const selectedKey = localWorkDate(selectedDate);
+  const { next, due } = useMemo(() => dailyAgenda(visibleJobs, now), [visibleJobs, now]);
   const [search, setSearch] = useState('');
   const searching = Boolean(search.trim());
   const searchResults = useMemo(() => visibleJobs.filter((job) => matchesJobSearch(job, search)), [visibleJobs, search]);
-  const week = useMemo(() => Array.from({ length: 7 }, (_, index) => addDays(weekStart, index)), [weekStart]);
-  const selectedKey = dateKey(selectedDate);
-  const selectedJobs = useMemo(() => visibleJobs
-    .filter((job) => dateKey(effectiveJobStart(job)) === selectedKey)
-    .sort((left, right) => Date.parse(effectiveJobStart(left)) - Date.parse(effectiveJobStart(right))), [visibleJobs, selectedKey]);
+  const week = useMemo(() => {
+    const start = startOfWeek(selectedDate);
+    return Array.from({ length: 7 }, (_, index) => addDays(start, index));
+  }, [selectedDate]);
+  const scheduled = useMemo(() => {
+    const days = new Map<string, FieldJob[]>();
+    for (const job of visibleJobs) {
+      const start = effectiveJobStart(job);
+      if (!start) continue;
+      const key = localWorkDate(new Date(start));
+      const day = days.get(key) ?? [];
+      day.push(job);
+      days.set(key, day);
+    }
+    for (const day of days.values()) {
+      day.sort((a, b) => Date.parse(effectiveJobStart(a)) - Date.parse(effectiveJobStart(b)));
+    }
+    return days;
+  }, [visibleJobs]);
   const unscheduledJobs = useMemo(() => visibleJobs.filter(isUnscheduledJob), [visibleJobs]);
-  const showingBacklog = showUnscheduled && unscheduledJobs.length > 0;
-  const dayJobs = showingBacklog ? unscheduledJobs : selectedJobs;
+  const showingBacklog = filter === 'unscheduled' && unscheduledJobs.length > 0;
+  const showingTasks = filter === 'todo' && due.length > 0;
+  const showingDay = !showingBacklog && !showingTasks;
+  const dayJobs = showingBacklog ? unscheduledJobs : scheduled.get(selectedKey) ?? [];
   const selectedLabel = selectedDate.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long' });
   const [createOpen, setCreateOpen] = useState(false);
 
@@ -114,8 +167,8 @@ export default function WorkScreen() {
   }
 
   function selectDay(date: Date) {
-    setShowUnscheduled(false);
-    setSelectedDate(date);
+    setFilter('day');
+    setPickedDate(localWorkDate(date) === localWorkDate() ? null : date);
   }
 
   return (
@@ -144,9 +197,9 @@ export default function WorkScreen() {
             <Pressable accessibilityRole="button" accessibilityLabel="Next week" onPress={() => selectDay(addDays(selectedDate, 7))} style={styles.iconButton}><MaterialCommunityIcons name="chevron-right" size={26} color={colours.ink} /></Pressable>
           </View>
           <View style={styles.dayStrip}>{week.map((date) => {
-            const key = dateKey(date);
-            const active = key === selectedKey && !showingBacklog;
-            const count = visibleJobs.filter((job) => dateKey(effectiveJobStart(job)) === key).length;
+            const key = localWorkDate(date);
+            const active = key === selectedKey && showingDay;
+            const count = scheduled.get(key)?.length ?? 0;
             const label = date.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long' });
             return <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected: active }}
               accessibilityLabel={`${label}, ${count} ${count === 1 ? 'job' : 'jobs'}`}
@@ -157,21 +210,30 @@ export default function WorkScreen() {
             </Pressable>;
           })}</View>
         </View>
+        {showingDay && selectedKey === today && next ? <NextVisit job={next} /> : null}
         <View style={styles.dayHeading}>
-          <Text accessibilityRole="header" style={styles.section}>{showingBacklog ? 'Unscheduled' : dateKey(new Date()) === selectedKey ? 'Today' : selectedLabel} ({dayJobs.length})</Text>
-          {unscheduledJobs.length > 0 && (
-            <Pressable accessibilityRole="button" onPress={() => setShowUnscheduled(!showingBacklog)} style={styles.scheduleToggle}>
-              <Text style={styles.toggleText}>{showingBacklog ? 'Back to day' : `Unscheduled (${unscheduledJobs.length})`}</Text>
+          <Text accessibilityRole="header" style={styles.section}>{showingTasks ? 'To do' : showingBacklog ? 'Unscheduled' : today === selectedKey ? 'Today' : selectedLabel} ({showingTasks ? due.length : dayJobs.length})</Text>
+          {!showingDay ? (
+            <Pressable accessibilityRole="button" onPress={() => setFilter('day')} style={styles.scheduleToggle}>
+              <Text style={styles.toggleText}>Back to day</Text>
             </Pressable>
-          )}
+          ) : <>
+            {due.length > 0 && <Pressable accessibilityRole="button" accessibilityLabel={`To do, ${due.length} ${due.length === 1 ? 'job' : 'jobs'}`} onPress={() => setFilter('todo')} style={styles.scheduleToggle}>
+              <Text style={styles.reason}>To do ({due.length})</Text>
+            </Pressable>}
+            {unscheduledJobs.length > 0 && <Pressable accessibilityRole="button" onPress={() => setFilter('unscheduled')} style={styles.scheduleToggle}>
+              <Text style={styles.toggleText}>Unscheduled ({unscheduledJobs.length})</Text>
+            </Pressable>}
+          </>}
         </View>
-        {dayJobs.map((job) => <JobCard key={job.id} job={job} onActions={setActionJob} />)}
-        {!dayJobs.length && !sync.running ? <View style={styles.empty}><Text style={styles.emptyTitle}>No jobs on this day</Text><Text style={styles.emptyText}>Choose another date or pull down to refresh.</Text></View> : null}
+        {showingTasks ? due.map(({ job, reason }) => <JobCard key={job.id} job={job} reason={reason} onActions={setActionJob} />)
+          : dayJobs.map((job) => <JobCard key={job.id} job={job} onActions={setActionJob} />)}
+        {showingDay && !dayJobs.length && !sync.running ? <View style={styles.empty}><Text style={styles.emptyTitle}>No jobs on this day</Text><Text style={styles.emptyText}>Choose another date or pull down to refresh.</Text></View> : null}
         </>}
       </KeyboardAwareScrollView>
       {actionJob ? <JobAppointmentActions key={actionJob.id} job={actionJob} online={sync.online} onClose={() => setActionJob(null)} onSaved={appointmentSaved} /> : null}
       {createOpen && <NewActions key={JSON.stringify([user?.localOwnerKey, sync.online])} onClose={() => setCreateOpen(false)} />}
-      <Pressable accessibilityRole="button" accessibilityLabel="Open new action menu" onPress={() => setCreateOpen(true)} style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}><MaterialCommunityIcons name="plus" color={colours.white} size={28} /><Text style={styles.addButtonText}>New</Text></Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel="Open new action menu" onPress={() => setCreateOpen(true)} style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}><MaterialCommunityIcons name="plus" color={colours.forest} size={28} /><Text style={styles.addButtonText}>New</Text></Pressable>
     </SafeAreaView>
   );
 }
@@ -245,7 +307,11 @@ const styles = StyleSheet.create({
   content: { padding: spacing.md, gap: spacing.sm, paddingBottom: 112 },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colours.surface, borderRadius: radius.md, borderColor: colours.line, borderWidth: 1, paddingHorizontal: spacing.sm, minHeight: 54 },
   searchInput: { flex: 1, minWidth: 0, minHeight: 52, color: colours.ink, fontSize: 15 },
-  addButtonText: { color: colours.white, fontWeight: '800', fontSize: 17 },
+  nextVisit: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.sm, backgroundColor: colours.mint, borderRadius: radius.md },
+  visitIdentity: { flex: 1, gap: 2, minHeight: 44, justifyContent: 'center' },
+  nextTitle: { color: colours.ink, fontWeight: '700' },
+  reason: { color: colours.amber, fontWeight: '700' },
+  addButtonText: { color: colours.forest, fontWeight: '800', fontSize: 17 },
   offline: { backgroundColor: colours.amberSoft },
   syncNote: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.sm },
   syncText: { flex: 1, color: colours.muted, fontSize: 13, lineHeight: 18 },

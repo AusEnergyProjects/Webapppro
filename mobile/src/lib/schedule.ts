@@ -1,3 +1,5 @@
+import type { FieldJob } from './types';
+
 type ScheduledJob = { appointmentStartsAt?: string; scheduledStart?: string; stage: string; lifecycleStatus?: string; appointmentStatus?: string };
 
 type SearchableJob = {
@@ -37,6 +39,47 @@ export function effectiveJobStart(job: ScheduledJob): string {
 
 export function isVisibleScheduleJob(job: ScheduledJob): boolean {
   return job.stage !== 'cancelled' && job.lifecycleStatus !== 'cancelled';
+}
+
+type AgendaJob = Pick<FieldJob, 'stage' | 'lifecycleStatus' | 'appointmentStatus' | 'scheduledStart'
+  | 'appointmentStartsAt' | 'appointmentEndsAt' | 'scheduledEnd' | 'tasks'>;
+
+export function dailyAgenda<T extends AgendaJob>(jobs: readonly T[], now: Date) {
+  const today = localWorkDate(now);
+  const due: { job: T; reason: string; order: number }[] = [];
+  let next: T | undefined;
+  let nextTime = Infinity;
+  for (const job of jobs) {
+    if (!isVisibleScheduleJob(job) || job.stage === 'completed'
+      || job.lifecycleStatus === 'completed' || job.lifecycleStatus === 'audited') continue;
+    const missed = job.stage === 'no_show' || job.lifecycleStatus === 'no_show';
+    const activeVisit = !['completed', 'cancelled', 'no_show'].includes(job.appointmentStatus);
+    const start = Date.parse(effectiveJobStart(job));
+    const end = Date.parse(Number.isFinite(Date.parse(job.appointmentStartsAt)) ? job.appointmentEndsAt : job.scheduledEnd);
+    const unfinished = activeVisit && Number.isFinite(start) && (end > start
+      ? end <= now.getTime() : localWorkDate(new Date(start)) < today);
+    if (activeVisit && start >= now.getTime() && start < nextTime) {
+      nextTime = start;
+      next = job;
+    }
+    const reasons: string[] = [];
+    if (missed) reasons.push('Reschedule');
+    else if (unfinished) reasons.push('Visit still open');
+    let tasks = 0;
+    let firstDue = Infinity;
+    for (const task of job.tasks) {
+      if (task.status !== 'pending' || !task.dueAt) continue;
+      const date = new Date(task.dueAt);
+      if (!Number.isFinite(date.getTime()) || localWorkDate(date) > today) continue;
+      tasks++;
+      firstDue = Math.min(firstDue, date.getTime());
+    }
+    if (tasks) reasons.push(`${tasks} ${tasks === 1 ? 'task' : 'tasks'} due`);
+    if (reasons.length) due.push({
+      job, reason: reasons.join(' · '), order: missed ? -Infinity : Math.min(unfinished ? start : Infinity, firstDue),
+    });
+  }
+  return { next, due: due.sort((a, b) => a.order - b.order) };
 }
 
 export function isUnscheduledJob(job: ScheduledJob): boolean {

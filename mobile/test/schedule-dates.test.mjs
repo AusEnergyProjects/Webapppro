@@ -5,7 +5,7 @@ import ts from 'typescript';
 const code = ts.transpileModule(fs.readFileSync(new URL('../src/lib/schedule.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
 const exports = {};
 new Function('exports', code)(exports);
-const { addDays, startOfWeek, effectiveJobStart, isUnscheduledJob, isVisibleScheduleJob, matchesJobSearch, localWorkDate } = exports;
+const { dailyAgenda, addDays, startOfWeek, effectiveJobStart, isUnscheduledJob, isVisibleScheduleJob, matchesJobSearch, localWorkDate } = exports;
 
 test('moving a week keeps the selected weekday and local calendar day across month and year boundaries', () => {
   for (const date of [new Date(2026, 11, 31, 15), new Date(2026, 9, 4), new Date(2027, 3, 4)]) {
@@ -57,6 +57,54 @@ test('job search finds downloaded work by multiple words regardless of appointme
   const protectedJob = { ...job, protectedJob: true };
   for (const query of ['jane', 'queen', '0412345678', 'example.com']) assert.equal(matchesJobSearch(protectedJob, query), false, query);
   assert.equal(matchesJobSearch(protectedJob, 'tl-204 vic'), true);
+});
+
+const today = new Date(2026, 11, 18, 11);
+const at = (day, hour) => new Date(2026, 11, day, hour).toISOString();
+const visit = (id, patch = {}) => ({
+  id, stage: 'scheduled', scheduledStart: at(18, 9), scheduledEnd: at(18, 10),
+  appointmentStartsAt: '', appointmentEndsAt: '', appointmentStatus: '', tasks: [], ...patch,
+});
+const pending = dueAt => ({ status: 'pending', dueAt });
+
+test('the next visit follows appointment time across days without changing the schedule order', () => {
+  const tomorrow = visit('later', { scheduledStart: at(19, 9), scheduledEnd: at(19, 10) });
+  const next = visit('next', { appointmentStartsAt: at(18, 12), appointmentEndsAt: at(18, 13) });
+  const live = visit('current', { scheduledEnd: at(18, 12) });
+  const jobs = [tomorrow, live, next];
+  const result = dailyAgenda(jobs, today);
+  assert.equal(result.next, next);
+  assert.deepEqual(result.due, []);
+  assert.equal(dailyAgenda(jobs, new Date(at(18, 14))).next, tomorrow);
+  assert.deepEqual(jobs, [tomorrow, live, next]);
+});
+
+test('to do shows one row per job, with missed visits first and only unfinished tasks due by local midnight', () => {
+  const open = visit('open', { tasks: [pending(at(18, 23)), pending(at(17, 20)), pending(at(19, 0)),
+    pending(''), pending('invalid'), { status: 'done', dueAt: at(18, 8) }] });
+  const missed = visit('missed', { lifecycleStatus: 'no_show', appointmentStartsAt: at(19, 11) });
+  const unscheduled = visit('todo', { scheduledStart: '', tasks: [pending(at(18, 22))] });
+  const { due, next } = dailyAgenda([open, unscheduled, missed], today);
+  assert.equal(next, undefined);
+  assert.deepEqual(due.map(({ job, reason }) => [job.id, reason]), [
+    ['missed', 'Reschedule'], ['open', 'Visit still open · 2 tasks due'], ['todo', '1 task due'],
+  ]);
+});
+
+test('closed visits, cancelled work and audited jobs never become open visits or next stops', () => {
+  for (const patch of [{ stage: 'cancelled' }, { lifecycleStatus: 'cancelled' }, { stage: 'completed' },
+    { lifecycleStatus: 'completed' }, { lifecycleStatus: 'audited' }, { appointmentStatus: 'completed' }, { appointmentStatus: 'cancelled' }]) {
+    assert.deepEqual(dailyAgenda([visit('past', patch), visit('future', { ...patch, scheduledStart: at(19, 8) })], today), { due: [], next: undefined });
+  }
+});
+
+test('an unknown end time waits until tomorrow and a real overnight appointment stays open until its end', () => {
+  const unknown = visit('unknown', { appointmentStartsAt: at(18, 8), appointmentEndsAt: '' });
+  const overnight = visit('overnight', { scheduledStart: at(18, 8), scheduledEnd: at(19, 2) });
+  const jobs = [unknown, overnight];
+  assert.deepEqual(dailyAgenda(jobs, today).due, []);
+  assert.deepEqual(dailyAgenda(jobs, new Date(at(19, 0))).due.map(item => item.job.id), ['unknown']);
+  assert.equal(dailyAgenda(jobs, new Date(at(19, 2))).due.length, 2);
 });
 
 test('time entries use the worker local calendar day including around midnight', () => {
