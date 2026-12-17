@@ -1744,6 +1744,7 @@ async function assertCustomerDetailAccess(identity: CrmIdentity, customerId: str
 
 export async function GET(request: Request) {
   if (!sameOrigin(request)) return adminJson({ ok: false, error: "Request origin was not accepted." }, 403);
+  const startedAt = performance.now();
   try {
     const identity = await crmIdentity(request);
     const url = new URL(request.url);
@@ -1811,7 +1812,11 @@ export async function GET(request: Request) {
       const id = cleanAdminText(url.searchParams.get("id"), 180);
       if (!id) return adminJson({ ok: false, error: "Choose a CRM record." }, 400);
       if (resource === "customer") await assertCustomerDetailAccess(identity, id);
-      return adminJson({ ok: true, access: accessPayload, ...(await crmDetail(identity, resource, id)) });
+      const authorisedAt = performance.now();
+      const response = adminJson({ ok: true, access: accessPayload, ...(await crmDetail(identity, resource, id)) });
+      // Keep the timing on this private response, without adding a telemetry write to job opening.
+      response.headers.set("Server-Timing", `access;dur=${Math.round(authorisedAt - startedAt)}, detail;dur=${Math.round(performance.now() - authorisedAt)}`);
+      return response;
     }
     return adminJson({ ok: true, access: accessPayload, ...(await crmBootstrap(identity)) });
   } catch (error) { return errorResponse(error); }

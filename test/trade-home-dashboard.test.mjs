@@ -397,6 +397,7 @@ test("Opening a job skips the account timezone query while Home retains it", asy
   const owner = api(f, { isOwner: true });
   const detail = await owner.get("mode=detail&resource=job&id=one");
   assert.equal(detail.status, 200);
+  assert.match(detail.headers.get("server-timing"), /^access;dur=\d+, detail;dur=\d+$/);
   assert.deepEqual((await detail.json()).job, { id: "one", uid: "owner" });
   const timezoneReads = () => f.queries.filter(sql => sql.includes("SELECT address_state FROM trade_accounts")).length;
   assert.equal(timezoneReads(), 0);

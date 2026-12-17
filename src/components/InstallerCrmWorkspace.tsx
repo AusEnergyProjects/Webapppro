@@ -921,6 +921,10 @@ function InstallerCrmWorkspaceView({ takeLinkedJob, jobMenu, user, teamAccess, s
   }, [creating, customerIndexKey, customerIndexText, customerLayout, customerPreferencesReady, loadCustomerIndex, mapWorkspace, refreshNonce, selectedCustomerId, setStatus, view]);
 
   useEffect(() => {
+    if (view === "jobs" && focusedJobId) window.scrollTo({ top: 0, behavior: "instant" });
+  }, [focusedJobId, view]);
+
+  useEffect(() => {
     discardPreparedJob();
   }, [discardPreparedJob, indexedJobs, view, refreshNonce]);
 
@@ -1538,6 +1542,9 @@ function InstallerCrmWorkspaceView({ takeLinkedJob, jobMenu, user, teamAccess, s
         {openingJob && <header className="crm-opening-job">
           <div><small>{openingJob.workNumber}</small><h3>{openingJob.title}</h3>
             {openingJob.siteArea && <p>{openingJob.siteArea}</p>}
+            <p>{[openingJob.pipelineStage === "lost" ? "Lost" : lifecycleLabel(openingJob.jobRegister.operationalStatus),
+              openingJob.jobRegister.scheduleDate && dateLabel(openingJob.jobRegister.scheduleDate, openingJob.jobRegister.scheduleDate.includes("T")),
+              openingJob.jobRegister.assignedWorker].filter(Boolean).join(" · ")}</p>
           </div>
           <button type="button" onClick={closeFocusedJob}>Back to jobs</button>
         </header>}

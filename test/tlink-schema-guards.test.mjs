@@ -344,6 +344,24 @@ test("cold TLink schema checks use one read batch and completed warm checks do n
   } finally { database.close(); }
 });
 
+test("a new worker reads only TLink triggers once when the schema is current", async () => {
+  const database = schemaDatabase();
+  try {
+    await ensureTlinkSchemaGuards(testD1(database));
+    const base = testD1(database);
+    const reads = [];
+    const worker = { ...base, prepare(sql) {
+      if (/SELECT name, sql FROM sqlite_schema WHERE type = .trigger./.test(sql)) reads.push(sql);
+      return base.prepare(sql);
+    } };
+    await ensureTlinkSchemaGuards(worker);
+    assert.equal(reads.length, 1);
+    assert.match(reads[0], /name IN .*json_each/);
+    const names = TLINK_SCHEMA_GUARD_DEFINITIONS.map(entry => entry.name);
+    assert.deepEqual(database.prepare(reads[0]).all(JSON.stringify(names)).map(row => row.name).sort(), names.sort());
+  } finally { database.close(); }
+});
+
 test("incomplete or failed schema batches cannot mark TLink ready or install guards", async () => {
   for (const corrupt of [
     results => results.slice(1),
