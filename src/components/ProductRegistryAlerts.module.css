@@ -1,0 +1,7 @@
+.alert { display: grid; gap: .5rem; padding: .9rem 1rem; margin-bottom: 1rem; border: 1px solid #ce933e; border-radius: 12px; background: #fff8e9; color: #603700; font-size: .9rem; line-height: 1.45; overflow-wrap: anywhere; }
+.alert p { margin: 0; }
+.head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+.head > button { color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 8px; min-height: 40px; padding: .4rem .75rem; font-weight: 600; cursor: pointer; }
+:global(html[data-tlink-colour-mode="night"]) .alert { color: #ffe9bc; background: #372d20; }
+.alert details { overflow-wrap: anywhere; min-width: 0; }
+.alert table { width: 100%; table-layout: fixed; }

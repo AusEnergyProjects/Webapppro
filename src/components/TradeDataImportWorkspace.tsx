@@ -208,11 +208,11 @@ export function TradeDataImportWorkspace({ user, partnerType, onImported }: { us
   if (dataforceMode && partnerType === "installer") return <TradeDataforceImportWorkspace user={user} initialSource={dataforceSource} importFormat={jobImportFormat} onImported={onImported} onBack={() => { setDataforceMode(false); setDataforceSource(null); }} />;
   const TemplateContainer = partnerType === "installer" ? "details" : "section";
 
-  return <section className="trade-import-workspace" aria-labelledby="trade-import-title">
-    <header className="trade-import-hero">
+  return <section className="trade-import-workspace" aria-labelledby={partnerType === "installer" ? "installer-crm-title" : "trade-import-title"}>
+    {partnerType === "supplier" && <header className="trade-import-hero">
       <div><h2 id="trade-import-title">Import data</h2><p>Preview and check duplicates before importing.</p></div>
-      <aside><strong>Import safety</strong><span>{partnerType === "installer" ? "Keep your original exported files" : "Maximum 500 rows per batch"}</span><span>System IDs stay controlled by Australian Energy Assessments</span><span>{partnerType === "installer" ? "Review and resolve matches before importing" : "Seven-day rollback for unchanged records"}</span></aside>
-    </header>
+      <aside><strong>Import safety</strong><span>Maximum 500 rows per batch</span><span>System IDs stay controlled by Australian Energy Assessments</span><span>Seven-day rollback for unchanged records</span></aside>
+    </header>}
 
     <ol className="trade-import-steps" aria-label="Import steps">
       <li className="active"><span>1</span><strong>Choose</strong><small>Pick the record type</small></li>
@@ -221,7 +221,7 @@ export function TradeDataImportWorkspace({ user, partnerType, onImported }: { us
       <li className={activeBatch && activeBatch.status !== "preview" ? "active" : ""}><span>4</span><strong>Finish</strong><small>Import or rollback</small></li>
     </ol>
 
-    {partnerType === "installer" && <section className="trade-import-choose"><div className="trade-import-type-grid"><button type="button" onClick={() => { setDataforceSource(null); setJobImportFormat("csv"); setDataforceMode(true); }}><span>One file or a linked pair</span><strong>Import customers and jobs</strong><small>Use your existing CSV exports. Review matches and retain every original column.</small></button></div></section>}
+    {partnerType === "installer" && <section className="trade-import-choose"><div className="trade-import-type-grid"><button type="button" onClick={() => { setDataforceSource(null); setJobImportFormat("csv"); setDataforceMode(true); }}><span>One file or a linked pair</span><strong>Import customers and jobs</strong><small>Keep your original CSV files. Check for duplicates before importing.</small></button></div></section>}
     <TemplateContainer className="trade-import-choose">
       {partnerType === "installer" && <summary>Other formats and earlier job imports</summary>}
       <div className="trade-import-type-grid">{partnerType === "installer" && <button type="button" onClick={() => { setDataforceSource(null); setJobImportFormat("legacy"); setDataforceMode(true); }}><span>Original job export</span><strong>23-column job import</strong><small>Import the original job format or reopen an earlier saved job batch.</small></button>}{availableTypes.map((type) => <button key={type} type="button" className={importType === type ? "active" : ""} onClick={() => { setImportType(type); setActiveBatch(null); setRows([]); setSourceFile(null); setSourceHeaders([]); setMapping({}); setStatus(""); }}><span>{labels[type].eyebrow}</span><strong>{labels[type].title}</strong><small>{labels[type].description}</small></button>)}</div>

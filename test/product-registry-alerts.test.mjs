@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { build } from "esbuild";
+import { CREDITEX_CALCULATOR_REQUIRED_PRODUCT_REGISTRY_CODES, CREDITEX_PRODUCT_REGISTRY_REFRESH_DESIGNS } from "../src/lib/creditex-official-product-registry.ts";
+
+const { outputFiles } = await build({
+  entryPoints: ["src/components/ProductRegistryAlerts.tsx"], write: false, bundle: true, format: "cjs",
+  external: ["react", "react/jsx-runtime"], outfile: "product-alerts.js",
+});
+const compiled = { exports: {} };
+Function("module", "require", outputFiles.find(file => file.path.endsWith(".js")).text)(compiled, () => ({}));
+const { productRegistryAlerts } = compiled.exports;
+
+function healthy() {
+  return { ok: true, registries: CREDITEX_CALCULATOR_REQUIRED_PRODUCT_REGISTRY_CODES.map(registryCode =>
+    CREDITEX_PRODUCT_REGISTRY_REFRESH_DESIGNS[registryCode].refreshMode === "automatic"
+      ? { registryCode, status: "current", lastCheckedAt: "2026-12-16T00:00:00Z", lastAttempt: { status: "unchanged" },
+          readiness: { calculatorReady: true, refreshReady: true } }
+      : { registryCode, status: "unavailable", lastCheckedAt: null, lastAttempt: null, readiness: { refreshReady: false } }) };
+}
+
+test("a failed update appears even if the last published snapshot can still serve the calculator", () => {
+  const body = healthy();
+  assert.deepEqual(productRegistryAlerts(body), []);
+  const gems = body.registries.find(row => row.registryCode === "gems-products");
+  gems.lastAttempt = { status: "failed", message: "private detail" };
+  const alerts = productRegistryAlerts(body);
+  assert.deepEqual(alerts.map(row => row.code), ["gems-products"]);
+  assert.doesNotMatch(JSON.stringify(alerts), /private detail/);
+  gems.status = "stale";
+  gems.lastAttempt.status = "success";
+  assert.equal(productRegistryAlerts(body)[0].reason, "update overdue");
+});
+
+test("missing, duplicated and malformed registry responses cannot look healthy", () => {
+  const body = healthy();
+  body.registries = body.registries.filter(row => row.registryCode !== "nsw-tessa-products");
+  body.registries.push(body.registries.find(row => row.registryCode === "cer_sres_swh"));
+  assert.deepEqual(productRegistryAlerts(body).map(row => row.code), ["cer_sres_swh", "nsw-tessa-products"]);
+  for (const value of [null, {}, { ok: false, registries: [] }]) assert.throws(() => productRegistryAlerts(value));
+});

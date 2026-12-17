@@ -6,6 +6,7 @@ import { colours, spacing } from '@/lib/theme';
 
 export type FieldPermissions = {
   canCreateJobs: boolean; canAssignJobs: boolean; canAddForms: boolean;
+  canCreateQuickQuotes: boolean;
   canViewQuotes: boolean; canManageQuotes: boolean; canSendQuotes: boolean;
   canViewInvoices: boolean; canManageInvoices: boolean;
   canViewPriceBook: boolean; canManagePriceBook: boolean; canApplyDiscounts: boolean;

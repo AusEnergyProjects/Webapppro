@@ -1,8 +1,8 @@
 import { useBusinessApi } from '@/lib/use-business-api';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { Alert, Modal, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { KeyboardAwareScrollView } from '@/components/keyboard-aware-scroll-view';
 import { JobAppointmentActions } from '@/components/job-appointment-actions';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -50,8 +50,6 @@ function dateKey(value: Date | string) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
-type QuickAction = 'menu';
-
 function JobCard({ job, onActions }: { job: FieldJob; onActions: (job: FieldJob) => void }) {
   const done = job.tasks.filter((task) => task.status === 'done').length;
   const rental = job.rentalInspection;
@@ -78,7 +76,6 @@ function JobCard({ job, onActions }: { job: FieldJob; onActions: (job: FieldJob)
 }
 
 export default function WorkScreen() {
-  const apiRequest = useBusinessApi();
   const { jobs, sync, syncNow, refreshLocal, user } = useApp();
   const [actionJob, setActionJob] = useState<FieldJob | null>(null);
   const [jobPatches, setJobPatches] = useState<Record<string, AppointmentActionResult['jobPatch']>>({});
@@ -103,10 +100,7 @@ export default function WorkScreen() {
   const showingBacklog = showUnscheduled && unscheduledJobs.length > 0;
   const dayJobs = showingBacklog ? unscheduledJobs : selectedJobs;
   const selectedLabel = selectedDate.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long' });
-  const [quickAction, setQuickAction] = useState<QuickAction | null>(null);
-  const [commercialPermissions, setCommercialPermissions] = useState<FieldPermissions | null>(null);
-  const [permissionBusy, setPermissionBusy] = useState(false);
-  const [permissionError, setPermissionError] = useState('');
+  const [createOpen, setCreateOpen] = useState(false);
 
   function appointmentSaved(action: AppointmentAction, result: AppointmentActionResult) {
     if (!actionJob) return;
@@ -122,33 +116,6 @@ export default function WorkScreen() {
   function selectDay(date: Date) {
     setShowUnscheduled(false);
     setSelectedDate(date);
-  }
-
-  function addJob() {
-    setQuickAction(null);
-    if (user?.permissions.canCreateJobs) router.push('/new-job');
-    else Alert.alert('New jobs are controlled in TLink', 'Ask your TLink administrator to switch on Create jobs for your field access.');
-  }
-
-  function openQuickActions() {
-    setQuickAction('menu');
-    setPermissionBusy(true);
-    setPermissionError('');
-    void apiRequest<{ permissions: FieldPermissions | null }>('/api/field/access')
-      .then((result) => setCommercialPermissions(result.permissions))
-      .catch((error) => {
-        setCommercialPermissions(null);
-        setPermissionError(error instanceof Error ? error.message : 'Could not check your current Team permissions.');
-      })
-      .finally(() => setPermissionBusy(false));
-  }
-
-  function chooseCommercial(kind: 'quote' | 'invoice') {
-    const allowed = kind === 'quote' ? commercialPermissions?.canManageQuotes && commercialPermissions?.canCreateJobs : commercialPermissions?.canManageInvoices;
-    if (!sync.online) return Alert.alert('Reconnect to continue', `A new ${kind} needs a live connection.`);
-    if (!allowed) return Alert.alert(`New ${kind} is controlled in TLink`, `Ask your TLink administrator to switch on Manage ${kind === 'quote' ? 'quotes' : 'invoices'} for your field access.`);
-    setQuickAction(null);
-    router.push({ pathname: '/new-commercial', params: { kind } });
   }
 
   return (
@@ -203,22 +170,73 @@ export default function WorkScreen() {
         </>}
       </KeyboardAwareScrollView>
       {actionJob ? <JobAppointmentActions key={actionJob.id} job={actionJob} online={sync.online} onClose={() => setActionJob(null)} onSaved={appointmentSaved} /> : null}
-      <Modal animationType="fade" transparent visible={quickAction !== null} onRequestClose={() => setQuickAction(null)}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close new action menu" onPress={() => setQuickAction(null)} style={styles.modalBackdrop}>
-          <Pressable accessibilityViewIsModal onPress={(event) => event.stopPropagation()} style={styles.actionSheet}>
-            <View style={styles.actionHeader}><View><Text style={styles.actionEyebrow}>QUICK CREATE</Text><Text style={styles.actionTitle}>What do you need?</Text></View><Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={() => setQuickAction(null)} style={styles.actionClose}><MaterialCommunityIcons name="close" color={colours.ink} size={25} /></Pressable></View>
-            <>
-              <Pressable accessibilityRole="button" onPress={addJob} style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}><MaterialCommunityIcons name="calendar-plus" color={colours.green} size={27} /><View style={styles.actionCopy}><Text style={styles.actionLabel}>New job</Text><Text style={styles.actionDetail}>{user?.permissions.canCreateJobs ? 'Customer, work, worker and appointment' : 'Requires Create jobs in Team permissions'}</Text></View><MaterialCommunityIcons name="chevron-right" color={colours.green} size={24} /></Pressable>
-              {commercialPermissions?.canManageQuotes && commercialPermissions?.canCreateJobs ? <Pressable accessibilityRole="button" disabled={permissionBusy} onPress={() => chooseCommercial('quote')} style={({ pressed }) => [styles.actionRow, pressed && styles.pressed, !commercialPermissions?.canManageQuotes && styles.actionLocked]}><MaterialCommunityIcons name="file-document-edit-outline" color={colours.green} size={27} /><View style={styles.actionCopy}><Text style={styles.actionLabel}>New quote</Text><Text style={styles.actionDetail}>{permissionBusy ? 'Checking current Team permissions...' : commercialPermissions?.canManageQuotes ? 'Search a customer, add the work, then price it' : 'Requires Manage quotes in Team permissions'}</Text></View><MaterialCommunityIcons name={commercialPermissions?.canManageQuotes ? 'chevron-right' : 'lock-outline'} color={colours.muted} size={22} /></Pressable> : null}
-              {commercialPermissions?.canManageInvoices ? <Pressable accessibilityRole="button" disabled={permissionBusy} onPress={() => chooseCommercial('invoice')} style={({ pressed }) => [styles.actionRow, pressed && styles.pressed, !commercialPermissions?.canManageInvoices && styles.actionLocked]}><MaterialCommunityIcons name="receipt-text-plus-outline" color={colours.green} size={27} /><View style={styles.actionCopy}><Text style={styles.actionLabel}>New invoice</Text><Text style={styles.actionDetail}>{permissionBusy ? 'Checking current Team permissions...' : commercialPermissions?.canManageInvoices ? 'Search jobs by customer, mobile, email or address' : 'Requires Manage invoices in Team permissions'}</Text></View><MaterialCommunityIcons name={commercialPermissions?.canManageInvoices ? 'chevron-right' : 'lock-outline'} color={colours.muted} size={22} /></Pressable> : null}
-              {permissionBusy ? <Text style={styles.actionDetail}>Loading actions...</Text> : null}
-              {permissionError ? <Text accessibilityLiveRegion="polite" style={styles.actionError}>{permissionError}</Text> : null}
-            </>
-          </Pressable>
-        </Pressable>
-      </Modal>
-      <Pressable accessibilityRole="button" accessibilityLabel="Open new action menu" onPress={openQuickActions} style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}><MaterialCommunityIcons name="plus" color={colours.white} size={28} /><Text style={styles.addButtonText}>New</Text></Pressable>
+      {createOpen && <NewActions key={JSON.stringify([user?.localOwnerKey, sync.online])} onClose={() => setCreateOpen(false)} />}
+      <Pressable accessibilityRole="button" accessibilityLabel="Open new action menu" onPress={() => setCreateOpen(true)} style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}><MaterialCommunityIcons name="plus" color={colours.white} size={28} /><Text style={styles.addButtonText}>New</Text></Pressable>
     </SafeAreaView>
+  );
+}
+
+function NewActions({ onClose }: { onClose: () => void }) {
+  const apiRequest = useBusinessApi();
+  const { user, sync } = useApp();
+  const [commercialPermissions, setPermissions] = useState<FieldPermissions | null>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!sync.online) return;
+    let active = true;
+    void apiRequest<{ permissions: FieldPermissions | null }>('/api/field/access')
+      .then(result => { if (active) setPermissions(result.permissions); })
+      .catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [apiRequest, attempt, sync.online]);
+
+  const canAddJob = sync.online ? commercialPermissions?.canCreateJobs : user?.permissions.canCreateJobs;
+  const canQuote = sync.online && commercialPermissions?.canManageQuotes && commercialPermissions.canCreateQuickQuotes;
+  const canInvoice = sync.online && commercialPermissions?.canManageInvoices;
+
+  function open(kind: 'job' | 'quote' | 'invoice') {
+    onClose();
+    if (kind === 'job') router.push('/new-job');
+    else router.push({ pathname: '/new-commercial', params: { kind } });
+  }
+
+  return (
+    <Modal animationType="fade" transparent visible onRequestClose={onClose}>
+      <View style={styles.modalBackdrop}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Close new action menu" onPress={onClose} style={StyleSheet.absoluteFill} />
+        <View accessibilityViewIsModal style={styles.actionSheet}>
+          <View style={styles.actionHeader}>
+            <Text style={styles.actionTitle}>Create</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={styles.actionClose}>
+              <MaterialCommunityIcons name="close" color={colours.ink} size={25} />
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={styles.actionList}>
+            {canAddJob && <Pressable accessibilityRole="button" onPress={() => open('job')} style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}>
+              <MaterialCommunityIcons name="calendar-plus" color={colours.green} size={26} />
+              <Text style={styles.actionLabel}>New job</Text>
+            </Pressable>}
+            {canQuote && <Pressable accessibilityRole="button" onPress={() => open('quote')} style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}>
+              <MaterialCommunityIcons name="file-document-edit-outline" color={colours.green} size={26} />
+              <Text style={styles.actionLabel}>New quote</Text>
+            </Pressable>}
+            {canInvoice && <Pressable accessibilityRole="button" onPress={() => open('invoice')} style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}>
+              <MaterialCommunityIcons name="receipt-text-plus-outline" color={colours.green} size={26} />
+              <Text style={styles.actionLabel}>New invoice</Text>
+            </Pressable>}
+            {!sync.online ? <Text style={styles.actionDetail}>Reconnect to save a job, quote or invoice.</Text>
+              : failed ? <Pressable accessibilityRole="button" onPress={() => { setFailed(false); setAttempt(value => value + 1); }} style={styles.actionRow}>
+                <Text accessibilityLiveRegion="polite" style={styles.actionError}>Could not check access. Tap to try again.</Text>
+              </Pressable>
+              : commercialPermissions === undefined ? <Text accessibilityLiveRegion="polite" style={styles.actionDetail}>Checking access...</Text>
+              : !canAddJob && !canQuote && !canInvoice ? <Text style={styles.actionDetail}>Ask your team admin for access to create jobs, quotes or invoices.</Text>
+              : null}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -272,13 +290,11 @@ const styles = StyleSheet.create({
   modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0, 31, 33, 0.58)' },
   actionSheet: { maxHeight: '78%', backgroundColor: colours.surface, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, padding: spacing.lg, paddingBottom: spacing.xl, gap: spacing.sm, borderWidth: 1, borderColor: colours.line },
   actionHeader: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.sm, marginBottom: spacing.xs },
-  actionEyebrow: { color: colours.green, fontSize: 12, fontWeight: '800', letterSpacing: 1.2 },
+  actionList: { gap: spacing.sm },
   actionTitle: { color: colours.ink, fontSize: 22, lineHeight: 28, fontWeight: '800', marginTop: 3 },
   actionClose: { width: 42, height: 42, borderRadius: 14, backgroundColor: colours.mint, alignItems: 'center', justifyContent: 'center' },
-  actionRow: { minHeight: 78, flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colours.line, backgroundColor: colours.surfaceRaised },
-  actionLocked: { opacity: 0.62 },
-  actionCopy: { flex: 1, gap: 3 },
-  actionLabel: { color: colours.ink, fontSize: 17, fontWeight: '800' },
+  actionRow: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colours.line, backgroundColor: colours.surfaceRaised },
+  actionLabel: { flexShrink: 1, color: colours.ink, fontSize: 17, fontWeight: '800' },
   actionDetail: { color: colours.muted, lineHeight: 19 },
   actionError: { color: colours.red, lineHeight: 20, padding: spacing.sm },
   addButton: { position: 'absolute', right: spacing.lg, bottom: spacing.lg, paddingHorizontal: spacing.md, height: 58, borderRadius: 22, flexDirection: 'row', gap: spacing.xs, backgroundColor: colours.green, alignItems: 'center', justifyContent: 'center', elevation: 8, shadowColor: '#001f21', shadowOpacity: 0.24, shadowRadius: 10, shadowOffset: { width: 0, height: 5 } },

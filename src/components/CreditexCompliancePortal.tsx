@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { ProductRegistryAlerts } from "./ProductRegistryAlerts";
 import { PortalWorkspaceLoading } from "./PortalWorkspaceLoading";
 
 import Image from "next/image";
@@ -1288,7 +1289,11 @@ export function CreditexCompliancePortal() {
           </p>
         )}
 
-        {tab === "home" && <section id="creditex-panel-home" role="tabpanel" aria-labelledby="creditex-tab-home"><CreditexHomeDashboard user={user} canManageTeam={permitted('team_access') || permitted('team_details')} onNavigate={selectTab} canAccess={canAccessTab} /></section>}
+        {tab === "home" && <section id="creditex-panel-home" role="tabpanel" aria-labelledby="creditex-tab-home">
+          {session.role === 'admin' && permitted('governance_manage') && <ProductRegistryAlerts
+            gemsReview={<CreditexGemsCountReview api={api} governanceIdentityVerified={session.governanceIdentityVerified} />}
+          />}
+          <CreditexHomeDashboard user={user} canManageTeam={permitted('team_access') || permitted('team_details')} onNavigate={selectTab} canAccess={canAccessTab} /></section>}
         {tab === "wattzun" && <section id="creditex-panel-wattzun" role="tabpanel" aria-labelledby="creditex-tab-wattzun"><WattzunToolsWorkspace user={user} portal="creditex" /></section>}
         {tab === "connect" && <section id="creditex-panel-connect" role="tabpanel" aria-labelledby="creditex-tab-connect"><PortalConnectWorkspace key={`${user.uid}:${connectTarget.nonce}`} workspace="creditex" user={user} initialIntentId={connectTarget.intentId} initialPeerId={connectTarget.peerId} canViewCustomers={permitted('customers')} canMessageTeam={permitted('messages')} onActiveChange={reportCallActive}/></section>}
         {tab === "tasks" && <section id="creditex-panel-tasks" role="tabpanel" aria-labelledby="creditex-tab-tasks"><PortalTeamWorkspace key={`${user.uid}:${taskTarget}`} workspace="creditex" user={user} view="tasks" initialTaskId={taskTarget}/></section>}

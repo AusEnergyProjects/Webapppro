@@ -22,6 +22,8 @@ export type TradeHomeDashboardProps = {
   onOpenSchedule: (weekStart?: string) => void;
   onOpenJobs: (filter?: string) => void;
   onNewJob?: () => void;
+  onNewQuote?: () => void;
+  onImport?: () => void;
   onOpenInvoices?: () => void;
   onOpenJobInvoice?: (id: string) => void;
   onOpenJobCosts?: (id: string) => void;
@@ -50,11 +52,12 @@ function Icon({ kind }: { kind: "calendar" | "briefcase" | "wallet" | "chart" | 
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[kind]}</svg>;
 }
 
-export function TradeHomeDashboard({ user, staffPermissions, onOpenJob, onOpenSchedule, onOpenJobs, onNewJob, onOpenInvoices, onOpenJobInvoice, onOpenJobCosts, onOpenReports, refreshKey = 0 }: TradeHomeDashboardProps) {
+export function TradeHomeDashboard({ user, staffPermissions, onOpenJob, onOpenSchedule, onOpenJobs, onNewJob, onNewQuote, onImport, onOpenInvoices, onOpenJobInvoice, onOpenJobCosts, onOpenReports, refreshKey = 0 }: TradeHomeDashboardProps) {
   const request = useTradeBusinessFetch();
   const business = useTradeBusiness();
   const [period, setPeriod] = useState<HomeRevenuePeriod>("monthly");
   const [refresh, setRefresh] = useState(0);
+  const [chartsOpen, setChartsOpen] = useState(false);
   const [result, setResult] = useState<{ key: string; dashboard: HomeDashboard | null; error: string } | null>(null);
   const canSeeFinance = !staffPermissions || (staffPermissions.canRunReports && staffPermissions.canViewInvoices);
   const canCreate = Boolean(onNewJob) && (!staffPermissions || staffPermissions.canCreateJobs);
@@ -97,6 +100,7 @@ export function TradeHomeDashboard({ user, staffPermissions, onOpenJob, onOpenSc
       <div><h2>Home dashboard</h2></div>
       <div className={styles.headerActions}>
         <button className={styles.iconButton} type="button" aria-label="Refresh dashboard" disabled={loading} onClick={() => setRefresh(value => value + 1)}><Icon kind="refresh" /></button>
+        {canCreate && onNewQuote && <button className={styles.secondaryButton} type="button" onClick={onNewQuote}>New quote</button>}
         {canCreate && <button className={styles.primaryButton} type="button" onClick={onNewJob}><Icon kind="plus" />New job</button>}
       </div>
     </header>
@@ -105,25 +109,9 @@ export function TradeHomeDashboard({ user, staffPermissions, onOpenJob, onOpenSc
     {error && <div className={styles.error} role="alert"><strong>Home could not be loaded</strong><p>{error}</p><button type="button" onClick={() => setRefresh(value => value + 1)}>Try again</button></div>}
 
     {dashboard && !error && <>
-      <div className={styles.summary}>
-        {financial && financial.current.invoicedCents !== null ? <SummaryCard label="Net invoiced" value={money(financial.current.invoicedCents)} detail={`${periods.find(item => item.value === period)?.label} · ex GST`} icon="chart" onClick={canSeeReports ? onOpenReports : undefined} />
-          : <SummaryCard label="Open jobs" value={String(dashboard.metrics.openJobs)} detail="Your active work" icon="briefcase" onClick={() => onOpenJobs("all")} />}
-        {financial?.receivables ? <SummaryCard label="Outstanding" value={money(financial.receivables.outstandingCents)} detail={`${money(overdue ?? 0)} overdue · incl GST`} icon="wallet" onClick={onOpenInvoices} attention={Boolean(overdue && overdue > 0)} />
-          : <SummaryCard label="Needs scheduling" value={String(dashboard.metrics.awaitingSchedule)} detail="Accepted or approved work awaiting a visit" icon="calendar" onClick={() => onOpenJobs("awaiting_schedule")} />}
-        <SummaryCard label="Jobs this week" value={String(dashboard.metrics.thisWeekJobs)} detail={`${plural(dashboard.metrics.thisWeekVisits, "visit")} scheduled`} icon="calendar" onClick={() => onOpenSchedule(dashboard.workload[0]?.weekStart)} />
-        <SummaryCard label="Jobs next week" value={String(dashboard.metrics.nextWeekJobs)} detail={`${plural(dashboard.metrics.nextWeekVisits, "visit")} scheduled`} icon="briefcase" onClick={() => onOpenSchedule(dashboard.workload[1]?.weekStart)} />
-      </div>
-
-      <div className={financial ? styles.chartGrid : styles.singleChart}>
-        {financial && <RevenueCard report={financial} period={period} onPeriodChange={setPeriod} onOpenReports={canSeeReports ? onOpenReports : undefined} />}
-        <WorkloadCard dashboard={dashboard} onOpenSchedule={onOpenSchedule} />
-      </div>
-
-      <TradeTasksWorkspace user={user} compact />
-
       <div className={styles.lowerGrid}>
         <section className={styles.card} aria-label="Upcoming schedule">
-          <div className={styles.cardHeading}><div><span className={styles.eyebrow}>Coming up</span><h3>Your schedule</h3><p className={styles.range}>Today: {plural(dashboard.metrics.todayJobs, "job")} · {plural(dashboard.metrics.todayVisits, "visit")}</p></div><button className={styles.textButton} type="button" onClick={() => onOpenSchedule()}>Open schedule</button></div>
+          <div className={styles.cardHeading}><div><h3>Your schedule</h3><p className={styles.range}>Today: {plural(dashboard.metrics.todayJobs, "job")} · {plural(dashboard.metrics.todayVisits, "visit")}</p></div><button className={styles.textButton} type="button" onClick={() => onOpenSchedule()}>Open schedule</button></div>
           {dashboard.upcomingAppointments.length ? <ol className={styles.scheduleList}>{dashboard.upcomingAppointments.slice(0, 5).map(appointment => {
             // Schedule timestamps are business-local wall time, not UTC instants.
             // UTC here preserves their date and clock components in every browser zone.
@@ -140,7 +128,7 @@ export function TradeHomeDashboard({ user, staffPermissions, onOpenJob, onOpenSc
         </section>
 
         <section className={styles.card} aria-label="Next actions">
-          <div className={styles.cardHeading}><div><span className={styles.eyebrow}>Keep work moving</span><h3>Needs attention</h3></div></div>
+          <div className={styles.cardHeading}><div><h3>Needs attention</h3></div></div>
           <div className={styles.actionList}>
             {dashboard.metrics.awaitingSchedule > 0 && <ActionRow count={dashboard.metrics.awaitingSchedule} title="Needs scheduling" detail="View accepted or approved work to book" onClick={() => onOpenJobs("awaiting_schedule")} />}
             {dashboard.metrics.waitingJobs > 0 && <ActionRow count={dashboard.metrics.waitingJobs} title="Waiting jobs" detail="Check what is holding work up" onClick={() => onOpenJobs("blocked")} />}
@@ -167,7 +155,8 @@ export function TradeHomeDashboard({ user, staffPermissions, onOpenJob, onOpenSc
           </ul>}
           {!dashboard.metrics.awaitingSchedule && !dashboard.metrics.waitingJobs && !dashboard.metrics.overdueTasks && !dashboard.metrics.openIssues && !payments.length && !costAttention.length && <div className={styles.empty}>
             {dashboard.metrics.openJobs === 0 ? <><Icon kind="briefcase" /><strong>No active jobs</strong>
-              <p>{canCreate ? "Create a job to start planning your next piece of work." : staffPermissions?.crewLead ? "Your crew's next assigned jobs will appear here." : staffPermissions?.jobScope === "own" ? "Your dispatcher can assign your next job." : "No active jobs are available in this view."}</p>
+              <p>{canCreate ? "Add a customer and choose the work in one go." : staffPermissions?.crewLead ? "Your crew's next assigned jobs will appear here." : staffPermissions?.jobScope === "own" ? "Your dispatcher can assign your next job." : "No active jobs are available in this view."}</p>
+              {canCreate && !staffPermissions && onImport && <button type="button" onClick={onImport}>Import customers and jobs</button>}
               {canCreate ? <button type="button" onClick={onNewJob}>Create job</button> : <button type="button" onClick={() => onOpenSchedule()}>View schedule</button>}
             </> : <><Icon kind="check" /><strong>No outstanding job follow-ups</strong><p>No waiting jobs, overdue tasks or open issues to follow up.</p><button type="button" onClick={() => onOpenJobs("all")}>View jobs</button></>}
           </div>}
@@ -175,7 +164,26 @@ export function TradeHomeDashboard({ user, staffPermissions, onOpenJob, onOpenSc
           <div className={styles.deliveryAttention}><TradeCustomerDeliveryExceptions user={user} permissions={staffPermissions} refreshKey={refreshKey + refresh} onOpenJob={onOpenJob} /></div>
         </section>
       </div>
-      <footer className={styles.updated}>Updated {new Intl.DateTimeFormat("en-AU", { hour: "numeric", minute: "2-digit", timeZone: dashboard.timeZone }).format(new Date(dashboard.generatedAt))} · Showing the jobs available to you.</footer>
+
+      <TradeTasksWorkspace user={user} compact />
+
+      <div className={styles.summary}>
+        {financial && financial.current.invoicedCents !== null ? <SummaryCard label="Net invoiced" value={money(financial.current.invoicedCents)} detail={`${periods.find(item => item.value === period)?.label} · ex GST`} icon="chart" onClick={canSeeReports ? onOpenReports : undefined} />
+          : <SummaryCard label="Open jobs" value={String(dashboard.metrics.openJobs)} detail="Your active work" icon="briefcase" onClick={() => onOpenJobs("all")} />}
+        {financial?.receivables ? <SummaryCard label="Outstanding" value={money(financial.receivables.outstandingCents)} detail={`${money(overdue ?? 0)} overdue · incl GST`} icon="wallet" onClick={onOpenInvoices} attention={Boolean(overdue && overdue > 0)} />
+          : <SummaryCard label="Needs scheduling" value={String(dashboard.metrics.awaitingSchedule)} detail="Accepted or approved work awaiting a visit" icon="calendar" onClick={() => onOpenJobs("awaiting_schedule")} />}
+        <SummaryCard label="Jobs this week" value={String(dashboard.metrics.thisWeekJobs)} detail={`${plural(dashboard.metrics.thisWeekVisits, "visit")} scheduled`} icon="calendar" onClick={() => onOpenSchedule(dashboard.workload[0]?.weekStart)} />
+        <SummaryCard label="Jobs next week" value={String(dashboard.metrics.nextWeekJobs)} detail={`${plural(dashboard.metrics.nextWeekVisits, "visit")} scheduled`} icon="briefcase" onClick={() => onOpenSchedule(dashboard.workload[1]?.weekStart)} />
+      </div>
+
+      <details className={styles.trends} open={chartsOpen} onToggle={event => setChartsOpen(event.currentTarget.open)}>
+        <summary>{financial ? "Revenue and workload" : "Four-week workload"}</summary>
+        <div className={financial ? styles.chartGrid : styles.singleChart}>
+          {financial && <RevenueCard report={financial} period={period} onPeriodChange={setPeriod} onOpenReports={canSeeReports ? onOpenReports : undefined} />}
+          <WorkloadCard dashboard={dashboard} onOpenSchedule={onOpenSchedule} />
+        </div>
+      </details>
+      <footer className={styles.updated}>Updated {new Intl.DateTimeFormat("en-AU", { hour: "numeric", minute: "2-digit", timeZone: dashboard.timeZone }).format(new Date(dashboard.generatedAt))}</footer>
     </>}
   </section>;
 }

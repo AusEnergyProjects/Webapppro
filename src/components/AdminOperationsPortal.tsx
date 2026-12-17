@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { ProductRegistryAlerts } from "./ProductRegistryAlerts";
 import { PortalWorkspaceLoading } from "./PortalWorkspaceLoading";
 
 /* eslint-disable @next/next/no-img-element */
@@ -839,6 +840,7 @@ export function AdminOperationsPortal() {
               <header className="admin-page-heading">
                 <h1>Home dashboard</h1>
               </header>
+              <ProductRegistryAlerts />
               <section className="admin-metric-grid">
                 <article>
                   <span>Needs action</span>

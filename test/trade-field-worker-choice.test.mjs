@@ -15,6 +15,16 @@ const read = (path) => fs.readFileSync(new URL(path, import.meta.url), "utf8");
 const attachments = loadModule(read("../src/lib/trade-job-form-attachment-server.ts"), {
   "./trade-message-media-access": {}, "./trade-form-templates-server": {}, "./trade-rental-assessment.mjs": rentalAssessment,
 });
+test("standalone field quotes require team scope without restricting assigned job quotes", () => {
+  const team = { isOwner: false, jobScope: "team", canCreateJobs: true, canViewQuotes: true, canManageQuotes: true };
+  assert.equal(tradeFieldPermissions({ isOwner: true }).canCreateQuickQuotes, true);
+  assert.equal(tradeFieldPermissions(team).canCreateQuickQuotes, true);
+  for (const restriction of [{ jobScope: "own" }, { canCreateJobs: false }, { canViewQuotes: false }, { canManageQuotes: false }]) {
+    assert.equal(tradeFieldPermissions({ ...team, ...restriction }).canCreateQuickQuotes, false);
+  }
+  assert.equal(tradeFieldPermissions({ ...team, jobScope: "own" }).canManageQuotes, true);
+});
+
 const native = read("../mobile/src/app/new-job.tsx");
 const crm = read("../src/app/api/trade-crm/route.ts");
 const optionsSource = read("../src/app/api/field/job-options/route.ts");

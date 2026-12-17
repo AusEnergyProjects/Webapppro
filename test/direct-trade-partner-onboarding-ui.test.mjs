@@ -1,3 +1,4 @@
+import * as tradeAbn from "../src/lib/trade-abn.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
@@ -47,6 +48,7 @@ function harness({ signedIn = true, verified = false, profile = savedProfile, ve
       updateProfile: async (_user, update) => { calls.push(["display-name", update]); if (displayNameError) throw new Error("Unavailable"); },
       sendEmailVerification: async (_user, settings) => { calls.push(["verification", settings]); const error = verificationErrors.shift(); if (error) throw error; },
     },
+    "@/lib/trade-abn": tradeAbn,
     "@/lib/firebase-client": { firebaseAuth: {} }, "@/lib/tlink-password-reset-client": {},
     "./FirebaseMfa": { useFirebaseMfaChallenge: () => ({ resolver: null, captureMfaError: () => false }) },
     "./ComparatorChrome": { Field: "Field" },
@@ -126,6 +128,33 @@ test("signed-in unverified owners can resend without losing their existing busin
   assert.match(text(tree), /verification email could not be sent/);
   assert.equal(field(tree, "Business name").props.value, savedProfile.businessName);
   assert.equal(h.calls.filter(call => call[0] === "create").length, 0);
+});
+
+test("pasting a formatted ABN preserves all digits and rejects invalid or oversized values before submit", async () => {
+  const h = harness({ verified: true });
+  let tree = await h.settle();
+  let focused = 0;
+  const submit = () => nodes(tree, node => node.type === "form")[0].props.onSubmit({
+    preventDefault() {}, currentTarget: { querySelector: selector => {
+      assert.equal(selector, "#trade-abn");
+      return { focus() { focused++; } };
+    } },
+  });
+  for (const value of ["73 675 233 558", "73 675 233 5579"]) {
+    const input = field(tree, "ABN");
+    assert.equal(input.props.maxLength, undefined);
+    input.props.onChange({ target: { value } });
+    tree = h.render();
+    assert.equal(field(tree, "ABN").props["aria-invalid"], true);
+    await submit();
+    assert.equal(h.requests.filter(r => r.method).length, 0);
+  }
+  assert.equal(focused, 2);
+  field(tree, "ABN").props.onChange({ target: { value: "73 675 233 557" } });
+  tree = h.render();
+  assert.equal(field(tree, "ABN").props["aria-invalid"], false);
+  await submit();
+  assert.equal(JSON.parse(h.requests.at(-1).body).abn, savedProfile.abn);
 });
 
 test("approved profile save uses the server access decision and retains optional settings", async () => {

@@ -52,6 +52,22 @@ function harness(responder, options = {}) {
 }
 const response = dashboard => ({ ok: true, json: async () => ({ ok: true, dashboard }) });
 
+test("Home puts today's work before optional charts and routes only the supplied shortcuts", async () => {
+  let quotes = 0;
+  const h = harness(async () => response(fixture()), { onNewQuote: () => quotes++ });
+  const tree = await h.mount();
+  button(tree, "New quote").props.onClick();
+  assert.equal(quotes, 1);
+  assert.equal(button(tree, "Import customers and jobs"), undefined);
+  const headings = nodes(tree, n => n.type === "h3").map(text);
+  assert.deepEqual(headings.slice(0, 2), ["Your schedule", "Needs attention"]);
+  const charts = nodes(tree, n => n.type === "details" && text(n).includes("Revenue and workload"))[0];
+  assert.equal(charts.props.open, false);
+  charts.props.onToggle({ currentTarget: { open: true } });
+  assert.equal(nodes(h.render(), n => n.type === "details" && text(n).includes("Revenue and workload"))[0].props.open, true);
+  h.cleanup();
+});
+
 test("Home loads scoped data with a token and no fake zero cards while loading", async () => {
   const h = harness(async () => response(fixture())); const initial = h.render();
   assert.match(text(initial), /Loading your dashboard/); assert.doesNotMatch(text(initial), /\$0|Net invoiced|Jobs this week/);
@@ -123,7 +139,13 @@ test("no active jobs offers permitted creators a new job without treating existi
   const data = fixture(); data.metrics = Object.fromEntries(Object.keys(data.metrics).map(key => [key, 0]));
   data.upcomingAppointments = []; data.overdueTasks = []; data.openIssues = [];
   for (const options of [{}, { staffPermissions: { canCreateJobs: true, canRescheduleJobs: false, jobScope: "own" } }]) {
-    const h = harness(async () => response(data), options); const tree = await h.mount();
+    let imports = 0;
+    const h = harness(async () => response(data), { ...options, onImport: () => imports++ });
+    const tree = await h.mount();
+    assert.equal(button(tree, "New quote"), undefined);
+    const importButton = button(tree, "Import customers and jobs");
+    if (options.staffPermissions) assert.equal(importButton, undefined);
+    else { importButton.props.onClick(); assert.equal(imports, 1); }
     assert.match(text(tree), /No active jobs/); assert.doesNotMatch(text(tree), /You are up to date|first job|Get started/);
     button(tree, "Create job").props.onClick(); assert.deepEqual(h.calls, [["new"]]);
     assert.ok(button(tree, options.staffPermissions ? "View schedule" : "Plan your week")); h.cleanup();

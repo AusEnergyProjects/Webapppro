@@ -659,42 +659,13 @@ function PublicQuotePreparation({
   );
 }
 
-const verifiedTradeFeatures = [
-  "Leads and privacy-safe marketplace opportunities",
-  "CRM, quotes, scheduling and customer handover",
-  "Team, field work, forms and purchasing",
-  "Catalogue, product selection and guided imports",
-];
-
 function TradeAccessPanel({ profile }: { profile: DashboardProfile }) {
   return (
-    <section className="dashboard-access-overview" aria-labelledby="trade-access-title">
-      <div className="dashboard-access-summary">
-        <div>
-          <span>Current access</span>
-          <h2 id="trade-access-title">{profile.entitlements.accessLabel}</h2>
-          <p>
-            Core trade operations cost A$0. Verification, licensing, insurance
-            and role permissions remain mandatory safety controls.
-          </p>
-        </div>
-        <a href="/direct-trade/dashboard/verification">Open verification centre</a>
-      </div>
-      <div className="dashboard-access-stage-grid">
-        <article>
-          <span>Before approval</span>
-          <h3>Set up and verify</h3>
-          <ul><li>Complete the business profile</li><li>Set service areas and capabilities</li><li>Provide the required verification evidence</li></ul>
-          <strong>No payment details are required.</strong>
-        </article>
-        <article>
-          <span>After approval</span>
-          <h3>Verified trade workspace</h3>
-          <ul>{verifiedTradeFeatures.map((item) => <li key={item}>{item}</li>)}</ul>
-          <strong>Unlimited users, leads, jobs and quotes remain A$0.</strong>
-        </article>
-      </div>
-    </section>
+    <details className="dashboard-access-overview">
+      <summary>{profile.entitlements.accessLabel} · What happens next?</summary>
+      <p>Check your application status for any missing documents. Once approved, you can manage jobs, quotes and your team.</p>
+      <p>Core trade operations cost A$0. Unlimited users, leads, jobs and quotes remain A$0. No payment details are required.</p>
+    </details>
   );
 }
 

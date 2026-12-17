@@ -276,6 +276,23 @@ test("the rental editor uses only active forms from the selected job's index", (
   assert.equal(picker("job-1").initiallyAttached, false);
 });
 
+test("only opening an editor starts its job requests and returning keeps it mounted", () => {
+  const h = workspaceHarness();
+  const flags = () => {
+    const { loadBusiness, loadSafety } = component(h.render(), "TradeJobFormsPanel").props;
+    return [loadBusiness, loadSafety];
+  };
+  assert.deepEqual(flags(), [false, false]);
+  for (const [target, expected] of [
+    ["rental:module-1", [false, false]], ["safety:safety-2", [false, true]],
+    ["business:form-3", [true, true]], ["rental:module-1", [true, true]],
+  ]) {
+    tabButton(h.render(), "Forms").props.onClick();
+    component(h.render(), "TradeJobAnswersPanel").props.onOpen(target);
+    assert.deepEqual(flags(), expected);
+  }
+});
+
 test("switching file pages keeps the same rental editor and supporting forms mounted", () => {
   const h = workspaceHarness();
   const pickerHooks = hookState();

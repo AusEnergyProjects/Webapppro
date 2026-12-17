@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import ts from 'typescript';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -26,6 +27,52 @@ test('schedule plus menu offers permission-aware job, quote and invoice actions'
   assert.match(work, /commercialPermissions\?\.canManageInvoices/);
   assert.match(work, /pathname: '\/new-commercial'/);
   assert.doesNotMatch(work, /commercialJobs\.map/);
+});
+
+test('the create sheet uses fresh grants, isolates closed sheets and never offers assigned-only staff a standalone quote', async () => {
+  const component = work.slice(work.indexOf('function NewActions('), work.indexOf('const styles = StyleSheet.create'));
+  const compiled = ts.transpileModule(component, { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 } }).outputText;
+  function mount(request, online = true) {
+    const state = [], routes = [];
+    let cursor, effect;
+    const scope = {
+      React: { createElement: (type, props, ...children) => ({ type, props, children }) },
+      Text: 'text', Pressable: 'button', MaterialCommunityIcons: 'icon', View: 'view', Modal: 'modal', ScrollView: 'scroll',
+      styles: {}, colours: {}, StyleSheet: {}, router: { push: value => routes.push(value) },
+      useBusinessApi: () => request,
+      useApp: () => ({ user: { permissions: { canCreateJobs: true } }, sync: { online } }),
+      useState(initial) {
+        const i = cursor++;
+        if (!(i in state)) state[i] = initial;
+        return [state[i], next => { state[i] = typeof next === 'function' ? next(state[i]) : next; }];
+      },
+      useEffect(callback) { effect = callback; },
+    };
+    const sheet = Function(...Object.keys(scope), compiled + '\nreturn NewActions;')(...Object.values(scope));
+    const render = () => { cursor = 0; return sheet({ onClose() {} }); };
+    const start = render();
+    return { start, cleanup: effect(), render, routes };
+  }
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const grants = { canCreateJobs: true, canManageQuotes: true, canCreateQuickQuotes: true, canManageInvoices: true };
+  const own = mount(async () => ({ permissions: { ...grants, canCreateQuickQuotes: false } }));
+  assert.doesNotMatch(JSON.stringify(own.start), /New job|New quote|New invoice/);
+  await settle();
+  const assigned = JSON.stringify(own.render());
+  assert.match(assigned, /New job/);
+  assert.match(assigned, /New invoice/);
+  assert.doesNotMatch(assigned, /New quote/);
+  const team = mount(async () => ({ permissions: grants }));
+  const closed = mount(async () => ({ permissions: grants }));
+  closed.cleanup();
+  const denied = mount(async () => ({ permissions: null }));
+  const failed = mount(async () => { throw new Error('network'); });
+  const offline = mount(() => assert.fail('No offline requests'), false);
+  await settle();
+  assert.match(JSON.stringify(team.render()), /New quote/);
+  for (const menu of [closed, denied, failed]) assert.doesNotMatch(JSON.stringify(menu.render()), /New job|New quote|New invoice/);
+  assert.match(JSON.stringify(failed.render()), /try again/);
+  assert.doesNotMatch(JSON.stringify(offline.render()), /New quote|New invoice/);
 });
 
 test('commercial quick actions are search-first and reuse the native line editor', () => {

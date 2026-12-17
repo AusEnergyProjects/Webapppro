@@ -157,7 +157,6 @@ html[data-tlink-colour-mode="night"] .trade-portal-shell :is(
   .crm-card > header span,
   .crm-section-heading span,
   .dashboard-panel-heading > span,
-  .dashboard-access-summary span,
   .dashboard-status-grid article > span,
   .supplier-status-grid article > span,
   .business-settings-section-heading > span,
@@ -349,7 +348,6 @@ html[data-tlink-colour-mode="night"] .trade-portal-shell .tlink-command-filters 
 /* Core workday and CRM surfaces. */
 html[data-tlink-colour-mode="night"] .trade-portal-shell :is(
   .dashboard-panel,
-  .dashboard-access-overview,
   .installer-crm,
   .crm-hero,
   .crm-nav,

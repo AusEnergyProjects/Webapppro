@@ -29,11 +29,11 @@ type Provider = {
 type IntegrationResult = { ok?: boolean; providers?: Provider[]; error?: string };
 
 const providerNotes: Record<Provider["provider"], string> = {
-  xero: "Customer accepts, TLink creates the invoice and syncs it to Xero automatically. Choose your income account once if asked.",
-  myob: "Customer accepts, TLink creates the invoice and syncs it to MYOB automatically. Connect with your authenticator and choose your income account once if asked.",
-  quickbooks: "Customer accepts, TLink creates the invoice and syncs it to QuickBooks automatically. Choose your sales product or service once if asked.",
-  google_calendar: "Send TLink appointments to Google Calendar and see your accepted calendar events privately in Schedule. Protected customer details stay withheld.",
-  microsoft_calendar: "Send TLink appointments to Outlook and see your accepted events, including Teams meetings, privately in Schedule. Protected customer details stay withheld.",
+  xero: "Sync invoices to Xero when a customer accepts a quote. Choose your income account if prompted.",
+  myob: "Sync invoices to MYOB when a customer accepts a quote. Have your authenticator and income account ready.",
+  quickbooks: "Sync invoices to QuickBooks when a customer accepts a quote. Choose your sales product or service if prompted.",
+  google_calendar: "Send appointments to Google Calendar. Turn on Show personal events in Schedule to see your own events privately.",
+  microsoft_calendar: "Send appointments to Outlook. Turn on Show personal events in Schedule to see your own events and Teams meetings privately.",
 };
 
 export function TradeIntegrationCentre({ user }: { user: User }) {
@@ -110,7 +110,6 @@ export function TradeIntegrationCentre({ user }: { user: User }) {
   }
 
   return <div className="crm-integrations">
-    <div className="crm-page-heading"><div><span>Connected business services</span><h3>Integrations</h3><p>Connect your own accounting, calendar and SMS accounts. Each connection belongs to your business.</p></div></div>
     <p>Accounting and calendar connections use provider approval. TLink never asks for or stores your accounting or calendar password.</p>
     {status && <p className="crm-inline-status" role="status">{status}{mfaRequired && <> <a href={MFA_SETUP_URL}>Set up or verify authenticator</a>.</>}</p>}
     {loading ? <section className="crm-loading"><span /><div><strong>Checking business connections</strong><p>Loading provider readiness...</p></div></section> : <>
@@ -119,8 +118,8 @@ export function TradeIntegrationCentre({ user }: { user: User }) {
           return <article key={provider.provider} className={provider.status === "connected" ? "connected" : ""}>
             <header><div className={`crm-provider-mark ${provider.provider}`}>{provider.label.slice(0, 1)}</div><div><span>{provider.purpose}</span><h4>{provider.label}</h4></div><strong>{provider.status === "connected" ? "Connected" : provider.configured ? "Available to connect" : "TLink setup in progress"}</strong></header>
             <p>{providerNotes[provider.provider]}</p>
-            {provider.status === "connected" && <div className="crm-connected-account"><span>Authorised account</span><strong>{provider.accountLabel || `${provider.label} business`}</strong><small>Tokens are encrypted and isolated to this installer account.</small></div>}
-            {!provider.configured && provider.status !== "connected" && <p className="crm-integration-setup-note">TLink is completing the secure provider registration. Once available, press Connect and sign in to your own {provider.label} account.</p>}
+            {provider.status === "connected" && <div className="crm-connected-account"><span>Authorised account</span><strong>{provider.accountLabel || `${provider.label} business`}</strong></div>}
+            {!provider.configured && provider.status !== "connected" && <p className="crm-integration-setup-note">You can connect your {provider.label} account once setup is complete.</p>}
             {provider.status === "connected"
               ? <button type="button" disabled={Boolean(busy)} onClick={() => void disconnect(provider)}>{busy === provider.provider ? "Working..." : `Disconnect ${provider.label}`}</button>
               : <button type="button" disabled={Boolean(busy) || !provider.configured} onClick={() => void connect(provider)}>{busy === provider.provider ? "Working..." : provider.configured ? `Connect ${provider.label}` : "TLink setup in progress"}</button>}

@@ -5,6 +5,8 @@ export const CREDITEX_OFFICIAL_PRODUCT_SOURCES_VERIFIED_AT =
   "2026-08-08" as const;
 
 export const PUBLISHED_GEMS_SCHEMA_DATE = "2026-11-26" as const;
+export const GEMS_DECEMBER_SCHEMA_DATE = "2026-12-18" as const;
+export const GEMS_GAS_DELIVERY_FIELD = "Nominal Delivery output (x Litres per min. @ 45degC rise)";
 
 export type OfficialProductRegistryCode =
   | "cer-cec-products"
@@ -58,7 +60,7 @@ export type OfficialProductSource = Readonly<{
   resourceId: string | null;
   verifiedRecordCount: number;
   verifiedUniqueRecordCount: number;
-  verifiedAt: typeof CREDITEX_OFFICIAL_PRODUCT_SOURCES_VERIFIED_AT | typeof PUBLISHED_GEMS_SCHEMA_DATE;
+  verifiedAt: typeof CREDITEX_OFFICIAL_PRODUCT_SOURCES_VERIFIED_AT | typeof PUBLISHED_GEMS_SCHEMA_DATE | typeof GEMS_DECEMBER_SCHEMA_DATE;
 }>;
 
 export type LicenceRequiredProductConnector = Readonly<{
@@ -579,15 +581,15 @@ const publishedGemsSchemas = [
     expectedFields: [
       "_id|SubmitStatus|Sold_in|Brand|Model Number|Family Name|Country|N-Standard|ApplStandard|Width|Height|Depth",
       "Product Class|Product Website|Representative Brand URL|Suitable for Gas Types|Expiry Date",
-      "Nominal Gas Consumption (MJ/Hour)|Nominal Delivery output (x Litres per min. @ 45AdegC rise)",
+      "Nominal Gas Consumption (MJ/Hour)", GEMS_GAS_DELIVERY_FIELD,
       "Comparative Annual Energy Consumption (MJ/Year)|Suitable for Solar boosting|Storage Capacity (Litres)",
       "Water Heater Type|Registration Number|Regulator",
     ].join("|").split("|"),
     identityFields: ["Registration Number", "Brand", "Model Number"],
     eligibleFromField: null,
     minimumRecords: 600,
-    verifiedRecordCount: 641,
-    verifiedUniqueRecordCount: 641,
+    verifiedRecordCount: 637,
+    verifiedUniqueRecordCount: 637,
   },
   {
     sourceKey: "gems-close-control-air-conditioners",
@@ -627,8 +629,8 @@ const publishedGemsSchemas = [
     identityFields: ["Registration Number", "Brand_Reg", "Model_No"],
     eligibleFromField: null,
     minimumRecords: 4_500,
-    verifiedRecordCount: 4_643,
-    verifiedUniqueRecordCount: 4_643,
+    verifiedRecordCount: 4_724,
+    verifiedUniqueRecordCount: 4_724,
   },
   {
     sourceKey: "gems-clothes-dryers",
@@ -706,7 +708,8 @@ export const GEMS_PRODUCT_SOURCES: readonly OfficialProductSource[] = publishedG
       ...source,
       ...published,
       availabilityField: published.expectedFields.includes("Available") ? "Available" : null,
-      verifiedAt: PUBLISHED_GEMS_SCHEMA_DATE,
+      verifiedAt: source.productKind === "gas_water_heater" || source.productKind === "television"
+        ? GEMS_DECEMBER_SCHEMA_DATE : PUBLISHED_GEMS_SCHEMA_DATE,
     };
   },
 );

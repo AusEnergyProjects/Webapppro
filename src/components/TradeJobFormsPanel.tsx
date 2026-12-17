@@ -19,7 +19,7 @@ type Template = { key: string; version: number; name: string; jurisdiction: stri
 type FormRecord = { id: string; templateKey: string; templateVersion: number; templateName: string; jurisdiction: string; template: { guidance: string; fields: Field[] }; answers: Record<string, string | boolean>; status: string; revision: number; ready: boolean; missing: string[]; completedAt: string; amendmentNumber?: number; amendedAt?: string };
 type Result = { ok?: boolean; jobProgress?: { pending?: boolean }; protectedJob?: boolean; serviceCategory?: string; templates?: Template[]; forms?: FormRecord[]; error?: string };
 
-export function TradeJobFormsPanel({ target, onCloseLibrary, page, user, workOrderId, readOnly = false, canManageSafetyDelivery = false, libraryOpen: controlledLibraryOpen, onLibraryOpenChange, onChanged }: { target?: string; onCloseLibrary?: () => void; page?: "safety" | "business" | "library"; user: User; workOrderId: string; readOnly?: boolean; canManageSafetyDelivery?: boolean; libraryOpen?: boolean; onLibraryOpenChange?: (open: boolean) => void; onChanged?: () => Promise<void> }) {
+export function TradeJobFormsPanel({ loadBusiness = true, loadSafety = true, target, onCloseLibrary, page, user, workOrderId, readOnly = false, canManageSafetyDelivery = false, libraryOpen: controlledLibraryOpen, onLibraryOpenChange, onChanged }: { loadBusiness?: boolean; loadSafety?: boolean; target?: string; onCloseLibrary?: () => void; page?: "safety" | "business" | "library"; user: User; workOrderId: string; readOnly?: boolean; canManageSafetyDelivery?: boolean; libraryOpen?: boolean; onLibraryOpenChange?: (open: boolean) => void; onChanged?: () => Promise<void> }) {
   const fetch = useTradeBusinessFetch();
   const [result, setResult] = useState<Result>({ templates: [], forms: [] });
   const [loading, setLoading] = useState(true);
@@ -45,12 +45,13 @@ export function TradeJobFormsPanel({ target, onCloseLibrary, page, user, workOrd
   }, [canManageSafetyDelivery, fetch, readOnly, user, workOrderId]);
 
   useEffect(() => {
+    if (!loadBusiness) return;
     let active = true;
     const frame = window.requestAnimationFrame(() => void request()
       .catch((error) => active && setStatus(error instanceof Error ? error.message : "The field forms could not be loaded."))
       .finally(() => active && setLoading(false)));
     return () => { active = false; window.cancelAnimationFrame(frame); };
-  }, [request]);
+  }, [loadBusiness, request]);
 
   async function acknowledgeSave(result: Result, success: string) {
     const acknowledgement = result.jobProgress?.pending ? `${success} Job status is waiting to sync.` : success;
@@ -141,12 +142,13 @@ export function TradeJobFormsPanel({ target, onCloseLibrary, page, user, workOrd
 
   const reloadForm = useCallback(async (formId: string) => (await request()).forms?.find(form => form.id === formId) ?? null, [request]);
 
-  if (loading) return <div className="crm-empty"><strong role="status">Opening forms...</strong></div>;
+  if (!loadBusiness && !loadSafety && page !== "library") return null;
   const showLibrary = controlledLibraryOpen ?? libraryOpen ?? !result.forms?.length;
 
   return <div className="crm-job-forms">
-    <div hidden={Boolean(page && page !== "safety")}><TradeSafetyChecksPanel target={target?.startsWith("safety:") ? target.slice(7) : undefined} user={user} workOrderId={workOrderId} readOnly={readOnly} canManageDelivery={canManageSafetyDelivery} refreshKey={libraryRevision} onChanged={onChanged} /></div>
+    {loadSafety && <div hidden={Boolean(page && page !== "safety")}><TradeSafetyChecksPanel target={target?.startsWith("safety:") ? target.slice(7) : undefined} user={user} workOrderId={workOrderId} readOnly={readOnly} canManageDelivery={canManageSafetyDelivery} refreshKey={libraryRevision} onChanged={onChanged} /></div>}
     <div hidden={Boolean(page && page !== "business")}>
+      {loadBusiness && loading && <div className="crm-empty"><strong role="status">Opening forms...</strong></div>}
       <section className="crm-active-forms" id="job-files-business" tabIndex={-1}>
         {result.forms?.map(form => <div key={form.id} hidden={Boolean(target && target !== "business:" + form.id)}>
           <JobForm userUid={user.uid} onReload={reloadForm} form={form} workOrderId={workOrderId}

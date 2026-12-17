@@ -4,6 +4,8 @@ import type {
 } from "./creditex-official-product-sources";
 import {
   CREDITEX_OFFICIAL_PRODUCT_SOURCE_CONTRACT,
+  GEMS_DECEMBER_SCHEMA_DATE,
+  GEMS_GAS_DELIVERY_FIELD,
   PUBLISHED_GEMS_SCHEMA_DATE,
 } from "./creditex-official-product-sources.ts";
 
@@ -303,11 +305,12 @@ function normalizeDate(
       `${fieldName} must be a date string`,
     );
   }
-  // CKAN's motor resource publishes date-only expiries as unzoned midnight.
+  // These CKAN exports encode an expiry date as unzoned midnight.
   const text = value.trim();
-  const dateOnly = source.verifiedAt === PUBLISHED_GEMS_SCHEMA_DATE
-    && source.productKind === "electric_motor"
-    && fieldName === "ExpDate"
+  const publishedMidnight = (source.verifiedAt === PUBLISHED_GEMS_SCHEMA_DATE && source.productKind === "electric_motor")
+    || (source.verifiedAt === GEMS_DECEMBER_SCHEMA_DATE && (source.productKind === "television" || source.productKind === "gas_water_heater"));
+  const dateOnly = publishedMidnight
+    && fieldName === source.eligibleToField
     && /^\d{4}-\d{2}-\d{2}T00:00:00$/.test(text)
     ? text.slice(0, 10)
     : text;
@@ -369,6 +372,15 @@ function requiredText(
   return value;
 }
 
+// The TV export includes a model-only line. Retain it for raw row accounting
+// with no registration and an unknown status. It must never match an approved product.
+function isUnregisteredTelevision(source: OfficialProductSource, row: Readonly<Record<string, OfficialProductAttribute>>) {
+  return source.sourceKey === "gems-televisions" && source.verifiedAt === GEMS_DECEMBER_SCHEMA_DATE
+    && optionalText(source, row, "Registration Number") === null
+    && source.expectedFields.every(field => field === "_id" || field === "Brand_Reg" || field === "Model_No"
+      || row[field] === null || row[field] === "");
+}
+
 function createSourceRecordKey(
   source: OfficialProductSource,
   attributes: Readonly<Record<string, OfficialProductAttribute>>,
@@ -376,6 +388,7 @@ function createSourceRecordKey(
   const identity = source.identityFields.map((fieldName) => {
     const value = attributes[fieldName];
     if (value === null || value === undefined || String(value).trim() === "") {
+      if (fieldName === "Registration Number" && isUnregisteredTelevision(source, attributes)) return "0:";
       // GEMS retains superseded registrations without a registration number.
       // Keep that absence in the existing composite key; the submission, brand
       // and model remain required, and the row retains its inactive status.
@@ -789,7 +802,7 @@ function formulaAttributes(
         nominalDeliveryLitresPerMinuteAt45cRise: optionalNumber(
           source,
           attributes,
-          "Nominal Delivery output (x Litres per min. @ 45AdegC rise)",
+          gasDeliveryField(source),
         ),
         comparativeAnnualEnergyConsumptionMjPerYear: optionalNumber(
           source,
@@ -966,6 +979,12 @@ function formulaAttributes(
   }
 }
 
+function gasDeliveryField(source: OfficialProductSource) {
+  return source.verifiedAt === GEMS_DECEMBER_SCHEMA_DATE
+    ? GEMS_GAS_DELIVERY_FIELD
+    : "Nominal Delivery output (x Litres per min. @ 45AdegC rise)";
+}
+
 function formulaSourceFields(source: OfficialProductSource): string {
   switch (source.productKind) {
     case "solar_pv_module":
@@ -1022,7 +1041,7 @@ function formulaSourceFields(source: OfficialProductSource): string {
     case "electric_water_heater":
       return "Gross Store Cap|Decl Stand Heat";
     case "gas_water_heater":
-      return "Storage Capacity (Litres)|Nominal Gas Consumption (MJ/Hour)|Nominal Delivery output (x Litres per min. @ 45AdegC rise)|Comparative Annual Energy Consumption (MJ/Year)|Suitable for Solar boosting";
+      return `Storage Capacity (Litres)|Nominal Gas Consumption (MJ/Hour)|${gasDeliveryField(source)}|Comparative Annual Energy Consumption (MJ/Year)|Suitable for Solar boosting`;
     case "close_control_air_conditioner":
       return "Cooling Capacity|Rated Power Input|EER";
     case "household_refrigerator_freezer":
@@ -1084,7 +1103,7 @@ function eligibilityAttributes(
     sourceSchemaVersion: CREDITEX_OFFICIAL_PRODUCT_SOURCE_CONTRACT,
     sourceSchemaKey: `${source.sourceKey}@${source.verifiedAt}`,
     sourceFieldCount: source.expectedFields.length,
-    sourceFormulaFields: source.verifiedAt === PUBLISHED_GEMS_SCHEMA_DATE
+    sourceFormulaFields: source.verifiedAt === PUBLISHED_GEMS_SCHEMA_DATE || source.verifiedAt === GEMS_DECEMBER_SCHEMA_DATE
       ? formulaSourceFields(source).split("|").filter((field) => source.expectedFields.includes(field)).join("|")
       : formulaSourceFields(source),
   };
@@ -1122,9 +1141,8 @@ function mapRecord(
 ): OfficialProductRecord {
   const fields = recordTextMapping(source);
   const model = requiredText(source, attributes, fields.modelField);
-  const status = source.approvalStatusField
-    ? requiredText(source, attributes, source.approvalStatusField)
-    : "Approved";
+  const status = isUnregisteredTelevision(source, attributes) ? "Unknown"
+    : source.approvalStatusField ? requiredText(source, attributes, source.approvalStatusField) : "Approved";
   const sourceRecordKey = createSourceRecordKey(source, attributes);
   const requiredEffectiveDates = source.registryCode === "cer-cec-products";
   return Object.freeze({

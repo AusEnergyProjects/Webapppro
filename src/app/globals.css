@@ -360,7 +360,7 @@ h3, h4 { font-family: var(--font-aea-heading); font-size: var(--type-card-title)
 .partner-category-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .partner-chip-grid label, .partner-category-grid label { align-items: center; background: #f8fbfc; border: 1px solid var(--color-aea-line-strong); border-radius: var(--radius-control); box-shadow: 0 3px 9px rgba(3, 25, 45, .025); color: var(--color-aea-text); cursor: pointer; display: flex; font-size: .72rem; font-weight: 750; gap: 7px; min-height: 46px; padding: 10px; transition: background .16s ease, border-color .16s ease, box-shadow .16s ease, transform .16s ease; }
 .partner-chip-grid label.selected, .partner-category-grid label.selected { background: #edfff8; border-color: var(--color-aea-teal); box-shadow: 0 0 0 2px rgba(32, 203, 184, .09); }
-.trade-auth-card { align-items: start; background: #fff; border: 1px solid var(--color-aea-line); border-radius: var(--radius-panel); box-shadow: var(--shadow-card); display: grid; gap: 26px; grid-template-columns: minmax(220px, .7fr) minmax(320px, 1fr) minmax(220px, .65fr); margin-bottom: 16px; padding: 32px; }
+.trade-auth-card { align-items: start; background: #fff; border: 1px solid var(--color-aea-line); border-radius: var(--radius-panel); box-shadow: var(--shadow-card); display: grid; gap: 26px; grid-template-columns: minmax(0, .8fr) minmax(0, 1fr); margin: 0 auto 16px; max-width: 920px; padding: 32px; }
 .trade-auth-loading { align-items: center; display: flex; gap: 16px; min-height: 150px; }
 .trade-auth-loading strong { color: var(--color-aea-ink); display: block; font-family: var(--font-aea-heading); font-size: 1rem; }
 .trade-auth-loading p { color: var(--color-aea-muted); font-size: .72rem; margin-top: 5px; }
@@ -389,11 +389,6 @@ h3, h4 { font-family: var(--font-aea-heading); font-size: var(--type-card-title)
 .trade-account-submit { margin-top: 2px; width: 100%; }
 .trade-reset-link { background: transparent; border: 0; color: var(--color-aea-green-dark); cursor: pointer; font-size: .68rem; font-weight: 850; justify-self: center; padding: 3px; text-decoration: underline; text-underline-offset: 3px; }
 .trade-auth-status { background: #eef8f4; border-left: 3px solid var(--color-aea-green); color: #27483d; font-size: .7rem; line-height: 1.5; margin-top: 14px; padding: 10px 12px; }
-.trade-auth-benefits { background: #062f3d; border-radius: 18px; color: #fff; padding: 22px; }
-.trade-auth-benefits strong { font-family: var(--font-aea-heading); font-size: 1rem; }
-.trade-auth-benefits ul { margin: 14px 0 0; padding-left: 18px; }
-.trade-auth-benefits li { color: #cce5df; font-size: .72rem; line-height: 1.5; }
-.trade-auth-benefits li + li { margin-top: 9px; }
 .trade-signed-in { align-items: center; background: #effcf6; border: 1px solid #9dd7c0; border-left: 5px solid var(--color-aea-green); border-radius: var(--radius-card); display: flex; justify-content: space-between; margin-bottom: 16px; padding: 17px 20px; }
 .trade-signed-in div { display: grid; gap: 3px; }
 .trade-signed-in span { color: var(--color-aea-green-dark); font-size: .65rem; font-weight: 900; letter-spacing: .07em; text-transform: uppercase; }
@@ -423,18 +418,10 @@ h3, h4 { font-family: var(--font-aea-heading); font-size: var(--type-card-title)
 .dashboard-subnav::-webkit-scrollbar { display: none; }
 .dashboard-subnav a { border-radius: 10px; color: var(--color-aea-muted); flex: 0 0 auto; font-size: .7rem; font-weight: 850; padding: 9px 12px; text-decoration: none; }
 .dashboard-subnav a:hover, .dashboard-subnav a[aria-current="page"] { background: #eaf8f2; color: var(--color-aea-green-dark); }
-.dashboard-access-overview { background: #fff; border: 1px solid var(--color-aea-line); border-radius: var(--radius-panel); box-shadow: var(--shadow-card); margin-bottom: 16px; padding: 26px; }
-.dashboard-access-summary { align-items: center; display: flex; gap: 24px; justify-content: space-between; margin-bottom: 18px; }
-.dashboard-access-summary span, .dashboard-access-stage-grid article > span, .dashboard-access-locked > span, .dashboard-visibility-banner > div > span { color: var(--color-aea-green-dark); display: block; font-size: .62rem; font-weight: 900; letter-spacing: .07em; text-transform: uppercase; }
-.dashboard-access-summary h2 { color: var(--color-aea-ink); font-size: 1.3rem; margin-top: 4px; }
-.dashboard-access-summary p { color: var(--color-aea-muted); font-size: .7rem; line-height: 1.5; margin-top: 5px; max-width: 700px; }
-.dashboard-access-summary > a, .dashboard-access-locked > a, .dashboard-visibility-banner > a, .supplier-bulk-import > a { background: var(--action-primary); border-radius: 10px; color: #fff; flex: 0 0 auto; font-size: .66rem; font-weight: 900; padding: 10px 14px; text-decoration: none; }
-.dashboard-access-stage-grid { display: grid; gap: 11px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.dashboard-access-stage-grid article { background: #f8fbfc; border: 1px solid var(--color-aea-line); border-radius: 13px; padding: 17px; }
-.dashboard-access-stage-grid h3 { color: var(--color-aea-ink); font-size: .92rem; margin-top: 4px; }
-.dashboard-access-stage-grid ul { margin: 10px 0; padding-left: 17px; }
-.dashboard-access-stage-grid li { color: var(--color-aea-muted); font-size: .62rem; line-height: 1.5; }
-.dashboard-access-stage-grid article > strong { color: #38564d; display: block; font-size: .59rem; line-height: 1.45; }
+.dashboard-access-overview { margin-top: 16px; }
+.dashboard-access-overview summary { cursor: pointer; font-weight: 700; padding: .6rem 0; }
+.dashboard-access-locked > span, .dashboard-visibility-banner > div > span { color: var(--color-aea-green-dark); display: block; font-size: .62rem; font-weight: 900; letter-spacing: .07em; text-transform: uppercase; }
+.dashboard-access-locked > a, .dashboard-visibility-banner > a, .supplier-bulk-import > a { background: var(--action-primary); border-radius: 10px; color: #fff; flex: 0 0 auto; font-size: .66rem; font-weight: 900; padding: 10px 14px; text-decoration: none; }
 .dashboard-status-grid { display: grid; gap: 10px; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 16px; }
 .dashboard-status-grid article { background: #fff; border: 1px solid var(--color-aea-line); border-radius: var(--radius-card); box-shadow: var(--shadow-card); min-height: 128px; padding: 19px; }
 .dashboard-status-grid span { color: var(--color-aea-green-dark); display: block; font-size: .64rem; font-weight: 900; letter-spacing: .06em; text-transform: uppercase; }
@@ -1469,14 +1456,13 @@ input:focus, select:focus, textarea:focus { border-color: var(--color-aea-green)
   .direct-trade-qualifier-grid, .direct-trade-review { grid-template-columns: 1fr; }
   .partner-chip-grid, .partner-category-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .trade-auth-card { grid-template-columns: 1fr; padding: 24px 18px; }
-  .trade-auth-benefits { order: 3; }
   .trade-signed-in { align-items: flex-start; flex-direction: column; gap: 14px; }
   .trade-signed-in-actions { align-items: flex-start; }
   .dashboard-hero { align-items: flex-start; flex-direction: column; padding: 28px 22px; }
   .dashboard-account-actions { align-items: flex-start; text-align: left; }
   .dashboard-account-actions a, .dashboard-account-actions button { text-align: left; }
-  .dashboard-status-grid, .dashboard-profile-summary, .dashboard-access-stage-grid { grid-template-columns: 1fr; }
-  .dashboard-access-summary, .dashboard-visibility-banner { align-items: flex-start; flex-direction: column; }
+  .dashboard-status-grid, .dashboard-profile-summary { grid-template-columns: 1fr; }
+  .dashboard-visibility-banner { align-items: flex-start; flex-direction: column; }
   .dashboard-panel, .dashboard-state-card { padding: 24px 18px; }
   .dashboard-choice-grid, .dashboard-notification-list { grid-template-columns: 1fr; }
   .dashboard-activity-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -817,6 +817,35 @@ test("November GEMS exports use published registration identities, dates and fie
   assert.equal(historical.sourceRecordKey, "gems-air-conditioners:5:21234|7:ZAC0834|7:Carrier|23:38QUH060N8L/42QCE060N8P");
 });
 
+test("December GEMS exports retain delivery rates, strict calendar dates and unapproved TV stubs", () => {
+  const gas = fixtureSource(GEMS_PRODUCT_SOURCES.find(source => source.productKind === "gas_water_heater"));
+  const tv = fixtureSource(GEMS_PRODUCT_SOURCES.find(source => source.productKind === "television"));
+  function read(source, row) {
+    const cells = source.expectedFields.map(name => String(row[name] ?? ""));
+    return parseOfficialProductSource(source, csvFixture(source, cells), "text/csv")[0];
+  }
+  const delivery = "Nominal Delivery output (x Litres per min. @ 45degC rise)";
+  const heater = { Brand: "Test", "Model Number": "G", "Registration Number": "R",
+    SubmitStatus: "Approved", "Expiry Date": "2032-01-22T00:00:00", [delivery]: 16.5 };
+  const product = read(gas, heater);
+  assert.equal(product.eligibleTo, "2032-01-22");
+  assert.equal(product.attributes.nominalDeliveryLitresPerMinuteAt45cRise, 16.5);
+  assert.ok(product.attributes.sourceFormulaFields.split("|").includes(delivery));
+  const identity = { Brand_Reg: "Test", Model_No: "TV" };
+  const stub = read(tv, identity);
+  assert.equal(stub.approvalStatus, "Unknown");
+  assert.equal(stub.registrationNumber, null);
+  const registered = { ...identity, "Registration Number": "A", SubmitStatus: "Approved", ExpDate: "2029-02-04T00:00:00" };
+  assert.equal(read(tv, registered).eligibleTo, "2029-02-04");
+  assert.notEqual(read(tv, registered).sourceRecordKey, stub.sourceRecordKey);
+  for (const ExpDate of ["2029-02-29T00:00:00", "2029-02-04T07:00:00", "2029-02-04T00:00:00Z"]) {
+    assert.throws(() => read(tv, { ...registered, ExpDate }), expectedSourceError("OFFICIAL_PRODUCT_SOURCE_DATE_INVALID"));
+  }
+  for (const row of [{ ...identity, SubmitStatus: "Approved" }, { Brand_Reg: "Test" }, { ...identity, ExpDate: "2029-01-01" }]) {
+    assert.throws(() => read(tv, row), expectedSourceError("OFFICIAL_PRODUCT_SOURCE_IDENTITY_MISSING"));
+  }
+});
+
 test("live official feeds satisfy their controlled schemas and record floors", {
   timeout: 180_000,
 }, async () => {

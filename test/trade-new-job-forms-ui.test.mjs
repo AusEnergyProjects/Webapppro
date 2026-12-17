@@ -362,6 +362,22 @@ function savedPanel({ respond, onChanged, ...initial } = {}) {
   return { ...h, requests, get changes() { return changes; } };
 }
 
+test("job overview sends no form request and safety can load independently of business forms", async () => {
+  const h = savedPanel({ loadBusiness: false, loadSafety: false });
+  assert.equal(await h.settle(), null);
+  assert.equal(h.requests.length, 0);
+  h.update({ page: "safety", loadSafety: true });
+  const safety = await h.settle();
+  assert.equal(nodes(safety, node => node.type === "official-safety-checks").length, 1);
+  assert.equal(h.requests.length, 0);
+  h.update({ page: "business", loadBusiness: true });
+  await h.settle();
+  assert.equal(h.requests.length, 1);
+  h.update({ page: "safety" });
+  await h.settle();
+  assert.equal(h.requests.length, 1);
+});
+
 test("completed-job form editing remains locked while authorised safety delivery recovery stays available", async () => {
   const h = savedPanel({ readOnly: true, canManageSafetyDelivery: true });
   const tree = await h.settle();

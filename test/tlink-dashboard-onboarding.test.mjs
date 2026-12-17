@@ -1,3 +1,4 @@
+import * as tradeAbn from "../src/lib/trade-abn.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
@@ -63,6 +64,7 @@ function formHarness({ loadOk = true, saveOk = true, savedProfile = saved } = {}
   };
   const imports = {
     react: hooks, "react/jsx-runtime": jsx, "firebase/auth": { onAuthStateChanged: (_auth, next) => { next(user); return () => {}; } },
+    "@/lib/trade-abn": tradeAbn,
     "@/lib/firebase-client": { firebaseAuth: {} }, "@/lib/tlink-password-reset-client": {},
     "./FirebaseMfa": { useFirebaseMfaChallenge: () => ({ resolver: null }) }, "./ComparatorChrome": { Field: "Field" },
     "./TradeBusinessProvider": { useTradeBusinessFetch: () => fetch }, "@/lib/australian-postcodes.mjs": { AUSTRALIAN_STATE_CODES: ["NSW"] },
