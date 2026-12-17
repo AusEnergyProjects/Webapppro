@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import ts from 'typescript';
+import { GEMS_REVIEW_ENDPOINT, GEMS_REVIEW_TIMEOUT_MS } from '../src/lib/creditex-gems-count-review.ts';
 import { requestWithCreditexTokenRecovery } from '../src/lib/creditex-auth-token.ts';
 
 // Execute the actual portal request callback, including its token-recovery boundary.
@@ -11,8 +12,8 @@ const compiled = ts.transpileModule(callback, { compilerOptions: { target: ts.Sc
 function harness(fetch, getIdToken = async () => 'test-token') {
   const timers = new Map(); let id = 0;
   const window = { setTimeout(fn) { timers.set(++id, fn); return id; }, clearTimeout(key) { timers.delete(key); } };
-  const api = Function('useCallback', 'firebaseAuth', 'requestWithCreditexTokenRecovery', 'fetch', 'window', 'setLoadingMessage', `${compiled}\nreturn api;`)(
-    fn => fn, { currentUser: { uid: 'test-user', getIdToken } }, requestWithCreditexTokenRecovery, fetch, window, () => {},
+  const api = Function('useCallback', 'firebaseAuth', 'requestWithCreditexTokenRecovery', 'fetch', 'window', 'setLoadingMessage', 'GEMS_REVIEW_ENDPOINT', 'GEMS_REVIEW_TIMEOUT_MS', `${compiled}\nreturn api;`)(
+    fn => fn, { currentUser: { uid: 'test-user', getIdToken } }, requestWithCreditexTokenRecovery, fetch, window, () => {}, GEMS_REVIEW_ENDPOINT, GEMS_REVIEW_TIMEOUT_MS,
   );
   return { api, timers, expire() { for (const fn of [...timers.values()]) fn(); } };
 }
@@ -46,6 +47,24 @@ test('timeout covers response-body loading and stays distinct from caller cancel
   const pending = h.api('/api/creditex/job-intents');
   const rejected = assert.rejects(pending, /did not respond within 20 seconds/);
   await flush(); h.expire(); await rejected; assert.equal(h.timers.size, 0);
+});
+
+test('only official product writes can request the extended review timeout', async () => {
+  for (const [path, method, limit] of [
+    [GEMS_REVIEW_ENDPOINT, 'POST', 300],
+    [GEMS_REVIEW_ENDPOINT, 'GET', 120],
+    ['/api/creditex/job-intents', 'POST', 120],
+  ]) {
+    const h = harness((_path, init) => new Promise((_resolve, reject) => {
+      init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+    }));
+    const pending = h.api(path, { method }, { requestTimeoutMs: 600_000 });
+    const rejected = assert.rejects(pending, new RegExp('did not respond within ' + limit + ' seconds'));
+    await flush();
+    h.expire();
+    await rejected;
+    assert.equal(h.timers.size, 0);
+  }
 });
 
 test('successful requests release their cancellation listener and timeout', async () => {

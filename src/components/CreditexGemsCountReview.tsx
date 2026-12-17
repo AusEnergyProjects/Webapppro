@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { GEMS_REVIEW_ENDPOINT, GEMS_REVIEW_TIMEOUT_MS, gemsCountReview, gemsReviewWasPublished } from "@/lib/creditex-gems-count-review";
+import { GEMS_REVIEW_ENDPOINT, GEMS_REVIEW_TIMEOUT_MS, gemsCountReview, gemsReviewProgress, gemsReviewWasPublished } from "@/lib/creditex-gems-count-review";
 import styles from "./CreditexCompliancePortal.module.css";
 import alerts from "./ProductRegistryAlerts.module.css";
 
@@ -40,13 +40,26 @@ export function CreditexGemsCountReview({ api }: { api: Api }) {
     setBusy(true);
     setNotice("Updating GEMS. Keep this tab open for up to five minutes.");
     try {
-      const response = await api(GEMS_REVIEW_ENDPOINT, {
+      const advance = (gemsReviewStep: string) => api(GEMS_REVIEW_ENDPOINT, {
         method: "POST",
         body: JSON.stringify({
           action: "refresh-reviewed-decrease", registryCode: "gems-products",
-          reviewNote, sources: review.sources,
+          reviewNote, sources: review.sources, gemsReviewStep,
         }),
       }, { requestTimeoutMs: GEMS_REVIEW_TIMEOUT_MS });
+      let response = await advance("start");
+      let progress = gemsReviewProgress(response);
+      while (progress) {
+        setNotice(progress.staged === progress.total
+          ? "Checking the final count and publishing GEMS…"
+          : `Saved ${progress.staged.toLocaleString("en-AU")} of ${progress.total.toLocaleString("en-AU")} products. Keep this tab open.`);
+        response = await advance(progress.step);
+        const next = gemsReviewProgress(response);
+        if (next && (next.step !== progress.step || next.total !== progress.total || next.staged <= progress.staged)) {
+          throw new Error("GEMS progress could not be verified.");
+        }
+        progress = next;
+      }
       const published = gemsReviewWasPublished(response);
       setNotice(published
         ? `GEMS review recorded. The current snapshot contains ${published.recordCount.toLocaleString("en-AU")} records.`

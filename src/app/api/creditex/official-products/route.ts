@@ -399,8 +399,11 @@ export async function POST(request: Request) {
     ));
     const standardRefresh = body.action === "refresh"
       && Object.keys(body).length === 2;
+    const gemsReviewStep = body.registryCode === "gems-products"
+      && typeof body.gemsReviewStep === "string"
+      && /^(?:start|[a-f0-9]{64})$/.test(body.gemsReviewStep) ? body.gemsReviewStep : undefined;
     const reviewedDecreaseRefresh = body.action === "refresh-reviewed-decrease"
-      && Object.keys(body).length === 4
+      && Object.keys(body).length === (gemsReviewStep ? 5 : 4)
       && typeof body.reviewNote === "string"
       && Object.hasOwn(body, "sources");
     if (
@@ -537,6 +540,7 @@ export async function POST(request: Request) {
         (fleetLease) => syncOfficialProductRegistry(database, definition, {
           artifactStore,
           reviewedCountDecrease,
+          gemsReviewStep,
           fleetLeaseId: fleetLease.leaseId,
         }),
       ));

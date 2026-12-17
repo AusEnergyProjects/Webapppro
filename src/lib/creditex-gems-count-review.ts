@@ -44,6 +44,17 @@ export function gemsCountReview(registries: unknown) {
   return { status: registry.status, recordCount: registry.recordCount, attemptAt, message, sources };
 }
 
+export function gemsReviewProgress(response: Record<string, unknown>) {
+  if (response.ok !== true || !Array.isArray(response.results) || response.results.length !== 1) return null;
+  const row: unknown = response.results[0];
+  if (!object(row) || row.registryCode !== "gems-products" || row.complete !== false
+    || typeof row.gemsReviewStep !== "string" || !/^[a-f0-9]{64}$/.test(row.gemsReviewStep)
+    || typeof row.recordCount !== "number" || !Number.isSafeInteger(row.recordCount) || row.recordCount < 1
+    || typeof row.stagedRecordCount !== "number" || !Number.isSafeInteger(row.stagedRecordCount)
+    || row.stagedRecordCount < 0 || row.stagedRecordCount > row.recordCount) return null;
+  return { step: row.gemsReviewStep, staged: row.stagedRecordCount, total: row.recordCount };
+}
+
 export function gemsReviewWasPublished(response: Record<string, unknown>) {
   if (response.ok !== true || !Array.isArray(response.results) || !Array.isArray(response.registries)) return null;
   const result: unknown = response.results.find(row => object(row) && row.registryCode === "gems-products");

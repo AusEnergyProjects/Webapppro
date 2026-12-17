@@ -58,7 +58,7 @@ function fixture({ reviewer, status = "stale", failed = true, queued = true, due
       searchOfficialProducts: async () => result,
       loadOfficialProductRegistryStatus: async () => registry,
       syncOfficialProductRegistry: async (_, target, options) => {
-        calls.push({ target: target.registryCode, review: options.reviewedCountDecrease });
+        calls.push({ target: target.registryCode, review: options.reviewedCountDecrease, step: options.gemsReviewStep });
         return {};
       },
     },
@@ -151,6 +151,22 @@ test("GEMS uses the current signed-in administrator, rechecks access and cannot 
   assert.equal((await submit("veu-approved-products")).status, 200);
   assert.equal(calls[1].review.governanceIdentityVerified, true);
   assert.equal(calls[1].review.gemsAdmin, undefined);
+});
+
+test("review steps require an authorised GEMS request with a valid continuation", async () => {
+  const reviewer = { uid: "admin-user", membershipId: "member", emailVerified: true, role: "admin",
+    organisationCode: "CREDITEX-AU", organisationId: "org", governanceIdentityVerified: false };
+  const { submit, calls } = fixture({ reviewer });
+  for (const gemsReviewStep of ["start", "b".repeat(64)]) {
+    assert.equal((await submit("gems-products", { gemsReviewStep })).status, 200);
+    assert.equal(calls.at(-1).step, gemsReviewStep);
+    assert.equal(calls.at(-1).review.reviewedByUid, reviewer.uid);
+  }
+  assert.equal((await submit("gems-products", { gemsReviewStep: "invalid" })).status, 400);
+  assert.equal((await submit("veu-approved-products", { gemsReviewStep: "start" })).status, 400);
+  reviewer.permissions = ["governance"];
+  assert.equal((await submit("gems-products", { gemsReviewStep: "b".repeat(64) })).status, 403);
+  assert.equal(calls.length, 2);
 });
 
 test("ordinary picker continuation polls stay asynchronous and only dispatch due work", async () => {

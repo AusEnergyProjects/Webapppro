@@ -3142,6 +3142,7 @@ export async function syncOfficialProductRegistry(
     fetchImpl?: CreditexOfficialProductFetch;
     now?: Date;
     reviewedCountDecrease?: CreditexReviewedProductCountDecrease;
+    gemsReviewStep?: string;
     controlledImportReview?: CreditexControlledProductImportReview;
     controlledImportPermissionArtifact?:
       CreditexControlledProductPermissionArtifact;
@@ -3165,6 +3166,14 @@ export async function syncOfficialProductRegistry(
   }
   const checkedAt = (options.now || new Date()).toISOString();
   const checkedOn = australianRegulatorDate(checkedAt);
+  const step = options.gemsReviewStep;
+  if (step !== undefined && (definition.registryCode !== "gems-products"
+    || !options.reviewedCountDecrease?.gemsAdmin
+    || (step !== "start" && !/^[a-f0-9]{64}$/.test(step))
+    || definition.sources.some(source => source.streamingParser)
+    || options.controlledImportReview || options.maximumStreamingRecordsPerRun !== undefined)) {
+    return fail("OFFICIAL_PRODUCT_REQUEST_INVALID", 400, "Invalid GEMS review step.");
+  }
   const maximumStreamingRecords = options.maximumStreamingRecordsPerRun
     === undefined
     ? Number.MAX_SAFE_INTEGER
@@ -3401,12 +3410,23 @@ export async function syncOfficialProductRegistry(
         checkedAt,
       };
     }
-    await cleanStagingRows(db, definition.registryCode);
+    // Each continuation revalidates the retained manifest and the exact decreases
+    // against the live register below. The client cannot supply files or a cursor.
+    const continuing = step !== undefined && step !== "start";
+    const retainedGems = continuing
+      ? await loadResumableStagingSnapshot(db, definition, null) : null;
+    if (continuing && (!retainedGems || !current
+      || australianRegulatorDate(retainedGems.snapshot.created_at) !== checkedOn
+      || retainedGems.snapshot.created_at > checkedAt
+      || Date.parse(checkedAt) - Date.parse(retainedGems.snapshot.created_at) > 20 * 60_000)) {
+      return fail("OFFICIAL_PRODUCT_REQUEST_INVALID", 409, "This GEMS review expired. Check the latest counts.");
+    }
+    if (!retainedGems) await cleanStagingRows(db, definition.registryCode);
     stage = "checking government files";
     // Phase one keeps only compact, custody-verified receipts. Parsed records and
     // source bytes leave scope before the next official source is requested.
-    const artifacts: RetainedSourceArtifact[] = [];
-    const acquisition = await acquireRegistrySourceArtifacts(
+    const artifacts: RetainedSourceArtifact[] = retainedGems ? [...retainedGems.artifacts] : [];
+    const acquisition = retainedGems ? null : await acquireRegistrySourceArtifacts(
       definition,
       fetchImpl,
       {
@@ -3441,7 +3461,7 @@ export async function syncOfficialProductRegistry(
       acquisition?.complete && acquisition.cleanupRetainedFragments,
     );
     assertOfficialProductRefreshActive(options.signal, definition.registryCode);
-    for (const source of definition.sources) {
+    for (const source of retainedGems ? [] : definition.sources) {
       assertOfficialProductRefreshActive(options.signal, definition.registryCode);
       const acquiredSource = acquiredSources?.get(source.sourceKey);
       artifacts.push(await fetchInspectAndRetainSource(
@@ -3639,7 +3659,15 @@ export async function syncOfficialProductRegistry(
       };
     }
     stage = "saving the source records";
-    stagingSnapshotId = crypto.randomUUID();
+    const candidateId = retainedGems?.snapshot.id ?? crypto.randomUUID();
+    const reviewKey = step ? await sha256Hex(canonicalJson({
+      candidateId, current: current?.id, sourceSha256, acceptedDecreaseReview,
+    })) : "";
+    if (retainedGems && (reviewKey !== step || retainedGems.snapshot.source_sha256 !== sourceSha256
+      || retainedGems.snapshot.record_count !== recordCount)) {
+      return fail("OFFICIAL_PRODUCT_REQUEST_INVALID", 409, "The GEMS review changed. Check the latest counts.");
+    }
+    stagingSnapshotId = candidateId;
     const boundedStreamingSources = artifacts
       .map((artifact, sourceIndex) => ({ artifact, sourceIndex }))
       .filter(({ artifact }) => artifact.source.streamingParser);
@@ -3745,7 +3773,7 @@ export async function syncOfficialProductRegistry(
           ));
     }
     assertOfficialProductRefreshActive(options.signal, definition.registryCode);
-    const stagingResults = await db.batch(stagingStatements);
+    const stagingResults = retainedGems ? [] : await db.batch(stagingStatements);
     if (
       completedAcquisitionId
       && Number(stagingResults.at(-1)?.meta?.changes || 0) !== 1
@@ -3774,9 +3802,35 @@ export async function syncOfficialProductRegistry(
         checkedAt,
       };
     }
+    const pendingReview = (stagedRecordCount: number, insertedThisRun: number) => ({
+      changed: false, complete: false as const, phase: "products" as const,
+      registryCode: definition.registryCode, snapshotId: stagingSnapshotId, sourceSha256,
+      recordCount, stagedRecordCount, insertedThisRun, checkedAt, gemsReviewStep: reviewKey,
+    });
+    if (step === "start") return pendingReview(0, 0);
+
+    // Commit at most one verified file per reviewed request. Only complete,
+    // contiguous sources count. Reconcile the full register before activation.
+    let firstSource = 0;
+    let stagedCount = 0;
+    if (retainedGems) {
+      const staged = await db.prepare(`SELECT source_key, count(*) AS record_count
+        FROM compliance_official_products WHERE snapshot_id = ? GROUP BY source_key`)
+        .bind(stagingSnapshotId).all<SourceCountRow>();
+      const counts = new Map((staged.results || []).map(row => [row.source_key, row.record_count]));
+      for (const artifact of artifacts) {
+        if (counts.get(artifact.source.sourceKey) !== artifact.recordCount) break;
+        firstSource += 1;
+        stagedCount += artifact.recordCount;
+      }
+      if (firstSource !== counts.size) {
+        return fail("OFFICIAL_PRODUCT_REGISTRY_INTEGRITY_FAILED", 409,
+          "A GEMS file was interrupted. Check the latest counts before restarting.");
+      }
+    }
     // Phase two replays each exact R2 artifact independently into the staging
     // snapshot. The current snapshot is not changed until every replay reconciles.
-    for (let sourceIndex = 0; sourceIndex < artifacts.length; sourceIndex += 1) {
+    for (let sourceIndex = firstSource; sourceIndex < artifacts.length; sourceIndex += 1) {
       const artifact = artifacts[sourceIndex];
       stage = "checking " + artifact.source.sourceKey;
       await renewLease(db, definition.registryCode, leaseId, checkedAt);
@@ -3843,6 +3897,7 @@ export async function syncOfficialProductRegistry(
         stagedRecords = null;
       }
       await renewLease(db, definition.registryCode, leaseId, checkedAt);
+      if (retainedGems) return pendingReview(stagedCount + artifact.recordCount, artifact.recordCount);
     }
     const inserted = await db.prepare(`SELECT count(*) AS count
       FROM compliance_official_products WHERE snapshot_id = ?`)
@@ -3976,8 +4031,10 @@ export async function syncOfficialProductRegistry(
     const boundedCheckpointYield = backgroundDeadline
       && checkpointBefore !== undefined
       && checkpointAfter !== checkpointBefore;
+    // A failed continuation must not replace the outstanding decrease notice
+    // with a stale tab's failure or hide the latest successful publication.
     if (leaseAcquired && !ownershipLost && !boundedCheckpointYield
-      && !pendingRefresh?.postActivationCleanup) {
+      && (!step || step === "start") && !pendingRefresh?.postActivationCleanup) {
       const message = error instanceof Error && error.message.trim()
         ? error.message
         : "Unknown official product registry refresh error.";

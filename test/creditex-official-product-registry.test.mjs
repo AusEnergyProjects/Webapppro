@@ -2728,6 +2728,62 @@ test("a non-boundary legacy replay cannot bootstrap over the prior current snaps
     .get(harness.registryCode).count, 1);
 });
 
+test("signed GEMS steps keep one baseline, reviewer and manifest until the final atomic publication", async t => {
+  const { database, d1, artifactStore } = fixture();
+  t.after(() => database.close());
+  const key = "fixture-gems-ac";
+  const extra = "fixture-gems-second";
+  const registry = { ...gemsDefinition, sources: [...gemsDefinition.sources, { ...gemsDefinition.sources[0], sourceKey: extra, url: "https://example.test/" + extra }] };
+  const second = rows[key].map(row => ({ ...row, sourceKey: extra }));
+  const baseline = await syncOfficialProductRegistry(d1, registry, {
+    artifactStore, fetchImpl: fetchFixture({ [extra]: second }), now: new Date("2026-08-08T03:00:00Z"),
+  });
+  let allowed = true;
+  const approval = {
+    reviewedByUid: "admin", reviewNote: "Reviewed the exact two lists against the official feeds.",
+    gemsAdmin: { membershipId: "member", organisationId: "creditex", recheck: async () => allowed },
+    sources: [{ sourceKey: key, previousRecordCount: 3, acceptedRecordCount: 2 }],
+  };
+  const now = new Date("2026-08-09T03:00:00Z");
+  const run = (gemsReviewStep, changes = {}) => syncOfficialProductRegistry(d1, registry, {
+    artifactStore, now, reviewedCountDecrease: approval, gemsReviewStep,
+    fetchImpl: gemsReviewStep === "start" ? fetchFixture({ [key]: rows[key].slice(0, 2), [extra]: second })
+      : async () => assert.fail("continuations must use the same retained official files"),
+    ...changes,
+  });
+  const active = async () => (await loadOfficialProductRegistryStatus(d1, "gems-products")).snapshotId;
+  const first = await run("start");
+  assert.equal(first.stagedRecordCount, 0);
+  const token = first.gemsReviewStep;
+  assert.match(token, /^[a-f0-9]{64}$/);
+  await assert.rejects(run("invalid"), /Invalid GEMS review step/);
+  await assert.rejects(run(token, { reviewedCountDecrease: { ...approval, reviewedByUid: "other" } }), /review changed/);
+  await assert.rejects(run(token, { now: new Date("2026-08-09T04:00:00Z") }), /expired/);
+  assert.equal((await run(token)).stagedRecordCount, 2);
+  assert.equal(await active(), baseline.snapshotId);
+  assert.equal((await run(token)).stagedRecordCount, 5);
+  allowed = false;
+  await assert.rejects(run(token), /administrator access changed/);
+  assert.equal(await active(), baseline.snapshotId);
+  allowed = true;
+  const start = await run("start");
+  await assert.rejects(run(token), /review changed/);
+  for (const count of [2, 5]) {
+    const result = await run(start.gemsReviewStep);
+    assert.equal(result.stagedRecordCount, count);
+    assert.equal(result.complete, false);
+    assert.equal(await active(), baseline.snapshotId);
+  }
+  const done = await run(start.gemsReviewStep);
+  assert.equal(done.reviewedCountDecrease, true);
+  assert.equal(await active(), start.snapshotId);
+  await assert.rejects(run(start.gemsReviewStep), /expired/);
+  const status = await loadOfficialProductRegistryStatus(d1, "gems-products", { now });
+  assert.equal(status.lastAttempt.status, "success");
+  const receipt = database.prepare("SELECT message FROM compliance_official_product_sync_runs WHERE snapshot_id=?").get(done.snapshotId);
+  assert.deepEqual(JSON.parse(receipt.message).sources, approval.sources);
+});
+
 test("GEMS carries missing dates across superseded snapshots using keyed history lookups", async t => {
   const lookups = [];
   const { database, d1, artifactStore } = fixture({

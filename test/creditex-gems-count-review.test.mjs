@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import test from "node:test";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
-import { gemsCountReview, gemsReviewWasPublished } from "../src/lib/creditex-gems-count-review.ts";
+import { gemsCountReview, gemsReviewProgress, gemsReviewWasPublished } from "../src/lib/creditex-gems-count-review.ts";
 
 function status(message, overrides = {}) {
   return {
@@ -52,6 +52,19 @@ test("a review succeeds only when the returned reviewed snapshot is current with
   assert.equal(gemsReviewWasPublished({ok: true, queued: true}), null);
 });
 
+test("only verified GEMS staging progress can advance a review", () => {
+  const key = "f".repeat(64);
+  const pending = { registryCode: "gems-products", complete: false, gemsReviewStep: key,
+    stagedRecordCount: 7, recordCount: 10 };
+  const response = { ok: true, results: [pending] };
+  assert.deepEqual(gemsReviewProgress(response), { step: key, staged: 7, total: 10 });
+  assert.equal(gemsReviewWasPublished(response), null);
+  for (const changed of [{ complete: true }, { gemsReviewStep: "start" }, { stagedRecordCount: 11 },
+    { stagedRecordCount: -1 }, { recordCount: 0 }, { registryCode: "other" }]) {
+    assert.equal(gemsReviewProgress({ ...response, results: [{ ...pending, ...changed }] }), null);
+  }
+});
+
 const browserPath = [process.env.FORM_QA_BROWSER, "C:/Program Files/Google/Chrome/Application/chrome.exe",
   "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "/usr/bin/chromium"].find(path => path && existsSync(path));
 
@@ -67,7 +80,11 @@ test("GEMS controls follow server approval access without extra login or client-
         if (init?.body) {
           window.body = JSON.parse(init.body);
           window.reviewTimeout = options?.requestTimeoutMs;
-          await new Promise(done => { window.finishReview = done; });
+          if (window.body.gemsReviewStep === "start") {
+            await new Promise(done => { window.finishReview = done; });
+            return { ok: true, results: [{ registryCode: "gems-products", complete: false,
+              gemsReviewStep: "a".repeat(64), stagedRecordCount: 0, recordCount: 10 }] };
+          }
         }
         return {registries: [window.registry], canReviewGems: window.allowed};
       };
@@ -120,9 +137,9 @@ test("GEMS controls follow server approval access without extra login or client-
         await page.getByText(/Keep this tab open/).waitFor();
         await page.evaluate(() => window.finishReview());
         await page.getByText(/Publication could not be verified/).waitFor();
-        assert.deepEqual(await page.evaluate(() => window.requests.map(r => r[1])), ["GET", "POST"]);
+        assert.deepEqual(await page.evaluate(() => window.requests.map(r => r[1])), ["GET", "POST", "POST"]);
         assert.deepEqual(await page.evaluate(() => window.body), {
-          action: "refresh-reviewed-decrease", registryCode: "gems-products",
+          action: "refresh-reviewed-decrease", registryCode: "gems-products", gemsReviewStep: "a".repeat(64),
           reviewNote: "The official source files agree with this change.",
           sources: [{ sourceKey: "gems-chillers", previousRecordCount: 12, acceptedRecordCount: 10 }],
         });
