@@ -7,10 +7,11 @@ import { definitiveMessageFailure, emptyMessageDraft, mergeTeamMessages, message
 import { colours, radius } from '@/lib/theme';
 import { useNativeTeamCalls } from '@/providers/native-team-call-provider';
 import { FieldButton } from '@/components/field-button';
+import { MessageSafety, type ChatSafetyTarget } from '@/components/message-safety';
 import { MessageMedia, MessageMediaComposer } from '@/components/messages-media';
 import { customerColour, MessageAvatar, MessageIconButton, MessageKeyboardView, MessageLoading, MessageNotice, MessageParticipants, MessageReceipt, SmsMessageReceipt, messagePresenceLabel, messageStyles } from '@/components/messages-ui';
 
-type DisplayMessage = { id: string; sender: string; body: string; mine: boolean; createdAt: string; status?: string; smsStatus?: string; sequence?: number; receipt?: TeamMessage['receipt']; attachments: TeamMessage['attachments'] };
+type DisplayMessage = { id: string; senderMemberId?: string; sender: string; body: string; mine: boolean; createdAt: string; status?: string; smsStatus?: string; sequence?: number; receipt?: TeamMessage['receipt']; attachments: TeamMessage['attachments'] };
 const messageViewability = { itemVisiblePercentThreshold: 50, minimumViewTime: 400 };
 
 export function MessagesConversation({ selection, memberId, draft, onDraft, onBack, onRead, online }: {
@@ -28,6 +29,7 @@ export function MessagesConversation({ selection, memberId, draft, onDraft, onBa
   const [notice, setNotice] = useState('');
   const [consent, setConsent] = useState('');
   const [denied, setDenied] = useState(false);
+  const [safety, setSafety] = useState<ChatSafetyTarget | null>(null);
   const alive = useRef(true);
   const inFlight = useRef(false);
   const loadingRequest = useRef(false);
@@ -43,7 +45,7 @@ export function MessagesConversation({ selection, memberId, draft, onDraft, onBa
   const updateDraftRef = useRef(onDraft);
   const onReadRef = useRef(onRead);
   useEffect(() => { draftRef.current = draft; updateDraftRef.current = onDraft; onReadRef.current = onRead; }, [draft, onDraft, onRead]);
-  useEffect(() => { obscured.current = calls.presented; }, [calls.presented]);
+  useEffect(() => { obscured.current = calls.presented || Boolean(safety); }, [calls.presented, safety]);
   const internal = selection.kind === 'team';
   const currentThread = internal ? thread || selection.thread : null;
   const threadId = currentThread?.id || '';
@@ -179,6 +181,13 @@ export function MessagesConversation({ selection, memberId, draft, onDraft, onBa
       </View> : null}
     </View>
     {currentThread?.kind === 'group' ? <MessageParticipants members={currentThread.members} /> : null}
+    {currentThread && memberId && !denied ? <Pressable accessibilityRole="button" disabled={!online || Boolean(busy)}
+      style={{ alignSelf: 'flex-start', justifyContent: 'center', minHeight: 44, paddingHorizontal: 8 }}
+      onPress={() => setSafety({ threadId, members: currentThread.members.filter(member => member.id !== memberId) })}>
+      <Text style={messageStyles.label}>Report or block a team member</Text>
+    </Pressable> : null}
+    {safety && !denied ? <MessageSafety target={safety} callBusy={calls.busy} onClose={() => setSafety(null)}
+      onChanged={() => { onDraft(emptyMessageDraft()); onRead(); onBack(); }} /> : null}
     {!internal ? <Text style={styles.context}>{selection.customer.phone}{selection.customer.jobNumber ? ` · ${selection.customer.jobNumber}` : ''}{sms?.connection ? `\nFrom ${sms.connection.number} · Shared with your business` : ''}</Text> : null}
     {!online ? <MessageNotice>You’re offline. Reconnect to load and send messages.</MessageNotice> : null}
     {error ? <View style={styles.noticeRow}><MessageNotice error>{error}</MessageNotice><FieldButton variant="quiet" disabled={Boolean(busy) || !online} onPress={() => { setLoading(true); void load(); }}>Refresh</FieldButton></View> : null}
@@ -201,6 +210,11 @@ export function MessagesConversation({ selection, memberId, draft, onDraft, onBa
         {item.body ? <Text selectable style={messageStyles.body}>{item.body}</Text> : null}
         {item.attachments.map(attachment => <MessageMedia key={attachment.id} attachment={attachment} callsBusy={calls.busy} onVisibilityChange={onMediaVisibilityChange} />)}
         <Text style={styles.time}>{new Date(item.createdAt).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}{item.status && !(item.mine && (item.smsStatus === 'sent' || item.smsStatus === 'delivered')) ? ` · ${item.status}` : ''}</Text>
+        {internal && !item.mine && item.senderMemberId ? <Pressable accessibilityRole="button" disabled={!online || Boolean(busy)}
+          accessibilityLabel={`Report message from ${item.sender}`} hitSlop={6} style={{ paddingVertical: 8 }}
+          onPress={() => { if (item.senderMemberId) setSafety({ threadId, messageId: item.id, members: [{ id: item.senderMemberId, name: item.sender }] }); }}>
+          <Text style={messageStyles.label}>Report message</Text>
+        </Pressable> : null}
         {internal && item.mine ? <MessageReceipt receipt={item.receipt} /> : null}
         {!internal && item.mine ? <SmsMessageReceipt status={item.smsStatus || ''} /> : null}
       </View>} />

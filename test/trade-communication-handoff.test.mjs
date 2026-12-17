@@ -36,7 +36,7 @@ function fixture() {
     INSERT INTO trade_team_members VALUES('member-a1','business-a','person-a','active'),('member-b1','business-b','person-b','active');
     INSERT INTO trade_field_sessions VALUES('field-session-a','business-a','member-a1','active','2099-01-01'),('field-session-b','business-b','member-b1','active','2099-01-01');
     INSERT INTO trade_mobile_devices VALUES('device-record-a','business-a','member-a1','person-a','phone-device-a','active');`);
-  for (const path of ['../drizzle/0214_trade_messages.sql', '../drizzle/0216_trade_team_calls.sql', '../drizzle/0218_trade_communication_handoffs.sql']) {
+  for (const path of ['../drizzle/0214_trade_messages.sql', '../drizzle/0265_trade_message_blocks.sql', '../drizzle/0216_trade_team_calls.sql', '../drizzle/0218_trade_communication_handoffs.sql']) {
     sqlite.exec(read(path).replaceAll('--> statement-breakpoint', ''));
   }
   const now = new Date().toISOString();

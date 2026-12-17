@@ -37,7 +37,7 @@ async function registration(callId: string, threadId: string, deviceId: string, 
       AND NOT EXISTS (SELECT 1 FROM trade_mobile_devices newer WHERE newer.id<>d.id
         AND (newer.device_id=d.device_id OR (d.push_token<>'' AND newer.push_token=d.push_token)
           OR (d.voip_push_token<>'' AND newer.voip_push_token=d.voip_push_token)) AND newer.updated_at>=d.updated_at)
-      AND EXISTS (SELECT 1 FROM trade_message_participants p WHERE p.owner_uid=d.owner_uid AND p.member_id=d.member_id AND p.thread_id=c.thread_id)
+      AND EXISTS (SELECT 1 FROM trade_open_message_participants p WHERE p.owner_uid=d.owner_uid AND p.member_id=d.member_id AND p.thread_id=c.thread_id)
       AND c.created_by_member_id<>d.member_id AND c.expires_at>?`)
     .bind(now, ...(fieldSessionId === undefined ? [] : [fieldSessionId]), callId, threadId, deviceId,
       now, ...(fieldSessionId === undefined ? [] : [fieldSessionId]), now).first<Registration>();

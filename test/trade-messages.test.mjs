@@ -53,6 +53,7 @@ function fixture() {
     INSERT INTO trade_crm_job_details VALUES('job-1','business-a','customer','internal'),('job-2','business-a','customer','internal'),('private-job','business-a','customer','platform_private');
     INSERT INTO trade_sms_messages VALUES('sms-1','business-a','customer','job-1','Jane job message','2026-09-01'),('sms-2','business-a','customer','job-2','Other job confidential','2026-09-02');`);
   sqlite.exec(read("../drizzle/0214_trade_messages.sql").replaceAll("--> statement-breakpoint", ""));
+  sqlite.exec(read("../drizzle/0265_trade_message_blocks.sql").replaceAll("--> statement-breakpoint", ""));
   sqlite.exec(read("../drizzle/0215_trade_message_media.sql").replaceAll("--> statement-breakpoint", ""));
   sqlite.exec(read("../drizzle/0219_trade_team_presence.sql").replaceAll("--> statement-breakpoint", ""));
   sqlite.exec(read("../drizzle/0222_trade_message_receipts.sql").replaceAll("--> statement-breakpoint", ""));
@@ -67,6 +68,104 @@ function fixture() {
 }
 const request = number => `message-request-${String(number).padStart(8, "0")}`;
 const create = (f, actor, memberIds, subject = "", requestId = request(1)) => f.server.createTeamConversation(actor, { memberIds, subject, requestId }, f.db);
+
+function safetyFixture(f) {
+  const notices = [];
+  const actions = load("../src/lib/trade-message-safety-server.ts", {
+    "../../db": { getD1: () => f.db }, "./trade-message-media-access": mediaAccess,
+    "./trade-team-personal-name": personalNames, "./trade-message-safety": load("../src/lib/trade-message-safety.ts", {}),
+    "./admin-notifications": { createAdminNotification: async input => notices.push(input) },
+  });
+  let actor = jane;
+  const route = load("../src/app/api/trade-messages/route.ts", {
+    "@/lib/admin-server": { sameOrigin: () => true, mfaErrorResponse: () => null, adminJson: (body, status = 200) => Response.json(body, { status }) },
+    "@/lib/trade-access-server": { TradeAccessError: class extends Error {} },
+    "@/lib/trade-communications-access": { requireTeamCommunicationAccess: async () => actor },
+    "cloudflare:workers": { waitUntil: () => assert.fail("Safety actions must not notify the reported team member") },
+    "@/lib/trade-push-server": {}, "@/lib/bounded-request-body.mjs": bounded,
+    "@/lib/trade-messages-server": f.server, "@/lib/trade-message-safety-server": actions,
+  });
+  const url = "https://tlink.test/api/trade-messages";
+  return { notices, as: value => { actor = value; },
+    post: input => route.POST(new Request(url, { method: "POST", body: JSON.stringify(input) })),
+    blocked: async () => (await route.GET(new Request(url + "?view=blocked"))).json() };
+}
+
+test("a block denies both ends of a direct chat, counts and old links, but leaves other group members connected", async () => {
+  const f = fixture();
+  try {
+    const api = safetyFixture(f);
+    const dm = await create(f, owner, ["jane"]);
+    const group = await create(f, owner, ["jane", "john"], "Crew", request(2));
+    await f.server.sendTeamMessage(owner, dm.id, "private", request(3), f.db);
+    await f.server.sendTeamMessage(owner, group.id, "crew", request(4), f.db);
+    assert.equal((await f.server.unreadTeamMessages(jane, f.db)).unreadCount, 2);
+    const block = { action: "block", threadId: dm.id, memberId: "owner" };
+    for (const memberId of ["jane", "other", "john", "missing"]) {
+      assert.equal((await api.post({ ...block, memberId })).ok, false);
+    }
+    api.as(foreign);
+    assert.equal((await api.post(block)).status, 403);
+    api.as(jane);
+    assert.equal((await api.post(block)).status, 200);
+    assert.deepEqual((await api.blocked()).members, [{ id: "owner", name: "Owner" }]);
+    assert.equal((await f.server.messagesWorkspace(jane, "", 1, f.db)).threads.length, 0);
+    assert.equal((await f.server.unreadTeamMessages(jane, f.db)).unreadCount, 0);
+    assert.equal((await f.server.searchMessageContacts(owner, "Jane", f.db)).members.length, 0);
+    for (const actor of [owner, jane]) {
+      await assert.rejects(f.server.teamConversation(actor, dm.id, 0, f.db), /MESSAGE_ACCESS_REQUIRED/);
+      await assert.rejects(f.server.sendTeamMessage(actor, dm.id, "blocked", request(5), f.db), /MESSAGE_ACCESS_REQUIRED/);
+      await assert.rejects(f.server.readTeamConversation(actor, dm.id, 1, f.db), /MESSAGE_ACCESS_REQUIRED/);
+    }
+    await assert.rejects(create(f, owner, ["jane"], "", request(6)), /MESSAGE_MEMBERS_INVALID/);
+    await assert.rejects(create(f, owner, ["jane", "john"], "New group", request(7)), /MESSAGE_MEMBERS_INVALID/);
+    await assert.rejects(f.server.teamConversation(jane, group.id, 0, f.db), /MESSAGE_ACCESS_REQUIRED/);
+    await f.server.sendTeamMessage(owner, group.id, "still open", request(8), f.db);
+    assert.equal((await f.server.teamConversation(john, group.id, 0, f.db)).messages.length, 2);
+    api.as(john);
+    assert.deepEqual((await api.blocked()).members, []);
+    assert.equal((await api.post({ action: "unblock", memberId: "owner" })).status, 403);
+    api.as(jane);
+    assert.equal((await api.post({ action: "unblock", memberId: "owner" })).status, 200);
+    assert.equal((await f.server.teamConversation(jane, dm.id, 0, f.db)).messages[0].body, "private");
+    assert.equal((await f.server.messagesWorkspace(jane, "", 1, f.db)).threads.length, 2);
+    assert.deepEqual(api.notices, []);
+  } finally { f.close(); }
+});
+
+test("reports bind the original author, message, thread, business and live session without copying chat content", async () => {
+  const f = fixture();
+  try {
+    const api = safetyFixture(f);
+    const group = await create(f, owner, ["jane", "john"], "Private crew");
+    const dm = await create(f, owner, ["jane"], "", request(2));
+    const message = await f.server.sendTeamMessage(owner, group.id, "confidential work detail", request(3), f.db);
+    const input = { action: "report", memberId: "owner", threadId: group.id, messageId: message.id, reason: "Privacy concern" };
+    for (const change of [{ memberId: "john" }, { memberId: "jane" }, { threadId: dm.id }, { messageId: "" }, { reason: "free text" }]) {
+      assert.equal((await api.post({ ...input, ...change })).ok, false);
+    }
+    api.as(foreign);
+    assert.equal((await api.post(input)).status, 403);
+    api.as({ ...jane, fieldSessionId: "expired" });
+    assert.equal((await api.post(input)).status, 403);
+    assert.equal((await api.post({ ...input, action: "block" })).status, 403);
+    assert.equal(api.notices.length, 0);
+    api.as(jane);
+    assert.ok((await api.post(input)).ok);
+    assert.ok((await api.post(input)).ok);
+    assert.ok((await api.post({ ...input, messageId: undefined })).ok);
+    const [first, retry, member] = api.notices;
+    assert.equal(first.eventKey, retry.eventKey);
+    assert.notEqual(first.eventKey, member.eventKey);
+    assert.equal(first.entityId, message.id);
+    assert.equal(member.entityId, owner.memberId);
+    assert.equal(first.requiresAction, true);
+    assert.equal(first.priority, "high");
+    assert.deepEqual(first.metadata, { ownerUid: owner.ownerUid, reporterMemberId: jane.memberId,
+      reportedMemberId: owner.memberId, threadId: group.id });
+    assert.doesNotMatch(JSON.stringify(api.notices), /confidential work detail|Private crew/);
+  } finally { f.close(); }
+});
 
 test("crew discovery is live and limited to crew plus an already-connected owner, while joined conversations remain available", async () => {
   const f=fixture(); try {
@@ -386,6 +485,7 @@ test("delivered and read API actions acknowledge only the authenticated recipien
     await f.server.sendTeamMessage(owner, thread.id, 'Private body', request(8200), f.db);
     let actor = jane, originAllowed = true;
     const route = load('../src/app/api/trade-messages/route.ts', {
+      '@/lib/trade-message-safety-server': {},
       '@/lib/admin-server': { sameOrigin: () => originAllowed, mfaErrorResponse: () => null, adminJson: (body, status = 200) => Response.json(body, { status }) },
       '@/lib/trade-access-server': { TradeAccessError: class extends Error {} },
       '@/lib/trade-communications-access': { requireTeamCommunicationAccess: async () => actor },
@@ -419,6 +519,7 @@ test("revoking a field session before ACK commit cannot publish delivery or read
 test("a new business team inbox returns HTTP 200 with no threads and its available teammates", async () => {
   const f = fixture(); try {
     const route = load("../src/app/api/trade-messages/route.ts", {
+      "@/lib/trade-message-safety-server": {},
       "@/lib/admin-server": { sameOrigin: () => true, mfaErrorResponse: () => null, adminJson: (body, status = 200) => Response.json(body, { status }) },
       "@/lib/trade-access-server": { TradeAccessError: class extends Error {} },
       "@/lib/trade-communications-access": { requireTeamCommunicationAccess: async () => jane },
@@ -438,6 +539,7 @@ test("a new business team inbox returns HTTP 200 with no threads and its availab
 
 test("message route rejects oversized UTF-8 bodies before any conversation mutation", async () => {
   const route = load("../src/app/api/trade-messages/route.ts", {
+    "@/lib/trade-message-safety-server": {},
     "@/lib/admin-server": { sameOrigin:()=>true, mfaErrorResponse:()=>null, adminJson:(body,status=200)=>Response.json(body,{status}) },
     "@/lib/trade-access-server": {TradeAccessError:class extends Error {}},
     "@/lib/trade-communications-access": {requireTeamCommunicationAccess:async()=>owner},
@@ -471,6 +573,7 @@ function messageRouteFixture({sendFailure="",authFailure="",deferSave=false,defe
   const server={sendTeamMessage:async(actor,threadId,body,requestId,_db,attachmentIds)=>{events.push("send");assert.equal(actor,owner);assert.equal(threadId,"thread-a");assert.equal(body,"Hello");assert.equal(requestId,request(99));assert.deepEqual(attachmentIds,[]);if(deferSave)await new Promise(resolve=>{releaseSave=resolve;});if(sendFailure)throw new Error(sendFailure);saved=true;events.push("saved");return{id:"message-a",body:"Hello"};},
     messagesWorkspace:async(...args)=>{events.push({name:"workspace",args});return{threads:[{id:"thread-a",kind:"dm",members:[]}]};}};
   const route=load("../src/app/api/trade-messages/route.ts",{
+    "@/lib/trade-message-safety-server": {},
     "@/lib/admin-server":{sameOrigin:()=>true,mfaErrorResponse:()=>null,adminJson:(body,status=200)=>Response.json(body,{status})},
     "@/lib/trade-access-server":{TradeAccessError:class extends Error{}},
     "@/lib/trade-communications-access":{requireTeamCommunicationAccess:async()=>{events.push("access");if(authFailure)throw new Error(authFailure);return owner;}},

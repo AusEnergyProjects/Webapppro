@@ -198,9 +198,9 @@ function testD1(database) {
 }
 
 function applyCompleteMigrationChain(database) {
-  assert.equal(completeMigrationChain.length, 264);
+  assert.equal(completeMigrationChain.length, 265);
   assert.match(completeMigrationChain[0], /^0000_/);
-  assert.match(completeMigrationChain.at(-1), /^0264_trade_electrical_visual\.sql$/);
+  assert.match(completeMigrationChain.at(-1), /^0265_trade_message_blocks\.sql$/);
   assert.ok(completeMigrationChain.includes("0262_trade_official_safety_checks.sql"));
   assert.ok(completeMigrationChain.includes("0261_trade_team_leads_access.sql"));
   assert.ok(completeMigrationChain.includes("0241_creditex_member_permissions.sql"));

@@ -505,6 +505,12 @@ export function AdminNotificationInbox({ api, role, onOpen, onCounts }: Props) {
                 <div><dt>Owner</dt><dd>{item.assignedToName || "Unassigned"}</dd></div>
                 <div><dt>Response target</dt><dd>{item.dueAt ? dateTime(item.dueAt) : "No due date"}</dd></div>
                 <div><dt>Record</dt><dd>{readable(item.entityType)} | {item.entityId}</dd></div>
+                {item.eventType === "trade.chat_report" && <>
+                  <div><dt>Business ID</dt><dd>{String(item.metadata.ownerUid)}</dd></div>
+                  <div><dt>Reported member</dt><dd>{String(item.metadata.reportedMemberId)}</dd></div>
+                  <div><dt>Reported by</dt><dd>{String(item.metadata.reporterMemberId)}</dd></div>
+                  <div><dt>Conversation</dt><dd>{String(item.metadata.threadId)}</dd></div>
+                </>}
                 <div><dt>Off-screen delivery</dt><dd>{item.deliveryStatus === "not_queued" ? "Inbox only" : readable(item.deliveryStatus)}{item.deliveryAttempts ? ` | ${item.deliveryAttempts} attempt${item.deliveryAttempts === 1 ? "" : "s"}` : ""}</dd></div>
               </dl>}
               {item.resolutionNote && <div className="admin-resolution-note"><strong>Resolution</strong><span>{item.resolutionNote}</span></div>}

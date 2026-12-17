@@ -6920,6 +6920,17 @@ export const tradeMessageParticipants = sqliteTable("trade_message_participants"
 }, t => [primaryKey({columns:[t.threadId,t.memberId]}), index("trade_message_participants_member_idx").on(t.ownerUid,t.memberId,t.threadId),
   check("trade_message_participants_read_check",sql`${t.lastReadSequence}>=0`)]);
 
+export const tradeMessageBlocks = sqliteTable("trade_message_blocks", {
+  ownerUid: text("owner_uid").notNull(),
+  blockerMemberId: text("blocker_member_id").notNull(),
+  blockedMemberId: text("blocked_member_id").notNull(),
+  createdAt: text("created_at").notNull(),
+}, t => [
+  primaryKey({columns: [t.ownerUid, t.blockerMemberId, t.blockedMemberId]}),
+  index("trade_message_blocks_reverse_idx").on(t.ownerUid, t.blockedMemberId, t.blockerMemberId),
+  check("trade_message_blocks_self_check", sql`${t.blockerMemberId} <> ${t.blockedMemberId}`),
+]);
+
 export const tradeInternalMessages = sqliteTable("trade_internal_messages", {
   id: text("id").primaryKey(), ownerUid: text("owner_uid").notNull(), threadId: text("thread_id").notNull().references(() => tradeMessageThreads.id),
   sequence: integer("sequence").notNull(), actorMemberId: text("actor_member_id").notNull(), actorName: text("actor_name").notNull(),

@@ -5,6 +5,7 @@ import { waitUntil } from "cloudflare:workers";
 import { notifyTeamMessage } from "@/lib/trade-push-server";
 import { readBoundedRequestText, RequestBodyTooLargeError } from "@/lib/bounded-request-body.mjs";
 import { createTeamConversation, customerMessageThreads, deliveredTeamConversation, messagesWorkspace, readTeamConversation, searchMessageContacts, sendTeamMessage, teamConversation, unreadTeamMessages } from "@/lib/trade-messages-server";
+import { blockedTeamMembers, changeMessageSafety } from "@/lib/trade-message-safety-server";
 
 export const runtime = "edge";
 
@@ -18,6 +19,7 @@ function messageError(error: unknown) {
   }
   if (code === "AUTH_REQUIRED") return adminJson({ ok: false, error: "Sign in to view messages." }, 401);
   const errors: Record<string, string> = {
+    MESSAGE_SAFETY_INVALID: "Choose a team member and a valid reason to report.",
     MESSAGE_INVALID: "Write a message up to 2,000 characters, or add a photo or voice note.",
     MESSAGE_ATTACHMENTS_INVALID: "Choose up to four uploaded photos or voice notes.",
     MESSAGE_REQUEST_INVALID: "Refresh messages before sending.",
@@ -34,6 +36,7 @@ export async function GET(request: Request) {
   try {
     const actor = await requireTeamCommunicationAccess(request);
     const params = new URL(request.url).searchParams;
+    if (params.get("view") === "blocked") return adminJson({ ok: true, members: await blockedTeamMembers(actor) });
     if (params.get("view") === "unread") return adminJson({ ok: true, ...await unreadTeamMessages(actor) });
     const threadId = params.get("threadId");
     if (threadId && params.get("view") === "thread") {
@@ -58,6 +61,10 @@ export async function POST(request: Request) {
       if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("MESSAGE_INVALID");
       body = value as Record<string, unknown>;
     } catch { throw new Error("MESSAGE_INVALID"); }
+    if (body.action === "report" || body.action === "block" || body.action === "unblock") {
+      await changeMessageSafety(actor, body);
+      return adminJson({ ok: true });
+    }
     if (body.action === "create") return adminJson({ ok: true, thread: await createTeamConversation(actor, body) });
     if (body.action === "send") {
       const threadId = String(body.threadId || "");

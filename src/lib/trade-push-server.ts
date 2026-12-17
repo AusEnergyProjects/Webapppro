@@ -132,7 +132,7 @@ function sourceGuard(actor: MessageActor, kind: TradePushPayload['kind'], thread
 function deliveryGuard(actor: MessageActor, kind: TradePushPayload['kind'], threadId: string, eventId: string): Guard {
   const source = sourceGuard(actor,kind,threadId,eventId), recipient = recipientGuard();
   return { sql: `${source.sql} AND ${recipient.sql} AND s.owner_uid=? AND s.member_id<>? AND s.${kind === 'team-call' ? 'calls' : 'messages'}=1
-    AND EXISTS (SELECT 1 FROM trade_message_participants p WHERE p.owner_uid=s.owner_uid AND p.thread_id=? AND p.member_id=s.member_id
+    AND EXISTS (SELECT 1 FROM trade_open_message_participants p WHERE p.owner_uid=s.owner_uid AND p.thread_id=? AND p.member_id=s.member_id
       ${kind === 'team-message' ? `AND p.last_read_sequence<(SELECT sequence FROM trade_internal_messages WHERE id=? AND owner_uid=s.owner_uid)` : ''})
     ${kind === 'team-call' ? `AND ${tradeTeamCallAvailabilitySql('s.member_id','s.owner_uid')} AND NOT EXISTS (SELECT 1 FROM trade_team_call_participants joined WHERE joined.owner_uid=s.owner_uid AND joined.call_id=? AND joined.member_id=s.member_id)` : ''}`,
     values: [...source.values,...recipient.values,actor.ownerUid,actor.memberId,threadId,eventId] };
@@ -157,7 +157,7 @@ function nativeDeliveryGuard(actor: MessageActor, payload: TradePushPayload, end
     AND NOT EXISTS (SELECT 1 FROM trade_mobile_devices newer WHERE newer.id<>d.id
       AND (newer.device_id=d.device_id OR (d.push_token<>'' AND newer.push_token=d.push_token)
         OR (d.voip_push_token<>'' AND newer.voip_push_token=d.voip_push_token)) AND newer.updated_at>=d.updated_at)
-    AND EXISTS (SELECT 1 FROM trade_message_participants participant WHERE participant.owner_uid=d.owner_uid AND participant.thread_id=? AND participant.member_id=d.member_id
+    AND EXISTS (SELECT 1 FROM trade_open_message_participants participant WHERE participant.owner_uid=d.owner_uid AND participant.thread_id=? AND participant.member_id=d.member_id
       ${payload.kind === 'team-message' ? `AND participant.last_read_sequence<(SELECT sequence FROM trade_internal_messages WHERE id=? AND owner_uid=d.owner_uid)` : ''})
     ${payload.kind === 'team-call' && !ended ? `AND ${tradeTeamCallAvailabilitySql('d.member_id','d.owner_uid')} AND NOT EXISTS
       (SELECT 1 FROM trade_team_call_participants joined WHERE joined.owner_uid=d.owner_uid AND joined.call_id=? AND joined.member_id=d.member_id)` : ''}`,

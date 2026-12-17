@@ -24,7 +24,7 @@ const stamp = () => new Date().toISOString();
 const before = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
 function availableRecipientGuard(actor: MessageActor, threadId: string): Guard {
     return {
-        sql: `EXISTS(SELECT 1 FROM trade_message_participants target JOIN trade_team_members member ON member.id=target.member_id AND member.owner_uid=target.owner_uid
+        sql: `EXISTS(SELECT 1 FROM trade_open_message_participants target JOIN trade_team_members member ON member.id=target.member_id AND member.owner_uid=target.owner_uid
         WHERE target.thread_id=? AND target.owner_uid=? AND target.member_id<>? AND member.status='active' AND ${tradeTeamCallAvailabilitySql('target.member_id', 'target.owner_uid')})`,
         values: [threadId, actor.ownerUid, actor.memberId],
     };
@@ -61,7 +61,7 @@ async function cleanup(actor: MessageActor, db: D1Database) {
 async function callRow(actor: MessageActor, value: unknown, db: D1Database): Promise<CallRow> {
     const id = teamCallId(value), guard = messageActorGuard(actor);
     const row = await db.prepare(`SELECT call.* FROM trade_team_calls call WHERE call.id=? AND call.owner_uid=? AND ${guard.sql}
-    AND EXISTS (SELECT 1 FROM trade_message_participants p WHERE p.thread_id=call.thread_id AND p.owner_uid=call.owner_uid AND p.member_id=?)`)
+    AND EXISTS (SELECT 1 FROM trade_open_message_participants p WHERE p.thread_id=call.thread_id AND p.owner_uid=call.owner_uid AND p.member_id=?)`)
         .bind(id, actor.ownerUid, ...guard.values, actor.memberId).first<CallRow>();
     if (!row)
         throw new Error("CALL_ACCESS_REQUIRED");
@@ -79,7 +79,7 @@ async function publicCall(actor: MessageActor, call: CallRow, db: D1Database): P
     const guard = messageParticipantGuard(actor, call.thread_id);
     // Read the permission-guarded call projection in one database round trip.
     // Signalling polls must not wait for three separate reads of the same call.
-    const thread = await db.prepare(`SELECT t.kind,t.subject,(SELECT group_concat(${tradeTeamPersonalNameSql('m')}, ', ') FROM trade_message_participants p JOIN trade_team_members m ON m.id=p.member_id AND m.owner_uid=p.owner_uid
+    const thread = await db.prepare(`SELECT t.kind,t.subject,(SELECT group_concat(${tradeTeamPersonalNameSql('m')}, ', ') FROM trade_open_message_participants p JOIN trade_team_members m ON m.id=p.member_id AND m.owner_uid=p.owner_uid
     WHERE p.thread_id=t.id AND p.owner_uid=t.owner_uid AND p.member_id<>?) names,
     CASE WHEN ?='active' THEN (SELECT json_group_array(json_object('memberId',member_id,'name',display_name,'sessionId',session_id,'joinedAt',joined_at)) FROM (
       SELECT p.member_id,p.session_id,p.joined_at,${tradeTeamPersonalNameSql('m')} display_name FROM trade_team_call_participants p
@@ -220,7 +220,7 @@ export async function teamCallStatus(actor: MessageActor, input: {
 export async function incomingTeamCalls(actor: MessageActor, db: D1Database = getD1()) {
     await cleanup(actor, db);
     const guard = messageActorGuard(actor);
-    const rows = (await db.prepare(`SELECT c.* FROM trade_team_calls c JOIN trade_message_participants p ON p.thread_id=c.thread_id AND p.owner_uid=c.owner_uid AND p.member_id=?
+    const rows = (await db.prepare(`SELECT c.* FROM trade_team_calls c JOIN trade_open_message_participants p ON p.thread_id=c.thread_id AND p.owner_uid=c.owner_uid AND p.member_id=?
     WHERE c.owner_uid=? AND c.status='active' AND ${guard.sql} AND ${tradeTeamCallAvailabilitySql('p.member_id', 'p.owner_uid')} ORDER BY c.created_at DESC LIMIT 20`).bind(actor.memberId, actor.ownerUid, ...guard.values).all<CallRow>()).results;
     return Promise.all(rows.map(row => publicCall(actor, row, db)));
 }
@@ -239,7 +239,7 @@ export async function sendTeamCallSignal(actor: MessageActor, input: {
     if (toMemberId === actor.memberId)
         throw new Error("CALL_SIGNAL_INVALID");
     const targetSql = `EXISTS(SELECT 1 FROM trade_team_call_participants target JOIN trade_team_members member ON member.id=target.member_id AND member.owner_uid=target.owner_uid AND member.status='active'
-    JOIN trade_message_participants allowed ON allowed.member_id=target.member_id AND allowed.owner_uid=target.owner_uid AND allowed.thread_id=?
+    JOIN trade_open_message_participants allowed ON allowed.member_id=target.member_id AND allowed.owner_uid=target.owner_uid AND allowed.thread_id=?
     WHERE target.call_id=? AND target.owner_uid=? AND target.member_id=? AND target.session_id=? AND target.left_at='' AND target.last_seen_at>=?)`;
     const targetValues = [call.thread_id, call.id, actor.ownerUid, toMemberId, toSessionId, before(45)];
     const rateSql = `(SELECT COUNT(*) FROM trade_team_call_signals WHERE call_id=? AND owner_uid=? AND from_member_id=? AND created_at>=?)<120 AND

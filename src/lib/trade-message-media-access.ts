@@ -13,7 +13,7 @@ export function messageActorGuard(actor: Actor) {
 
 export function messageParticipantGuard(actor: Actor, threadId: string) {
   const guard = messageActorGuard(actor);
-  return { sql: `${guard.sql} AND EXISTS (SELECT 1 FROM trade_message_participants message_participant
+  return { sql: `${guard.sql} AND EXISTS (SELECT 1 FROM trade_open_message_participants message_participant
     WHERE message_participant.thread_id = ? AND message_participant.owner_uid = ? AND message_participant.member_id = ?)`,
   values: [...guard.values, threadId, actor.ownerUid, actor.memberId] };
 }
@@ -27,11 +27,14 @@ export function messageMemberVisibilityGuard(actor: Actor, memberExpression: str
   const existing = purpose === "new" ? "" : purpose === "conversation" ? ` OR ${sharedConversation}`
     : ` OR (EXISTS (SELECT 1 FROM trade_team_members business_owner WHERE business_owner.id=${memberExpression}
         AND business_owner.owner_uid=? AND business_owner.member_uid=business_owner.owner_uid) AND ${sharedConversation})`;
-  return { sql: `(NOT EXISTS (SELECT 1 FROM trade_crew_members restriction WHERE restriction.owner_uid=? AND restriction.member_id=?)
+  return { sql: `NOT EXISTS (SELECT 1 FROM trade_message_blocks restriction_block
+      WHERE restriction_block.owner_uid=? AND ((restriction_block.blocker_member_id=? AND restriction_block.blocked_member_id=${memberExpression})
+        OR (restriction_block.blocked_member_id=? AND restriction_block.blocker_member_id=${memberExpression})))
+    AND (NOT EXISTS (SELECT 1 FROM trade_crew_members restriction WHERE restriction.owner_uid=? AND restriction.member_id=?)
     OR EXISTS (SELECT 1 FROM trade_crew_members own_crew
       JOIN trade_crews crew ON crew.id=own_crew.crew_id AND crew.owner_uid=own_crew.owner_uid
       JOIN trade_crew_members colleague ON colleague.crew_id=crew.id AND colleague.owner_uid=crew.owner_uid
       WHERE own_crew.owner_uid=? AND own_crew.member_id=? AND colleague.member_id=${memberExpression})${existing})`,
-    values: [actor.ownerUid, actor.memberId, actor.ownerUid, actor.memberId,
+    values: [actor.ownerUid, actor.memberId, actor.memberId, actor.ownerUid, actor.memberId, actor.ownerUid, actor.memberId,
       ...(purpose === "directory" ? [actor.ownerUid] : []), ...(purpose === "new" ? [] : [actor.ownerUid, actor.memberId])] };
 }

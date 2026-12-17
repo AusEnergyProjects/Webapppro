@@ -20,6 +20,7 @@ function fixture(){
  INSERT INTO trade_team_members VALUES('owner-0001','business-a','owner-uid','active','Owner'),('other-0001','business-b','other-uid','active','Other');`);
  for(let i=1;i<=8;i++)sqlite.prepare('INSERT INTO trade_team_members VALUES(?,?,?,?,?)').run(member(i).memberId,owner.ownerUid,member(i).actorUid,'active',member(i).displayName);
  sqlite.exec(read('../drizzle/0214_trade_messages.sql').replaceAll('--> statement-breakpoint',''));
+ sqlite.exec(read('../drizzle/0265_trade_message_blocks.sql').replaceAll('--> statement-breakpoint',''));
  sqlite.exec(read('../drizzle/0216_trade_team_calls.sql').replaceAll('--> statement-breakpoint',''));
  sqlite.exec(read('../drizzle/0219_trade_team_presence.sql').replaceAll('--> statement-breakpoint',''));
  for(const id of ['thread-demo-1','thread-private','thread-demo-2'])sqlite.prepare('INSERT INTO trade_message_threads(id,owner_uid,kind,subject,created_by_member_id,request_id,creation_hash,created_at,updated_at)VALUES(?,?,?,?,?,?,?,?,?)').run(id,owner.ownerUid,'group','Installation crew',owner.memberId,id,id,new Date().toISOString(),new Date().toISOString());
@@ -37,6 +38,16 @@ const start=(f,actor=owner,n=1,threadId='thread-demo-1')=>f.server.startTeamCall
 const join=(f,call,actor,n)=>f.server.joinTeamCall(actor,call.id,session(n),f.db);
 const signal=(f,call,overrides={})=>f.server.sendTeamCallSignal(owner,{callId:call.id,sessionId:session(1),toMemberId:member(1).memberId,toSessionId:session(2),requestId:request(100),type:'offer',payload:{type:'offer',sdp:'v=0\r\ns=Test\r\n'},...overrides},f.db);
 const setPresence=(f,actor,status)=>f.sqlite.prepare('INSERT OR REPLACE INTO trade_team_presence(owner_uid,member_id,status,updated_at) VALUES(?,?,?,?)').run(actor.ownerUid,actor.memberId,status,new Date().toISOString());
+
+test('blocked shared calls are hidden and an old call id cannot be used to join',async()=>{
+ const f=fixture();try {
+  const call=await start(f);
+  f.sqlite.prepare("INSERT INTO trade_message_blocks VALUES(?,?,?,?)").run(owner.ownerUid,member(1).memberId,owner.memberId,new Date().toISOString());
+  assert.deepEqual(await f.server.incomingTeamCalls(member(1),f.db),[]);
+  await assert.rejects(join(f,call,member(1),2),/CALL_ACCESS_REQUIRED/);
+  assert.equal((await f.server.incomingTeamCalls(member(2),f.db)).length,1);
+ }finally{f.close();}
+});
 
 test('incoming call projects the personal caller name from its owner account even before the owner team row is updated',async()=>{
  const f=fixture();try {

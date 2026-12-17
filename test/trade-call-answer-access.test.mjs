@@ -30,8 +30,11 @@ function fixture() {
     INSERT INTO trade_mobile_devices VALUES('phone-john','business-a','john','mobile-john','field-member:john','active','ios','apns','','2026-01-01','synthetic-voip',1),('phone-jane','business-a','jane','mobile-jane','jane-uid','active','android','fcm','synthetic-fcm','2026-01-01','',1);
     CREATE TABLE trade_team_calls(id TEXT PRIMARY KEY,owner_uid TEXT,thread_id TEXT,created_by_member_id TEXT,created_at TEXT,expires_at TEXT,status TEXT);
     INSERT INTO trade_team_calls VALUES('call-one','business-a','thread-one','owner','','2099-01-01','active'),('call-other','business-a','thread-other','owner','','2099-01-01','active');
-    CREATE TABLE trade_message_participants(owner_uid TEXT,member_id TEXT,thread_id TEXT);
-    INSERT INTO trade_message_participants VALUES('business-a','john','thread-one'),('business-a','jane','thread-one');`);
+    CREATE TABLE trade_message_threads(id TEXT,owner_uid TEXT,kind TEXT);
+    INSERT INTO trade_message_threads VALUES('thread-one','business-a','dm');
+    CREATE TABLE trade_message_participants(owner_uid TEXT,member_id TEXT,thread_id TEXT,last_read_sequence INTEGER DEFAULT 0);
+    INSERT INTO trade_message_participants(owner_uid,member_id,thread_id) VALUES('business-a','john','thread-one'),('business-a','jane','thread-one');`);
+  sqlite.exec(read('../drizzle/0265_trade_message_blocks.sql'));
   sqlite.prepare('UPDATE trade_team_calls SET created_at=?').run(new Date().toISOString());
   const statement = (sql, values = []) => ({ bind: (...args) => statement(sql, args), first: async () => sqlite.prepare(sql).get(...values) || null });
   const db = { prepare: statement };

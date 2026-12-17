@@ -31,6 +31,7 @@ function fixture() {
     INSERT INTO trade_team_members VALUES('owner','owner-a','owner-a','active',1),('jane','owner-a','jane-uid','active',0),('john','owner-a','john-uid','active',0),('foreign','owner-b','owner-b','active',1);
     CREATE TABLE trade_field_sessions(id TEXT,owner_uid TEXT,team_member_id TEXT,status TEXT,expires_at TEXT);`);
   sqlite.exec(read("../drizzle/0214_trade_messages.sql").replaceAll("--> statement-breakpoint", ""));
+  sqlite.exec(read("../drizzle/0265_trade_message_blocks.sql").replaceAll("--> statement-breakpoint", ""));
   sqlite.exec(read("../drizzle/0215_trade_message_media.sql").replaceAll("--> statement-breakpoint", ""));
   sqlite.exec(`INSERT INTO trade_message_threads VALUES('thread-a','owner-a','dm','','jane-owner','owner','request-1','hash','2026','2026'),('thread-b','owner-a','dm','','john-owner','owner','request-2','hash2','2026','2026');
     INSERT INTO trade_message_participants VALUES('thread-a','owner-a','owner',0),('thread-a','owner-a','jane',0),('thread-b','owner-a','owner',0),('thread-b','owner-a','john',0);`);

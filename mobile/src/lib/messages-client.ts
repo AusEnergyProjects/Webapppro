@@ -61,6 +61,9 @@ export function customerThreads(search: string, page = 1, signal?: AbortSignal) 
 export function messageContacts(search: string, signal?: AbortSignal) {
   return request<MessageContacts>(`/api/trade-messages?view=contacts&search=${encodeURIComponent(search)}`, { signal });
 }
+export function blockedMembers(signal: AbortSignal) {
+  return request<{ members: Pick<MessageMember, 'id' | 'name'>[] }>('/api/trade-messages?view=blocked', { signal });
+}
 export function messageThread(threadId: string, signal?: AbortSignal) {
   return request<{ thread: TeamThread }>(`/api/trade-messages?view=thread&threadId=${encodeURIComponent(threadId)}`, { signal });
 }

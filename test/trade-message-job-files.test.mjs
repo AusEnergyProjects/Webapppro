@@ -36,6 +36,7 @@ function fixture() {
     CREATE TABLE trade_team_sync_changes(sequence INTEGER PRIMARY KEY AUTOINCREMENT,owner_uid TEXT,audience_member_id TEXT,entity_type TEXT,entity_id TEXT,operation TEXT,revision INTEGER,changed_at TEXT);
     CREATE TABLE trade_crm_job_media(id TEXT PRIMARY KEY,work_order_id TEXT,firebase_uid TEXT,category TEXT,file_name TEXT,content_type TEXT,size_bytes INTEGER,object_key TEXT,caption TEXT,source TEXT,evidence_envelope TEXT,original_sha256 TEXT,created_at TEXT,updated_at TEXT);`);
   sqlite.exec(read("../drizzle/0214_trade_messages.sql").replaceAll("--> statement-breakpoint", ""));
+  sqlite.exec(read("../drizzle/0265_trade_message_blocks.sql").replaceAll("--> statement-breakpoint", ""));
   sqlite.exec(read("../drizzle/0215_trade_message_media.sql").replaceAll("--> statement-breakpoint", ""));
   sqlite.exec(`INSERT INTO trade_message_threads VALUES('thread-a','owner-a','group','Site planning','','owner','thread-request','hash','2026-09-29','2026-09-29');
     INSERT INTO trade_message_participants VALUES('thread-a','owner-a','owner',0),('thread-a','owner-a','jane',0);

@@ -124,6 +124,7 @@ function conversationHarness({ group = false } = {}) {
     '@/lib/api': { ApiError }, '@/lib/messages-client': clients,
     '@/providers/native-team-call-provider': { useNativeTeamCalls: () => ({ busy: false, presented: state.callsPresented, start() {} }) },
     '@/components/field-button': { FieldButton: 'Button' }, '@/components/messages-media': { MessageMedia: 'Media', MessageMediaComposer: 'MediaComposer' },
+    '@/components/message-safety': { MessageSafety: 'MessageSafety' },
     '@/components/messages-ui': { ...ui, customerColour: '#blue', messageStyles: {}, messagePresenceLabel: status => status ? status[0].toUpperCase() + status.slice(1) : '' },
   });
   const props = { selection: { kind: 'team', thread: state.metadata }, memberId: 'self', draft: clients.emptyMessageDraft(), onDraft() {}, onBack() {}, onRead: () => readEvents.push(true), online: true };
@@ -134,6 +135,68 @@ function conversationHarness({ group = false } = {}) {
     visible: () => { const list = nodes(tree).find(node => node.type === 'FlatList'); list.props.onViewableItemsChanged({ viewableItems: list.props.data.map(item => ({ item, isViewable: true })) }); },
   };
 }
+
+test('report message binds the original author and pauses read acknowledgements while the sheet is open', async t => {
+  const f = conversationHarness(); t.after(f.h.unmount);
+  const tree = await f.settle();
+  const list = nodes(tree).find(node => node.type === 'FlatList');
+  const item = list.props.data[0];
+  const row = list.props.renderItem({ item });
+  const option = nodes(row).find(node => node.props?.accessibilityLabel === 'Report message from Katja');
+  option.props.onPress();
+  const modal = nodes(f.render()).find(node => node.type === 'MessageSafety');
+  assert.deepEqual(modal.props.target, { threadId: thread.id, messageId: incoming.id, members: [{ id: 'peer', name: 'Katja' }] });
+  f.visible(); await tick();
+  assert.ok(!f.requests.some(request => request.action === 'read'));
+  modal.props.onClose(); f.render(); f.visible(); await tick();
+  assert.equal(f.requests.filter(request => request.action === 'read').length, 1);
+  assert.ok(!nodes(list.props.renderItem({ item: { ...item, mine: true } })).some(node => node.props?.accessibilityLabel === 'Report message from Katja'));
+});
+
+function renderSafety(t, target) {
+  const h = hooks(); t.after(h.unmount);
+  const requests = [], state = { changed: 0, fail: false };
+  const { MessageSafety } = load('../src/components/message-safety.tsx', {
+    ...h.dependencies,
+    '../../../src/lib/trade-message-safety': load('../../src/lib/trade-message-safety.ts', {}),
+    '@/components/field-button': { FieldButton: 'Button' },
+    '@/components/messages-ui': { MessageIconButton: 'Icon', MessageLoading: 'Loading', MessageNotice: 'Notice', messageStyles: {} },
+    '@/components/screen': { Screen: 'Screen' },
+    '@/lib/messages-client': {
+      blockedMembers: async () => ({ members: [{ id: 'peer', name: 'Katja' }] }),
+      teamAction: async body => { requests.push(body); if (state.fail) throw new Error('Try again'); },
+    },
+  });
+  const render = () => h.render(() => MessageSafety({ target, onClose() {}, onChanged() { state.changed++; }, callBusy: false }));
+  const press = async label => {
+    const button = nodes(render()).find(node => node.type === 'Button' && text(node) === label);
+    assert.ok(button, label); assert.ok(!button.props.disabled, label); button.props.onPress(); await tick();
+  };
+  return { render, press, state, requests };
+}
+
+test('a failed report can be retried, is never presented as sent early and blocking is a distinct action', async t => {
+  const f = renderSafety(t, { threadId: thread.id, members: [thread.members[1]], messageId: incoming.id });
+  f.state.fail = true;
+  await f.press('Privacy concern'); await f.press('Send report');
+  assert.match(text(f.render()), /Try again/); assert.doesNotMatch(text(f.render()), /Report sent/);
+  f.state.fail = false;
+  await f.press('Send report');
+  assert.match(text(f.render()), /Report sent/);
+  assert.deepEqual(f.requests[1], { action: 'report', memberId: 'peer', threadId: thread.id, messageId: incoming.id, reason: 'Privacy concern' });
+  assert.equal(f.state.changed, 0);
+  await f.press('Block Katja');
+  assert.deepEqual(f.requests[2], { action: 'block', memberId: 'peer', threadId: thread.id });
+  assert.equal(f.state.changed, 1);
+});
+
+test('blocked people remain reachable without access to the chat and can be unblocked', async t => {
+  const f = renderSafety(t, undefined);
+  f.render(); await tick();
+  await f.press('Katja'); await f.press('Unblock Katja');
+  assert.equal(f.requests[0].action, 'unblock');
+  assert.equal(f.requests[0].memberId, 'peer'); assert.equal(f.state.changed, 1);
+});
 
 test('conversation fetch acknowledges delivery, while read requires an active focused visible list', async t => {
   const f = conversationHarness(); t.after(f.h.unmount); let tree = await f.settle();
@@ -319,6 +382,7 @@ function inboxHarness() {
     'expo-crypto': { randomUUID: () => 'request-1234' }, '@/lib/api': { ApiError }, '@/lib/messages-client': clients,
     '@/components/device-notification-settings': { DeviceNotificationSettings: 'Settings' }, '@/components/field-button': { FieldButton: 'Button' },
     '@/components/messages-conversation': { MessagesConversation: 'Conversation' }, '@/components/screen': { Screen: 'Screen' },
+    '@/components/message-safety': { MessageSafety: 'MessageSafety' },
     '@/components/messages-ui': { ...ui, customerColour: '#blue', messageStyles: {}, messagePresenceLabel: status => status ? status[0].toUpperCase() + status.slice(1) : '' },
     '@/lib/team-messages': { teamNotificationTarget: () => null }, '@/providers/app-provider': { useApp: () => ({}) },
     '@/providers/native-team-call-provider': { useNativeTeamCalls: () => ({ openInvitation() {} }) },

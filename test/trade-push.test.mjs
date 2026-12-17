@@ -45,7 +45,7 @@ function fixture() {
     INSERT INTO trade_field_sessions VALUES('field-john','business-a','john','active','2099-01-01','mobile-john');
     CREATE TABLE trade_mobile_devices(id TEXT PRIMARY KEY,owner_uid TEXT,member_id TEXT,device_id TEXT,actor_uid TEXT,status TEXT,platform TEXT DEFAULT 'android',push_provider TEXT DEFAULT 'fcm',push_token TEXT DEFAULT '',push_token_updated_at TEXT DEFAULT '',updated_at TEXT DEFAULT '2026-01-01',voip_push_token TEXT NOT NULL DEFAULT '',native_call_capable INTEGER NOT NULL DEFAULT 0);
     INSERT INTO trade_mobile_devices(id,owner_uid,member_id,device_id,actor_uid,status) VALUES('base-field-john','business-a','john','mobile-john','field-member:john','active');`);
-  for (const migration of ['0214_trade_messages','0216_trade_team_calls','0217_trade_web_push','0219_trade_team_presence']) sqlite.exec(read(`../drizzle/${migration}.sql`).replaceAll('--> statement-breakpoint',''));
+  for (const migration of ['0214_trade_messages','0265_trade_message_blocks','0216_trade_team_calls','0217_trade_web_push','0219_trade_team_presence']) sqlite.exec(read(`../drizzle/${migration}.sql`).replaceAll('--> statement-breakpoint',''));
   const now = new Date().toISOString();
   sqlite.prepare(`INSERT INTO trade_message_threads(id,owner_uid,kind,subject,created_by_member_id,request_id,creation_hash,created_at,updated_at) VALUES('thread-a','business-a','group','Private team','owner','request-create','hash',?,?)`).run(now,now);
   for(const member of ['owner','jane','john']) sqlite.prepare("INSERT INTO trade_message_participants(thread_id,owner_uid,member_id) VALUES('thread-a','business-a',?)").run(member);
@@ -72,6 +72,16 @@ function fixture() {
   };
   return {sqlite,db,server,subscribe,native,message,call,sends,nativeSends,state,close:()=>sqlite.close()};
 }
+
+test('a blocker no longer receives messages or calls through old browser subscriptions',async()=>{
+  const f=fixture();try{
+    await f.subscribe(jane);await f.subscribe(john);
+    f.sqlite.exec("INSERT INTO trade_message_blocks VALUES('business-a','jane','owner','2026-12-17')");
+    f.message();f.call();
+    assert.equal((await f.server.notifyTeamMessage(owner,'thread-a','message-1',f.db)).attempted,1);
+    assert.equal((await f.server.notifyTeamCall(owner,{id:'call-1',threadId:'thread-a'},f.db)).attempted,1);
+  }finally{f.close();}
+});
 
 test('busy and offline teammates receive messages but no incoming call push',async()=>{
   const f=fixture();try{

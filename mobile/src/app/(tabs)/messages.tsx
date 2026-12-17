@@ -7,6 +7,7 @@ import { AppState, FlatList, Modal, Pressable, StyleSheet, Text, TextInput, View
 import { DeviceNotificationSettings } from '@/components/device-notification-settings';
 import { FieldButton } from '@/components/field-button';
 import { MessagesConversation } from '@/components/messages-conversation';
+import { MessageSafety } from '@/components/message-safety';
 import { customerColour, MessageAvatar, MessageIconButton, MessageKeyboardView, MessageLoading, MessageNotice, messagePresenceLabel, messageStyles } from '@/components/messages-ui';
 import { Screen } from '@/components/screen';
 import { ApiError } from '@/lib/api';
@@ -94,6 +95,7 @@ function NativeMessages({ online }: { online: boolean }) {
   const [selection, setSelection] = useState<MessageSelection | null>(null);
   const [creating, setCreating] = useState(false);
   const [settings, setSettings] = useState(false);
+  const [showBlocked, setShowBlocked] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [drafts, setDrafts] = useState<Record<string, MessageDraft>>({});
@@ -160,7 +162,7 @@ function NativeMessages({ online }: { online: boolean }) {
   const hasMore = mode === 'team' ? overview?.hasMore : moreCustomers;
   return <Screen scroll={false} style={{ gap: 12 }}>
     {selection ? <MessagesConversation key={key} selection={selection} memberId={overview?.memberId || ''} online={online} draft={drafts[key] || emptyMessageDraft()} onDraft={value => setDrafts(current => ({ ...current, [key]: value }))} onBack={() => { setSelection(null); }} onRead={() => { void refresh(); }} /> : <>
-      <View style={messageStyles.row}><View style={messageStyles.grow}><Text style={styles.heading}>Connect</Text><Text style={messageStyles.muted}>Messages and calls, together.</Text></View><MessageIconButton icon="bell-outline" label="Notification settings" onPress={() => setSettings(true)} /><MessageIconButton icon="square-edit-outline" label="New chat" disabled={!online} onPress={() => setCreating(true)} /></View>
+      <View style={messageStyles.row}><View style={messageStyles.grow}><Text style={styles.heading}>Connect</Text><Text style={messageStyles.muted}>Messages and calls, together.</Text></View><MessageIconButton icon="account-cancel-outline" label="Blocked people" disabled={!online} onPress={() => setShowBlocked(true)} /><MessageIconButton icon="bell-outline" label="Notification settings" onPress={() => setSettings(true)} /><MessageIconButton icon="square-edit-outline" label="New chat" disabled={!online} onPress={() => setCreating(true)} /></View>
       <View style={styles.tabs}>
         <Pressable accessibilityRole="tab" accessibilityState={{ selected: mode === 'team' }} onPress={() => { setMode('team'); setPage(1); setSearch(''); }} style={[styles.tab, mode === 'team' && { backgroundColor: colours.mintStrong }]}><MaterialCommunityIcons name="account-group-outline" size={20} color={colours.green} /><Text style={[styles.tabText, { color: colours.green }]}>Team</Text></Pressable>
         {overview?.canUseSms ? <Pressable accessibilityRole="tab" accessibilityState={{ selected: mode === 'customers' }} onPress={() => { setMode('customers'); setPage(1); setSearch(''); }} style={[styles.tab, mode === 'customers' && { backgroundColor: '#302441' }]}><MaterialCommunityIcons name="message-text-outline" size={20} color={customerColour} /><Text style={[styles.tabText, { color: customerColour }]}>Customers</Text></Pressable> : null}
@@ -181,6 +183,7 @@ function NativeMessages({ online }: { online: boolean }) {
         }} />
       {(page > 1 || hasMore) ? <View style={messageStyles.row}><FieldButton variant="quiet" disabled={page === 1 || loading} onPress={() => setPage(value => value - 1)}>Previous</FieldButton><Text style={[messageStyles.muted, messageStyles.grow, { textAlign: 'center' }]}>Page {page}</Text><FieldButton variant="quiet" disabled={!hasMore || loading} onPress={() => setPage(value => value + 1)}>Next</FieldButton></View> : null}
     </>}
+    {showBlocked ? <MessageSafety callBusy={false} onClose={() => setShowBlocked(false)} onChanged={() => { setShowBlocked(false); void refresh(); }} /> : null}
     {creating ? <NewChat overview={overview} online={online} onClose={() => setCreating(false)} onSelect={select} /> : null}
     <Modal visible={settings} animationType="slide" onRequestClose={() => setSettings(false)}><Screen><View style={messageStyles.row}><Text style={[styles.heading, messageStyles.grow]}>Notifications</Text><MessageIconButton icon="close" label="Close notifications" onPress={() => setSettings(false)} /></View><DeviceNotificationSettings /></Screen></Modal>
   </Screen>;
