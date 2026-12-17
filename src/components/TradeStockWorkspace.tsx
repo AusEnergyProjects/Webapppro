@@ -261,7 +261,7 @@ export function TradeStockWorkspace({ user, canManage, onOpenItems, onTrackedCha
   const lowCount = items.filter((item) => item.availableMilli <= item.lowStockMilli).length;
   const visible = items.filter((item) => (!lowOnly || item.availableMilli <= item.lowStockMilli) && `${item.name} ${item.itemCode}`.toLowerCase().includes(search.trim().toLowerCase()));
   return <section className={styles.workspace} aria-labelledby="trade-stock-title">
-    <header className={styles.header}><div><h3 id="trade-stock-title">Stock</h3><p>On hand minus committed gives available stock. A negative number shows what is still needed.</p></div><button type="button" onClick={onOpenItems}>Price-book items</button></header>
+    <header className={styles.header}><div><h3 id="trade-stock-title">Stock</h3><p>Available stock is the quantity on hand minus commitments. Negative values show shortages.</p></div><button type="button" onClick={onOpenItems}>Price-book items</button></header>
     {canManage && access && <TradeStockReceiptUpload user={user} onReceived={() => { refreshList(); onTrackedChanged?.(); }} />}
     {selected ? <TradeStockProductSettings key={selected.itemId} user={user} itemId={selected.itemId} canManage={canManage && access} initialAction={selected.action} onChanged={changed} onClose={() => { setSelected(null); refreshList(); }} /> : <>
       {loading && <p className={styles.empty} role="status">Loading stock…</p>}
@@ -276,7 +276,7 @@ export function TradeStockWorkspace({ user, canManage, onOpenItems, onTrackedCha
         {!visible.length && <p className={styles.empty}>{lowOnly && !search ? "Everything has stock available." : "No matching stock. Try another name or filter."}</p>}
         <p className={styles.hint}>To track another product, open it in Price-book items and choose Track stock.</p>
       </>}
-      {!loading && !error && !items.length && <div className={styles.empty}><h4>Track only what you keep</h4><p>Open a saved material or equipment item and choose Track stock. Products you buy when needed keep working as usual.</p><button type="button" onClick={onOpenItems}>Open price-book items</button></div>}
+      {!loading && !error && !items.length && <div className={styles.empty}><h4>No stock tracked</h4><p>Select Track stock on a saved material or equipment item.</p><button type="button" onClick={onOpenItems}>Open price-book items</button></div>}
     </>}
   </section>;
 }

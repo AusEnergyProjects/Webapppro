@@ -558,7 +558,7 @@ export function TradeJobFilesPanel({
   const groups = useMemo(() => [...new Set(visibleFiles.map((item) => item.group))], [visibleFiles]);
 
   return <section className="crm-field-work" aria-label="Job files">
-    <div className="crm-section-heading"><div><span>Job record</span><h4>Files, evidence and signed reports</h4><p>Files are grouped by activity. Open Electrical and gas to see the photos and reports kept with each safety check.</p></div><button type="button" disabled={loading || Boolean(busy)} onClick={() => void load()}>{loading ? "Loading..." : "Refresh files"}</button></div>
+    <div className="crm-section-heading"><div><h4>Files, evidence and signed reports</h4></div><button type="button" disabled={loading || Boolean(busy)} onClick={() => void load()}>{loading ? "Loading..." : "Refresh files"}</button></div>
     <section className="crm-field-summary"><article><span>Available files</span><strong>{files.length}</strong></article><article><span>Activities and groups</span><strong>{new Set(files.map((item) => item.group)).size}</strong></article><article><span>Photos and PDFs</span><strong>{files.filter((item) => item.contentType.startsWith("image/") || item.contentType === "application/pdf").length}</strong></article></section>
     {files.length > 6 && <label className="crm-field-card"><span>Find a file</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search photo, report, activity or file name" /></label>}
     {status && <p className="crm-status" role="status">{status}</p>}

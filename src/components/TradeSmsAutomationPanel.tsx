@@ -75,7 +75,7 @@ export function TradeSmsAutomationPanel({ user, getAuthHeaders, onSaved }: {
   }
   const dirty = settings && JSON.stringify(rules) !== JSON.stringify(settings.rules);
   return <section className={styles.panel} aria-label="Automatic customer texts" aria-busy={loading || busy}>
-    <header className={styles.heading}><div><span className={styles.eyebrow}>Follow up automatically</span><h3>Timely texts. Less admin.</h3><p>Set your messages once. TLink takes care of eligible appointments.</p></div><span className={styles.price}>{SMS_PRICE_LABEL}</span></header>
+    <header className={styles.heading}><div><h3>Automatic texts</h3></div><span className={styles.price}>{SMS_PRICE_LABEL}</span></header>
     {error && <p className={styles.error} role="alert">{error}</p>}{notice && <p className={styles.notice} role="status">{notice}</p>}
     {loading ? <p role="status">Loading automatic texts...</p> : !settings ? <button type="button" className={styles.secondary} onClick={() => setReload(value => value + 1)}>Try again</button> : <form onSubmit={event => void save(event)}>
       <p className={styles.explanation}>Each option starts off. Service texts need recorded customer permission. Feedback and review requests need separate marketing permission. Customers can reply STOP at any time.</p>

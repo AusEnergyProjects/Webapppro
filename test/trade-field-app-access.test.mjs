@@ -77,7 +77,7 @@ test("the field calendar, self-intake, update control and TLink app entry remain
     read("src/components/FieldAppDownload.tsx"),
     read("src/app/api/trade-crm/route.ts"),
   ]);
-  assert.match(calendar, /MY SCHEDULE/);
+  assert.match(calendar, /<Text accessibilityRole="header" style=\{styles.heading\}>Schedule<\/Text>/);
   assert.match(calendar, /router\.push\('\/new-job'\)/);
   assert.match(newJob, /rentalInspectionModulesJson/);
   assert.match(newJob, /priority: \'standard\', assigneeMemberId/);

@@ -141,7 +141,7 @@ export function TradeJobFormsPanel({ target, onCloseLibrary, page, user, workOrd
 
   const reloadForm = useCallback(async (formId: string) => (await request()).forms?.find(form => form.id === formId) ?? null, [request]);
 
-  if (loading) return <div className="crm-empty"><strong>Opening field forms</strong><span>Loading the forms available for this work type.</span></div>;
+  if (loading) return <div className="crm-empty"><strong role="status">Opening forms...</strong></div>;
   const showLibrary = controlledLibraryOpen ?? libraryOpen ?? !result.forms?.length;
 
   return <div className="crm-job-forms">

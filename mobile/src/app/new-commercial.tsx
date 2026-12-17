@@ -144,7 +144,7 @@ export default function NewCommercialScreen() {
       .then((result) => { if (!controller.signal.aborted) { setOptionsError(''); setOptions(result); } })
       .catch((caught) => { if (!controller.signal.aborted) setOptionsError(caught instanceof Error ? caught.message : 'Work types could not be loaded.'); });
     return () => controller.abort();
-  }, [kind, optionsAttempt]);
+  }, [apiRequest, kind, optionsAttempt]);
 
   const serviceOptions = useMemo(() => options?.services.map((item) => ({ value: item.id, label: item.label })) || [], [options]);
 
@@ -178,7 +178,7 @@ export default function NewCommercialScreen() {
       }).finally(() => { if (active) setAddressLookupBusy(false); });
     }, 280);
     return () => { active = false; controller.abort(); clearTimeout(timeout); };
-  }, [addressLine1, addressPredictionSession.token, stage]);
+  }, [addressLine1, addressPredictionSession.token, apiRequest, stage]);
 
   async function search() {
     const term = query.trim();
@@ -352,7 +352,7 @@ export default function NewCommercialScreen() {
       <FieldInput label="Short work description, optional" value={description} onChangeText={setDescription} placeholder="What the customer wants quoted" multiline />
       <FieldButton loading={busy === 'create'} disabled={!options} onPress={() => void createQuoteJob()}>Create job and add quote lines</FieldButton>
       <FieldButton variant="secondary" onPress={() => { const previous = previousSetupStage(stage, selectedCustomer); if (previous) { setError(''); setStage(previous); } }}>Back</FieldButton>
-      <Text style={styles.note}>This creates an unscheduled CRM job only. You can assign and book it later.</Text>
+      <Text style={styles.note}>This job will be unscheduled until you assign and book it.</Text>
     </View> : null}
   </Screen>;
 }

@@ -157,7 +157,7 @@ export function TradePurchasingWorkspace({ user, partnerType, navigationTarget }
 
   return <section className="trade-purchasing" aria-labelledby="trade-purchasing-title">
     <header className="purchasing-hero">
-      <div><span>{partnerType === "supplier" ? "Wholesaler order desk" : "Business purchasing"}</span><h2 id="trade-purchasing-title">{partnerType === "supplier" ? "Orders and fulfilment" : "Orders, fulfilment and warranties"}</h2><p>{partnerType === "supplier" ? "Confirm trade orders, record supplied quantities and resolve warranty requests from one focused queue. Household information never enters this workspace." : "Move approved products from a wholesaler response into a traceable business order. Household names, contacts and street addresses are never included."}</p></div>
+      <div><h2 id="trade-purchasing-title">{partnerType === "supplier" ? "Orders and fulfilment" : "Orders, fulfilment and warranties"}</h2><p>Household names, contacts and street addresses are never included.</p></div>
       <div className="purchasing-boundary"><strong>B2B only</strong><span>Installer and wholesaler business records</span><span>Postcode-level planning only</span></div>
     </header>
     {status && <p className="crm-inline-status" role="status">{status}</p>}

@@ -322,7 +322,7 @@ export function CreditexRegistryWorkspace({ api, endpoint, outputEndpoint, child
 
   return <section className={styles.workspace} aria-label="Certificate submissions" aria-busy={loading || locked}>
     <header className={styles.heading}>
-      <div><span className={styles.eyebrow}>Certificate operations</span><h2>Certificate submissions</h2><p>Prepare claims, lodge through the authorised scheme and follow each result through to registration.</p></div>
+      <div><h2>Certificate submissions</h2></div>
       <button type="button" data-variant="quiet" disabled={locked || loading} onClick={() => void refresh()}>Refresh</button>
     </header>
     {error && <p className={styles.notice} data-kind="error" role="alert">{error}</p>}

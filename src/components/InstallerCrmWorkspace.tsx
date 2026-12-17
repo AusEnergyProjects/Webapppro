@@ -11,6 +11,7 @@ import { TradeCustomerEmailComposer } from "./TradeCustomerEmailComposer";
 import { type CSSProperties, FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode, type SetStateAction, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
+import { readJob, type TakeLinkedJob } from "@/lib/use-linked-job";
 import { TradeJobAnswersPanel } from "./TradeJobAnswersPanel";
 import type { User } from "firebase/auth";
 import { isMfaRequiredResponse, MFA_SETUP_URL } from "@/lib/firebase-mfa";
@@ -390,7 +391,7 @@ function unreachableCustomerRegisterColumn(key: never): never {
   throw new Error(`Unsupported customer register column: ${String(key)}`);
 }
 
-type InstallerCrmWorkspaceProps = { jobMenu?: HTMLDivElement | null; user: User; teamAccess: boolean; staffPermissions?: TradeTeamPermissions; navigationTarget?: TLinkCommandTarget | null; mapWorkspace?: boolean; hideNavigation?: boolean; designWorkspace?: { onOpenMap: () => void }; onRegisterMapSave?: (save: (() => Promise<unknown>) | null) => void; onOpenSchedule?: (weekStart?: string) => void; onViewChange?: (view: View) => void; onOpenInvoices?: () => void; onOpenFinance?: (view: "pricebook" | "reports", priceBookView?: "items" | "packets") => void; onCloseJobNavigation?: () => void };
+type InstallerCrmWorkspaceProps = { takeLinkedJob?: TakeLinkedJob; jobMenu?: HTMLDivElement | null; user: User; teamAccess: boolean; staffPermissions?: TradeTeamPermissions; navigationTarget?: TLinkCommandTarget | null; mapWorkspace?: boolean; hideNavigation?: boolean; designWorkspace?: { onOpenMap: () => void }; onRegisterMapSave?: (save: (() => Promise<unknown>) | null) => void; onOpenSchedule?: (weekStart?: string) => void; onViewChange?: (view: View) => void; onOpenInvoices?: () => void; onOpenFinance?: (view: "pricebook" | "reports", priceBookView?: "items" | "packets") => void; onCloseJobNavigation?: () => void };
 
 function mapQuotePermissions(staffPermissions?: TradeTeamPermissions) {
   return !staffPermissions || (staffPermissions.canViewQuotes && staffPermissions.canManageQuotes)
@@ -402,7 +403,7 @@ export function InstallerCrmWorkspace(props: InstallerCrmWorkspaceProps) {
   return <InstallerCrmWorkspaceView {...props} />;
 }
 
-function InstallerCrmWorkspaceView({ jobMenu, user, teamAccess, staffPermissions, navigationTarget, mapWorkspace = false, hideNavigation = false, onRegisterMapSave, onOpenSchedule, onViewChange, onOpenInvoices, onOpenFinance, onCloseJobNavigation }: InstallerCrmWorkspaceProps) {
+function InstallerCrmWorkspaceView({ takeLinkedJob, jobMenu, user, teamAccess, staffPermissions, navigationTarget, mapWorkspace = false, hideNavigation = false, onRegisterMapSave, onOpenSchedule, onViewChange, onOpenInvoices, onOpenFinance, onCloseJobNavigation }: InstallerCrmWorkspaceProps) {
   const fetch = useTradeBusinessFetch();
   const [templates, setTemplates] = useState<JobTemplate[]>([]);
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
@@ -570,13 +571,13 @@ function InstallerCrmWorkspaceView({ jobMenu, user, teamAccess, staffPermissions
   }), [fetch, user]);
 
   useEffect(() => {
-    if (staffPermissions || mapWorkspace) return;
+    if (staffPermissions || mapWorkspace || focusedJobId || navigationTarget?.kind === "job") return;
     // Start the two small saved-view requests together while Home opens. The
     // selected register consumes the same promise before loading its data.
     void listViewLoader.load("installer-jobs").catch(() => {});
     void listViewLoader.load("installer-customers").catch(() => {});
     return () => listViewLoader.cancel();
-  }, [listViewLoader, mapWorkspace, staffPermissions]);
+  }, [listViewLoader, mapWorkspace, staffPermissions, focusedJobId, navigationTarget?.kind]);
 
   useEffect(() => {
     if (creating !== "job" && creating !== "quote") return;
@@ -652,7 +653,7 @@ function InstallerCrmWorkspaceView({ jobMenu, user, teamAccess, staffPermissions
   useEffect(() => {
     const isJobs = view === "jobs";
     const isCustomers = view === "customers";
-    if ((!isJobs && !isCustomers) || (isJobs ? jobPreferencesLoaded.current : customerPreferencesLoaded.current)) return;
+    if ((isJobs && focusedJobId) || (!isJobs && !isCustomers) || (isJobs ? jobPreferencesLoaded.current : customerPreferencesLoaded.current)) return;
     const loadedRef = isJobs ? jobPreferencesLoaded : customerPreferencesLoaded;
     if (staffPermissions || mapWorkspace) {
       loadedRef.current = true;
@@ -705,7 +706,7 @@ function InstallerCrmWorkspaceView({ jobMenu, user, teamAccess, staffPermissions
       }
     });
     return () => { active = false; if (!applied) loadedRef.current = false; };
-  }, [listViewLoader, mapWorkspace, setStatus, staffPermissions, view]);
+  }, [focusedJobId, listViewLoader, mapWorkspace, setStatus, staffPermissions, view]);
 
   const jobIndexParams = useCallback((page: number, pageSize: number, cursor = "", includeTotal = true) => {
     const params = new URLSearchParams({ mode: "index", resource: "jobs", service: jobService,
@@ -921,23 +922,26 @@ function InstallerCrmWorkspaceView({ jobMenu, user, teamAccess, staffPermissions
     if (view !== "jobs" || !focusedJobId) return;
     let active = true;
     const controller = new AbortController();
-    void user.getIdToken().then((token) => fetch(`/api/trade-crm?mode=detail&resource=job&id=${encodeURIComponent(focusedJobId)}`, {
-      headers: { Authorization: `Bearer ${token}` }, cache: "no-store", signal: controller.signal,
-    })).then(async (response) => {
+    const opening = takeLinkedJob?.(focusedJobId, user, fetch, controller.signal);
+    void (opening ?? readJob(fetch, user, focusedJobId, controller.signal)).then(async (response) => {
       const result = await response.json().catch(() => ({})) as CrmDetailResult;
+      if (!active) return;
       if (isMfaRequiredResponse(result)) setMfaRequired(true);
-      if (!response.ok || !result.ok || !result.job) throw new Error(result.error || "The job record could not be loaded.");
+      if (!response.ok || !result.ok || result.job?.id !== focusedJobId) throw new Error(result.error || "The job record could not be loaded.");
       if (active) { setSelectedJobDetail(result.job); setSelectedJobCustomer(result.customer || null); setSelectedJobSites(result.sites || []); setFocusedJobRefreshing(false); }
     }).catch((error) => active && !controller.signal.aborted && setStatus(error instanceof Error ? error.message : "The job record could not be loaded.", "error"));
     return () => { active = false; controller.abort(); };
-  }, [fetch, focusedJobId, refreshNonce, setStatus, user, view]);
+  }, [fetch, focusedJobId, refreshNonce, setStatus, takeLinkedJob, user, view]);
 
   useEffect(() => {
     if (view !== "jobs" || !focusedJobId) return;
+    let focusTimer: number | undefined;
     const refreshFocusedJob = (failClosed = false) => {
       if (document.visibilityState !== "visible") return;
       if (failClosed) setFocusedJobRefreshing(true);
-      setRefreshNonce((value) => value + 1);
+      // A browser returning to a tab emits both visibilitychange and focus.
+      window.clearTimeout(focusTimer);
+      focusTimer = window.setTimeout(() => setRefreshNonce((value) => value + 1), 50);
     };
     const handleFocus = () => refreshFocusedJob(true);
     const handleVisibilityChange = () => refreshFocusedJob(true);
@@ -946,6 +950,7 @@ function InstallerCrmWorkspaceView({ jobMenu, user, teamAccess, staffPermissions
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
       window.clearInterval(interval);
+      window.clearTimeout(focusTimer);
       window.removeEventListener("focus", handleFocus);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
@@ -986,7 +991,7 @@ function InstallerCrmWorkspaceView({ jobMenu, user, teamAccess, staffPermissions
   }, [allowedViews, navigationTarget, onViewChange, view]);
 
   useEffect(() => {
-    if (!navigationTarget) return;
+    if (!navigationTarget || appliedNavigationTargetNonce.current === navigationTarget.nonce) return;
     const frame = window.requestAnimationFrame(() => {
       appliedNavigationTargetNonce.current = navigationTarget.nonce;
       if (navigationTarget.kind === "job") {
@@ -1519,7 +1524,7 @@ function InstallerCrmWorkspaceView({ jobMenu, user, teamAccess, staffPermissions
     </div>}
 
     {view === "jobs" && creating !== "job" && creating !== "quote" && focusedJobId && <div className="crm-view crm-job-workspace">
-      {selectedJobDetail?.id === focusedJobId ? <JobDetail key={`${selectedJobDetail.id}:${focusedJobTab}`} jobMenu={jobMenu} backButton={<button type="button" className="crm-back-button" onClick={closeFocusedJob}>{jobReturnTarget.kind === "customer" ? `Back to ${jobReturnTarget.customerName}` : mapWorkspace ? "Back to map" : jobFilter === "lost" ? "Back to Lost archive" : "Back to all jobs"}</button>} job={selectedJobDetail} customer={selectedJobCustomer || undefined} sites={selectedJobSites} user={user} busy={busy} refreshing={focusedJobRefreshing} teamMembers={teamMembers} permissions={staffPermissions} initialTab={focusedJobTab} onSalesOutcome={setSalesOutcomeJob} onEditPayment={() => editInvoicePayment(selectedJobDetail)} onCrm={crmRequest} onWorkOrder={crmRequest} onOpenJob={(workOrderId) => openFocusedJob(workOrderId, "schedule")} onOpenPriceBook={() => openPriceBook()} onOpenCustomer={(customerId) => { setFocusedJobId(""); setSelectedJobDetail(null); setSelectedCustomerId(customerId); setView("customers"); }} onOpenIntegrations={() => setView("integrations")} onReload={async () => { setFocusedJobRefreshing(true); setRefreshNonce((value) => value + 1); }} /> : <div className="crm-empty"><strong>Loading job...</strong><span>The full job record will open here.</span></div>}
+      {selectedJobDetail?.id === focusedJobId ? <JobDetail key={`${selectedJobDetail.id}:${focusedJobTab}`} jobMenu={jobMenu} backButton={<button type="button" className="crm-back-button" onClick={closeFocusedJob}>{jobReturnTarget.kind === "customer" ? `Back to ${jobReturnTarget.customerName}` : mapWorkspace ? "Back to map" : jobFilter === "lost" ? "Back to Lost archive" : "Back to all jobs"}</button>} job={selectedJobDetail} customer={selectedJobCustomer || undefined} sites={selectedJobSites} user={user} busy={busy} refreshing={focusedJobRefreshing} teamMembers={teamMembers} permissions={staffPermissions} initialTab={focusedJobTab} onSalesOutcome={setSalesOutcomeJob} onEditPayment={() => editInvoicePayment(selectedJobDetail)} onCrm={crmRequest} onWorkOrder={crmRequest} onOpenJob={(workOrderId) => openFocusedJob(workOrderId, "schedule")} onOpenPriceBook={() => openPriceBook()} onOpenCustomer={(customerId) => { setFocusedJobId(""); setSelectedJobDetail(null); setSelectedCustomerId(customerId); setView("customers"); }} onOpenIntegrations={() => setView("integrations")} onReload={async () => { setFocusedJobRefreshing(true); setRefreshNonce((value) => value + 1); }} /> : <div className="crm-empty">{notice?.kind === "error" ? <><button type="button" onClick={() => { dismissStatus(); setRefreshNonce(value => value + 1); }}>Try again</button><button type="button" onClick={closeFocusedJob}>Back</button></> : <strong role="status">Opening job…</strong>}</div>}
     </div>}
 
     {!mapWorkspace && view === "jobs" && creating !== "job" && creating !== "quote" && !focusedJobId && <div className="crm-view">

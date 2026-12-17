@@ -15,8 +15,9 @@ function fixture() {
     CREATE TABLE jobs (id TEXT PRIMARY KEY, field_lane TEXT, payload TEXT);
     CREATE TABLE upload_queue (client_upload_id TEXT, status TEXT, work_order_id TEXT, field_lane TEXT, local_uri TEXT);`);
   let beforeUpdate;
+  const reads = [];
   const db = {
-    async getAllAsync(query, ...args) { return sql.prepare(query).all(...args); },
+    async getAllAsync(query, ...args) { reads.push([query, ...args]); return sql.prepare(query).all(...args); },
     async getFirstAsync(query, ...args) { return sql.prepare(query).get(...args) || null; },
     async runAsync(query, ...args) {
       if (query.startsWith('UPDATE action_queue SET payload') && beforeUpdate) { const hook = beforeUpdate; beforeUpdate = null; await hook(); }
@@ -32,14 +33,14 @@ function fixture() {
     saveJob: async (_db, job) => { sql.prepare('INSERT OR REPLACE INTO jobs VALUES (?, ?, ?)').run(job.id, job.fieldLane, JSON.stringify(job)); },
     workPackUploadIds: () => [], Crypto: { randomUUID: () => 'new-retry-id' }, deleteEncryptedBundle: () => {},
   };
-  const names = ['persistQueuedAction', 'queueAction', 'queuedActions', 'resolveAction', 'retryConflict', 'discardAction', 'getJobCompletionQueueState', 'applyQueuedForm', 'applyQueuedProjection', 'applyChanges', 'resolvedWorkPackAnswerPatches', 'resolveWorkPackAnswerConflict', 'mergeSectionPatches', 'patchKey'];
+  const names = ['jobWorkPackIssues', 'persistQueuedAction', 'queueAction', 'queuedActions', 'resolveAction', 'retryConflict', 'discardAction', 'getJobCompletionQueueState', 'applyQueuedForm', 'applyQueuedProjection', 'applyChanges', 'resolvedWorkPackAnswerPatches', 'resolveWorkPackAnswerConflict', 'mergeSectionPatches', 'patchKey'];
   const functions = names.map((name) => {
     const node = ast.statements.find((entry) => ts.isFunctionDeclaration(entry) && entry.name?.text === name);
     assert.ok(node, name); return node.getText(ast).replace(/^export\s+/, '');
   }).join('\n');
   const code = ts.transpileModule(functions, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const api = new Function(...Object.keys(dependencies), `${code}; return {${names.join(',')}};`)(...Object.values(dependencies));
-  return { sql, api, interceptUpdate(hook) { beforeUpdate = hook; }, rows: () => sql.prepare('SELECT * FROM action_queue ORDER BY rowid').all() };
+  return { sql, api, reads, interceptUpdate(hook) { beforeUpdate = hook; }, rows: () => sql.prepare('SELECT * FROM action_queue ORDER BY rowid').all() };
 }
 const formAction = (id, answer) => ({ clientActionId: id, type: 'save_job_form', workOrderId: 'job', formId: 'form', baseRevision: 1, answers: { name: answer }, complete: false });
 
@@ -256,4 +257,26 @@ test('changed-again conflict reruns original draft without applying obsolete res
   assert.equal(f.rows()[0].status,'conflict');
   await assert.rejects(f.api.resolveWorkPackAnswerConflict('pack-edit',{instance:{...freshPack().instance,id:'pack-newer',responseSha256:'newer-hash'}},choices),/changed again/);
   assert.equal(f.rows()[0].payload,original);assert.equal(f.rows()[0].status,'queued');
+});
+
+test('opening a job reads only that job once and keeps the newest issue and actionable conflicts', async t => {
+  const f = fixture();
+  t.after(() => f.sql.close());
+  const insert = f.sql.prepare(`INSERT INTO action_queue
+    (id, work_order_id, payload, status, updated_at, error_message, error_code, conflict_json)
+    VALUES (?, ?, ?, ?, ?, ?, 'WORK_PACK_ANSWER_CONFLICT', ?)`);
+  const state = JSON.stringify({ currentInstance: { id: 'form' }, conflicts: [], mergedPatches: [] });
+  const payload = JSON.stringify({ type: 'work_pack_commit', caseInstanceId: 'case' });
+  insert.run('1', 'job', payload, 'rejected', '01', 'Older issue', '');
+  insert.run('2', 'job', payload, 'conflict', '02', 'Review answers', state);
+  insert.run('3', 'other', payload, 'conflict', '03', 'Different job', state);
+  insert.run('4', 'job', payload, 'queued', '04', 'Queued', state);
+  insert.run('5', 'job', '{', 'conflict', '05', 'Unreadable', '{');
+  const { problems, conflicts } = await f.api.jobWorkPackIssues('job');
+  assert.equal(f.reads.length, 1);
+  assert.match(f.reads[0][0], /WHERE work_order_id = \?/);
+  assert.equal(f.reads[0][1], 'job');
+  assert.deepEqual(problems, { case: 'Review answers' });
+  assert.deepEqual(conflicts.map(issue => issue.actionId), ['2']);
+  assert.deepEqual(await f.api.jobWorkPackIssues('empty'), { problems: {}, conflicts: [] });
 });

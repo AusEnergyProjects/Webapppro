@@ -1240,19 +1240,8 @@ export function CreditexCompliancePortal() {
                   ? "Official sources"
                   : tab === "onboarding"
                     ? "Business and training review"
-                  : tab === "governance"
-                    ? "Government rules"
-                    : "Compliance case control"}
+                  : "Government rules"}
               </h1>
-              <p>
-                {tab === "sources"
-                  ? "Find government sources, review retained documents and track publication changes."
-                  : tab === "onboarding"
-                    ? "Review trade applications, agreements and staff training in one place."
-                  : tab === "governance"
-                    ? "Manage published programs, activities, effective dates and evidence requirements."
-                    : "Queue lists minimise private data. Authorised Creditex staff can open the audited case workspace for the customer, installer, site, appointments, evidence originals and captured metadata needed to review, correct and submit that exact job."}
-              </p>
             </div>
             {['sources', 'governance'].includes(tab) && <button type="button" className={styles.secondaryButton} onClick={() => selectTab('settings')}>Back to settings</button>}
             <details className={styles.guardrail}>

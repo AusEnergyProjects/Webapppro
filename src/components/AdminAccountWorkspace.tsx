@@ -234,7 +234,7 @@ export function AdminAccountWorkspace({ api, role, setStatus, onCounts, target, 
   }
 
   return <>
-    <header className="admin-page-heading"><span>Business network</span><h1>Partner and wholesaler accounts</h1><p>Review the registered business identity and ABN before granting free TLink access.</p></header>
+    <header className="admin-page-heading"><h1>Partner and wholesaler accounts</h1><p>Review the registered business identity and ABN before granting free TLink access.</p></header>
     <form className="admin-filterbar" onSubmit={searchAccounts}>
       <input aria-label="Search accounts" placeholder="Business, contact, email or postcode" value={accountSearch} onChange={(event) => { setAccountSearch(event.target.value); setAccountPage(1); }} />
       <select aria-label="Partner type" value={accountType} onChange={(event) => { setAccountType(event.target.value); setAccountPage(1); }}><option value="">All partner types</option><option value="installer">Installers</option><option value="supplier">Wholesalers</option></select>

@@ -265,8 +265,10 @@ test("wholesaler work is progressive instead of one crowded catalogue page", () 
   assert.match(styles, /supplier-overview-actions/);
   assert.match(styles, /supplier-command-nav button\.active/);
   assert.match(purchasing, /purchasing-flow-strip/);
-  assert.match(purchasing, /Wholesaler order desk/);
-  assert.match(businessHub, /Move supply work from request to completion/);
+  assert.match(purchasing, /<h2 id="trade-purchasing-title">\{partnerType === "supplier" \? "Orders and fulfilment"/);
+  assert.match(purchasing, /Household names, contacts and street addresses are never included/);
+  assert.match(businessHub, /<h2 id="business-hub-title">\{partnerType === "supplier" \? "Supply orders"/);
+  assert.match(businessHub, /<details className="business-hub-boundary">\s*<summary>Customer privacy<\/summary>/);
 });
 
 test("new dashboard, verification and access copy avoids prohibited dash characters", () => {

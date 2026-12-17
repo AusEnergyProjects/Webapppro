@@ -1372,7 +1372,7 @@ export function TradeRentalInspectionPanel({ moduleId, user, workOrderId, readOn
 
     <div className={styles.sectionLayout} ref={sectionStart} tabIndex={-1}>
       {!activeSection ? <section className={styles.sectionOverview}>
-        <header><span>Assessment workflow</span><h4>Choose a category</h4><p>Check the whole property once. Record problems, supporting photos and total quantities for any required work.</p></header>
+        <header><h4>Choose a category</h4><p>Record issues, photos and quantities for the whole property.</p></header>
         <nav className={styles.sectionNav} aria-label="Assessment sections">
           {workflow.groups.map((section, index) => {
             const assessed = section.entries.filter(({ section: sourceSection, check }) => groupItems(section, sourceSection, check, activeItems).some((item) => item.outcome)).length;

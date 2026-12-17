@@ -43,6 +43,7 @@ class TestD1Statement {
   }
 
   runSync() {
+    if (/^\s*SELECT\b/i.test(this.sql)) return { success: true, results: this.database.prepare(this.sql).all(...this.values) };
     const result = this.database.prepare(this.sql).run(...this.values);
     return { success: true, meta: { changes: Number(result.changes) } };
   }
@@ -890,6 +891,7 @@ test("job detail GET returns the revision required by Assign and add appointment
   assert.equal(detailResponse.status, 200);
   const detail = await detailResponse.json();
   assert.equal(detail.job.revision, 3);
+  assert.equal(d1.batchCalls, 1, "job panels share one database batch");
 
   const appointmentResponse = await POST(appointmentRequest("member-a", detail.job.revision));
   assert.equal(appointmentResponse.status, 201);

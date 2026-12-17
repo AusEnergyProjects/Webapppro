@@ -25,7 +25,7 @@ function ConnectWorkspace({ workspace, user, onActiveChange, initialPeerId, init
     return () => window.removeEventListener("beforeunload", beforeUnload);
   }, [callActive]);
   return <section className={styles.workspace}>
-    <header className={styles.heading}><span>Conversations</span><h2>Connect</h2><p>Contact a customer or catch up with your team.</p></header>
+    <header className={styles.heading}><h2>Connect</h2></header>
     <nav className={styles.tabs} aria-label="Connect audience">
       {canViewCustomers && <button type="button" aria-pressed={view === "customers"} onClick={() => setView("customers")}>Customers</button>}
       {canMessageTeam && <button type="button" disabled={callActive} aria-pressed={view === "team"} onClick={() => setView("team")}>Team</button>}

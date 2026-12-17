@@ -60,7 +60,7 @@ export function TradeInvoiceWorkspace({ user, onOpenJob }: { user: User; onOpenJ
 
   if (loading) return <section className="dashboard-panel invoice-workspace"><div className="crm-empty"><strong>Opening invoices</strong><span>Loading current job and accounting records.</span></div></section>;
   return <section className="dashboard-panel invoice-workspace">
-    <header className="invoice-heading"><div><span>Invoices</span><h2>Get paid without retyping the job</h2><p>New quote acceptances create and email an invoice automatically. Open an invoice to check payment and bookkeeping.</p></div></header>
+    <header className="invoice-heading"><div><h2>Invoices</h2><p>New quote acceptances create and email an invoice automatically.</p></div></header>
     <section className="invoice-metrics" aria-label="Invoice summary">
       <article><span>Ready</span><strong>{metrics.ready}</strong><small>Accepted work to prepare</small></article>
       <article className={metrics.attention ? "attention" : ""}><span>Needs attention</span><strong>{metrics.attention}</strong><small>Provider or overdue issue</small></article>

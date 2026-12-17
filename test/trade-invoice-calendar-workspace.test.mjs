@@ -39,7 +39,7 @@ test("invoices live in Finance over existing owner-scoped records", () => {
   assert.match(invoiceRoute, /trade_crm_accounting_documents/);
   assert.match(invoiceRoute, /a\.id accounting_document_id/);
   assert.match(invoiceRoute, /projectTradeInvoiceRegisterFinance\(row\)/);
-  assert.match(invoiceUi, /Get paid without retyping the job/);
+  assert.match(invoiceUi, /<h2>Invoices<\/h2><p>New quote acceptances create and email an invoice automatically\.<\/p>/);
   assert.match(invoiceUi, /Due \$\{new Date/);
   assert.match(invoiceUi, /Acceptance recorded\. Confirm the existing invoice before payment\./);
   assert.match(invoiceUi, /onDoubleClick=\{\(\) => onOpenJob\(item\.id\)\}/);

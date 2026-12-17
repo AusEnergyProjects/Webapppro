@@ -407,9 +407,7 @@ export function AdminNotificationInbox({ api, role, onOpen, onCounts }: Props) {
     <>
       <header className="admin-page-heading admin-inbox-heading">
         <div>
-          <span>Daily work</span>
           <h1>Inbox</h1>
-          <p>See what needs attention, assign it and keep the next action clear.</p>
         </div>
         <div className="admin-alert-controls">
           <button type="button" onClick={() => void load()} className="secondary">Refresh now</button>

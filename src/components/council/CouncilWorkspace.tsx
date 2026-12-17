@@ -25,21 +25,6 @@ import { requestWattzunAssistant } from "@/lib/wattzun-appearance";
 const navigation: Array<{ id: CouncilView; label: string; icon: CouncilIconName }> = [
   { id: "overview", label: "Overview", icon: "overview" }, { id: "community", label: "Community progress", icon: "community" }, { id: "map", label: "Community map", icon: "map" }, { id: "calculator", label: "Rebate calculator", icon: "calculator" }, { id: "activities", label: "Upgrade activity", icon: "activity" }, { id: "economy", label: "Local economy", icon: "business" }, { id: "campaigns", label: "Campaigns", icon: "campaign" }, { id: "sessions", label: "Information sessions", icon: "calendar" }, { id: "reports", label: "Reports & insights", icon: "report" }, { id: "settings", label: "Council profile", icon: "settings" }, { id: "team", label: "Council team", icon: "users" }, { id: "connect", label: "Connect", icon: "users" },
 ];
-const headings: Record<CouncilView, { title: string; description: string; eyebrow: string }> = {
-  wattzun: { title: "Wattzun", description: "Your council assistant, usage and preferences.", eyebrow: "Tools" },
-  community: { title: "Your community is moving forward.", description: "Explore official energy upgrade and installation data across your council's postcodes.", eyebrow: "Community progress" },
-  connect: { title: "Keep your team connected.", description: "Coordinate programs, information sessions and reports with your council colleagues.", eyebrow: "Connect" },
-  team: { title: "Bring your team together.", description: "Give colleagues the access they need to coordinate programs and report progress.", eyebrow: "Council team" },
-  overview: { title: "Local action. Lasting impact.", description: "A clear view of community upgrades, local opportunity and your council's contribution.", eyebrow: "Your impact at a glance" },
-  map: { title: "Your community, in view.", description: "Explore protected activity totals and local participation across your approved area.", eyebrow: "Community map" },
-  calculator: { title: "Make upgrades easier to explore.", description: "Explore supported rebate calculations and the inputs behind each estimate.", eyebrow: "Rebate calculator" },
-  activities: { title: "See what is changing.", description: "Understand which upgrades your community is completing and the outcomes behind them.", eyebrow: "Upgrade activity" },
-  economy: { title: "More opportunity, closer to home.", description: "See where work is happening and how much is being delivered by local businesses.", eyebrow: "Local economic participation" },
-  campaigns: { title: "Turn awareness into action.", description: "Promote useful programs and connect your council's outreach to recorded outcomes.", eyebrow: "Council campaigns" },
-  sessions: { title: "Help your community take part.", description: "Bring customers, businesses and trades together, online or in person.", eyebrow: "Information sessions" },
-  reports: { title: "A clearer story to share.", description: "Bring your reporting figures, their coverage and their calculation basis into one place.", eyebrow: "Reports & insights" },
-  settings: { title: "Your council. Your workspace.", description: "Set your identity, reporting postcodes and colours in one place.", eyebrow: "Council profile" },
-};
 
 export type CouncilWorkspaceProps = {
   portalUser?: User | null;
@@ -75,7 +60,7 @@ export function CouncilWorkspace({ report, profile, campaigns, loading = false, 
   const [colourMode, setColourMode] = useState<TLinkColourMode>("day");
   const [profileDraft, setProfileDraft] = useState<CouncilProfileInput | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const activeHeading = headings[view];
+  const activeHeading = navigation.find(item => item.id === view)?.label;
   const demo = report.mode === "demonstration";
   const communityAvailable = Boolean(communitySlot), mapAvailable = Boolean(mapSlot), calculatorAvailable = Boolean(calculatorSlot), teamAvailable = Boolean(teamSlot), connectAvailable = Boolean(connectSlot);
   const wattzunAvailable = !demo && Boolean(portalUser);
@@ -130,7 +115,7 @@ export function CouncilWorkspace({ report, profile, campaigns, loading = false, 
       {demo && <div className={styles.demoBanner}><div><strong>Explore TLink Council</strong>Official public community data alongside clearly labelled sample TLink outcomes. Profile and campaign changes are saved only in this browser.</div>{onExitDemo ? <button type="button" className={styles.textButton} onClick={onExitDemo}>Exit demo</button> : <a href="/council">Council sign in</a>}</div>}
       <main className={styles.content} id="site-content">
         {profileDirty && view !== "settings" && <div className={styles.previewBanner}><span>Previewing your council profile. Changes are not saved yet.</span><div><button type="button" onClick={() => navigate("settings")}>Review and save</button><button type="button" onClick={() => setProfileDraft(null)}>Cancel preview</button></div></div>}
-        {view !== "wattzun" && <div className={styles.heading}><div><span className={styles.eyebrow}>{activeHeading.eyebrow}</span><h1 ref={headingRef} tabIndex={-1}>{activeHeading.title}</h1><p>{activeHeading.description}</p></div><div className={styles.actions}>{view !== "connect" && <button type="button" className={styles.secondaryButton} onClick={onExport} disabled={loading || Boolean(error)}><CouncilIcon name="download" size={16} />Export TLink report</button>}{view === "overview" && canManage && <button type="button" className={styles.primaryButton} onClick={() => navigate("campaigns", true)}><CouncilIcon name="plus" size={16} />Create a campaign</button>}</div></div>}
+        {view !== "wattzun" && <div className={styles.heading}><h1 ref={headingRef} tabIndex={-1}>{activeHeading}</h1><div className={styles.actions}>{view !== "connect" && <button type="button" className={styles.secondaryButton} onClick={onExport} disabled={loading || Boolean(error)}><CouncilIcon name="download" size={16} />Export TLink report</button>}{view === "overview" && canManage && <button type="button" className={styles.primaryButton} onClick={() => navigate("campaigns", true)}><CouncilIcon name="plus" size={16} />Create a campaign</button>}</div></div>}
         {!["settings", "calculator", "team", "connect", "community", "wattzun"].includes(view) && <div className={styles.filters}><div className={styles.filterFields}><label><CouncilIcon name="calendar" size={15} /><span>TLink period</span><select value={report.period.key} disabled={loading} onChange={event => { const period = event.target.value; if (period === "quarter" || period === "year" || period === "all") onPeriodChange(period); }} aria-label="Reporting period"><option value="quarter">This quarter</option><option value="year">This year</option><option value="all">All time</option></select></label><span className={styles.areaFilter}><CouncilIcon name="map" size={15} />All approved postcodes</span></div><span className={styles.filterNote}>{demo ? "Illustrative outcomes" : "Recorded TLink activity"}</span></div>}
         {notice && <div className={styles.notice} role="status">{notice}</div>}
         {loading && <div className={styles.notice} role="status">Updating your council workspace...</div>}

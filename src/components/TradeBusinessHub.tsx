@@ -128,6 +128,7 @@ function displayDate(value: string) {
 
 export function TradeBusinessHub(props: {
   jobMenu?: HTMLDivElement | null;
+  takeLinkedJob?: import("@/lib/use-linked-job").TakeLinkedJob;
   user: User;
   partnerType: PartnerType;
   fullAccess: boolean;
@@ -146,7 +147,7 @@ export function TradeBusinessHub(props: {
     return <section className="dashboard-panel dashboard-upgrade-callout"><strong>Verification required</strong><p>Complete business verification to open CRM, jobs, scheduling, team, forms and purchasing. No payment details are required.</p><a href="/direct-trade/dashboard/verification">Open verification centre</a></section>;
   }
   if (props.partnerType === "installer" && props.fullAccess) {
-    return <InstallerCrmWorkspace jobMenu={props.jobMenu} hideNavigation={!props.mapWorkspace} user={props.user} teamAccess={props.teamAccess} mapWorkspace={props.mapWorkspace} designWorkspace={props.designWorkspace} onRegisterMapSave={props.onRegisterMapSave} navigationTarget={props.navigationTarget} onOpenSchedule={props.onOpenSchedule} onViewChange={props.onWorkViewChange} onOpenInvoices={props.onOpenInvoices} onOpenFinance={props.onOpenFinance} onCloseJobNavigation={props.onCloseJobNavigation} />;
+    return <InstallerCrmWorkspace jobMenu={props.jobMenu} takeLinkedJob={props.takeLinkedJob} hideNavigation={!props.mapWorkspace} user={props.user} teamAccess={props.teamAccess} mapWorkspace={props.mapWorkspace} designWorkspace={props.designWorkspace} onRegisterMapSave={props.onRegisterMapSave} navigationTarget={props.navigationTarget} onOpenSchedule={props.onOpenSchedule} onViewChange={props.onWorkViewChange} onOpenInvoices={props.onOpenInvoices} onOpenFinance={props.onOpenFinance} onCloseJobNavigation={props.onCloseJobNavigation} />;
   }
   return <BusinessHubFoundation {...props} />;
 }
@@ -297,13 +298,7 @@ function BusinessHubFoundation({
     <section id="business-hub" className="dashboard-panel trade-business-hub" aria-labelledby="business-hub-title">
       <div className="dashboard-panel-heading business-hub-heading">
         <div>
-          <span>Business operations</span>
-          <h2 id="business-hub-title">{partnerType === "supplier" ? "Move supply work from request to completion" : "Run work without turning customer details into a contact list"}</h2>
-          <p>
-            {partnerType === "supplier"
-              ? "Track allocations, commercial follow-up, dates and internal tasks without mixing catalogue work with household enquiries."
-              : "Track stages, dates, checklists and handover progress. Business Hub stores operational references only. Customer names, emails, phone numbers and street addresses stay outside this workspace."}
-          </p>
+          <h2 id="business-hub-title">{partnerType === "supplier" ? "Supply orders" : "Business operations"}</h2>
         </div>
         <div className={`business-hub-access ${access.fullAccess ? "is-member" : "is-free"}`}>
           <strong>Verified trade access</strong>
@@ -311,12 +306,11 @@ function BusinessHubFoundation({
         </div>
       </div>
 
-      <div className="business-hub-boundary">
-        <strong>Protected by design</strong>
-        <span>Only this signed-in business can read these records.</span>
-        <span>Platform opportunities convert without customer contact fields.</span>
-        <span>Wholesalers convert product requests, never household leads.</span>
-      </div>
+      <details className="business-hub-boundary">
+        <summary>Customer privacy</summary>
+        <p>Only this signed-in business can read these records. Customer names, emails, phone numbers and street addresses stay outside this workspace.</p>
+        <p>{partnerType === "supplier" ? "Wholesalers convert product requests, never household leads." : "Platform opportunities convert without customer contact fields."}</p>
+      </details>
 
       <div className="business-hub-metrics" aria-label="Business Hub summary">
         <article><span>Active</span><strong>{access.activeCount}</strong><small>{partnerType === "supplier" ? "Orders moving" : "Jobs moving"}</small></article>

@@ -54,7 +54,7 @@ export function PortalTeamWorkspace(props: Props) {
 function PortalTeamWorkspaceView({ workspace, user, view, initialPeerId, initialTaskId }: Props) {
   const api = usePortalApi(workspace, user);
   return <section className={styles.workspace} aria-label={view === "connect" ? "Connect with your team" : "Team tasks"}>
-    <header className={styles.heading}><div><span>{workspace === "creditex" ? "Creditex team" : "Operations team"}</span><h2>{view === "connect" ? "Connect" : "Tasks"}</h2><p>{view === "connect" ? "Message a teammate in your workspace." : "Keep track of your work and hand tasks to your team."}</p></div></header>
+    <header className={styles.heading}><div><span>{workspace === "creditex" ? "Creditex team" : "Operations team"}</span><h2>{view === "connect" ? "Connect" : "Tasks"}</h2></div></header>
     {view === "connect" ? <ConnectWorkspace api={api} workspace={workspace} user={user} initialPeerId={initialPeerId} /> : <TasksWorkspace api={api} initialTaskId={initialTaskId} />}
   </section>;
 }

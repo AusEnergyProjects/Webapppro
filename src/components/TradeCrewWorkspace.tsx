@@ -44,7 +44,7 @@ export function TradeCrewWorkspace({ user }: { user: User }) {
     finally { setBusy(false); }
   }
   return <section className={styles.list} aria-label="Crews">
-    <header className={styles.listHeader}><div><strong>{data?.isOwner ? "Crews and subcontractors" : "My crew"}</strong><p>People are grouped within this business. Each person keeps their own job assignments and training.</p></div>
+    <header className={styles.listHeader}><div><strong>{data?.isOwner ? "Crews and subcontractors" : "My crew"}</strong><p>Job assignments and training stay with each person.</p></div>
       {data?.isOwner && !editing && <button type="button" className={styles.primary} onClick={() => open("new")}>Add crew</button>}</header>
     {error && <p className={styles.error} role="alert">{error}</p>}
     {!data && !error && <p role="status">Loading crews...</p>}

@@ -160,7 +160,7 @@ export function CouncilConnect({ councilId, api, demonstration = false }: { coun
             <label htmlFor={`council-message-${councilId}`}>Message {peer?.name ?? "your colleague"}</label><textarea id={`council-message-${councilId}`} value={draft} maxLength={4000} rows={3} placeholder="Coordinate your next campaign, information session or report..." onChange={event => setDrafts(previous => ({ ...previous, [peerId]: event.target.value }))} />
             <div><small>{draft.length}/4000</small><button type="submit" disabled={sending || !conversation || !draft.trim()}>{sending ? "Sending..." : demonstration ? "Add practice message" : "Send message"}</button></div>
           </form>
-        </> : <div className={styles.welcome}><span aria-hidden="true">↗</span><h2>A quick word with your team.</h2><p>Choose a colleague to coordinate programs, share an update or discuss your next information session.</p></div>}
+        </> : <div className={styles.welcome}><span aria-hidden="true">↗</span><h2>A quick word with your team.</h2><p>Select a colleague to start a conversation.</p></div>}
       </div>
     </div>
   </section>;

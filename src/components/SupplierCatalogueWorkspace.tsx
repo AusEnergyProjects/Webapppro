@@ -878,12 +878,9 @@ export function SupplierCatalogueWorkspace({
 
       {catalogueView === "enquiries" && <section className="dashboard-panel supplier-enquiry-workspace" aria-labelledby="supplier-enquiry-title">
         <div className="dashboard-panel-heading">
-          <span>Installer demand inbox</span>
           <h2 id="supplier-enquiry-title">Product selection enquiries</h2>
           <p>
-            Approved installers can send model-level quantities from their project lists.
-            This inbox contains installer business details and commercial scope only,
-            with no household names, street addresses or customer contact details.
+            Installer enquiries contain no household names, street addresses or customer contact details.
           </p>
         </div>
         {enquiries.length ? (
@@ -958,25 +955,17 @@ export function SupplierCatalogueWorkspace({
 
       {catalogueView === "overview" && <section className="dashboard-panel supplier-boundary">
         <div>
-          <span>Wholesaler workspace</span>
-          <h2>Products, pricing and install-ready bundles</h2>
-          <p>
-            Wholesaler accounts never receive or view household opportunities.
-            Your catalogue supports verified installers with clear ex-GST
-            pricing, order rules, availability and compatible add-ons.
-          </p>
+          <h2>Products, pricing and bundles</h2>
+          <p>Prices exclude GST. Wholesaler accounts never receive or view household opportunities.</p>
         </div>
-        <aside>
-          <strong>Commercial clarity</strong>
+        <details>
+          <summary>Ordering rules</summary>
           <ul>
-            <li>Prices are stored and shown before GST</li>
-            <li>
-              Minimum quantity and order increments prevent invalid orders
-            </li>
-            <li>Required and recommended products build complete kits</li>
-            <li>Installer access requires an approved trade account</li>
+            <li>Only approved trade accounts can order.</li>
+            <li>Orders must meet the minimum quantity and order increments.</li>
+            <li>Bundles can include required and recommended products.</li>
           </ul>
-        </aside>
+        </details>
       </section>}
 
       {catalogueView === "catalogue" && <section className="dashboard-panel supplier-product-library supplier-product-library-focused">

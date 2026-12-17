@@ -273,7 +273,7 @@ export function AdminOpportunityWorkspace({ api, role, setStatus, targetOpportun
   }
 
   return <div className={styles.workspace}>
-    <header className="admin-page-heading"><span>Customer demand and matching</span><h1>Leads and opportunities</h1><p>Review every submitted customer enquiry and privacy-safe lead, then coordinate matching with suitable verified installers.</p></header>
+    <header className="admin-page-heading"><h1>Leads and opportunities</h1></header>
     {targetOpportunityId && dismissedTarget !== targetOpportunityId && <section className="admin-panel" aria-label="Selected enquiry">
       <div className="admin-panel-heading"><h2>Selected enquiry</h2><button type="button" onClick={() => setDismissedTarget(targetOpportunityId)}>Close selected enquiry</button></div>
       {["owner", "admin", "support"].includes(role)

@@ -149,7 +149,7 @@ export function TradeNetworkWorkspace({ user, initialPostId = "", onClearPost, o
   const receiving = data?.enabled && available?.openToWork && !available.paused && available.workTrades.length > 0 && available.serviceAreas.length > 0 && available.serviceStates.length > 0;
 
   return <section className={`dashboard-panel ${styles.workspace}`} aria-labelledby="trade-network-heading">
-    <header className={styles.header}><div><span className={styles.eyebrow}>Local trades. More opportunities.</span><h2 id="trade-network-heading">Trade network</h2><p>Work from other trades, matched to your area.</p></div>
+    <header className={styles.header}><div><h2 id="trade-network-heading">Trade network</h2></div>
       {data?.enabled && <button className={styles.primary} disabled={busy || data.workPostAllowance.remaining === 0} onClick={() => editPost("work")}><span aria-hidden="true">+</span> Need a subcontractor</button>}
     </header>
     {data?.enabled && <p className={styles.postAllowance}>{data.workPostAllowance.remaining} of {data.workPostAllowance.limit} job posts left today · Resets at midnight Sydney time. New posts and renewals count.</p>}

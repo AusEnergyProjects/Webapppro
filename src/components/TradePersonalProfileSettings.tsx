@@ -74,7 +74,7 @@ export function TradePersonalProfileSettings({ user, name, appearance, employerT
   }
 
   return <section className={`dashboard-panel ${styles.profile}`} aria-labelledby="trade-my-profile-title">
-    <header><span className={styles.eyebrow}>Your account</span><h1 id="trade-my-profile-title">My profile</h1><p>Your details and dashboard preferences for this business.</p></header>
+    <header><h1 id="trade-my-profile-title">My profile</h1></header>
     <div className={styles.sections}>
       <section aria-labelledby="trade-my-contact-title"><h2 id="trade-my-contact-title">Personal details</h2>
         {loadError ? <div role="alert"><p>{loadError}</p><button type="button" className="btn" onClick={() => { setLoadError(""); setLoaded(false); setAttempt(value => value + 1); }}>Try again</button></div>

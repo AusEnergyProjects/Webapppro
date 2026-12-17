@@ -146,7 +146,7 @@ export function TradeTeamLeadsWorkspace({ user, permissions, onOpenJob }: {
 
   if (!permissions.canViewLeads) return <section className="dashboard-state-card"><p role="alert">Your business owner needs to give you View business leads access.</p></section>;
   return <section id="opportunity-inbox" className="dashboard-panel dashboard-opportunities" aria-labelledby="team-leads-title">
-    <div className="dashboard-panel-heading"><span>Australian Energy Assessments and TLink supplied leads</span><h2 id="team-leads-title">Leads for {business?.businessName || "your business"}</h2><p>Customer details are shown according to what the customer agreed to share.</p><button type="button" disabled={loading || Boolean(busy)} onClick={() => void refresh()}>{loading ? "Refreshing leads..." : "Refresh leads"}</button></div>
+    <div className="dashboard-panel-heading"><h2 id="team-leads-title">Leads for {business?.businessName || "your business"}</h2><p>Customer details are shown according to what the customer agreed to share.</p><button type="button" disabled={loading || Boolean(busy)} onClick={() => void refresh()}>{loading ? "Refreshing leads..." : "Refresh leads"}</button></div>
     {mfaRequired && <p role="alert">Set up account security to continue. <a href={MFA_SETUP_URL}>Open account security</a></p>}
     {error && <p role="alert">{error}</p>}
     {loading && !loaded && <p role="status">Loading leads...</p>}

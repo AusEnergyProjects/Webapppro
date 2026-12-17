@@ -24,6 +24,7 @@ import type { FinanceView } from "./TradeFinanceWorkspace";
 import { TLinkAccountTrigger, TLinkMenuTrigger } from "./TLinkMenuTrigger";
 import { TLinkNavigationIcon } from "./TLinkNavigationIcon";
 import { SiteFooter } from "./SiteFooter";
+import { useLinkedJob } from "@/lib/use-linked-job";
 import { TradeBusinessHub } from "./TradeBusinessHub";
 import {
   AeaProductLink,
@@ -806,6 +807,7 @@ function DirectTradeDashboardContent() {
   const [commandTarget, setCommandTarget] = useState<TLinkCommandTarget | null>(() =>
     typeof window === "undefined" ? null : dashboardCommandTargetFromSearch(window.location.search)
   );
+  const takeLinkedJob = useLinkedJob(selectedBusiness && workspace === "work" && commandTarget?.kind === "job" ? commandTarget.id : "", user, fetch);
   const [visibleEvidenceMatches, setVisibleEvidenceMatches] = useState<Record<string, boolean>>({});
   const [evidencePhotoUrls, setEvidencePhotoUrls] = useState<Record<string, Record<string, string>>>({});
   const [evidencePhotoBusy, setEvidencePhotoBusy] = useState("");
@@ -2564,6 +2566,7 @@ function DirectTradeDashboardContent() {
                 mapWorkspace={workspace === "map"}
                 designWorkspace={workspace === "design" ? { onOpenMap: () => setWorkspace("map", () => { setCommandTarget(null); setMapNavigationNonce(current => current + 1); }) } : undefined}
                 onRegisterMapSave={registerMapSave}
+                takeLinkedJob={takeLinkedJob}
                 navigationTarget={workspace === "work" ? commandTarget : null}
                 onOpenSchedule={(weekStart) => {
                   setWorkspace("work", () => {

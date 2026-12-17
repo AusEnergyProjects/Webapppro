@@ -1047,17 +1047,6 @@ export async function listProblemActions() {
   );
 }
 
-export async function listWorkPackAnswerConflicts(workOrderId: string): Promise<PendingWorkPackAnswerConflict[]> {
-  const rows = (await listProblemActions()).filter(row => row.work_order_id === workOrderId && row.error_code === 'WORK_PACK_ANSWER_CONFLICT');
-  return rows.flatMap(row => {
-    if (!row.conflict_json) return [];
-    const action = JSON.parse(row.payload) as OfflineAction;
-    const state = JSON.parse(row.conflict_json) as WorkPackAnswerConflictState;
-    if (!action.caseInstanceId || !state.currentInstance?.id || !Array.isArray(state.conflicts) || !Array.isArray(state.mergedPatches)) return [];
-    return [{ ...state, actionId: row.id, instanceKey: action.workPackInstanceKey || '', caseInstanceId: action.caseInstanceId }];
-  });
-}
-
 /** Keep only the server-verified local delta and values explicitly chosen by the worker. */
 export function resolvedWorkPackAnswerPatches(state: WorkPackAnswerConflictState, choices: readonly WorkPackAnswerConflictChoice[]) {
   const key = (value: { sectionKey: string; repeatInstanceKey?: string; promptKey: string }) => JSON.stringify([value.sectionKey, value.repeatInstanceKey || '', value.promptKey]);
@@ -1115,24 +1104,31 @@ export async function resolveWorkPackAnswerConflict(id: string, current: FieldAc
   if (!result.changes) throw new Error('This saved conflict changed. Reopen the job and review it.');
 }
 
-export async function listWorkPackProblems(workOrderId: string) {
-  const rows = (await listProblemActions()).filter(
-    (row) => row.work_order_id === workOrderId,
+export async function jobWorkPackIssues(workOrderId: string) {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<QueueRow>(
+    "SELECT * FROM action_queue WHERE work_order_id = ? AND status IN ('conflict', 'rejected') ORDER BY updated_at DESC",
+    workOrderId,
   );
   const problems: Record<string, string> = {};
+  const conflicts: PendingWorkPackAnswerConflict[] = [];
   for (const row of rows) {
     try {
       const action = JSON.parse(row.payload) as OfflineAction;
       if (!action.caseInstanceId || !action.type.startsWith('work_pack_')) continue;
-      problems[action.caseInstanceId] = row.error_message
+      problems[action.caseInstanceId] ??= row.error_message
         || (row.status === 'conflict'
           ? 'The server has a newer work-pack or customer record.'
           : 'This saved work-pack change was rejected.');
+      if (row.error_code !== 'WORK_PACK_ANSWER_CONFLICT' || !row.conflict_json) continue;
+      const state = JSON.parse(row.conflict_json) as WorkPackAnswerConflictState;
+      if (!state.currentInstance?.id || !Array.isArray(state.conflicts) || !Array.isArray(state.mergedPatches)) continue;
+      conflicts.push({ ...state, actionId: row.id, instanceKey: action.workPackInstanceKey || '', caseInstanceId: action.caseInstanceId });
     } catch {
       // Invalid queue rows remain visible in the generic Sync problem list.
     }
   }
-  return problems;
+  return { problems, conflicts };
 }
 
 export async function listPendingWorkPackActions(workOrderId: string) {

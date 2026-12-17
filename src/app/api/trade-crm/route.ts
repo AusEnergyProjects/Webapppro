@@ -1312,36 +1312,21 @@ async function crmDetail(identity: CrmIdentity, resource: string, id: string) {
   if (!row) throw new Error("JOB_NOT_FOUND");
   const protectedCustomer = String(row.customer_source || "") === "platform_private";
   const customerId = protectedCustomer ? "" : String(row.crm_customer_id || "");
-  const [tasks, appointments, notes, customer, sites, siteContacts, complianceCases, complianceIntents,
-    formIndex, salesOutcomes, importedSource, scheduledDocumentAppointmentId] = await Promise.all([
-    db.prepare("SELECT * FROM trade_work_order_tasks WHERE work_order_id = ? AND firebase_uid = ? ORDER BY status = 'done', due_at = '', due_at, created_at").bind(id, identity.uid).all<Record<string, unknown>>(),
+  // Keep only the task, visit, note and compliance reads on protected jobs.
+  // D1 executes this set in one transaction instead of queuing one request per panel.
+  const statements = [
+    db.prepare("SELECT * FROM trade_work_order_tasks WHERE work_order_id = ? AND firebase_uid = ? ORDER BY status = 'done', due_at = '', due_at, created_at").bind(id, identity.uid),
     db.prepare(`SELECT * FROM trade_crm_appointments
       WHERE work_order_id = ? AND firebase_uid = ?
         AND (? = 'team' OR assignee_member_id IN (SELECT value FROM json_each(?)))
       ORDER BY starts_at, created_at`)
       .bind(id, identity.uid,
         scheduleIds === null ? "team" : "own",
-        JSON.stringify(scheduleIds || [])).all<Record<string, unknown>>(),
-    db.prepare("SELECT * FROM trade_crm_job_notes WHERE work_order_id = ? AND firebase_uid = ? ORDER BY created_at DESC LIMIT 200").bind(id, identity.uid).all<Record<string, unknown>>(),
-    customerId
-      ? db.prepare("SELECT * FROM trade_crm_customers WHERE id = ? AND firebase_uid = ? AND record_status = 'active'")
-        .bind(customerId, identity.uid).first<Record<string, unknown>>()
-      : Promise.resolve(null),
-    customerId
-      ? db.prepare("SELECT * FROM trade_crm_service_sites WHERE customer_id = ? AND firebase_uid = ? AND record_status = 'active' ORDER BY is_primary DESC, site_label")
-        .bind(customerId, identity.uid).all<Record<string, unknown>>()
-      : Promise.resolve({ results: [] as Record<string, unknown>[] }),
-    customerId
-      ? db.prepare(`SELECT sc.*, TRIM(cc.first_name || ' ' || cc.last_name) contact_name, cc.email, cc.phone
-          FROM trade_crm_site_contacts sc JOIN trade_crm_customer_contacts cc
-            ON cc.id = sc.customer_contact_id AND cc.firebase_uid = sc.firebase_uid
-          JOIN trade_crm_service_sites ss ON ss.id = sc.service_site_id AND ss.firebase_uid = sc.firebase_uid
-          WHERE ss.customer_id = ? AND sc.firebase_uid = ? AND sc.record_status = 'active' AND cc.record_status = 'active'`)
-        .bind(customerId, identity.uid).all<Record<string, unknown>>()
-      : Promise.resolve({ results: [] as Record<string, unknown>[] }),
+        JSON.stringify(scheduleIds || [])),
+    db.prepare("SELECT * FROM trade_crm_job_notes WHERE work_order_id = ? AND firebase_uid = ? ORDER BY created_at DESC LIMIT 200").bind(id, identity.uid),
     db.prepare(`SELECT id, case_number, activity_date, activity_snapshot, status, evidence_status, created_at, updated_at
       FROM compliance_cases WHERE work_order_id = ? AND installer_uid = ?
-      ORDER BY created_at, id LIMIT 50`).bind(id, identity.uid).all<Record<string, unknown>>(),
+      ORDER BY created_at, id LIMIT 50`).bind(id, identity.uid),
     db.prepare(`SELECT * FROM trade_work_order_compliance_intents
       WHERE work_order_id = ? AND installer_uid = ?
       ORDER BY
@@ -1350,12 +1335,30 @@ async function crmDetail(identity: CrmIdentity, resource: string, id: string) {
         revision DESC,
         created_at DESC
       LIMIT 50`)
-      .bind(id, identity.uid)
-      .all<Record<string, unknown>>(),
+      .bind(id, identity.uid),
+  ];
+  if (customerId) {
+    statements.push(
+      db.prepare("SELECT * FROM trade_crm_customers WHERE id = ? AND firebase_uid = ? AND record_status = 'active'")
+        .bind(customerId, identity.uid),
+      db.prepare("SELECT * FROM trade_crm_service_sites WHERE customer_id = ? AND firebase_uid = ? AND record_status = 'active' ORDER BY is_primary DESC, site_label")
+        .bind(customerId, identity.uid),
+      db.prepare(`SELECT sc.*, TRIM(cc.first_name || ' ' || cc.last_name) contact_name, cc.email, cc.phone
+          FROM trade_crm_site_contacts sc JOIN trade_crm_customer_contacts cc
+            ON cc.id = sc.customer_contact_id AND cc.firebase_uid = sc.firebase_uid
+          JOIN trade_crm_service_sites ss ON ss.id = sc.service_site_id AND ss.firebase_uid = sc.firebase_uid
+          WHERE ss.customer_id = ? AND sc.firebase_uid = ? AND sc.record_status = 'active' AND cc.record_status = 'active'`)
+        .bind(customerId, identity.uid),
+    );
+  }
+  if (!protectedCustomer) {
+    statements.push(db.prepare("SELECT raw_json, source_job_id FROM trade_dataforce_sources WHERE work_order_id = ? AND firebase_uid = ?")
+      .bind(id, identity.uid));
+  }
+  const [detail, formIndex, salesOutcomes, scheduledDocumentAppointmentId] = await Promise.all([
+    db.batch<Record<string, unknown>>(statements),
     identity.access.canViewFieldEvidence ? (await import("@/lib/trade-job-form-index")).jobFormIndex(db, identity.access, id) : undefined,
     loadJobSalesOutcomes(db, identity.access, [id]),
-    protectedCustomer ? null : db.prepare("SELECT raw_json, source_job_id FROM trade_dataforce_sources WHERE work_order_id = ? AND firebase_uid = ?")
-      .bind(id, identity.uid).first<{ raw_json: string; source_job_id: string }>(),
     selectedScheduledActivityCustomerDocumentAppointment({
       ownerUid: identity.uid,
       workOrderId: id,
@@ -1364,6 +1367,14 @@ async function crmDetail(identity: CrmIdentity, resource: string, id: string) {
         : identity.memberId,
     }),
   ]);
+  if (detail.length !== statements.length || detail.some(item => !item.success || !Array.isArray(item.results))) {
+    throw new Error("JOB_DETAIL_UNAVAILABLE");
+  }
+  const [tasks, appointments, notes, complianceCases, complianceIntents, customerRows, siteRows, contactRows] = detail;
+  const customer = customerId ? customerRows.results[0] : null;
+  const sites = customerId ? siteRows : { results: [] };
+  const siteContacts = customerId ? contactRows : { results: [] };
+  const importedSource = protectedCustomer ? null : detail[detail.length - 1].results[0];
   row.sales_outcome = salesOutcomes[id];
   const job = indexedJob(row, identity.access);
   const projectedComplianceIntents =

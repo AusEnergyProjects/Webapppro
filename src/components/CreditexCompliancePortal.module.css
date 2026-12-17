@@ -197,13 +197,6 @@
   margin: 7px 0 9px;
 }
 
-.heroCopy p {
-  color: #dbf1e9;
-  font-size: .78rem;
-  line-height: 1.65;
-  margin: 0;
-  max-width: 850px;
-}
 
 .guardrail {
   background: #0a2332;
@@ -1086,8 +1079,7 @@
 .button { color: var(--portal-button-ink, #fff); }
 .hero { margin: 24px 24px 0; grid-template-columns: minmax(0, 1fr) auto; gap: 20px; align-items: start; }
 .heroCopy { border: 0; border-radius: 0; box-shadow: none; background: transparent; color: var(--portal-ink); padding: 0; }
-.heroCopy h1 { font-size: 25px; margin: 0 0 8px; }
-.heroCopy p { font-size: 13px; color: var(--portal-muted); max-width: 850px; line-height: 1.6; }
+.heroCopy h1 { font-size: 25px; margin: 0; }
 .guardrail { max-width: 275px; padding: 10px 12px; border-radius: 8px; background: var(--portal-soft); border: 1px solid var(--portal-line); }
 .guardrail summary { font-size: 11px; color: var(--portal-muted); cursor: pointer; line-height: 1.5; }
 .guardrail p { font-size: 12px; color: var(--portal-muted); }

@@ -96,7 +96,7 @@ function CouncilTeamContent({ councilId, demonstration, role, api, demoTeam, onD
   const members = currentTeam?.members ?? [];
   const active = members.filter(member => member.status === "active");
   return <div className={styles.layout}>
-    <div className={styles.heading}><div><h2>Your council team</h2><p>Give colleagues the access they need to support your community programs.</p></div><button className={styles.secondary} type="button" disabled={loading || busy} onClick={() => { setNotice(""); setRefresh(value => value + 1); }}>Refresh team</button></div>
+    <div className={styles.heading}><div><h2>Your council team</h2></div><button className={styles.secondary} type="button" disabled={loading || busy} onClick={() => { setNotice(""); setRefresh(value => value + 1); }}>Refresh team</button></div>
     {demonstration && <p className={styles.note}>Practice team management with fictional members. Invitations here do not create accounts or grant live access.</p>}
     {error && <p className={styles.error} role="alert">{error}</p>}
     {notice && <p className={styles.note} role="status">{notice}</p>}

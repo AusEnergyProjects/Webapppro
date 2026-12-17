@@ -126,7 +126,8 @@ test("large installer job and customer directories use server paging, sorting an
   assert.doesNotMatch(route, /schedule_empty,\s*\$\{joins\}/, "the job index SELECT must not leave a trailing comma before FROM");
   assert.match(crm, /mode: "index", resource: "jobs"/);
   assert.match(crm, /mode: "index", resource: "customers"/);
-  assert.match(crm, /mode=detail&resource=job/);
+  assert.match(read("../src/lib/use-linked-job.ts"), /mode=detail&resource=job/);
+  assert.match(crm, /opening \?\? readJob\(fetch, user, focusedJobId, controller\.signal\)/);
   assert.match(crm, /mode=detail&resource=customer/);
   assert.match(crm, /SortableIndexHeading/);
 });
@@ -269,9 +270,11 @@ test("saved preferences and job or customer reads cancel stale requests before t
   assert.ok(prefetch);
   assert.match(prefetch, /listViewLoader\.load\("installer-customers"\)/);
   assert.match(prefetch, /return \(\) => listViewLoader\.cancel\(\)/);
-  const jobDetail = effectContaining("mode=detail&resource=job&id=");
+  const jobDetail = effectContaining("readJob(fetch, user, focusedJobId, controller.signal)");
+  assert.match(jobDetail, /result\.job\?\.id !== focusedJobId/);
   const customerDetail = effectContaining("mode=detail&resource=customer&id=");
-  for (const effect of [jobDetail, customerDetail]) assert.match(effect, /signal: controller\.signal/);
+  assert.match(jobDetail, /takeLinkedJob\?\.\(focusedJobId, user, fetch, controller\.signal\)/);
+  assert.match(customerDetail, /signal: controller\.signal/);
   assert.match(preferences, /if \(!active\) return;\s+const preferences/);
   assert.match(preferences, /if \(active\) \{/);
   assert.match(preferences, /return \(\) => \{ active = false;/);

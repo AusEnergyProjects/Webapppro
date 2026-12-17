@@ -423,7 +423,7 @@ export function TradeMessagesWorkspace({ user, getAuthHeaders, onOpenIntegration
   </div>;
   return <section ref={conversationViewport} className={styles.workspace} data-channel={mode} aria-label="Connect workspace">
     <header className={styles.heading}>
-      <div><h2>Connect</h2><p>{teamOnly ? "Your team, connected." : "Customer texts, team chats and calls."}</p></div>
+      <div><h2>Connect</h2></div>
       <div className={styles.actions}>
         {!teamOnly && (isBusinessOwner || overview?.canUseSms) && (isBusinessOwner
           ? <button type="button" className={styles.creditButton} onClick={openSmsAccount} aria-label={"SMS credit " + balanceLabel + ". Top up credit"}><span><small>Available SMS credit</small><strong>{balanceLabel}</strong></span><span className={styles.topUpLabel}>Top up <b aria-hidden="true">+</b></span></button>
@@ -478,7 +478,7 @@ export function TradeMessagesWorkspace({ user, getAuthHeaders, onOpenIntegration
         <button type="button" className={styles.back} aria-label="Back to conversations" onClick={() => { setSelected(null); setCustomer(null); }}>‹ <span>Connect</span></button>
         {mode === "team" ? selected && overview
           ? <TeamConversation key={selected.id} thread={selected} call={call} memberId={overview.memberId} onRead={onRead} getAuthHeaders={authHeaders} canManageTeam={overview.canManageTeam} />
-          : <div className={styles.welcome}><span className={styles.welcomeIcon}><ChatMark /></span><h3>Keep your team close.</h3><p>A quick question, a photo from site, or the next job. It all starts with a message.</p><button type="button" className={styles.primary} onClick={startNewChat}>New chat</button><span className={styles.welcomeNote}>Private to the people in each conversation.</span></div>
+          : <div className={styles.welcome}><span className={styles.welcomeIcon}><ChatMark /></span><h3>Select a conversation</h3><button type="button" className={styles.primary} onClick={startNewChat}>New chat</button><span className={styles.welcomeNote}>Private to the people in each conversation.</span></div>
           : customer && overview?.smsReady
             ? <div className={styles.customerConversation}><header className={styles.customerHeader}><span className={styles.avatar}><span>{contactInitials(customer.name)}</span></span><div><h3>{customer.name}</h3><p>{customer.phone}{customer.jobNumber ? " · " + customer.jobNumber : ""}</p></div><span className={styles.externalBadge}>Customer SMS</span></header><TradeCustomerSmsPanel embedded key={customer.customerId + ":" + customer.workOrderId} user={user} getAuthHeaders={getAuthHeaders} customerId={customer.customerId} workOrderId={customer.workOrderId} onOpenIntegrations={isBusinessOwner ? openSmsAccount : onOpenIntegrations} onAccountChange={onRead} /></div>
             : !overview ? <div className={styles.welcome}><p role="status">Loading your inbox...</p></div> : customerPrompt}

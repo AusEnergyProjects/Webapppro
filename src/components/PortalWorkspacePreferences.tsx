@@ -90,7 +90,7 @@ export function PortalWorkspacePreferences({ controller }: { controller: PortalW
     setSaving(false);
   }
   return <section className={styles.panel} aria-labelledby="portal-profile-heading">
-    <header><span>Make it yours</span><h1 id="portal-profile-heading">My profile</h1><p>Choose your team photo, display name, workspace colours and appearance.</p></header>
+    <header><h1 id="portal-profile-heading">My profile</h1></header>
     {error && <p role="alert" className={styles.error}>{error}</p>}
     <form onSubmit={(event) => void submit(event)}>
       {controller.user && <PortalProfileAvatar workspace={controller.workspace} user={controller.user} name={draft.displayName} editable />}

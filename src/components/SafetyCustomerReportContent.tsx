@@ -26,7 +26,7 @@ export function SafetyCustomerReportContent({ report }: { report: SafetyCustomer
       </header>
 
       <section className={styles.hero} aria-labelledby="report-title">
-        <div className={styles.heroText}><span className={styles.eyebrow}>YOUR CHECK. YOUR RECORDS.</span><h1 id="report-title">{report.title}</h1><p className={styles.address}>{report.propertyAddress}</p><p className={styles.recordNumber}>{report.recordNumber}</p></div>
+        <div className={styles.heroText}><h1 id="report-title">{report.title}</h1><p className={styles.address}>{report.propertyAddress}</p><p className={styles.recordNumber}>{report.recordNumber}</p></div>
         <a href={report.pdfUrl} className={styles.primaryButton} download rel="noreferrer" referrerPolicy="no-referrer"><span aria-hidden="true">↓</span> Download official PDF</a>
         <dl className={styles.facts}><div><dt>Checked on</dt><dd>{safetyReportDate(report.inspectionDate)}</dd></div><div><dt>Checked by</dt><dd>{report.inspectorName}</dd></div><div><dt>Record completed</dt><dd>{safetyReportDate(report.completedAt)}</dd></div><div><dt>Evidence photos</dt><dd>{photos.length}</dd></div></dl>
       </section>
@@ -34,7 +34,7 @@ export function SafetyCustomerReportContent({ report }: { report: SafetyCustomer
       <nav className={styles.jumpNav} aria-label="Report sections"><a href="#recorded-findings">Findings</a><a href="#check-details">What was checked</a>{report.evidence.length > 0 && <a href="#report-evidence">Photos &amp; records</a>}<a href="#report-contact">Contact your inspector</a></nav>
 
       <section id="recorded-findings" className={styles.section} aria-labelledby="findings-title">
-        <div className={styles.sectionHeading}><span className={styles.eyebrow}>THE INFORMATION THAT MATTERS</span><h2 id="findings-title">Your recorded findings</h2></div>
+        <div className={styles.sectionHeading}><h2 id="findings-title">Your recorded findings</h2></div>
         {report.kind === 'electrical_visual' && <p className={styles.help}>Visual inspection only. This report does not certify testing or fulfil the two-yearly rental electrical safety check.</p>}
         {report.outcome && <div className={`${styles.result} ${resultTone}`}><span className={styles.resultLabel}>INSPECTOR&apos;S RECORDED RESULT</span><strong>{report.outcome.label}</strong>{report.outcome.attention === 'urgent' && <p>Follow the inspecting business&apos;s urgent instructions in the findings below.</p>}</div>}
         {(report.kind === 'gas' || report.kind === 'electrical') && <p className={styles.help}>Keep the latest check and supporting records until the next check. Give the renter a copy within seven days of a written request. Disclose the last check date and outstanding recommendations before a new agreement.</p>}

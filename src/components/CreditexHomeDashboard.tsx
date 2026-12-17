@@ -40,7 +40,7 @@ export function CreditexHomeDashboard({ user, canManageTeam, onNavigate, canAcce
     { key: "readyForSubmission" as const, label: "Ready for submission", detail: "Required approval recorded", destination: "submissions" as const },
   ];
   return <div className={styles.home}>
-    <header className={styles.heading}><div><span>YOUR WORK AT A GLANCE</span><h1>Home dashboard</h1><p>Review the work. Resolve the exceptions. Keep submissions moving.</p></div>{canViewJobs && <button type="button" onClick={() => onNavigate("cases")}>Open jobs</button>}</header>
+    <header className={styles.heading}><div><h1>Home dashboard</h1></div>{canViewJobs && <button type="button" onClick={() => onNavigate("cases")}>Open jobs</button>}</header>
     {canViewJobs && error && <div className={styles.error} role="alert">{error}<button type="button" onClick={() => setReload(value => value + 1)}>Retry</button></div>}
     {canViewJobs && <div className={styles.metrics}>{metrics.filter(metric => canAccess(metric.destination)).map(metric => <button type="button" key={metric.key} onClick={() => onNavigate(metric.destination)}><span>{metric.label}</span><strong>{dashboard ? dashboard[metric.key] : error ? "Unavailable" : "..."}</strong><small>{metric.detail}</small></button>)}</div>}
     <div className={styles.actions}>
@@ -52,7 +52,7 @@ export function CreditexHomeDashboard({ user, canManageTeam, onNavigate, canAcce
         {dashboard && <div className={styles.workload}>{metrics.map(metric => <div key={metric.key}><span>{metric.label}</span><div role="meter" aria-label={metric.label} aria-valuemin={0} aria-valuemax={Math.max(dashboard.total, 1)} aria-valuenow={dashboard[metric.key]}><i style={{ width: (dashboard.total ? Math.min(100, dashboard[metric.key] / dashboard.total * 100) : 0) + "%" }}/></div><strong>{dashboard[metric.key]}</strong></div>)}</div>}
         <p>Counts are per activity. An audited activity can also be ready for submission.</p>
       </section>}
-      <section className={styles.card}><header><div><span>KEEP WORK MOVING</span><h2>Team workspace</h2></div></header><p>Send a teammate a message, assign a task or update your workspace.</p><div className={styles.links}>
+      <section className={styles.card}><header><div><h2>Team workspace</h2></div></header><div className={styles.links}>
         {canAccess('customers') && <button type="button" onClick={() => onNavigate('customers')}>Customers <b aria-hidden="true">→</b></button>}
         {canAccess('connect') && <button type="button" onClick={() => onNavigate("connect")}>Customers & team <b aria-hidden="true">→</b></button>}
         {canAccess('forms') && <button type="button" onClick={() => onNavigate("forms")}>Forms &amp; activity requirements <b aria-hidden="true">→</b></button>}

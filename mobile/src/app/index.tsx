@@ -82,7 +82,7 @@ function StartupSettings() {
                 <MaterialCommunityIcons name="close" color={colours.ink} size={24} />
               </Pressable>
             </View>
-            <Text style={styles.settingsBody}>Check for small app updates here. If TLink needs a full {MOBILE_PLATFORM === 'ios' ? 'iPhone / iPad' : 'Android'} app update, open the secure install page.</Text>
+            <Text style={styles.settingsBody}>For a full {MOBILE_PLATFORM === 'ios' ? 'iPhone / iPad' : 'Android'} app update, open the secure install page.</Text>
             {message ? <Text accessibilityLiveRegion="polite" style={styles.updateMessage}>{message}</Text> : null}
             <FieldButton loading={checking} onPress={() => void checkUpdate()}>Check for update</FieldButton>
             <FieldButton variant="quiet" disabled={checking} onPress={() => void Linking.openURL(installUrl)}>Open secure install page</FieldButton>
@@ -115,7 +115,7 @@ export default function SignInScreen() {
       <Image accessibilityLabel="TLink" alt="TLink" source={tlinkIcon} style={styles.mark} />
       <Text style={styles.eyebrow}>YOUR WORKSPACE</Text>
       <Text style={styles.title}>Which business are you working with?</Text>
-      <Text style={styles.intro}>Choose a business for today. You can switch from the top of the app.</Text>
+      <Text style={styles.intro}>Switch businesses from the top of the app.</Text>
     </View>
     {businesses.map(choice => <Pressable key={`${choice.ownerUid}:${choice.memberId}`}
       accessibilityRole="button" accessibilityLabel={`Open ${choice.businessName}, ${choice.role === 'owner' ? 'your business' : 'team member'}`}
@@ -186,7 +186,6 @@ export default function SignInScreen() {
           <Image accessibilityLabel="TLink" alt="TLink" source={tlinkIcon} style={styles.mark} />
           <Text style={styles.eyebrow}>SECURE FIELD SERVICE</Text>
           <Text style={styles.title}>Your workday, clear and ready</Text>
-          <Text style={styles.intro}>See assigned jobs, complete field records and keep working when reception drops.</Text>
         </View>
         <View style={styles.card}>
           <Text style={styles.cardTitle}>{officeMode ? 'Office account sign-in' : 'Open your field schedule'}</Text>

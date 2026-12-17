@@ -40,7 +40,7 @@ export function TradeTeamTimeWorkspace({ user }: { user: User }) {
   const sum = (metric: "appSeconds" | "formSeconds" | "workSeconds") => report?.members.reduce((total, person) => total + person[metric], 0) || 0;
   const jobs = report ? [...new Map(report.jobs.map(job => [job.workOrderId, job])).values()] : [];
   return <section className={styles.workspace} aria-label="Work activity and form timing">
-    <header className={styles.heading}><div><span>TEAM ACTIVITY</span><h3>{report?.scope === "self" ? "My time" : report?.scope === "crew" ? "Crew time" : "Time and forms"}</h3><p>Automatically recorded as people use TLink and work through job forms.</p></div>
+    <header className={styles.heading}><div><h3>{report?.scope === "self" ? "My time" : report?.scope === "crew" ? "Crew time" : "Time and forms"}</h3><p>Form time is recorded automatically.</p></div>
       <button type="button" onClick={() => setRefresh(value => value + 1)}>Refresh</button></header>
     <div className={styles.filters}>
       <label>Week containing<input type="date" value={week || report?.weekStart || ""} onChange={event => setWeek(event.target.value)} /></label>

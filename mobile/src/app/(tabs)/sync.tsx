@@ -107,7 +107,7 @@ export default function SyncScreen() {
         {item.photos.some((photo) => !photo.linked) ? <Text style={styles.body}>{item.photos.filter((photo) => !photo.linked).length} photos retained on this phone</Text> : null}
         <FieldButton variant="secondary" onPress={() => router.push({ pathname: '/job/[id]', params: { id: item.workOrderId } })}>{item.status === 'conflict' ? 'Open job and review' : 'Open job'}</FieldButton>
       </View>)}</View> : null}
-      {!problems.length && !problemUploads.length && !rentalSaves.length ? <View style={styles.clear}><MaterialCommunityIcons name="check-decagram-outline" size={38} color={colours.green} /><Text style={styles.cardTitle}>Nothing needs your attention</Text><Text style={styles.body}>Any new assigned work or office changes will arrive through secure sync.</Text></View> : null}
+      {!problems.length && !problemUploads.length && !rentalSaves.length ? <View style={styles.clear}><MaterialCommunityIcons name="check-decagram-outline" size={38} color={colours.green} /><Text style={styles.cardTitle}>No sync issues</Text></View> : null}
     </Screen>
   );
 }

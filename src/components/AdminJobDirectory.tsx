@@ -102,7 +102,7 @@ export function AdminJobDirectory({ api,user,canAudit = true,onAuditDirtyChange,
     {canAudit && <details className={styles.adminActions}><summary>Admin certificate actions</summary><AdminCertificateJobActions user={user} workOrderId={selectedJob.id} api={api} onAudit={setAuditIntent} onChanged={()=>{closeDetails();setRevision(value=>value+1);setActionMessage("Job updated. Deleted certificate jobs can be restored from the Bin.");}} /></details>}
   </>;
   return <section className={`admin-job-directory ${styles.directory}`}>
-    <header className="admin-register-heading"><div><span>Daily work</span><h1>Jobs</h1><p>Find a job, check its progress and see who is responsible.</p></div>
+    <header className="admin-register-heading"><div><h1>Jobs</h1></div>
       <button type="button" onClick={()=>setRevision(current=>current+1)} disabled={loading}>Refresh</button></header>
     <nav aria-label="Job visibility"><button type="button" aria-pressed={view==="active"} onClick={()=>{setView("active");setPage(1);}}>Active jobs</button> <button type="button" aria-pressed={view==="bin"} onClick={()=>{setView("bin");setPage(1);}}>Bin</button></nav>
     <div className="admin-register-filters">

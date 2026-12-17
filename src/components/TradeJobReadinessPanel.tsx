@@ -116,7 +116,7 @@ export function TradeJobReadinessPanel({ user, workOrderId, onOpenTeam, onChange
   if (!data) return <section className="crm-job-readiness empty"><span>Ready-to-run job</span><p>{status || "Checking the accepted scope..."}</p></section>;
   if (!data.handoff) return <section className="crm-job-readiness empty"><span>Next step</span><h4>{preparation ? "Accepted scope needs review" : "Accept the quote first"}</h4><p>{preparation ? "The current customer and accepted quote could not be matched. Review the quote before preparing this work." : "Prepare the work plan from the accepted quote, with no retyping."}</p>{preparation && <button type="button" onClick={preparation.onOpenQuote}>Review quote</button>}</section>;
   if (preparation) return <section className={preparationStyles.panel} aria-label="Accepted job preparation">
-    <header><div><span>Accepted work</span><h4>Prepare this job</h4><p>Keep the accepted scope, worker, visit and forms together.</p></div><button type="button" onClick={preparation.onOpenQuote}>Accepted quote</button></header>
+    <header><div><h4>Prepare this job</h4></div><button type="button" onClick={preparation.onOpenQuote}>Accepted quote</button></header>
     {data.plan ? <>
       <details className={preparationStyles.scope}><summary>Accepted scope · {data.plan.commercialReference}</summary>{data.phases.map((phase) => <div key={phase.id}><strong>{phase.title}</strong>{phase.customerDescription && <p>{phase.customerDescription}</p>}<ul>{data.requirements.filter(item => item.phaseId === phase.id && item.type !== "form").map(item => <li key={item.id}>{item.description}</li>)}</ul></div>)}</details>
       <div className={preparationStyles.steps}>

@@ -99,11 +99,12 @@ test("explicit solar navigation opens the existing design tools without mounting
     return Function("exports", ...Object.keys(context), `${compile(declaration.getText(source).replace(/^export /, ""))}\nreturn ${name};`)({}, ...Object.values(context));
   };
   const context = { require: () => jsx, exports: {}, workspace: "design", hasBusinessOperations: true,
-    user: { uid: "owner" }, registerMapSave() {}, TradeBusinessHub() {}, jobMenu: null, hasTeamAccess: true,
+    user: { uid: "owner" }, registerMapSave() {}, TradeBusinessHub() {}, takeLinkedJob() {}, jobMenu: null, hasTeamAccess: true,
     commandTarget: { id: "stale-job" }, mapNavigationNonce: 1, openFinance() {},
     setWorkspace() {}, setCommandTarget() {}, setMapNavigationNonce() {}, setActiveWorkView() {} };
   const view = evaluate(mapHubElement, dashboard, context);
   assert.equal(view.type, context.TradeBusinessHub);
+  assert.equal(view.props.takeLinkedJob, context.takeLinkedJob);
   assert.equal(view.props.mapWorkspace, false);
   assert.equal(view.props.navigationTarget, null);
   assert.equal(typeof view.props.designWorkspace.onOpenMap, "function");
@@ -298,7 +299,7 @@ test("Jobs and Customers tabs keep the current map while its final save is pendi
 test("the Map hub resets between workspaces and keeps Jobs or Customers inside Map", () => {
   const captured = [];
   const context = {
-    require: () => jsx, exports: {}, TradeBusinessHub() {}, jobMenu: null, user: { uid: "business-owner" }, workspace: "map",
+    require: () => jsx, exports: {}, TradeBusinessHub() {}, takeLinkedJob() {}, jobMenu: null, user: { uid: "business-owner" }, workspace: "map",
     mapNavigationNonce: 1,
     registerMapSave() {},
     hasBusinessOperations: true, hasTeamAccess: true, commandTarget: { kind: "job", id: "old-job" },

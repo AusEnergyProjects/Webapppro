@@ -72,7 +72,7 @@ export function TradeQuoteWorkspace({ user, onOpenJob, onNewQuote }: {
   const canCreate = !loading && !error && data.access?.permissions?.canManageQuotes && data.access.permissions.jobScope === "team";
   return <section className="dashboard-panel invoice-workspace" aria-label="Quotes">
     <header className="crm-page-heading">
-      <div><span>Quotes</span><h3>From first draft to agreed work</h3><p>Prepare, send and track each quote in one place.</p></div>
+      <div><h3>Quotes</h3></div>
       {canCreate && <button type="button" className="crm-new-button" onClick={onNewQuote}>New quote</button>}
     </header>
     <nav className={styles.views} aria-label="Quote views">

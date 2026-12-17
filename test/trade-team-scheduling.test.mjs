@@ -198,7 +198,7 @@ test("completed appointments remain visible while cancelled jobs stay hidden", (
 });
 
 test("the installer dashboard exposes stable one-week scheduling with adjacent drag buffering", () => {
-  for (const copy of ["One clear week at a time", "Go to week", "Previous week", "Next week", "Today", "Swipe to change week", "Hold for previous week", "Hold for next week", "Add to schedule", "Set working hours and time off", "minuteFromPointer", "moveAppointmentToDate", "outsideWorkingHours", "memberLabel", "ownerMemberId", "schedule_appointment", "schedule_job", "save_schedule_changes", "Save schedule changes", "Discard"]) assert.match(ui, new RegExp(copy));
+  for (const copy of ["Dispatch calendar", "Go to week", "Previous week", "Next week", "Today", "Swipe to change week", "Hold for previous week", "Hold for next week", "Add to schedule", "Set working hours and time off", "minuteFromPointer", "moveAppointmentToDate", "outsideWorkingHours", "memberLabel", "ownerMemberId", "schedule_appointment", "schedule_job", "save_schedule_changes", "Save schedule changes", "Discard"]) assert.match(ui, new RegExp(copy));
   assert.doesNotMatch(ui, /Conflicts only|Overlaps selected time|same-worker overlap/);
   assert.match(ui, /const calendarCanReschedule = canRescheduleJobs/);
   assert.match(ui, /draggable=\{canEditAppointment && !busy && !loading\}/);
@@ -257,7 +257,7 @@ test("job-focused scheduling keeps the permission-aware week and hides unrelated
   assert.match(ui, /variant\?: "full" \| "job"/);
   assert.match(ui, /const jobCalendar = variant === "job"/);
   assert.match(ui, /scheduleScope === "own" \? "Your calendar" : "Team calendar"/);
-  assert.match(ui, /Check the week before you book/);
+  assert.match(ui, /<h2>\{jobCalendar .*"Crew calendar".*"Your calendar".*"Team calendar" : "Dispatch calendar"\}<\/h2>/);
   assert.doesNotMatch(ui, /proposalConflictIds/);
   assert.match(ui, /const proposalValidation = useMemo\(\(\) => scheduleProposalValidation/);
   assert.match(ui, /const proposalHasConflict = proposalValidation\.conflict/);

@@ -190,7 +190,7 @@ export function AdminCatalogueWorkspace({ api, role, setStatus }: AdminCatalogue
 
   return <div className={styles.workspace}>
     <header className="admin-page-heading">
-      <span>Wholesaler supply network</span><h1>Product catalogue and availability</h1>
+      <h1>Product catalogue and availability</h1>
       <p>Moderate model-level products, ex-GST prices, ordering rules and linked kit items. This workspace has no household lead data and wholesalers never enter the opportunity workflow.</p>
     </header>
     <div className="admin-context-filter"><label>Catalogue data<select aria-label="Catalogue data marker" value={productSynthetic} onChange={(event) => { setProductSynthetic(event.target.value); setProductPage(1); }}><option value="">Live and demo products</option><option value="exclude">Live products only</option><option value="only">Demo products only</option></select></label><span>{productPagination.total} products match</span></div>

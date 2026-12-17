@@ -40,7 +40,7 @@ test("field job time control covers the full day in 15-minute intervals", () => 
   assert.match(mobile, /Array\.from\(\{ length: 12 \}/);
   assert.match(mobile, /\['00', '15', '30', '45'\]/);
   assert.match(mobile, /\['am', 'pm'\]/);
-  assert.match(mobile, /Choose any 15-minute time across the full day/);
+  assert.match(mobile, /\{displayTime\(time\)\}<\/Text><Text style=\{styles.help\}>24 hours, 15-minute intervals/);
   assert.match(mobile, /const minimum = 15; const maximum = 480; const step = 15/);
   assert.match(mobile, /PanResponder\.create/);
   assert.match(mobile, /accessibilityRole="adjustable"/);

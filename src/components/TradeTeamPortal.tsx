@@ -21,6 +21,7 @@ import { TLinkNavigationIcon } from "./TLinkNavigationIcon";
 import type { TLinkColourMode } from "@/lib/trade-device-client";
 import { DEFAULT_TRADE_PERSONAL_APPEARANCE, readTradePersonalAppearance, tradePersonalAppearanceStorageKey, writeTradePersonalAppearance, type TradePersonalAppearance } from "@/lib/trade-personal-appearance";
 import { createMapNavigationGuard } from "@/lib/trade-map-navigation";
+import { useLinkedJob } from "@/lib/use-linked-job";
 import { InstallerCrmWorkspace } from "./InstallerCrmWorkspace";
 import { TradeTeamSettings, type TradeTeamPermissions } from "./TradeTeamSettings";
 import dynamic from "next/dynamic";
@@ -210,6 +211,7 @@ function TradeTeamPortalContent({ onInvitationAccepted }: { onInvitationAccepted
   const registerMapSave = useCallback((save: (() => Promise<unknown>) | null) => mapNavigation.register(save), [mapNavigation]);
   const setPortalView = useCallback((view: PortalView) => { void mapNavigation.run(() => setPortalViewState(view)); }, [mapNavigation, setPortalViewState]);
   const [crmTarget, setCrmTarget] = useState<TLinkCommandTarget | null>(null);
+  const takeLinkedJob = useLinkedJob(business && portalView === "business" && crmTarget?.kind === "job" ? crmTarget.id : "", user, fetch);
   const [crmView, setCrmView] = useState("today");
   const workspaceLocation = useRef(typeof window === "undefined" ? "" : `${window.location.pathname}${window.location.search}${window.location.hash}`);
   const appearanceScope = tradePersonalAppearanceStorageKey(user?.uid || "", business?.ownerUid || "");
@@ -516,7 +518,7 @@ function TradeTeamPortalContent({ onInvitationAccepted }: { onInvitationAccepted
       {portalView === "time" && <TradeTeamTimeWorkspace user={user} />}
       {portalView === "crew" && data.access.crewId && <TradeCrewWorkspace user={user} />}
       {portalView === "messages" && <TradeMessagesWorkspace user={user} initialThreadId={messageTarget.id} initialThreadRevision={messageTarget.revision} onOpenQuote={workOrderId => { setCrmTarget({ workspace: "work", kind: "job", id: workOrderId, jobTab: "quote", query: "", nonce: Date.now() }); setPortalView("business"); }} />}
-      {(portalView === "business" || (portalView === "map" && permissions?.canViewQuotes && permissions.canManageQuotes)) && <InstallerCrmWorkspace jobMenu={jobMenu} key={portalView} user={user} teamAccess={Boolean(permissions?.canManageTeam)} staffPermissions={permissions} hideNavigation={portalView !== "map"} navigationTarget={portalView === "map" ? null : crmTarget} mapWorkspace={portalView === "map"} onRegisterMapSave={registerMapSave} onViewChange={setCrmView} />}
+      {(portalView === "business" || (portalView === "map" && permissions?.canViewQuotes && permissions.canManageQuotes)) && <InstallerCrmWorkspace jobMenu={jobMenu} takeLinkedJob={takeLinkedJob} key={portalView} user={user} teamAccess={Boolean(permissions?.canManageTeam)} staffPermissions={permissions} hideNavigation={portalView !== "map"} navigationTarget={portalView === "map" ? null : crmTarget} mapWorkspace={portalView === "map"} onRegisterMapSave={registerMapSave} onViewChange={setCrmView} />}
       {portalView === 'forms' && <TradeFormsWorkspace user={user} onRegisterLeave={registerMapSave} />}
       {portalView === "wattzun" && <WattzunToolsWorkspace user={user} portal="trade" scopeId={business?.ownerUid} />}
       {(portalView === "tasks" || portalView === "training") && <TradeTasksAndTraining key={user.uid} user={user} tab={portalView} onTab={setPortalView} />}

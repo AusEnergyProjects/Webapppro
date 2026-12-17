@@ -837,11 +837,7 @@ export function AdminOperationsPortal() {
           {tab === "overview" && (
             <>
               <header className="admin-page-heading">
-                <span>Your workspace at a glance</span>
                 <h1>Home dashboard</h1>
-                <p>
-                  See what needs attention and keep your team moving.
-                </p>
               </header>
               <nav className="admin-home-shortcuts" aria-label="Quick actions"><button type="button" onClick={() => selectTab("jobs")}>Open jobs</button><button type="button" onClick={() => selectTab("tasks")}>My team tasks</button><button type="button" onClick={() => selectTab("connect")}>Open Connect</button>{session.role === "owner" && <button type="button" onClick={() => selectTab("access")}>Manage team</button>}</nav>
               <section className="admin-metric-grid">
@@ -988,12 +984,8 @@ export function AdminOperationsPortal() {
           {tab === "access" && session.role === "owner" && (
             <>
               <header className="admin-page-heading">
-                <span>Owner controls</span>
                 <h1>Team</h1>
-                <p>
-                  Invite named team members, apply least-privilege roles and
-                  suspend access without deleting the accountability record.
-                </p>
+                <p>Suspending access keeps the team member’s activity history.</p>
               </header>
               <section className={`admin-panel admin-recovery-readiness ${activeOwners > 1 ? "ready" : "attention"}`}>
                 <div>

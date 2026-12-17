@@ -141,7 +141,7 @@ function TrainingWorkspace({ online }: { online: boolean }) {
       <FieldSelect label="Service category" value={service} placeholder="All services" options={[{ value: '', label: 'All services' }, ...services.map(item => ({ value: item.id, label: item.label }))]} onChange={value => { setService(value); setVisible(12); }} />
       <Text style={styles.label}>Program</Text><ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={styles.programs} accessibilityLabel="Filter by exact program">{['', ...programs].map(value => <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: value === program }} style={[styles.chip, value === program && styles.selected]} onPress={() => { setProgram(value); setVisible(12); }}><Text style={styles.chipText}>{value || 'All programs'}</Text></Pressable>)}</ScrollView>
       <Text style={styles.note}>Showing {Math.min(visible, matching.length)} of {matching.length} matching activities.</Text>
-      <Text style={styles.body}>Training is grouped by the service you provide. Complete the training for each activity before doing that government program activity. Only training for your assigned services and service states is shown.</Text>
+      <Text style={styles.body}>Complete each activity’s training before starting work.</Text>
       {groups.map(group => <View key={group.id} style={styles.serviceGroup}>
         <Text accessibilityRole="header" style={styles.serviceTitle}>{group.label}</Text>
         <Text style={styles.note}>{group.passed} of {group.total} matching modules passed</Text>

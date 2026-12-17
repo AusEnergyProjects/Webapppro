@@ -45,8 +45,7 @@ import {
   getSetting,
   listLocallyFinishedActivityIntentIds,
   listPendingWorkPackActions,
-  listWorkPackProblems,
-  listWorkPackAnswerConflicts,
+  jobWorkPackIssues,
   resolveWorkPackAnswerConflict,
   setSetting,
   type JobCompletionQueueState,
@@ -356,12 +355,11 @@ export default function JobScreen() {
   const load = useCallback(async (refreshActivityForms = true) => {
     const workOrderId = String(id);
     try {
-    const [nextJob, problems, pendingActions, finishedActivityIntents, nextAnswerConflicts, nextCompletionQueue] = await Promise.all([
+    const [nextJob, { problems, conflicts: nextAnswerConflicts }, pendingActions, finishedActivityIntents, nextCompletionQueue] = await Promise.all([
       findJob(workOrderId),
-      listWorkPackProblems(workOrderId),
+      jobWorkPackIssues(workOrderId),
       listPendingWorkPackActions(workOrderId),
       listLocallyFinishedActivityIntentIds(workOrderId),
-      listWorkPackAnswerConflicts(workOrderId),
       getJobCompletionQueueState(workOrderId),
     ]);
     setJob(nextJob);
@@ -520,11 +518,19 @@ export default function JobScreen() {
     void recoverPendingPhoto();
   }, [load, recoverPendingPhoto]));
 
+  // Focus loads the job once. Only subsequent queue changes or a completed
+  // sync need another read of the device database.
+  const queueKey = [sync.running, sync.conflicts, sync.queuedActions, sync.queuedUploads].join(':');
+  const lastQueue = useRef(queueKey);
   useEffect(() => {
-    if (sync.running) return undefined;
-    const reload = setTimeout(() => void load(), 0);
+    if (lastQueue.current === queueKey) return;
+    if (sync.running) { lastQueue.current = queueKey; return; }
+    const reload = setTimeout(() => {
+      lastQueue.current = queueKey;
+      void load();
+    }, 0);
     return () => clearTimeout(reload);
-  }, [load, sync.conflicts, sync.queuedActions, sync.queuedUploads, sync.running]);
+  }, [load, queueKey, sync.running]);
 
   useEffect(() => {
     let refresh: ReturnType<typeof setTimeout> | undefined;
@@ -1551,12 +1557,12 @@ export default function JobScreen() {
         <Text style={styles.meta}>{job.media.length} field file{job.media.length === 1 ? '' : 's'} already synced</Text>
         {job.media.map(file => <View key={file.id}><Text style={styles.taskTitle}>{file.fileName}</Text>{file.caption ? <Text style={styles.meta}>{file.caption}</Text> : null}</View>)}
         {!creditexManual ? <FieldSwmsFiles key={job.id} workOrderId={job.id} online={sync.online} onOpen={data => { setSwmsDraft(data); setActiveFormId('swms'); }} /> : null}
-        {!creditexManual ? <><Text style={styles.meta}>Add manual time only for work that is not captured by forms.</Text><FieldButton variant="secondary" onPress={() => setActiveFormId('time')}>Add manual time</FieldButton></> : null}
+        {!creditexManual ? <FieldButton variant="secondary" onPress={() => setActiveFormId('time')}>Add manual time</FieldButton> : null}
       </View> : null}
 
       {!creditexManual && activeFormId === 'time' ? <View style={styles.card}>
         <FieldButton variant="secondary" onPress={() => setActiveFormId('files')}>Back to Files</FieldButton>
-        <Text style={styles.label}>OPTIONAL TIME ENTRY</Text><Text style={styles.cardTitle}>Add manual time</Text>
+        <Text style={styles.cardTitle}>Add manual time</Text>
         <Text style={styles.body}>For work outside your forms. This entry stays separate from automatic form timing.</Text>
         <View style={styles.row}>{[15, 30, 60, 120].map((minutes) => <FieldButton key={minutes} variant="secondary" style={styles.flex} disabled={Boolean(busy)} onPress={() => setDuration(String(minutes))}>{minutes < 60 ? `${minutes}m` : `${minutes / 60}h`}</FieldButton>)}</View>
         <Text style={styles.inputLabel}>Minutes worked</Text><TextInput style={styles.input} value={duration} onChangeText={setDuration} keyboardType="number-pad" placeholder="For example, 90" />

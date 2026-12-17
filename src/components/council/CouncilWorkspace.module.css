@@ -42,10 +42,9 @@
 .demoBanner { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 11px 18px; background: #fff6df; border-bottom: 1px solid #f1dfb4; color: #766125; font-size: 12px; }
 .demoBanner strong { margin-right: 8px; }
 .demoBanner a { color: #664d11; font-weight: 700; }
-.heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 25px; }
+.heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 16px; }
 .eyebrow { font-size: 10px; color: var(--c-accent); font-weight: 800; letter-spacing: 1.7px; text-transform: uppercase; display: block; margin-bottom: 9px; }
-.heading h1 { color: var(--c-ink); font-size: clamp(28px,2.5vw,37px); font-weight: 500; letter-spacing: -.045em; line-height: 1.06; }
-.heading p { color: var(--c-muted); font-size: 13px; margin: 9px 0 0; }
+.heading h1 { color: var(--c-ink); font-size: clamp(22px,2vw,27px); font-weight: 600; letter-spacing: -.025em; line-height: 1.2; margin: 0; }
 .actions { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; }
 .quickActions { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 13px; margin-bottom: 24px; }
 .quickActions > button { min-width: 0; display: flex; align-items: center; gap: 14px; border: 1px solid var(--c-line); border-radius: 11px; padding: 19px 17px; background: var(--c-surface); color: var(--c-ink); text-align: left; }
