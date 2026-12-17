@@ -14,39 +14,47 @@ type Opening = {
   user: User;
   request: typeof fetch;
   controller: AbortController;
+  expiry: number;
   response: Promise<Response | Error>;
 };
 
 export type TakeLinkedJob = (id: string, user: User, request: typeof fetch, signal: AbortSignal) => Promise<Response> | undefined;
 
-// Start a linked job alongside the profile read. Never share a result across
-// sessions, businesses, navigation changes, refreshes or background tabs.
-export function useLinkedJob(id: string, user: User | null, request: typeof fetch): TakeLinkedJob {
+// Only one unclaimed request can exist per mounted list or incoming link.
+// It never crosses a business, identity, foreground session or job boundary.
+export function useJobOpening(user: User | null, request: typeof fetch) {
   const pending = useRef<Opening | null>(null);
+  const discard = useCallback(() => {
+    const item = pending.current;
+    if (!item) return;
+    window.clearTimeout(item.expiry);
+    item.controller.abort();
+    pending.current = null;
+  }, []);
+
   useEffect(() => {
-    if (!id || !user || document.visibilityState !== "visible") return;
-    const controller = new AbortController();
-    const response = readJob(request, user, id, controller.signal)
-      .catch(reason => reason instanceof Error ? reason : new Error("The job could not be opened."));
-    pending.current = { id, user, request, controller, response };
-    const discard = () => {
-      if (pending.current?.controller !== controller) return;
-      controller.abort();
-      pending.current = null;
-    };
-    // Expire unclaimed reads (for example, if a permission gate stays open).
-    const expiry = window.setTimeout(discard, 15000);
     document.addEventListener("visibilitychange", discard);
     return () => {
-      window.clearTimeout(expiry);
       document.removeEventListener("visibilitychange", discard);
       discard();
     };
-  }, [id, user, request]);
+  }, [discard, user, request]);
 
-  return useCallback((jobId, actor, businessRequest, signal) => {
+  const prepare = useCallback((id: string, lifetime = 4000) => {
+    if (!id || !user || document.visibilityState !== "visible") return;
+    if (pending.current?.id === id) return;
+    discard();
+    const controller = new AbortController();
+    const response = readJob(request, user, id, controller.signal)
+      .catch(reason => reason instanceof Error ? reason : new Error("The job could not be opened."));
+    const expiry = window.setTimeout(discard, lifetime);
+    pending.current = { id, user, request, controller, response, expiry };
+  }, [discard, user, request]);
+
+  const take = useCallback<TakeLinkedJob>((jobId, actor, businessRequest, signal) => {
     const item = pending.current;
     if (!item || item.id !== jobId || item.user !== actor || item.request !== businessRequest) return;
+    window.clearTimeout(item.expiry);
     pending.current = null;
     signal.addEventListener("abort", () => item.controller.abort(), { once: true });
     return item.response.then(result => {
@@ -55,4 +63,15 @@ export function useLinkedJob(id: string, user: User | null, request: typeof fetc
       return result;
     });
   }, []);
+
+  return { prepare, take, discard };
+}
+
+export function useLinkedJob(id: string, user: User | null, request: typeof fetch): TakeLinkedJob {
+  const { prepare, take, discard } = useJobOpening(user, request);
+  useEffect(() => {
+    if (id) prepare(id, 15000);
+    return discard;
+  }, [id, prepare, discard]);
+  return take;
 }

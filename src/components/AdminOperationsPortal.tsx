@@ -579,7 +579,7 @@ export function AdminOperationsPortal() {
       <main className="admin-shell">
         <section className="admin-auth-card">
           <TLinkPortalSwitcher current="admin" user={user} /><AdminTLinkBrand context="Operations control centre" />
-          <h1>Preparing the control centre</h1>
+          <h1>Loading admin</h1>
           <p>
             Validating the signed-in account and loading the protected
             workspace.
@@ -595,7 +595,7 @@ export function AdminOperationsPortal() {
         <section className="admin-auth-card">
           <TLinkPortalSwitcher current="admin" user={user} /><AdminTLinkBrand context="Restricted operations portal" />
           <span>Authorised team access</span>
-          <h1>Sign in to the operations control centre</h1>
+          <h1>Sign in to admin</h1>
           <p>
             This portal is for authorised account moderation, verification
             review and opportunity coordination. Access attempts are checked
@@ -839,10 +839,9 @@ export function AdminOperationsPortal() {
               <header className="admin-page-heading">
                 <h1>Home dashboard</h1>
               </header>
-              <nav className="admin-home-shortcuts" aria-label="Quick actions"><button type="button" onClick={() => selectTab("jobs")}>Open jobs</button><button type="button" onClick={() => selectTab("tasks")}>My team tasks</button><button type="button" onClick={() => selectTab("connect")}>Open Connect</button>{session.role === "owner" && <button type="button" onClick={() => selectTab("access")}>Manage team</button>}</nav>
               <section className="admin-metric-grid">
                 <article>
-                  <span>Action notifications</span>
+                  <span>Needs action</span>
                   <strong>{notificationCounts.action_required || 0}</strong>
                   <small>{notificationCounts.overdue || 0} overdue | {notificationCounts.unassigned || 0} unassigned</small>
                 </article>

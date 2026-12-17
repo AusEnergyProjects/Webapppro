@@ -1109,7 +1109,7 @@ export default function JobScreen() {
       throw new Error('The governed signature declaration is unavailable. Sync before signing.');
     }
     if (context.pack.instance.status !== 'ready_to_sign') {
-      throw new Error('Prepare and sync the exact work-pack version before capturing signatures.');
+      throw new Error('Save and sync this form before collecting signatures.');
     }
     const role = context.pack.definition.schema.signerRoles.find(
       (item) => item.roleKey === context.prompt.signerRoleKey,
@@ -1425,7 +1425,7 @@ export default function JobScreen() {
       <View style={styles.hero}>
         <View style={styles.badges}><View style={styles.jobNumber}><Text style={styles.jobNumberText}>{job.workNumber}</Text></View><View style={styles.stage}><Text style={styles.stageText}>{completionPending ? 'Completion pending' : completionProblem ? 'Completion not accepted' : lifecycleLabel(job, activityRecords)}</Text></View>{syntheticManual ? <View style={styles.syntheticBadge}><Text style={styles.syntheticBadgeText}>SYNTHETIC TEST ONLY</Text></View> : null}</View>
         <Text style={styles.title}>{job.title || 'Field job'}</Text>
-        <Text style={styles.body}>{job.protectedJob ? job.siteArea || 'Protected service area' : [job.customerName, job.serviceAddress || job.siteArea || 'Service site not added'].filter(Boolean).join(' | ')}</Text>
+        <Text style={styles.body}>{job.protectedJob ? job.siteArea || 'Protected service area' : [job.customerName, job.serviceAddress || job.siteArea || 'No address yet'].filter(Boolean).join(' | ')}</Text>
         {job.appointmentStartsAt ? <Text style={styles.meta}>{new Date(job.appointmentStartsAt).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })}</Text> : null}
       </View>
 
@@ -1434,7 +1434,7 @@ export default function JobScreen() {
 
       {job.protectedJob || syntheticManual ? <View style={[styles.privacy, job.protectedJob && styles.protected]}>
         <MaterialCommunityIcons name={job.protectedJob ? 'shield-lock-outline' : 'map-marker-check-outline'} size={26} color={colours.green} />
-        <View style={styles.flex}><Text style={styles.cardTitle}>{syntheticManual ? 'Manual compliance workflow test' : job.protectedJob ? 'Australian Energy Assessments protected job' : 'Direct customer job'}</Text><Text style={styles.body}>{syntheticManual ? 'Use only the supplied test alias and synthetic postcode. This lane cannot create certificates, registry submissions, trades or settlements.' : job.protectedJob ? 'Customer name, phone, email and street address stay protected. Use the Australian Energy Assessments platform for communication.' : job.serviceAddress || `${job.siteArea || 'Service area'} | Address is not stored offline yet.`}</Text></View>
+        <View style={styles.flex}><Text style={styles.cardTitle}>{syntheticManual ? 'Compliance test' : 'Protected job'}</Text><Text style={styles.body}>{syntheticManual ? 'Use only the supplied test alias and synthetic postcode. This lane cannot create certificates, registry submissions, trades or settlements.' : 'Contact the customer through Australian Energy Assessments. Their contact details and street address are private.'}</Text></View>
       </View> : null}
 
       {!activeFormId ? <View style={styles.card}>
@@ -1791,7 +1791,7 @@ const styles = StyleSheet.create({
   signatureBlocked: { alignItems: 'center', backgroundColor: '#fff4d6', borderColor: '#d99000', borderRadius: 8, borderWidth: 1, flexDirection: 'row', gap: spacing.sm, padding: spacing.sm },
   syntheticBadge: { backgroundColor: '#fff0bf', borderRadius: 999, paddingHorizontal: spacing.sm, paddingVertical: 6 },
   syntheticBadgeText: { color: '#674b00', fontSize: 11, fontWeight: '900' },
-  title: { color: colours.ink, fontSize: 28, lineHeight: 34, fontWeight: '800' },
+  title: { color: colours.ink, fontSize: 23, lineHeight: 29, fontWeight: '800' },
   body: { color: colours.muted, lineHeight: 21 },
   privacy: { flexDirection: 'row', gap: spacing.md, padding: spacing.md, borderRadius: radius.md, backgroundColor: colours.surface, borderWidth: 1, borderColor: colours.line },
   protected: { backgroundColor: colours.mint, borderColor: colours.mintStrong },

@@ -54,7 +54,7 @@ test('sales shows existing jobs, exact value basis and missing contact without i
   const h = harness(defaultResponder, { suppliedLeads: [{ id: 'teaser', title: 'Air conditioning enquiry', detail: 'Geelong VIC' }] }); t.after(() => h.cleanup());
   const tree = await h.settle();
   assert.match(text(tree), /JOB-one/); assert.match(text(tree), /Owner Sam/); assert.match(text(tree), /Estimated value excl GST \$125\.00/);
-  assert.match(text(tree), /Expected close 20 Oct 2026/); assert.match(text(tree), /Last recorded contact No contact recorded/);
+  assert.match(text(tree), /Expected close 20 Oct 2026/); assert.doesNotMatch(text(tree), /Last recorded contact|No contact recorded|No date set|Not set|Not estimated/);
   assert.match(text(tree), /Call about the site visit.*Due 10 Oct 2026/);
   assert.equal(h.requests[0].init.headers.Authorization, 'Bearer token'); assert.equal(h.requests[0].init.cache, 'no-store');
   const stage = nodes(tree, node => node.type === 'select' && node.props['aria-label'] === 'Stage for JOB-one')[0];
@@ -99,7 +99,7 @@ test('keyboard stage movement sends both saved revisions and a failed write keep
 
 test('edit conflict blocks another save, preserves draft and offers explicit refresh', async t => {
   const h = harness(async (url, init) => init.method === 'PATCH' ? response({ ok: false, code: 'REVISION_CONFLICT' }, 409) : defaultResponder(url, init)); t.after(() => h.cleanup());
-  let tree = await h.settle(); button(tree, 'Edit sales details').props.onClick(); tree = h.render();
+  let tree = await h.settle(); button(tree, 'Edit').props.onClick(); tree = h.render();
   input(tree, 'Next action date').props.onChange({ target: { value: '2026-11-10' } }); tree = h.render();
   nodes(tree, node => node.type === 'dialog')[0].props.children[1].props.onSubmit({ preventDefault() {} }); tree = await h.settle();
   assert.equal(input(tree, 'Next action date').props.value, '2026-11-10');
@@ -111,7 +111,7 @@ test('edit conflict blocks another save, preserves draft and offers explicit ref
 test('sales drafts register an actual leave guard and preserve recorded contact dates on unrelated edits', async t => {
   const contact = '2026-10-01';
   const h = harness(async (url, init) => init.method === 'PATCH' ? response({ ok: true }) : response(new URL(url, 'https://tlink.test').searchParams.get('mode') === 'config' ? config() : page(new URL(url, 'https://tlink.test').searchParams.get('stage') === 'quoting' ? [] : [item('one', { lastContactOn: contact })]))); t.after(() => h.cleanup());
-  let tree = await h.settle(); button(tree, 'Edit sales details').props.onClick(); tree = h.render();
+  let tree = await h.settle(); button(tree, 'Edit').props.onClick(); tree = h.render();
   input(tree, 'Next action date').props.onChange({ target: { value: '2026-11-10' } }); tree = h.render();
   h.setConfirm(false); await assert.rejects(h.leave(), /Keep editing/);
   nodes(tree, node => node.type === 'dialog')[0].props.children[1].props.onSubmit({ preventDefault() {} }); tree = await h.settle();
@@ -126,7 +126,7 @@ test('protected customers and values remain labelled, outcomes are read only and
     return response(p.get('mode') === 'config' ? config({ permissions: { canManage: false, canViewValues: false, canEditValues: false, canConfigure: false } }) : page(p.get('stage') === 'quoting' ? [] : [item('one', { title: 'Protected job', customerName: '', customerProtected: true, estimatedValueCents: null, canEdit: false, canEditValue: false })]));
   }); t.after(() => h.cleanup());
   const tree = await h.settle(); assert.match(text(tree), /Customer details protected/); assert.match(text(tree), /Value protected/); assert.doesNotMatch(text(tree), /\$125|Customer One/);
-  assert.equal(button(tree, 'Edit sales details'), undefined); assert.equal(button(tree, 'New quote'), undefined); assert.equal(button(tree, 'Manage stages'), undefined);
+  assert.equal(button(tree, 'Edit'), undefined); assert.equal(button(tree, 'New quote'), undefined); assert.equal(button(tree, 'Manage stages'), undefined);
 });
 
 test('list failures and missing cursors show errors instead of successful empty opportunities', async t => {
@@ -146,7 +146,7 @@ test('list failures and missing cursors show errors instead of successful empty 
 
 test('business changes abort old reads and immediately hide previous records and unsaved customer drafts', async t => {
   const h = harness(defaultResponder); t.after(() => h.cleanup());
-  let tree = await h.settle(); button(tree, 'Edit sales details').props.onClick(); tree = h.render();
+  let tree = await h.settle(); button(tree, 'Edit').props.onClick(); tree = h.render();
   h.setBusiness('owner-2'); tree = h.render(); assert.doesNotMatch(text(tree), /JOB-one|Customer One|\$125/); assert.equal(nodes(tree, node => node.type === 'dialog').length, 0);
   h.setBusiness('owner-1'); tree = h.render(); assert.equal(nodes(tree, node => node.type === 'dialog').length, 0);
   const releases = [];
@@ -178,7 +178,7 @@ test('supplied-lead loading and failures never become a false no-leads success',
 
 test('a manually recorded contact stays date only and a deliberately cleared estimate saves zero', async t => {
   const h = harness(defaultResponder); t.after(() => h.cleanup());
-  let tree = await h.settle(); button(tree, 'Edit sales details').props.onClick(); tree = h.render();
+  let tree = await h.settle(); button(tree, 'Edit').props.onClick(); tree = h.render();
   input(tree, 'Last recorded contact').props.onChange({ target: { value: '2026-10-01' } });
   input(tree, 'Estimated value excl GST (AUD)').props.onChange({ target: { value: '' } }); tree = h.render();
   nodes(tree, node => node.type === 'dialog')[0].props.children[1].props.onSubmit({ preventDefault() {} }); await h.settle();
@@ -211,7 +211,7 @@ test('won and lost views show actual outcomes without an editable stage or a clo
   let tree = await h.settle();
   for (const status of ['won', 'lost']) {
     input(tree, 'Show').props.onChange({ target: { value: status } }); tree = await h.settle();
-    assert.match(text(tree), /Recorded outcome/); assert.equal(button(tree, 'Edit sales details'), undefined);
+    assert.match(text(tree), /Recorded outcome/); assert.equal(button(tree, 'Edit'), undefined);
     assert.equal(nodes(tree, node => node.type === 'select' && node.props['aria-label'] === 'Stage for JOB-outcome').length, 0);
     const p = new URL(h.requests.at(-1).url, 'https://tlink.test').searchParams; assert.equal(p.get('status'), status); assert.equal(p.get('stage'), status);
   }

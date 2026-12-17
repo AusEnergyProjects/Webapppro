@@ -317,6 +317,8 @@ export function CreditexCompliancePortal() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [tab, setTab] = useState<WorkspaceTab>("home");
+  const rulesRequest = useRef<AbortController | null>(null);
+  const [rulesState, setRulesState] = useState<"loading" | "ready" | "error">("loading");
   const [jobSearch, setJobSearch] = useState({ query: "", nonce: 0 });
   const [jobTarget, setJobTarget] = useState<string | null>(null);
   const [customerTarget, setCustomerTarget] = useState('');
@@ -337,6 +339,7 @@ export function CreditexCompliancePortal() {
     if (next === 'connect') return permitted('customers') || permitted('messages');
     if (next === 'map') return permitted('customers') || permitted('jobs');
     if (next === 'calculator') return true;
+    if (next === "governance") return session?.role === "admin" && permitted("governance");
     if (next === 'team') return permitted('team_details') || permitted('team_access');
     if (next === 'forms') return permitted('jobs') || permitted('forms');
     const permissions: Partial<Record<WorkspaceTab, CreditexPermission>> = { cases: 'jobs', operations: 'jobs', customers: 'customers', tasks: 'tasks', calculator: 'calculator', forms: 'forms', submissions: 'submissions', sources: 'governance', governance: 'governance', onboarding: 'governance', 'compliance-questions': 'forms', team: 'team_access' };
@@ -353,6 +356,7 @@ export function CreditexCompliancePortal() {
     if (noticeKind === "success") setNotice("");
     questionnaireDirty.current = false;
     fieldFormDirty.current = false;
+    if (tab === "governance") rulesRequest.current?.abort();
     setTab(next);
     return true;
   }
@@ -402,7 +406,8 @@ export function CreditexCompliancePortal() {
   const [governanceProgramId, setGovernanceProgramId] = useState("");
   const [governanceActivityId, setGovernanceActivityId] = useState("");
   const [invitationId, setInvitationId] = useState<string | null>(null);
-  const canRequestPublication = canControlPublication(session);
+  const canEditRules = permitted("governance_manage");
+  const canRequestPublication = canEditRules && canControlPublication(session);
   const canReviewTraining = Boolean(session?.governanceIdentityVerified && ["admin", "reviewer"].includes(session.role));
   // The editor endpoint also authorises internal operations editors. Let it resolve access.
   const canOpenQuestionnaires = Boolean(session && ["admin", "reviewer"].includes(session.role));
@@ -583,11 +588,31 @@ export function CreditexCompliancePortal() {
     return accessReceipt;
   }, []);
 
-  const loadGovernance = useCallback(async () => {
-    const result = await api("/api/creditex/activities");
+  const loadGovernance = useCallback(async (signal?: AbortSignal) => {
+    const result = await api("/api/creditex/activities", { signal });
+    if (signal?.aborted) return;
     setPrograms((result.programs || []) as ProgramRecord[]);
     setActivities((result.activities || []) as ActivityRecord[]);
   }, [api]);
+
+  useEffect(() => () => rulesRequest.current?.abort(), [session]);
+
+  async function openRules() {
+    if (!selectTab("governance")) return;
+    rulesRequest.current?.abort();
+    const controller = new AbortController();
+    rulesRequest.current = controller;
+    setRulesState("loading");
+    try {
+      await loadGovernance(controller.signal);
+      if (!controller.signal.aborted) setRulesState("ready");
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      setRulesState("error");
+      setNotice(workspaceMessage(error));
+      setNoticeKind("error");
+    }
+  }
 
   const loadWorkspace = useCallback(() => {
     const activeUser = firebaseAuth.currentUser;
@@ -605,12 +630,10 @@ export function CreditexCompliancePortal() {
         if (firebaseAuth.currentUser?.uid !== activeUid) return;
         const nextSession = result.member as ComplianceSession;
         setSession(nextSession);
-        if (nextSession.role === "admin") await loadGovernance();
-        else {
-          setPrograms([]);
-          setActivities([]);
-          setTab("home");
-        }
+        setPrograms([]);
+        setActivities([]);
+        const keepTeam = hasCreditexPermission(nextSession, "team_access") || hasCreditexPermission(nextSession, "team_details");
+        setTab(current => current === "team" && keepTeam ? "team" : "home");
       } catch (error) {
         if (firebaseAuth.currentUser?.uid !== activeUid) return;
         setSession(null);
@@ -630,7 +653,7 @@ export function CreditexCompliancePortal() {
       }
     });
     return request;
-  }, [api, loadGovernance]);
+  }, [api]);
 
   useEffect(
     () =>
@@ -1008,14 +1031,14 @@ export function CreditexCompliancePortal() {
   const primaryTabs: { id: WorkspaceTab; label: string }[] = [
     { id: "home", label: "Home dashboard" },
     { id: "cases", label: "Jobs" },
+    { id: "operations", label: "Corrections" },
+    { id: "submissions", label: "Submissions" },
     { id: 'customers', label: 'Customers' },
     { id: "connect", label: "Connect" },
     { id: "tasks", label: "Tasks" },
   ];
   const toolsTabs: { id: WorkspaceTab; label: string }[] = [
     { id: "wattzun", label: "Wattzun" },
-    { id: "operations", label: "Cases" },
-    { id: "submissions", label: "Submissions" },
     ...(canOpenQuestionnaires ? [{ id: "compliance-questions" as const, label: "Training" }] : []),
     { id: "forms", label: "Forms" },
     { id: 'calculator', label: 'Calculator' },
@@ -1023,7 +1046,7 @@ export function CreditexCompliancePortal() {
   ];
   const reviewTabs: { id: WorkspaceTab; label: string }[] = [
     ...(canReviewTraining ? [{ id: "onboarding" as const, label: "Trade onboarding" }] : []),
-    ...(session?.role === "admin" ? [{ id: "team" as const, label: "Team" }] : []),
+    { id: "team", label: "Team" },
   ];
   reviewTabs.push({ id: 'profile', label: 'My profile' }, { id: "settings", label: "Settings" });
   const visibleTabs = [...primaryTabs, ...toolsTabs, ...reviewTabs].filter(item => canAccessTab(item.id));
@@ -1278,7 +1301,7 @@ export function CreditexCompliancePortal() {
           <CreditexAllProgramCalculator api={api} role={session.role}/>
         </section>}
         {tab === 'map' && <section id="creditex-panel-map" role="tabpanel" aria-labelledby="creditex-tab-map"><CreditexCustomerMap user={user} canViewCustomers={permitted('customers')} canViewJobs={permitted('jobs')} onOpenRecord={record => { if (record.kind === 'job') openJob(record.id); else if (selectTab('customers')) setCustomerTarget(record.id); }}/></section>}
-        {tab === "settings" && <section className={styles.settingsPanel} id="creditex-panel-settings" role="tabpanel" aria-labelledby="creditex-tab-settings"><h1>Workspace settings</h1><p>Manage your workspace and specialist compliance tools.</p><button className={styles.secondaryButton} type="button" onClick={() => selectTab('profile')}>My profile &amp; appearance</button>{permitted('governance') && <details className={styles.supportingTools}><summary>Rules &amp; source management</summary><div><p>Maintain the official documents and rules used by published compliance forms and calculations.</p><div className={styles.settingsActions}><button className={styles.secondaryButton} type="button" onClick={() => selectTab('sources')}>Official sources</button>{session.role === 'admin' && <button className={styles.secondaryButton} type="button" onClick={() => selectTab('governance')}>Government rules</button>}</div></div></details>}{permitted('voice_setup') && <details className={styles.voiceSettings}><summary>Audit phone setup</summary><CreditexVoiceSetupPanel user={user}/></details>}</section>}
+        {tab === "settings" && <section className={styles.settingsPanel} id="creditex-panel-settings" role="tabpanel" aria-labelledby="creditex-tab-settings"><h1>Workspace settings</h1><button className={styles.secondaryButton} type="button" onClick={() => selectTab('profile')}>My profile &amp; appearance</button>{permitted('governance') && <details className={styles.supportingTools}><summary>Rules &amp; source management</summary><div><p>Maintain the official documents and rules used by published compliance forms and calculations.</p><div className={styles.settingsActions}><button className={styles.secondaryButton} type="button" onClick={() => selectTab('sources')}>Official sources</button>{session.role === 'admin' && <button className={styles.secondaryButton} type="button" onClick={() => void openRules()}>Government rules</button>}</div></div></details>}{permitted('voice_setup') && <details className={styles.voiceSettings}><summary>Audit phone setup</summary><CreditexVoiceSetupPanel user={user}/></details>}</section>}
 
         {tab === "cases" && (
           <div
@@ -1306,11 +1329,10 @@ export function CreditexCompliancePortal() {
             <CreditexOfficialSourceWorkbench
               api={api}
               canCapture={
-                session.role === "admin"
-                || session.role === "case_manager"
+                canEditRules && ["admin", "case_manager"].includes(session.role)
               }
               canReview={
-                session.role === "admin"
+                canEditRules && session.role === "admin"
                 && session.governanceIdentityVerified
               }
               onDownload={downloadOfficialSource}
@@ -1331,10 +1353,10 @@ export function CreditexCompliancePortal() {
               endpoint="/api/creditex/work-packs"
               sourceEndpoint="/api/creditex/official-sources"
               sourceBatchEndpoint="/api/creditex/official-sources/batch-import"
-              canCaptureSource={["admin", "case_manager"].includes(session.role)}
+              canCaptureSource={canEditRules && ["admin", "case_manager"].includes(session.role)}
               fieldMasterCanAuthor={session.canEditFieldMasters}
               fieldMasterCanPublish={permitted('forms_publish')}
-              onManageFormAccess={session.role === "admin" ? () => selectTab("team") : undefined}
+              onManageFormAccess={permitted("team_access") ? () => selectTab("team") : undefined}
               onFieldFormDirtyChange={reportFieldFormDirty}
               onDownloadSource={downloadOfficialSource}
               contextLabel="Creditex"
@@ -1372,7 +1394,12 @@ export function CreditexCompliancePortal() {
         {tab === "onboarding" && user && canReviewTraining && <section className={`${styles.panel} ${styles.governancePanel}`} id="creditex-panel-onboarding" role="tabpanel" aria-labelledby="creditex-tab-onboarding"><CreditexOnboardingReviewWorkspace api={api} user={user} canReview={canReviewTraining} /></section>}
         {tab === "compliance-questions" && canOpenQuestionnaires && <section className={`${styles.panel} ${styles.governancePanel}`} id="creditex-panel-compliance-questions" role="tabpanel" aria-labelledby="creditex-tab-compliance-questions"><TrainingQuestionnaireEditor api={api} canEdit={canOpenQuestionnaires} onDirtyChange={reportQuestionnaireDirty} /></section>}
 
-        {tab === "governance" && session.role === "admin" && (
+        {tab === "governance" && canAccessTab("governance") && rulesState !== "ready" && (
+          <section id="creditex-panel-governance" role="tabpanel" aria-labelledby="creditex-tab-settings">
+            {rulesState === "loading" ? <p role="status">Loading rules...</p> : <button type="button" className={styles.secondaryButton} onClick={() => void openRules()}>Try again</button>}
+          </section>
+        )}
+        {tab === "governance" && canAccessTab("governance") && rulesState === "ready" && (
           <section
             className={`${styles.panel} ${styles.governancePanel}`}
             id="creditex-panel-governance"
@@ -1502,7 +1529,7 @@ export function CreditexCompliancePortal() {
               </p>
             </section>
 
-            <div className={styles.governanceGrid}>
+            {canEditRules && <div className={styles.governanceGrid}>
               <section className={styles.formCard}>
                 <h3>Create draft program</h3>
                 <p>
@@ -2140,7 +2167,7 @@ export function CreditexCompliancePortal() {
                   </button>
                 </form>
               </section>
-            </div>
+            </div>}
 
             <p className={styles.warning}>
               Publication requires a second named administrator reviewing the
@@ -2148,7 +2175,7 @@ export function CreditexCompliancePortal() {
               and does not authorise an installation outcome. Emergency
               withdrawal remains immediate, audited and irreversible.
             </p>
-            {!canRequestPublication && (
+            {canEditRules && !canRequestPublication && (
               <p className={styles.warning}>
                 This shared account may administer drafts but cannot request
                 or approve publication. Invite at least two named Creditex
@@ -2170,6 +2197,7 @@ export function CreditexCompliancePortal() {
               selectedActivityVersionId={effectiveGovernanceActivityId}
               refreshToken={governanceRefreshToken}
               onChanged={loadGovernance}
+              canEditRules={canEditRules}
               canRequestPublication={canRequestPublication}
             />
 
@@ -2205,7 +2233,7 @@ export function CreditexCompliancePortal() {
                       >
                         Official source
                       </a>
-                      {program.publishState === "draft" && (
+                      {canEditRules && program.publishState === "draft" && (
                         <>
                           <button
                             className={styles.button}
@@ -2239,7 +2267,7 @@ export function CreditexCompliancePortal() {
                           </button>
                         </>
                       )}
-                      {program.publishState === "published" && (
+                      {canEditRules && program.publishState === "published" && (
                         <button
                           className={styles.dangerButton}
                           type="button"
@@ -2300,7 +2328,7 @@ export function CreditexCompliancePortal() {
                       >
                         Official source
                       </a>
-                      {activity.publishState === "draft" && (
+                      {canEditRules && activity.publishState === "draft" && (
                         <>
                           <button
                             className={styles.button}
@@ -2334,7 +2362,7 @@ export function CreditexCompliancePortal() {
                           </button>
                         </>
                       )}
-                      {activity.publishState === "published" && (
+                      {canEditRules && activity.publishState === "published" && (
                         <button
                           className={styles.dangerButton}
                           type="button"

@@ -34,7 +34,7 @@ function eventTarget() {
 const employer = { ownerUid: "business-owner", role: "member", memberId: "team-member", businessName: "Employer", displayName: "Tester" };
 function harness({ emailVerified = true, token, reload, reply } = {}) {
   const calls = [], updates = [], chosen = [];
-  const user = { uid: "person", emailVerified,
+  const user = { uid: "person", emailVerified, getIdTokenResult: async () => ({ claims: { email_verified: false } }),
     getIdToken: async force => { calls.push(["token", force]); return token ? token() : "fixture-fresh-token"; } };
   const window = eventTarget();
   const document = { ...eventTarget(), visibilityState: "visible" };

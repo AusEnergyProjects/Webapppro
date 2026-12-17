@@ -67,3 +67,23 @@ test("a failed token surfaces the error and a retry can fetch fresh detail", asy
   await f.api.readJob(f.request, f.user, "a/b", f.controller.signal);
   assert.equal(f.calls[0].init.headers.Authorization, "Bearer fresh");
 });
+
+test('focus and pointer share one job read and changing rows drops the old one', async t => {
+  const f = open(t);
+  await f.claim();
+  const list = f.api.useJobOpening(f.user, f.request);
+  const take = id => list.take(id, f.user, f.request, f.controller.signal);
+  list.prepare('A');
+  list.prepare('A');
+  await Promise.resolve();
+  assert.equal(f.calls.length, 2);
+  list.prepare('B');
+  assert.equal(f.calls[1].init.signal.aborted, true);
+  assert.equal(take('A'), undefined);
+  assert.equal(await (await take('B')).text(), 'ok');
+  assert.equal(take('B'), undefined);
+  assert.equal(f.calls.length, 3);
+  list.prepare('C');
+  f.hide();
+  assert.equal(take('C'), undefined);
+});

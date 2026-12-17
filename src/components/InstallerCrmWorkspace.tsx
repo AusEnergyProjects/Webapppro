@@ -11,7 +11,7 @@ import { TradeCustomerEmailComposer } from "./TradeCustomerEmailComposer";
 import { type CSSProperties, FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode, type SetStateAction, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
-import { readJob, type TakeLinkedJob } from "@/lib/use-linked-job";
+import { readJob, useJobOpening, type TakeLinkedJob } from "@/lib/use-linked-job";
 import { TradeJobAnswersPanel } from "./TradeJobAnswersPanel";
 import type { User } from "firebase/auth";
 import { isMfaRequiredResponse, MFA_SETUP_URL } from "@/lib/firebase-mfa";
@@ -334,14 +334,15 @@ function JobInvoiceStatus({ job }: { job: Job }) {
   return settlement ? <span className={registerStyles.invoiceStatus} data-tone={payment?.tone || "muted"} title={payment?.label}>{settlement}</span> : <span>Restricted</span>;
 }
 
-function jobIndexCell(job: Job, key: string, onOpen: (tab?: JobTab) => void, onPayment: () => void, actionNode: ReactNode, user: User, permissions?: TradeTeamPermissions): ReactNode {
+function jobIndexCell(job: Job, key: string, onOpen: (tab?: JobTab) => void, onPayment: () => void, actionNode: ReactNode, user: User, prepare: (id: string) => void, permissions?: TradeTeamPermissions): ReactNode {
   const record = job.jobRegister;
   const canViewInvoice = !permissions || permissions.canViewInvoices;
   const canViewQuote = !permissions || permissions.canViewQuotes;
   const isLost = job.pipelineStage === "lost";
   const edit = (content: ReactNode, label: string, onClick: () => void) => <button type="button" className={registerStyles.cellEdit} aria-label={label + " for " + record.jobId} onClick={onClick}>{content}</button>;
   if (key === "actions") return actionNode;
-  if (key === "jobId") return <button type="button" className="crm-index-open-button" onClick={() => onOpen()} aria-label={`Open job ${record.jobId}`}><strong>{record.jobId}</strong>{job.sourceReference && <small>Imported {job.sourceReference}</small>}</button>;
+  const prepareJob = () => { if (job.recordStatus !== "archived") prepare(job.id); };
+  if (key === "jobId") return <button type="button" className="crm-index-open-button" onPointerEnter={prepareJob} onFocus={prepareJob} onClick={() => onOpen()} aria-label={`Open job ${record.jobId}`}><strong>{record.jobId}</strong>{job.sourceReference && <small>Imported {job.sourceReference}</small>}</button>;
   if (key === "contactNumber") return record.contactNumber ? <a className="crm-index-phone-link" href={phoneHref(record.contactNumber)}>{record.contactNumber}</a> : <span>Not added</span>;
   if (key === "email") return record.email ? <TradeCustomerEmailComposer user={user} workOrderId={job.id} recipient={record.email} className="crm-index-email-link" /> : <span>Not added</span>;
   if (key === "scheduleDate") return isLost ? <span>{record.scheduleDate ? dateLabel(record.scheduleDate, record.scheduleDate.includes("T")) : "Not scheduled"}</span> : edit(record.scheduleDate ? dateLabel(record.scheduleDate, record.scheduleDate.includes("T")) : "Unassigned", "Edit schedule", () => onOpen("schedule"));
@@ -476,6 +477,7 @@ function InstallerCrmWorkspaceView({ takeLinkedJob, jobMenu, user, teamAccess, s
   const [customerPageSize, setCustomerPageSize] = useState(25);
   const [jobSort, setJobSort] = useState("updated-desc");
   const [customerSort, setCustomerSort] = useState("name-asc");
+  const { prepare: prepareJob, take: takePreparedJob, discard: discardPreparedJob } = useJobOpening(user, fetch);
   const [indexedJobs, setIndexedJobs] = useState<Job[]>([]);
   const [indexedCustomers, setIndexedCustomers] = useState<Customer[]>([]);
   const [jobPagination, setJobPagination] = useState<IndexPagination>({ page: 1, pageSize: 25, total: 0, pageCount: 1 });
@@ -919,10 +921,16 @@ function InstallerCrmWorkspaceView({ takeLinkedJob, jobMenu, user, teamAccess, s
   }, [creating, customerIndexKey, customerIndexText, customerLayout, customerPreferencesReady, loadCustomerIndex, mapWorkspace, refreshNonce, selectedCustomerId, setStatus, view]);
 
   useEffect(() => {
+    discardPreparedJob();
+  }, [discardPreparedJob, indexedJobs, view, refreshNonce]);
+
+  useEffect(() => {
     if (view !== "jobs" || !focusedJobId) return;
     let active = true;
     const controller = new AbortController();
-    const opening = takeLinkedJob?.(focusedJobId, user, fetch, controller.signal);
+    const opening = takeLinkedJob?.(focusedJobId, user, fetch, controller.signal)
+      ?? takePreparedJob(focusedJobId, user, fetch, controller.signal);
+    discardPreparedJob();
     void (opening ?? readJob(fetch, user, focusedJobId, controller.signal)).then(async (response) => {
       const result = await response.json().catch(() => ({})) as CrmDetailResult;
       if (!active) return;
@@ -931,7 +939,7 @@ function InstallerCrmWorkspaceView({ takeLinkedJob, jobMenu, user, teamAccess, s
       if (active) { setSelectedJobDetail(result.job); setSelectedJobCustomer(result.customer || null); setSelectedJobSites(result.sites || []); setFocusedJobRefreshing(false); }
     }).catch((error) => active && !controller.signal.aborted && setStatus(error instanceof Error ? error.message : "The job record could not be loaded.", "error"));
     return () => { active = false; controller.abort(); };
-  }, [fetch, focusedJobId, refreshNonce, setStatus, takeLinkedJob, user, view]);
+  }, [discardPreparedJob, fetch, focusedJobId, refreshNonce, setStatus, takeLinkedJob, takePreparedJob, user, view]);
 
   useEffect(() => {
     if (view !== "jobs" || !focusedJobId) return;
@@ -1443,6 +1451,8 @@ function InstallerCrmWorkspaceView({ takeLinkedJob, jobMenu, user, teamAccess, s
   }
 
   const viewingJob = view === "jobs" && !creating && Boolean(focusedJobId);
+  const openingJob = viewingJob && !selectedJobDetail && notice?.kind !== "error"
+    ? indexedJobs.find(item => item.id === focusedJobId && item.recordStatus !== "archived") : undefined;
   return <section id="business-hub" className="installer-crm" aria-label={view === "today" ? "Home dashboard" : undefined} aria-labelledby={view === "today" ? undefined : "installer-crm-title"}>
     {salesOutcomeJob && <TradeJobSalesOutcomeDialog user={user} job={salesOutcomeJob} onClose={() => setSalesOutcomeJob(null)} onSaved={(reopened) => {
       setSalesOutcomeJob(null); setSelectedJobDetail(null); setIndexedJobs([]);
@@ -1524,7 +1534,15 @@ function InstallerCrmWorkspaceView({ takeLinkedJob, jobMenu, user, teamAccess, s
     </div>}
 
     {view === "jobs" && creating !== "job" && creating !== "quote" && focusedJobId && <div className="crm-view crm-job-workspace">
-      {selectedJobDetail?.id === focusedJobId ? <JobDetail key={`${selectedJobDetail.id}:${focusedJobTab}`} jobMenu={jobMenu} backButton={<button type="button" className="crm-back-button" onClick={closeFocusedJob}>{jobReturnTarget.kind === "customer" ? `Back to ${jobReturnTarget.customerName}` : mapWorkspace ? "Back to map" : jobFilter === "lost" ? "Back to Lost archive" : "Back to all jobs"}</button>} job={selectedJobDetail} customer={selectedJobCustomer || undefined} sites={selectedJobSites} user={user} busy={busy} refreshing={focusedJobRefreshing} teamMembers={teamMembers} permissions={staffPermissions} initialTab={focusedJobTab} onSalesOutcome={setSalesOutcomeJob} onEditPayment={() => editInvoicePayment(selectedJobDetail)} onCrm={crmRequest} onWorkOrder={crmRequest} onOpenJob={(workOrderId) => openFocusedJob(workOrderId, "schedule")} onOpenPriceBook={() => openPriceBook()} onOpenCustomer={(customerId) => { setFocusedJobId(""); setSelectedJobDetail(null); setSelectedCustomerId(customerId); setView("customers"); }} onOpenIntegrations={() => setView("integrations")} onReload={async () => { setFocusedJobRefreshing(true); setRefreshNonce((value) => value + 1); }} /> : <div className="crm-empty">{notice?.kind === "error" ? <><button type="button" onClick={() => { dismissStatus(); setRefreshNonce(value => value + 1); }}>Try again</button><button type="button" onClick={closeFocusedJob}>Back</button></> : <strong role="status">Opening job…</strong>}</div>}
+      {selectedJobDetail?.id === focusedJobId ? <JobDetail key={`${selectedJobDetail.id}:${focusedJobTab}`} jobMenu={jobMenu} backButton={<button type="button" className="crm-back-button" onClick={closeFocusedJob}>{jobReturnTarget.kind === "customer" ? `Back to ${jobReturnTarget.customerName}` : mapWorkspace ? "Back to map" : jobFilter === "lost" ? "Back to Lost archive" : "Back to all jobs"}</button>} job={selectedJobDetail} customer={selectedJobCustomer || undefined} sites={selectedJobSites} user={user} busy={busy} refreshing={focusedJobRefreshing} teamMembers={teamMembers} permissions={staffPermissions} initialTab={focusedJobTab} onSalesOutcome={setSalesOutcomeJob} onEditPayment={() => editInvoicePayment(selectedJobDetail)} onCrm={crmRequest} onWorkOrder={crmRequest} onOpenJob={(workOrderId) => openFocusedJob(workOrderId, "schedule")} onOpenPriceBook={() => openPriceBook()} onOpenCustomer={(customerId) => { setFocusedJobId(""); setSelectedJobDetail(null); setSelectedCustomerId(customerId); setView("customers"); }} onOpenIntegrations={() => setView("integrations")} onReload={async () => { setFocusedJobRefreshing(true); setRefreshNonce((value) => value + 1); }} /> : <div className="crm-empty">{notice?.kind === "error" ? <><button type="button" onClick={() => { dismissStatus(); setRefreshNonce(value => value + 1); }}>Try again</button><button type="button" onClick={closeFocusedJob}>Back</button></> : <>
+        {openingJob && <header className="crm-opening-job">
+          <div><small>{openingJob.workNumber}</small><h3>{openingJob.title}</h3>
+            {openingJob.siteArea && <p>{openingJob.siteArea}</p>}
+          </div>
+          <button type="button" onClick={closeFocusedJob}>Back to jobs</button>
+        </header>}
+        <strong role="status">{openingJob ? "Loading details..." : "Opening job..."}</strong>
+      </>}</div>}
     </div>}
 
     {!mapWorkspace && view === "jobs" && creating !== "job" && creating !== "quote" && !focusedJobId && <div className="crm-view">
@@ -1561,7 +1579,7 @@ function InstallerCrmWorkspaceView({ takeLinkedJob, jobMenu, user, teamAccess, s
       {jobLayout === "list" && <WorkspaceListControls page={jobPagination.page} pageCount={jobPagination.pageCount} pageSize={jobPagination.pageSize} total={jobPagination.total} hasNext={jobPagination.hasNext} saved={jobViewSaved} busy={viewBusy || indexLoading}
         onPage={(page) => setJobPage(page)} onPageSize={(size) => { setJobPageSize(size); setJobPage(1); }} onSave={() => void updateListView("installer-jobs", "PATCH")} onReset={() => void updateListView("installer-jobs", "DELETE")} showViewActions={!staffPermissions} />}
       {jobLayout === "map" ? <div><TradeRecordMap onRegisterMapSave={registerMapSave} key={user.uid} quoteAccess={mapQuoteAccess} user={user} query={jobMapQuery} onOpenRecord={(record) => openFocusedJob(record.id)} /></div> : <div className="crm-jobs-layout">
-        <JobRegisterScroll><div className="crm-record-columns crm-dynamic-columns" style={jobGridStyle} role="row">{jobColumns.map((key) => { const column = jobIndexColumns.find((item) => item.key === key); return column ? <SortableIndexHeading key={key} column={column} current={jobSort} onSort={changeJobRegisterSort} /> : null; })}</div>{indexedJobs.length ? indexedJobs.map((job) => <article key={job.id} tabIndex={0} role="row" className={`${registerStyles.row} crm-row-open crm-record-data-row crm-index-row`} style={jobGridStyle} onContextMenu={(event) => openJobActions(event, job.id)} onKeyDown={(event) => { if ((event.key === "F10" && event.shiftKey) || event.key === "ContextMenu") openJobActions(event, job.id); else if (event.key === "Enter") openFocusedJob(job.id); }} onDoubleClick={(event) => { if ((event.target as HTMLElement).closest("a, button, input, select, textarea")) return; openFocusedJob(job.id); }}>{jobColumns.map((key) => <span className="crm-index-cell" role="cell" key={key}>{jobIndexCell(job, key, (tab) => openFocusedJob(job.id, tab), () => editInvoicePayment(job), jobActionMenu(job), user, staffPermissions)}</span>)}</article>) : <div className="crm-empty"><strong>{indexLoading ? "Loading jobs..." : "No matching jobs"}</strong><span>{indexLoading ? "Fetching this page securely." : "Try another search or filter."}</span></div>}</JobRegisterScroll>
+        <JobRegisterScroll><div className="crm-record-columns crm-dynamic-columns" style={jobGridStyle} role="row">{jobColumns.map((key) => { const column = jobIndexColumns.find((item) => item.key === key); return column ? <SortableIndexHeading key={key} column={column} current={jobSort} onSort={changeJobRegisterSort} /> : null; })}</div>{indexedJobs.length ? indexedJobs.map((job) => <article key={job.id} tabIndex={0} role="row" className={`${registerStyles.row} crm-row-open crm-record-data-row crm-index-row`} style={jobGridStyle} onContextMenu={(event) => openJobActions(event, job.id)} onKeyDown={(event) => { if ((event.key === "F10" && event.shiftKey) || event.key === "ContextMenu") openJobActions(event, job.id); else if (event.key === "Enter") openFocusedJob(job.id); }} onDoubleClick={(event) => { if ((event.target as HTMLElement).closest("a, button, input, select, textarea")) return; openFocusedJob(job.id); }}>{jobColumns.map((key) => <span className="crm-index-cell" role="cell" key={key}>{jobIndexCell(job, key, (tab) => openFocusedJob(job.id, tab), () => editInvoicePayment(job), jobActionMenu(job), user, prepareJob, staffPermissions)}</span>)}</article>) : <div className="crm-empty"><strong>{indexLoading ? "Loading jobs..." : "No matching jobs"}</strong>{!indexLoading && <span>Try another search or filter.</span>}</div>}</JobRegisterScroll>
       </div>}
     </div>}
 

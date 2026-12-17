@@ -150,14 +150,19 @@ export function TradeBusinessGate({ destination, children }: { destination: "own
       if (!identityIsCurrent() || checking) return;
       checking = true;
       try {
-        if (needsVerification || retry > 0) await reload(authenticatedUser);
+        const refreshClaims = needsVerification || retry > 0;
+        if (refreshClaims) await reload(authenticatedUser);
         if (!identityIsCurrent()) return;
         needsVerification = !authenticatedUser.emailVerified;
         setEmailVerified(authenticatedUser.emailVerified);
         if (needsVerification) { setError(""); return; }
-        // Account reload can update the SDK flag while the cached JWT still says
-        // email_verified=false. This endpoint verifies the JWT, not SDK state.
-        const token = await authenticatedUser.getIdToken(true);
+        // The SDK refreshes expired tokens. Only force another round trip
+        // when rechecking access or the current token lacks email verification.
+        const current = refreshClaims ? null : await authenticatedUser.getIdTokenResult();
+        if (!identityIsCurrent()) return;
+        const token = current?.claims.email_verified === true
+          ? current.token
+          : await authenticatedUser.getIdToken(true);
         if (!identityIsCurrent()) return;
         const response = await fetch("/api/trade-businesses", { headers: { Authorization: `Bearer ${token}` }, cache: "no-store", signal: controller.signal });
         const result = await response.json() as { businesses?: TradeBusinessChoice[]; code?: string; error?: string };

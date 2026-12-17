@@ -184,12 +184,13 @@ test("governed source uploads and retained-byte downloads preserve browser and i
   assert.match(portal, /CreditexOfficialSourceWorkbench/);
   assert.match(
     portal,
-    /canCapture=\{\s*session\.role === "admin"\s*\|\| session\.role === "case_manager"/,
+    /canCapture=\{\s*canEditRules && \["admin", "case_manager"\]\.includes\(session\.role\)/,
   );
   assert.match(
     portal,
     /session\.role === "admin"\s*&& session\.governanceIdentityVerified/,
   );
+  assert.match(portal, /const canEditRules = permitted\("governance_manage"\)/);
   assert.match(portal, /onDownload=\{downloadOfficialSource\}/);
   assert.match(
     portal,

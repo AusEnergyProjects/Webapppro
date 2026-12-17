@@ -372,7 +372,7 @@ test("last-month revenue uses issued dates and leaves current workload and curre
 // Run the actual GET and crmIdentity functions against SQLite. Authentication,
 // schema setup and JSON transport are isolated; all dashboard SQL is executed.
 const routeSource = ts.createSourceFile("route.ts", readFileSync(new URL("../src/app/api/trade-crm/route.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
-const routeCode = ts.transpileModule(["crmIdentity", "GET"].map(name => {
+const routeCode = ts.transpileModule(["crmIdentity", "businessState", "GET"].map(name => {
   const declaration = routeSource.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name);
   assert.ok(declaration); return declaration.getText(routeSource);
 }).join("\n"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -380,6 +380,7 @@ function api(f, overrides = {}, options = {}) {
   let authCalls = 0;
   const dependencies = {
     requireAdminJobReadAccess,
+    crmDetail: async (identity, resource, id) => ({ [resource]: { id, uid: identity.uid } }),
     requireInstallerTeamAccess: async () => { authCalls++; if (options.authError) throw new Error(options.authError); return { ...defaultAccess, ...overrides }; },
     ensureTlinkSchemaGuards: async () => {}, getD1: () => f.db, loadHomeDashboard: (db, uid, access, params, state) => loadHomeDashboard(db, uid, access, params, state, now),
     sameOrigin: () => options.sameOrigin !== false, cleanAdminText: (value, maximum) => String(value || "").trim().slice(0, maximum),
@@ -390,6 +391,19 @@ function api(f, overrides = {}, options = {}) {
   Function("exports", ...Object.keys(dependencies), routeCode)(exports, ...Object.values(dependencies));
   return { get: query => exports.GET(new Request(`https://example.test/api/trade-crm?${query}`)), authCalls: () => authCalls };
 }
+
+test("Opening a job skips the account timezone query while Home retains it", async t => {
+  const f = fixture(); t.after(() => f.database.close());
+  const owner = api(f, { isOwner: true });
+  const detail = await owner.get("mode=detail&resource=job&id=one");
+  assert.equal(detail.status, 200);
+  assert.deepEqual((await detail.json()).job, { id: "one", uid: "owner" });
+  const timezoneReads = () => f.queries.filter(sql => sql.includes("SELECT address_state FROM trade_accounts")).length;
+  assert.equal(timezoneReads(), 0);
+  assert.equal((await owner.get("mode=home")).status, 200);
+  assert.equal(timezoneReads(), 1);
+  assert.equal(owner.authCalls(), 2);
+});
 
 test("Home API uses authenticated business, validates origin/auth/dates and leaves report gates intact", async t => {
   const f = fixture(); t.after(() => f.database.close());

@@ -288,7 +288,6 @@ type CrmIdentity = {
   email: string;
   memberId: string;
   businessName: string;
-  addressState: string;
   teamAccess: boolean;
   access: TeamAccess;
 };
@@ -387,17 +386,20 @@ async function resolvedAddressWrite(
 async function crmIdentity(request: Request): Promise<CrmIdentity> {
   const access = await requireAdminJobReadAccess(request) ?? await requireInstallerTeamAccess(request);
   if (!access.supportWorkOrderId) await ensureTlinkSchemaGuards(getD1());
-  const account = await getD1().prepare("SELECT address_state FROM trade_accounts WHERE firebase_uid = ?")
-    .bind(access.ownerUid).first<Record<string, unknown>>();
   return {
     uid: access.ownerUid,
     email: access.actorEmail,
     memberId: access.memberId,
     businessName: access.businessName || "Trade business",
-    addressState: String(account?.address_state || "NSW"),
     teamAccess: access.isOwner || access.scheduleScope === "team",
     access,
   };
+}
+
+async function businessState(identity: CrmIdentity) {
+  const account = await getD1().prepare("SELECT address_state FROM trade_accounts WHERE firebase_uid = ?")
+    .bind(identity.uid).first<{ address_state: string | null }>();
+  return account?.address_state || "NSW";
 }
 
 function errorResponse(error: unknown) {
@@ -1005,7 +1007,7 @@ async function crmIndex(identity: CrmIdentity, url: URL, resource: string, forMa
     else if (!deleted) conditions.push("COALESCE(d.pipeline_stage, '') <> 'lost'");
     if (filter === "awaiting_schedule") {
       conditions.push(tradeJobNeedsSchedulingSql("w", "d"));
-      bindings.push(australiaLocalDateTime(identity.addressState).slice(0, 10));
+      bindings.push(australiaLocalDateTime(await businessState(identity)).slice(0, 10));
     }
     else if (filter === "platform") conditions.push("w.source_type = 'opportunity'");
     else if (filter === "completed") conditions.push("w.stage IN ('completed', 'cancelled')");
@@ -1458,7 +1460,7 @@ async function crmBootstrap(identity: CrmIdentity) {
 
 async function crmSummary(identity: CrmIdentity) {
   const db = getD1();
-  const today = australiaLocalDateTime(identity.addressState).slice(0, 10);
+  const today = australiaLocalDateTime(await businessState(identity)).slice(0, 10);
   const chartStart = summaryWeekStart(today);
   const weekStarts = Array.from({ length: 4 }, (_, index) => addSummaryDays(chartStart, index * 7));
   const chartEnd = addSummaryDays(chartStart, 28);
@@ -1616,7 +1618,7 @@ async function crmSchedule(identity: CrmIdentity, url: URL) {
 }
 
 async function crmReports(identity: CrmIdentity, url: URL) {
-  return loadBusinessReport(getD1(), identity.uid, { ...identity.access, memberId: identity.memberId }, url.searchParams, identity.addressState);
+  return loadBusinessReport(getD1(), identity.uid, { ...identity.access, memberId: identity.memberId }, url.searchParams, await businessState(identity));
 }
 
 async function ownedJob(db: D1Database, identity: CrmIdentity, workOrderId: string) {
@@ -1764,7 +1766,7 @@ export async function GET(request: Request) {
     if (mode === "bootstrap") return adminJson({ ok: true, access: accessPayload, ...(await crmBootstrap(identity)) });
     if (mode === "home") {
       try { return adminJson({ ok: true, dashboard: await loadHomeDashboard(getD1(), identity.uid, identity.access,
-        url.searchParams, identity.addressState) }); }
+        url.searchParams, await businessState(identity)) }); }
       catch (error) { if (error instanceof ReportInputError) return adminJson({ ok: false, error: error.message }, 400); throw error; }
     }
     if (mode === "summary") {
@@ -2488,7 +2490,7 @@ export async function POST(request: Request) {
         scheduledStart = dateValue(body.startsAt);
         if (!scheduledStart) return adminJson({ ok: false, error: "Choose an appointment start." }, 400);
         assertAppointmentSlot(scheduledStart.slice(0, 16));
-        assertFutureAppointment(scheduledStart.slice(0, 16), australiaLocalDateTime(identity.addressState));
+        assertFutureAppointment(scheduledStart.slice(0, 16), australiaLocalDateTime(await businessState(identity)));
         try { scheduledEnd = appointmentEndsAt(scheduledStart.slice(0, 16), body.durationMinutes); }
         catch { return adminJson({ ok: false, error: "Choose a duration from 15 minutes to 8 hours in 15-minute steps." }, 400); }
         appointmentId = crypto.randomUUID();
@@ -3038,7 +3040,7 @@ export async function POST(request: Request) {
       let endsAt = "";
       if (!startsAt) return adminJson({ ok: false, error: "Choose an appointment start." }, 400);
       assertAppointmentSlot(startsAt.slice(0, 16));
-      assertFutureAppointment(startsAt.slice(0, 16), australiaLocalDateTime(identity.addressState));
+      assertFutureAppointment(startsAt.slice(0, 16), australiaLocalDateTime(await businessState(identity)));
       try { endsAt = appointmentEndsAt(startsAt.slice(0, 16), body.durationMinutes); }
       catch { return adminJson({ ok: false, error: "Choose a duration from 15 minutes to 8 hours in 15-minute steps." }, 400); }
       const appointmentType = APPOINTMENT_TYPES.has(cleanAdminText(body.appointmentType, 30)) ? cleanAdminText(body.appointmentType, 30) : "site_visit";

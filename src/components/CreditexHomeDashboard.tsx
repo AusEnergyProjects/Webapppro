@@ -56,7 +56,7 @@ export function CreditexHomeDashboard({ user, canManageTeam, onNavigate, canAcce
         {canAccess('customers') && <button type="button" onClick={() => onNavigate('customers')}>Customers <b aria-hidden="true">→</b></button>}
         {canAccess('connect') && <button type="button" onClick={() => onNavigate("connect")}>Customers & team <b aria-hidden="true">→</b></button>}
         {canAccess('forms') && <button type="button" onClick={() => onNavigate("forms")}>Forms &amp; activity requirements <b aria-hidden="true">→</b></button>}
-        {canManageTeam && <button type="button" onClick={() => onNavigate("team")}>Manage team access <b aria-hidden="true">→</b></button>}
+        {canManageTeam && <button type="button" onClick={() => onNavigate("team")}>Team members <b aria-hidden="true">→</b></button>}
         <button type="button" onClick={() => onNavigate('profile')}>My profile &amp; appearance <b aria-hidden="true">→</b></button>
       </div></section>
     </div>

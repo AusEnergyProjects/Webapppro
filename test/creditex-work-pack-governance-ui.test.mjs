@@ -18,7 +18,7 @@ test("Creditex and AEA admin share one governed activity form builder", () => {
   assert.match(creditex, /id="creditex-panel-forms"[\s\S]*aria-labelledby="creditex-tab-forms"/);
   assert.match(creditex, /endpoint="\/api\/creditex\/work-packs"/);
   assert.match(creditex, /sourceEndpoint="\/api\/creditex\/official-sources"/);
-  assert.match(creditex, /canCaptureSource=\{\["admin", "case_manager"\]/);
+  assert.match(creditex, /canCaptureSource=\{canEditRules && \["admin", "case_manager"\]/);
   assert.match(creditex, /fieldMasterCanAuthor=\{session\.canEditFieldMasters\}/);
   assert.match(creditex, /onDownloadSource=\{downloadOfficialSource\}/);
   assert.match(admin, /tab === "form-governance"/);

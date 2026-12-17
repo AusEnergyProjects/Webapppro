@@ -699,6 +699,12 @@ function TradeAccessPanel({ profile }: { profile: DashboardProfile }) {
 }
 
 export function DirectTradeDashboard() {
+  useEffect(() => {
+    // Download only the code while the account gate verifies a direct job link.
+    if (jobNavigationFromSearch(window.location.search)) {
+      void import("./InstallerCrmWorkspace").catch(error => console.warn("Could not preload the job screen", error));
+    }
+  }, []);
   return <TradeBusinessGate destination="owner"><DirectTradeDashboardContent /></TradeBusinessGate>;
 }
 

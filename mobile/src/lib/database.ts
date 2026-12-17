@@ -143,6 +143,7 @@ async function openDatabase() {
       updated_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS action_queue_status_idx ON action_queue(status, created_at);
+    CREATE INDEX IF NOT EXISTS action_queue_job_status_idx ON action_queue(work_order_id, status);
     CREATE TABLE IF NOT EXISTS upload_queue (
       id TEXT PRIMARY KEY NOT NULL,
       work_order_id TEXT NOT NULL,
@@ -328,10 +329,13 @@ export async function applyChanges(
 
 export async function purgeExpiredAddresses() {
   const db = await getDatabase();
-  const rows = await db.getAllAsync<{ id: string; payload: string; cached_at: string }>(
-    'SELECT id, payload, cached_at FROM jobs WHERE has_address = 1',
-  );
   const now = Date.now();
+  // Only canonical UTC timestamps sort chronologically. Check legacy or malformed dates below as before.
+  const rows = await db.getAllAsync<{ payload: string; cached_at: string }>(
+    `SELECT payload, cached_at FROM jobs WHERE has_address = 1
+      AND (cached_at <= ? OR cached_at IS NOT strftime('%Y-%m-%dT%H:%M:%fZ', cached_at))`,
+    new Date(now - ADDRESS_MAX_AGE_MS).toISOString(),
+  );
   for (const row of rows) {
     if (now - Date.parse(row.cached_at) < ADDRESS_MAX_AGE_MS) continue;
     const job = JSON.parse(row.payload) as FieldJob;

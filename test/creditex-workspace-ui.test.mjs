@@ -264,11 +264,11 @@ test('linked audit navigation selects the exact audit through existing job acces
 test('Home defaults and daily work plus compliance tools stay directly visible in the left rail',()=>{
   const h=portal();let tree=h.render();assert.equal(button(tree,'Home dashboard').props['aria-selected'],true);
   const home=nodes(tree,n=>n.type?.displayName==='CreditexHomeDashboard')[0];assert.equal(home.props.user,user);assert.equal(home.props.canManageTeam,true);
-  for(const label of ['Home dashboard','Jobs','Customers','Connect','Tasks','Cases','Submissions','Training','Forms','Calculator','Customer & job map','Trade onboarding','Team','My profile','Settings'])assert.ok(button(tree,label),label);
+  for(const label of ['Home dashboard','Jobs','Customers','Connect','Tasks','Corrections','Submissions','Training','Forms','Calculator','Customer & job map','Trade onboarding','Team','My profile','Settings'])assert.ok(button(tree,label),label);
   for(const label of ['Official sources','Government rules','Notifications'])assert.equal(button(tree,label),undefined);
   assert.doesNotMatch(text(tree),/Setup & rules|VEU test pilot/);
   assert.equal(nodes(tree,n=>n.props?.role==='tablist')[0].props['aria-orientation'],'vertical');
-  button(tree,'Cases').props.onClick();tree=h.render();assert.equal(button(tree,'Cases').props['aria-selected'],true);assert.equal(nodes(tree,n=>n.type?.displayName==='CreditexOperationsWorkspace').length,0);assert.equal(nodes(tree,n=>n.type?.displayName==='CreditexPlannedIntakeQueue')[0].props.mode,'corrections');
+  button(tree,'Corrections').props.onClick();tree=h.render();assert.equal(button(tree,'Corrections').props['aria-selected'],true);assert.equal(nodes(tree,n=>n.type?.displayName==='CreditexOperationsWorkspace').length,0);assert.equal(nodes(tree,n=>n.type?.displayName==='CreditexPlannedIntakeQueue')[0].props.mode,'corrections');
   button(tree,'Forms').props.onClick();tree=h.render();assert.ok(nodes(tree,n=>n.props?.id==='creditex-panel-forms')[0]);
   assert.equal(nodes(tree,n=>n.type?.displayName==='CreditexRegistryWorkspace').length,0);
   button(tree,'Submissions').props.onClick();tree=h.render();assert.ok(nodes(tree,n=>n.props?.id==='creditex-panel-submissions')[0]);
@@ -293,7 +293,7 @@ test('auditors retain form preview and authorised source access inside Settings 
   const h=portal('auditor');let tree=h.render();assert.equal(nodes(tree,n=>n.type?.displayName==='CreditexVoiceSetupPanel').length,0);
   assert.equal(button(tree,'Official sources'),undefined);assert.ok(button(tree,'Forms'));
   for(const label of ['Government rules','Training','Trade onboarding','Team'])assert.equal(button(tree,label),undefined);
-  const selector=nodes(tree,n=>n.type==='select'&&n.props.value==='home')[0];assert.deepEqual(nodes(selector,n=>n.type==='option').map(n=>n.props.value),['home','cases','customers','connect','tasks','wattzun','operations','submissions','forms','calculator','map','profile','settings']);
+  const selector=nodes(tree,n=>n.type==='select'&&n.props.value==='home')[0];assert.deepEqual(nodes(selector,n=>n.type==='option').map(n=>n.props.value),['home','cases','operations','submissions','customers','connect','tasks','wattzun','forms','calculator','map','profile','settings']);
   button(tree,'Settings').props.onClick();tree=h.render();assert.ok(button(tree,'Official sources'));assert.equal(button(tree,'Government rules'),undefined);assert.equal(nodes(tree,n=>n.type?.displayName==='CreditexVoiceSetupPanel').length,0);h.cleanup();
 });
 
@@ -358,13 +358,13 @@ test('header search seeds the same complete job register server search',async()=
  const h=runtime('CreditexPlannedIntakeQueue',{initialSearch:'Laura Example'});const tree=await h.mount();
  assert.equal(labelledField(tree,'Search jobs').props.value,'Laura Example');assert.equal(new URL(h.requests.at(-1),'https://test.invalid').searchParams.get('search'),'Laura Example');h.cleanup();
 });
-test('shared header routes search to Jobs and protects unsaved audits in Jobs and Cases',()=>{
+test('shared header routes search to Jobs and protects unsaved audits in Jobs and Corrections',()=>{
  const h=portal('admin',{confirm:false});let tree=h.render();const header=()=>nodes(h.render(),n=>n.type?.displayName==='PortalWorkspaceHeader')[0];
  assert.equal(header().props.organisation,'Creditex');assert.equal(header().props.onSearch('Laura'),true);tree=h.render();
  let queue=nodes(tree,n=>n.type?.displayName==='CreditexPlannedIntakeQueue')[0];assert.equal(queue.props.initialSearch,'Laura');assert.equal(button(tree,'Jobs').props['aria-selected'],true);
  queue.props.onDirtyChange(true);assert.equal(header().props.onSearch('Other'),false);queue.props.onDirtyChange(false);
- button(tree,'Cases').props.onClick();tree=h.render();queue=nodes(tree,n=>n.type?.displayName==='CreditexPlannedIntakeQueue')[0];queue.props.onDirtyChange(true);
- assert.equal(header().props.onSearch('Other'),false);assert.equal(button(h.render(),'Cases').props['aria-selected'],true);h.cleanup();
+ button(tree,'Corrections').props.onClick();tree=h.render();queue=nodes(tree,n=>n.type?.displayName==='CreditexPlannedIntakeQueue')[0];queue.props.onDirtyChange(true);
+ assert.equal(header().props.onSearch('Other'),false);assert.equal(button(h.render(),'Corrections').props['aria-selected'],true);h.cleanup();
 });
 
 test('active customer calls prevent portal navigation and header search until leaving is confirmed',()=>{
@@ -398,7 +398,7 @@ test('notification navigation retains unsaved audits and active call protections
 test('member permissions control visible tools, Home shortcuts and direct navigation without hiding profile',()=>{
   const h=portal('admin',{session:{permissions:['tasks']}});let tree=h.render();
   for(const label of ['Home dashboard','Tasks','Calculator','My profile','Settings'])assert.ok(button(tree,label),label);
-  for(const label of ['Jobs','Customers','Connect','Cases','Forms','Customer & job map','Team','Training','Trade onboarding'])assert.equal(button(tree,label),undefined,label);
+  for(const label of ['Jobs','Customers','Connect','Corrections','Forms','Customer & job map','Team','Training','Trade onboarding'])assert.equal(button(tree,label),undefined,label);
   const home=nodes(tree,n=>n.type?.displayName==='CreditexHomeDashboard')[0];assert.equal(home.props.canManageTeam,false);assert.equal(home.props.canAccess('cases'),false);assert.equal(home.props.canAccess('tasks'),true);assert.equal(home.props.canAccess('calculator'),true);
   const header=nodes(tree,n=>n.type?.displayName==='PortalWorkspaceHeader')[0];assert.equal(header.props.onSearch('Laura'),false);assert.equal(header.props.notificationControl.props.onOpen({kind:'job',intentId:'hidden'}),false);
   button(tree,'Settings').props.onClick();tree=h.render();assert.equal(button(tree,'Official sources'),undefined);assert.equal(button(tree,'Government rules'),undefined);h.cleanup();
@@ -406,8 +406,8 @@ test('member permissions control visible tools, Home shortcuts and direct naviga
 });
 
 test('team detail and access grants independently expose the roster while preserving their distinct permissions',()=>{
-  for(const grant of ['team_details','team_access']) {
-    const h=portal('admin',{session:{permissions:[grant]}});let tree=h.render();
+  for(const [role,grant] of [['admin','team_details'],['admin','team_access'],['case_manager','team_details'],['reviewer','team_details']]) {
+    const h=portal(role,{session:{permissions:[grant]}});let tree=h.render();
     assert.ok(button(tree,'Team'),grant);
     const home=nodes(tree,n=>n.type?.displayName==='CreditexHomeDashboard')[0];assert.equal(home.props.canManageTeam,true);assert.equal(home.props.canAccess('team'),true);
     button(tree,'Team').props.onClick();tree=h.render();

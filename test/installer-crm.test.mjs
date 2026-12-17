@@ -652,7 +652,7 @@ test("new job and schedule loaders recover instead of leaving stale chunks blank
 });
 
 test("Home dashboard preserves direct work and finance navigation", () => {
-  assert.match(route, /australiaLocalDateTime\(identity\.addressState\)\.slice\(0, 10\)/);
+  assert.match(route, /australiaLocalDateTime\(await businessState\(identity\)\)\.slice\(0, 10\)/);
   assert.match(route, /Array\.from\(\{ length: 4 \}/);
   assert.match(route, /weekEnd: addSummaryDays\(weekStart, 6\)/);
   assert.match(route, /a\.status IN \('scheduled', 'en_route', 'arrived', 'in_progress'\)/);

@@ -47,9 +47,12 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  gap: 28px;
-  padding: 26px 14px 18px;
-  overflow: auto;
+  min-width: 0;
+  gap: 18px;
+  padding: 16px 12px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior-y: contain;
   background: var(--portal-sidebar, #102b36);
   color: #e4eff1;
   border-right: 1px solid rgba(255, 255, 255, .14);
@@ -65,13 +68,16 @@
 
 .content {
   min-height: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   flex: 1;
   overflow: auto;
   scroll-padding-top: 24px;
 }
 
 .content > [role="tabpanel"] {
-  padding: 24px;
+  padding: clamp(16px, 1.65vw, 24px);
   box-sizing: border-box;
   min-width: 0;
   border: 0;

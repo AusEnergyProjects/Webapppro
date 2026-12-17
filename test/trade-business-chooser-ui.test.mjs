@@ -28,6 +28,7 @@ function harness(initialChoices, { destination = "member", saved = "", disableNo
   let cursor = 0, businesses = initialChoices, authObserver;
   const state = [], effects = [], pending = [], requests = [], redirects = [], storage = new Map(), authCalls = [];
   const windowListeners = new Map(), documentListeners = new Map();
+  if (user) user.getIdTokenResult ??= async () => ({ claims: { email_verified: false } });
   const firebaseAuth = { currentUser: user };
   const store = { getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) };
   if (saved) businessClient.saveTradeBusinessSelection(user.uid, saved, store);
@@ -222,7 +223,17 @@ test("foreign saved selection is ignored and sign-out clears only that user's se
   assert.equal(businessClient.readTradeBusinessSelection("other-person", h.store), "other-business");
 });
 
-test("verified SDK identity refreshes the JWT before loading business memberships", async () => {
+test("a verified unexpired token opens the chooser without another identity round trip", async () => {
+  const h = harness([choice("employer")], { user: { uid: "person", emailVerified: true,
+    getIdTokenResult: async () => ({ claims: { email_verified: true }, token: "verified-token" }),
+    getIdToken: async () => assert.fail("must not force an unnecessary refresh") } });
+  const tree = await h.settle();
+  assert.equal(tree.props.business.ownerUid, "employer");
+  assert.equal(h.requests[0].init.headers.Authorization, "Bearer verified-token");
+  h.unmount();
+});
+
+test("verified SDK identity refreshes a stale unverified JWT before loading business memberships", async () => {
   const refreshes = [];
   const h = harness([choice("employer")], { user: { uid: "person", emailVerified: true,
     getIdToken: async force => { refreshes.push(force); return force ? "fresh-verified-token" : "stale-unverified-token"; } } });

@@ -25,6 +25,10 @@ const context = { menuButton, setJobMenu() {}, hasBusinessOperations: true, requ
   TLinkNavigationIcon: () => jsx.jsx("svg", { className: "tlink-navigation-icon", "aria-hidden": true }), TradeMessageUnreadBadge: () => null };
 const markup = renderToStaticMarkup(Function(...Object.keys(context), `${compile(`const navigation = (${navigation.getText(dashboard)});`)}\nreturn navigation;`)(...Object.values(context)));
 const styles = ["../src/app/globals.css", "../src/app/protected-workspaces.css", "../src/components/TLinkChrome.css", "../src/app/tlink-colour-mode.css", "../src/components/TradeBusinessProvider.module.css", "../src/components/TLinkWorkspaceBar.module.css"].map(read).join("\n");
+const salesStyles = read("../src/components/TradeSalesWorkspace.module.css");
+const salesBoard = `<section class="workspace" style="min-height:2400px"><div class="board">${Array.from({ length: 8 }, (_, index) =>
+  `<section class="column"><header><h3>Stage ${index}</h3></header><div class="cards"><article class="card"><h4>${"LongJobTitle".repeat(8)}</h4><label class="stageControl">Stage<select><option>${"Long stage ".repeat(8)}</option></select></label><div class="cardActions"><button>Open job</button><button>Open quote</button><button>Edit</button></div></article></div></section>`
+).join("")}</div></section>`;
 const browserPath = [process.env.TEST_BROWSER_PATH, "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "/usr/bin/chromium", "/usr/bin/google-chrome"].find(path => path && existsSync(path));
 
 test("verified dashboard footer remains inside the shell containing the sticky header and rail", () => {
@@ -51,7 +55,7 @@ test("workspace navigation remains reachable through the footer at phone and des
     ]) await t.test(scenario.name, async () => {
       const page = await browser.newPage({ viewport: { width: scenario.width, height: scenario.height } });
       await page.route("**/*", route => route.abort());
-      await page.setContent(`<style>* { box-sizing: border-box; } html, body { margin: 0; font-family: Arial, sans-serif; } ${styles}</style><div id="business-context" data-tlink-business-switcher data-tlink-workspace-bar class="bar" style="height:56px"><div><small data-tlink-welcome>Welcome James</small><strong>Australian Energy Assessments</strong></div></div><main class="direct-trade-dashboard-page"><div class="trade-portal-shell is-installer"><header class="dashboard-hero" style="height:${scenario.headerHeight}px">TLink</header>${markup}<section style="height:2400px;min-width:0">Business workspace</section><footer class="site-footer" style="min-height:520px"><p>Free TLink access does not replace trade licensing or customer obligations.</p><p><a href="/privacy">Privacy and analytics</a></p><p>Australian Energy Assessments</p></footer></div></main>`);
+      await page.setContent(`<style>* { box-sizing: border-box; } html, body { margin: 0; font-family: Arial, sans-serif; } ${styles} ${salesStyles}</style><div id="business-context" data-tlink-business-switcher data-tlink-workspace-bar class="bar" style="height:56px"><div><small data-tlink-welcome>Welcome James</small><strong>Australian Energy Assessments</strong></div></div><main class="direct-trade-dashboard-page"><div class="trade-portal-shell is-installer"><header class="dashboard-hero" style="height:${scenario.headerHeight}px">TLink</header>${markup}${salesBoard}<footer class="site-footer" style="min-height:520px"><p>Free TLink access does not replace trade licensing or customer obligations.</p><p><a href="/privacy">Privacy and analytics</a></p><p>Australian Energy Assessments</p></footer></div></main>`);
       const initialScroll = scenario.initialScroll || 0;
       await page.evaluate(y => window.scrollTo(0, y), initialScroll);
       await page.evaluate(compile(`const observe = ${headerObserver.getText(dashboard)}; window.cleanupHeaderObserver = observe(document.querySelector('.dashboard-hero'));`));
@@ -60,6 +64,8 @@ test("workspace navigation remains reachable through the footer at phone and des
       assert.equal(await rail.getByRole('button', { includeHidden: true, name: /^Design & Measure\b/ }).count(), 1);
       await page.waitForFunction(() => document.querySelector('.trade-portal-shell').style.getPropertyValue('--trade-header-stack-height'));
       const assertStickyBars = async () => {
+        const overflow = await page.evaluate(() => [document.documentElement, document.querySelector(".board"), ...document.querySelectorAll(".column")].map(el => el.scrollWidth - el.clientWidth));
+        assert.ok(overflow.every(value => value <= 1), "No horizontal scrolling on Sales or its stages: " + overflow);
         const bar = await page.locator('#business-context').boundingBox();
         const header = await page.locator('.dashboard-hero').boundingBox();
         const bounds = await rail.boundingBox();

@@ -131,6 +131,7 @@ type Props = {
   programs: ProgramOption[];
   refreshToken: number;
   onChanged: () => Promise<void> | void;
+  canEditRules: boolean;
   canRequestPublication: boolean;
   selectedProgramId: string;
   selectedActivityVersionId: string;
@@ -221,6 +222,7 @@ export function CreditexEvidencePolicyGovernance({
   programs,
   refreshToken,
   onChanged,
+  canEditRules,
   canRequestPublication,
   selectedProgramId,
   selectedActivityVersionId,
@@ -731,7 +733,7 @@ export function CreditexEvidencePolicyGovernance({
 
       {loadState === "loaded" && (
         <>
-          <div className={styles.editorGrid}>
+          {canEditRules && <div className={styles.editorGrid}>
         <section className={styles.editor} id="creditex-policy-editor">
           <header>
             <h4>
@@ -1146,7 +1148,7 @@ export function CreditexEvidencePolicyGovernance({
             </div>
           </form>
         </section>
-      </div>
+      </div>}
 
       <section className={styles.reviewSection}>
         <header>
@@ -1176,7 +1178,7 @@ export function CreditexEvidencePolicyGovernance({
                 <code>{request.sealedSnapshotSha256}</code>
                 {request.blockReason && <small>{request.blockReason}</small>}
               </div>
-              <div className={styles.reviewActions}>
+              {canEditRules && <div className={styles.reviewActions}>
                 <button
                   type="button"
                   disabled={Boolean(busy) || request.canReview === false}
@@ -1192,7 +1194,7 @@ export function CreditexEvidencePolicyGovernance({
                 >
                   Reject
                 </button>
-              </div>
+              </div>}
             </article>
           ))}
           {!pendingRequests.length && (
@@ -1329,7 +1331,7 @@ export function CreditexEvidencePolicyGovernance({
                     </a>
                   </div>
                   <div className={styles.policyActions}>
-                    {policy.publishState === "draft" && (
+                    {canEditRules && policy.publishState === "draft" && (
                       <>
                         <button
                           type="button"
@@ -1363,7 +1365,7 @@ export function CreditexEvidencePolicyGovernance({
                         </button>
                       </>
                     )}
-                    {policy.publishState === "published" && (
+                    {canEditRules && policy.publishState === "published" && (
                       <button
                         type="button"
                         className={styles.danger}
@@ -1417,7 +1419,7 @@ export function CreditexEvidencePolicyGovernance({
                           ))}
                         </div>
                       </div>
-                      {policy.publishState === "draft" && (
+                      {canEditRules && policy.publishState === "draft" && (
                         <div className={styles.requirementActions}>
                           <button
                             type="button"
