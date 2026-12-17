@@ -1497,7 +1497,12 @@ export async function purgeLocalData() {
     try {
       await SQLite.deleteDatabaseAsync(DATABASE_NAME);
     } catch (error) {
-      if (!(error instanceof Error && 'code' in error && error.code === 'ERR_DATABASE_NOT_FOUND')) throw error;
+      if (!(error instanceof Error) || !('code' in error)) throw error;
+      // Expo SQLite on iOS also uses this code for open files and failed deletes.
+      const missingOnIOS = error.code === 'E_SQLITE_DELETE_DATABASE'
+        && /(?:^|Caused by: )Database \/[^\r\n]+\/SQLite\/[^/\r\n]+ not found$/.test(error.message)
+        && error.message.endsWith(`/${DATABASE_NAME} not found`);
+      if (error.code !== 'ERR_DATABASE_NOT_FOUND' && !missingOnIOS) throw error;
     }
     await SecureStore.deleteItemAsync(DATABASE_KEY_NAME);
     await SecureStore.deleteItemAsync(DATABASE_OWNER_KEY);

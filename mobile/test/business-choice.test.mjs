@@ -301,6 +301,26 @@ test('first login with no SQLite file completes cleanup before claiming the new 
   assert.deepEqual(h.events, ['aea-field.db', 'key', 'owner', 'files', 'evidence key']);
 });
 
+test('iOS first login accepts the missing local file but preserves keys for other SQLite delete failures', async () => {
+  const path = '/private/var/mobile/Containers/Data/Application/test/Documents/SQLite/aea-field.db';
+  const failure = reason => Object.assign(new Error("Calling the 'deleteDatabaseAsync' function has failed\n→ Caused by: " + reason),
+    { code: 'E_SQLITE_DELETE_DATABASE' });
+  const h = purgeHarness(failure(`Database ${path} not found`));
+  await h.purge();
+  assert.deepEqual(h.events, ['aea-field.db', 'key', 'owner', 'files', 'evidence key']);
+  for (const reason of [
+    `Unable to delete database ${path} that is currently open. Close it prior to deletion`,
+    `Unable to delete the database file for ${path} database`,
+    'Database /Documents/SQLite/other.db not found',
+    'Unknown storage error',
+  ]) {
+    const error = failure(reason);
+    const other = purgeHarness(error);
+    await assert.rejects(other.purge(), caught => caught === error);
+    assert.deepEqual(other.events, ['aea-field.db']);
+  }
+});
+
 test('an open database, failed deletion or unknown storage error retains ownership and keys', async () => {
   for (const code of ['ERR_DELETE_DATABASE', 'ERR_DELETE_DATABASE_FILE', undefined]) {
     const failure = Object.assign(new Error('delete failed'), { code });
