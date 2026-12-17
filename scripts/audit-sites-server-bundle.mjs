@@ -62,7 +62,16 @@ function builtEntrySource(entryKey) {
   return fs.readFileSync(path.join(root, "dist", "server", file), "utf8");
 }
 
-const eagerWorkerEntries = collectStaticEntries(workerEntryKey);
+const startupEntries = collectStaticEntries(workerEntryKey);
+const applicationKey = Object.keys(serverManifest).find(key => serverManifest[key].name === "worker-application");
+if (!applicationKey) throw new Error("Sites server bundle audit failed: application chunk is missing.");
+const startupBytes = [...startupEntries].reduce((total, key) => total + entryBytes(key), 0);
+if (startupBytes > 250_000 || startupEntries.has(applicationKey) ||
+    ![...startupEntries].some(key => serverManifest[key].dynamicImports?.includes(applicationKey))) {
+  throw new Error(`Sites server bundle audit failed: worker must defer the application (startup ${startupBytes} bytes).`);
+}
+// Retain all existing budgets and guarded imports for the full first request.
+const eagerWorkerEntries = collectStaticEntries(applicationKey, new Set(startupEntries));
 if (eagerWorkerEntries.size > 6) {
   throw new Error(`Sites server bundle audit failed: Worker startup resolves ${eagerWorkerEntries.size} modules; budget is 6.`);
 }
@@ -222,5 +231,5 @@ for (const migration of sourceMigrations) {
 }
 
 console.log(
-  `Sites server bundle audit passed: required Worker compatibility flags, no Node-only Fontkit runtime markers, ${sourceMigrations.length} exact migrations and guarded PDF loading. Eager Worker graph ${eagerWorkerBytes} bytes; deferred quote PDF module ${quotePdfModuleBytes} bytes; deferred shared PDF runtime ${deferredPdfRuntimeBytes} bytes.`,
+  `Sites server bundle audit passed: required Worker compatibility flags, no Node-only Fontkit runtime markers, ${sourceMigrations.length} exact migrations and guarded PDF loading. Startup ${startupBytes} bytes; first request graph ${eagerWorkerBytes} bytes; deferred quote PDF module ${quotePdfModuleBytes} bytes; deferred shared PDF runtime ${deferredPdfRuntimeBytes} bytes.`,
 );

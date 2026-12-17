@@ -27,11 +27,10 @@ export default defineConfig(async (): Promise<UserConfig> => {
                   minSize: 0,
                   includeDependenciesRecursively: true,
                 }, {
-                  // A stateless Worker otherwise resolves dozens of shared
-                  // modules before even a trivial API can begin. Co-locate the
-                  // already-eager graph while keeping on-demand modules separate.
-                  name: "worker-startup",
-                  tags: ["$initial"],
+                  // Load a single application chunk on the first event instead of
+                  // resolving every route and cron handler during isolate startup.
+                  name: "worker-application",
+                  test: /[\\/]worker[\\/]index\.ts$/,
                   priority: 20,
                   minSize: 0,
                   includeDependenciesRecursively: true,
@@ -67,7 +66,7 @@ export default defineConfig(async (): Promise<UserConfig> => {
       cloudflare({
         viteEnvironment: { name: "rsc", childEnvironments: ["ssr"] },
         config: {
-          main: "./worker/index.ts",
+          main: "./worker/entry.ts",
           compatibility_flags: [
             "nodejs_compat",
             "global_fetch_strictly_public",
