@@ -63,8 +63,14 @@ test('review service isolates devices and runs real field, job, form and chat AP
   const inbox = await read(await call('trade-messages'));
   assert.equal(inbox.threads.length,1);
   assert.match(inbox.threads[0].latest,/Welcome to the review workspace/);
+  const prefs=await read(await call('trade-push?deviceId='+device));
+  assert.equal(prefs.native.registered,false);
+  assert.equal((await call('trade-push?deviceId=different-device')).status,403);
+  assert.equal((await call('trade-push?deviceId='+device,first,device,{method:'POST'})).status,403);
+  assert.equal(inbox.canUseSms,false);
   const secondDevice='device-other-review-02';
   const other=await read(await login(secondDevice));
+  assert.equal((await call('trade-sms?customerId=office-customer&workOrderId=office-job',other,secondDevice)).status,403);
   assert.notEqual(other.principal.memberId,first.principal.memberId);
   assert.ok([401,403].includes((await call('field/access',other,device)).status));
   const otherSync=await read(await call('trade-team/sync',other,secondDevice));
@@ -222,15 +228,60 @@ test('verified named login supports assigned office drafts and a separate Credit
     business=await office('trade-businesses');
   }
   assert.equal((await read(business)).businesses[0].memberId,'office-review');
+  // Exercise the upgrade path from the deployed version, which already has these rows.
+  await f.db.batch([
+    f.db.prepare("UPDATE trade_team_members SET can_manage_price_book=0,can_send_sms=0 WHERE id='office-review'"),
+    f.db.prepare("UPDATE trade_crm_customers SET phone='' WHERE id='office-customer'"),
+    f.db.prepare("DELETE FROM trade_sms_connections WHERE id='sample-local'"),
+  ]);
   const access=await read(await office('field/access'));
   assert.equal(access.permissions.canManageInvoices,true);
   assert.equal(access.permissions.canManageQuotes,true);
   assert.equal(access.permissions.canCreateJobs,true);
+  assert.equal(access.permissions.canManagePriceBook,true);
+  const item={action:'create',itemType:'labour',name:'Sample visit',description:'Sample visit',
+    unitLabel:'each',supplierCost:'0',sellPrice:'120',taxCode:'gst'};
+  const created=await read(await office('trade-price-book',item),201);
+  assert.equal(created.item.name,item.name);
+  assert.equal((await office('trade-price-book',{...item,action:'delete'})).status,403);
   assert.equal(access.permissions.canSendQuotes,false);
   const registration={deviceId:'device-review-office-01',platform:'android',appVersion:'1.3.4',deviceName:'Sample',
     pushToken:'',pushProvider:'fcm',nativeCallCapable:false,voipPushToken:''};
   assert.equal((await office('trade-team/devices',{...registration,deviceId:device})).status,403);
   assert.equal((await read(await office('trade-team/devices',registration),201)).registered,true);
+  const settings=await read(await office('trade-push?deviceId='+registration.deviceId));
+  assert.equal(settings.native.registered,false);
+  assert.equal((await office('trade-push?deviceId=unrelated')).status,403);
+  const mail=(path,body)=>office(path,body,auth,{'x-tlink-business':'store-review'});
+  const inbox=await read(await mail('trade-messages?search=&page=1'));
+  assert.equal(inbox.canUseSms,true);
+  const contacts=await read(await mail('trade-messages?view=customers&page=1'));
+  assert.equal(contacts.customerThreads.length,1);
+  const {customerId,workOrderId}=contacts.customerThreads[0];
+  assert.equal(workOrderId,'office-job');
+  const smsPath='trade-sms?customerId='+customerId+'&workOrderId='+workOrderId;
+  const smsPost=body=>mail('trade-sms',{customerId,workOrderId,...body});
+  const sms={action:'send',requestId:'test-review-service-message',body:'Sample arrival update'};
+  assert.equal((await read(await mail(smsPath))).consent,'required');
+  assert.equal((await smsPost({action:'consent',consentNote:'short'})).status,400);
+  assert.equal((await smsPost(sms)).status,403);
+  assert.equal((await smsPost({action:'connect'})).status,403);
+  assert.equal((await smsPost({...sms,workOrderId:'another-job'})).status,403);
+  assert.equal((await smsPost({action:'consent',consentNote:'Sample customer requested a service update'})).status,200);
+  const stored=await read(await smsPost(sms));
+  assert.equal(stored.message.status,'canceled');
+  assert.equal((await read(await smsPost(sms))).message.id,stored.message.id);
+  assert.equal((await smsPost({...sms,body:'Different request'})).status,409);
+  assert.equal((await smsPost({...sms,body:'x'.repeat(481)})).status,400);
+  const history=await read(await mail(smsPath));
+  assert.equal(history.messages.length,1);
+  assert.match(history.messages[0].body,/Sample arrival update/);
+  assert.match(history.connection.number,/sample/i);
+  assert.equal((await f.db.prepare("SELECT COUNT(*) n FROM trade_sms_messages WHERE provider_message_sid<>'' OR status<>'canceled'").first()).n,0);
+  assert.equal((await office(smsPath)).status,403);
+  assert.equal((await mail("trade-messages?view=thread&threadId=another")).status,403);
+  assert.equal((await mail('trade-messages',{action:'send',body:'Not a team message'})).status,403);
+  assert.equal((await office(smsPath,null,auth,{'x-tlink-business':'store-review','x-aea-device-id':'unknown-device-01'})).status,403);
   const synced=await read(await office('trade-team/sync?deviceId='+registration.deviceId));
   assert.equal(synced.changes.length,1);
   assert.equal(synced.changes[0].entity.id,'office-job');
@@ -263,6 +314,30 @@ test('verified named login supports assigned office drafts and a separate Credit
   const bill=await read(await commercial('trade-quick-invoices',{action:'create_draft',dueAt:date,discountCents:0,
     lines:[{description:'Sample assessment',unitPriceCentsExGst:10000,taxCode:'gst',priceBookItemId:''}]}),201);
   assert.equal(bill.invoice.status,'draft');
+  const invoicePreview={workOrderId:'office-job',action:'retry_delivery',invoiceId:bill.invoice.id,
+    consentConfirmed:true,expectedRevision:bill.invoice.revision,expectedRecipient:'sample@example.invalid'};
+  assert.equal((await mail('trade-quick-invoices',{...invoicePreview,expectedRecipient:'real@example.com'})).status,403);
+  assert.equal((await mail('trade-quick-invoices',{...invoicePreview,expectedRevision:0})).status,403);
+  assert.equal((await office('trade-quick-invoices',invoicePreview)).status,403);
+  const copy=await read(await mail('trade-quick-invoices',invoicePreview));
+  assert.match(copy.invoice.deliveryStatus,/No email sent/);
+  assert.equal(copy.invoice.status,'draft');
+  const saved=await read(await mail('trade-quotes',{action:'save_draft',workOrderId:'office-job',validUntil:date,
+    expectedVersionId:draft.quote.versions[0].id,expectedUpdatedAt:draft.quote.versions[0].updatedAt,
+    lines:[{description:'Sample assessment',quantity:'1',unitPrice:'100',taxCode:'gst',lineType:'product',sectionHeading:'Included work'}],
+    choices:[],terms:'Sample service',customerMessage:'Sample only',customerEmail:'sample@example.invalid'}));
+  assert.equal(saved.access.canSendQuotes,true);
+  const version=saved.quote.versions.find(v=>v.id===saved.quote.editableDraft.id);
+  const quotePreview={workOrderId:'office-job',action:'issue_quote',quoteVersionId:version.id,
+    expectedUpdatedAt:version.updatedAt,consentConfirmed:true};
+  assert.equal((await mail('trade-quotes',{...quotePreview,consentConfirmed:false})).status,403);
+  assert.equal((await mail('trade-quotes',{...quotePreview,quoteVersionId:'other'})).status,403);
+  assert.equal((await mail('trade-quotes',{...quotePreview,expectedUpdatedAt:'stale'})).status,403);
+  assert.equal((await mail('trade-quotes',{...quotePreview,action:'send_quote'})).status,403);
+  const receipt=await read(await mail('trade-quotes',quotePreview));
+  assert.match(receipt.delivery.message,/No email sent/);
+  assert.equal(receipt.quote.versions[0].status,'draft');
+  assert.equal((await read(await office('field/access'))).permissions.canSendQuotes,false);
   await f.db.prepare("UPDATE compliance_organisations SET created_by_uid='other' WHERE id='org_creditex_au'").run();
   assert.equal((await office('creditex/app-access')).status,403);
   assert.equal((await office('trade-businesses')).status,403);

@@ -8,6 +8,9 @@ import { prepareNamedWorkspace } from "./named-workspace";
 import type { Route } from "./worker";
 import * as businesses from "../src/app/api/trade-businesses/route";
 import * as quotes from "../src/app/api/trade-quotes/route";
+import { sampleMessages } from "./sample-messages";
+import { captureSampleDocument, sampleQuoteOptions } from "./sample-documents";
+import * as prices from "../src/app/api/trade-price-book/route";
 import * as invoices from "../src/app/api/trade-quick-invoices/route";
 import * as crm from "../src/app/api/trade-crm/route";
 import * as localities from "../src/app/api/address-localities/route";
@@ -20,6 +23,7 @@ import * as notifications from "../src/app/api/creditex/notifications/route";
 import * as portal from "../src/app/api/portal-team-workspace/route";
 
 const namedRoutes = new Map<string, Route>([
+  ["/api/trade-sms",{GET:sampleMessages,POST:sampleMessages}],
   ["/api/trade-businesses",{GET:businesses.GET}],
   ["/api/creditex/app-access",{GET:creditex.GET}],
   ["/api/creditex/customers",{GET:customers.GET}],
@@ -28,6 +32,7 @@ const namedRoutes = new Map<string, Route>([
   ["/api/creditex/notifications",notifications],
   ["/api/portal-team-workspace",portal],
   ["/api/trade-quotes",quotes],
+  ["/api/trade-price-book",{POST:prices.POST}],
   ["/api/trade-quick-invoices",invoices],
   ["/api/trade-crm",crm],
   ["/api/address-localities",localities],
@@ -35,9 +40,10 @@ const namedRoutes = new Map<string, Route>([
 ]);
 const officePaths = new Set(["/api/field/access","/api/field/job-options","/api/field/job-activities",
   "/api/trade-team/devices","/api/trade-team/sync","/api/trade-job-form-library","/api/trade-job-forms",
-  "/api/trade-training","/api/trade-personal-profile"]);
+  "/api/trade-training","/api/trade-personal-profile","/api/trade-push","/api/trade-messages"]);
 const allowedActions = new Map<string, string[]>([
   ["/api/trade-quotes",["save_draft"]],
+  ["/api/trade-price-book",["create"]],
   ["/api/trade-quick-invoices",["create_draft","correct_draft","create_from_quote"]],
   ["/api/trade-crm",["find_field_customer_by_email","create_scheduled_job"]],
   ["/api/creditex/notifications",["read"]],
@@ -53,6 +59,10 @@ export async function namedReviewRequest(request: Request, reference: string, fi
   if (path === "/api/portal-team-workspace" && url.searchParams.get("workspace") !== "creditex") return deny();
   if (path === "/api/trade-crm" && method === "GET"
     && (url.searchParams.get("mode") !== "index" || url.searchParams.get("resource") !== "jobs")) return deny();
+  const messages = path === "/api/trade-messages" || path === "/api/trade-sms";
+  if (messages && request.headers.get("x-tlink-business") !== "store-review") return deny();
+  if (path === "/api/trade-messages" && (method !== "GET" || url.searchParams.has("threadId")
+    || !["","unread","customers"].includes(url.searchParams.get("view") || ""))) return deny();
   const handler = (officePaths.has(path) ? fieldRoutes : namedRoutes).get(path)?.[method];
   if (!handler) return deny();
   try {
@@ -66,13 +76,14 @@ export async function namedReviewRequest(request: Request, reference: string, fi
     for (const name of Array.from(headers.keys())) if (name.startsWith("x-tlink-review-")) headers.delete(name);
     // A phone can test both sign-in flows. A real device record belongs to one team member,
     // so give named sign-in a distinct device identity inside this isolated database.
-    if (path === "/api/trade-team/devices" || path === "/api/trade-team/sync") {
+    if (path === "/api/trade-team/devices" || path === "/api/trade-team/sync" || path === "/api/trade-push" || messages) {
       const id = headers.get("x-aea-device-id") || "";
       if (!MOBILE_CLIENT_ID_PATTERN.test(id) || (url.searchParams.has("deviceId") && url.searchParams.get("deviceId") !== id)) return deny();
       const bytes = await crypto.subtle.digest("SHA-256",new TextEncoder().encode("office:"+id));
       const deviceId = "office-" + Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2,"0")).join("");
       headers.set("x-aea-device-id",deviceId);
       if (url.searchParams.has("deviceId")) url.searchParams.set("deviceId",deviceId);
+      if (messages) return handler(new Request(request,{headers}));
       if (method === "GET") return handler(new Request(url,{headers}));
       const packet: unknown = await readBoundedJsonRequest(request, 1024 * 1024);
       if (!packet || typeof packet !== "object" || !("deviceId" in packet) || packet.deviceId !== id) return deny();
@@ -82,12 +93,19 @@ export async function namedReviewRequest(request: Request, reference: string, fi
       return handler(new Request(url,{method,headers,body:JSON.stringify(payload)}));
     }
     const actions = allowedActions.get(path);
+    let sampleQuote = path === "/api/trade-quotes" && url.searchParams.get("workOrderId") === "office-job";
     if (method === "POST" && actions) {
       const body: unknown = await readBoundedJsonRequest(request.clone(), 512 * 1024);
-      if (!body || typeof body !== "object" || !("action" in body) ||
-        typeof body.action !== "string" || !actions.includes(body.action)) return deny();
+      if (!body || typeof body !== "object" || !("action" in body) || typeof body.action !== "string") return deny();
+      if ((path === "/api/trade-quotes" && body.action === "issue_quote") ||
+        (path === "/api/trade-quick-invoices" && body.action === "retry_delivery"))
+        return captureSampleDocument(new Request(request,{headers}),body);
+      if (!actions.includes(body.action)) return deny();
+      sampleQuote = path === "/api/trade-quotes" && "workOrderId" in body && body.workOrderId === "office-job";
     }
-    return handler(new Request(request, {headers}));
+    const response = await handler(new Request(request, {headers}));
+    return sampleQuote && request.headers.get("x-tlink-business") === "store-review"
+      ? sampleQuoteOptions(response) : response;
   } catch (error) {
     if (error instanceof Error && error.message.startsWith("CREDITEX_SCHEMA_GUARDS_INSTALLING:")) {
       return Response.json({ok:false,code:"CREDITEX_SCHEMA_GUARDS_INSTALLING"},{status:503});

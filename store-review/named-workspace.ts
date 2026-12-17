@@ -8,8 +8,8 @@ import type { FirebaseIdentity } from "../src/lib/firebase-server";
 export async function prepareNamedWorkspace(identity: FirebaseIdentity) {
   const db = getD1();
   const office = "office-review";
-  const exists = await db.prepare("SELECT member_uid FROM trade_team_members WHERE id=? AND owner_uid='store-review'")
-    .bind(office).first<{member_uid:string}>();
+  const exists = await db.prepare("SELECT member_uid,can_manage_price_book,can_send_sms FROM trade_team_members WHERE id=? AND owner_uid='store-review'")
+    .bind(office).first<{member_uid:string;can_manage_price_book:number;can_send_sms:number}>();
   // Migration 0097 provisions the partner in this private database. Never create a
   // second partner or attach the reviewer to an independently configured organisation.
   const organisation = await db.prepare(`SELECT id FROM compliance_organisations
@@ -19,7 +19,28 @@ export async function prepareNamedWorkspace(identity: FirebaseIdentity) {
       AND id NOT IN ('review-auditor','review-guide'))`)
     .bind(CREDITEX_PARTNER_ORGANISATION_CODE).first<{id:string}>();
   if (!organisation) return false;
-  if (exists) return exists.member_uid === identity.uid;
+  async function prepareSampleTools() {
+    // Only the seeded fictional customer is available to the local inbox. Both
+    // telephone numbers are from ACMA's reserved range for creative works.
+    const time = new Date().toISOString();
+    await db.batch([
+      db.prepare(`UPDATE trade_team_members SET can_manage_price_book=1,can_send_sms=1
+        WHERE id=? AND owner_uid='store-review' AND member_uid=? AND status='active' AND can_view_price_book=1`)
+        .bind(office,identity.uid),
+      db.prepare(`UPDATE trade_crm_customers SET phone='0491570006' WHERE id='office-customer'
+        AND firebase_uid='store-review' AND customer_number='DEMO-OFFICE' AND phone=''`),
+      db.prepare(`INSERT INTO trade_sms_connections
+        (id,firebase_uid,account_sid,account_label,account_type,number_sid,phone_number,encrypted_credentials,
+         callback_url,status,created_at,updated_at)
+        VALUES ('sample-local','store-review','','Sample inbox','local','','+61491570156','','','connected',?,?)
+        ON CONFLICT(id) DO NOTHING`).bind(time,time),
+    ]);
+  }
+  if (exists) {
+    if (exists.member_uid !== identity.uid) return false;
+    if (!exists.can_manage_price_book || !exists.can_send_sms) await prepareSampleTools();
+    return true;
+  }
   const now = new Date().toISOString();
   const activity = GOVERNMENT_ACTIVITY_TEMPLATES.find(a => a.programCode === "VEU" && a.registryActivityCode === "1");
   const program = GOVERNMENT_PROGRAM_TEMPLATES.find(p => p.programCode === "VEU");
@@ -73,5 +94,6 @@ export async function prepareNamedWorkspace(identity: FirebaseIdentity) {
         planned.activity.registryActivityCode,planned.activity.serviceCategory,now,planned.snapshot.catalogueReviewedOn,
         snapshot,hash,identity.uid,now,now),
   ]);
+  await prepareSampleTools();
   return true;
 }

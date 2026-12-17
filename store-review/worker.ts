@@ -17,6 +17,7 @@ import * as tradeJobForms from "../src/app/api/trade-job-forms/route";
 import * as tradeJobFormLibrary from "../src/app/api/trade-job-form-library/route";
 import * as tradeFormTemplates from "../src/app/api/trade-form-templates/route";
 import * as tradeMessages from "../src/app/api/trade-messages/route";
+import * as tradePush from "../src/app/api/trade-push/route";
 import * as tradeMessageMedia from "../src/app/api/trade-message-media/route";
 import * as tradeTeamPresence from "../src/app/api/trade-team-presence/route";
 import * as tradeTeamCalls from "../src/app/api/trade-team-calls/route";
@@ -48,6 +49,7 @@ const routes = new Map<string, Route>([
   ["/api/trade-job-form-library", tradeJobFormLibrary],
   ["/api/trade-form-templates", tradeFormTemplates],
   ["/api/trade-messages", tradeMessages],
+  ["/api/trade-push", { GET:tradePush.GET }],
   ["/api/trade-message-media", tradeMessageMedia],
   ["/api/trade-team-presence", tradeTeamPresence],
   ["/api/trade-team-calls", tradeTeamCalls],
@@ -74,6 +76,8 @@ export default {
     if (business !== null && (!named || business !== "store-review")) return deny();
     const path = new URL(request.url).pathname;
     const { method } = request;
+    if (path === "/api/trade-push" && (!request.headers.get("x-aea-device-id")
+      || new URL(request.url).searchParams.get("deviceId") !== request.headers.get("x-aea-device-id"))) return deny();
     if (path === "/api/field/session" && method === "POST" && !request.headers.has("authorization")) {
       return startReview(request, reference);
     }
