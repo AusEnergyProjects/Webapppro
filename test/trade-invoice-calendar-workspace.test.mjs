@@ -4,6 +4,10 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import {
+  INVOICE_REGISTER_PAGE_SIZE,
+  invoiceRegisterDisplay,
+  invoiceRegisterMetrics,
+  invoiceRegisterOffset,
   projectTradeInvoiceRegisterFinance,
   TRADE_INVOICE_REGISTER_HANDOFF_JOIN_SQL,
 } from "../src/lib/trade-invoice-register.ts";
@@ -44,6 +48,71 @@ test("invoices live in Finance over existing owner-scoped records", () => {
   assert.match(invoiceUi, /Acceptance recorded\. Confirm the existing invoice before payment\./);
   assert.match(invoiceUi, /onDoubleClick=\{\(\) => onOpenJob\(item\.id\)\}/);
   assert.match(finance, /onOpenJob\(id, "invoice"\)/);
+});
+
+test("only issued balances count as outstanding, including partial receipts and credits", () => {
+  const rows = [
+    { accepted_total_cents: 20000, invoice_status: "not_started" },
+    { quick_invoice_number: "Q1", quick_total_cents: 20000, quick_invoice_status: "draft" },
+    { quick_invoice_number: "Q2", quick_total_cents: 20000, quick_invoice_status: "issued", paid_value_cents: 2500 },
+    { quick_invoice_number: "Q3", quick_total_cents: 20000, quick_invoice_status: "part_credited", quick_credited_cents: 4500 },
+    { quick_invoice_number: "Q4", quick_total_cents: 20000, quick_invoice_status: "credited", quick_credited_cents: 20000 },
+    { accounting_document_id: "1", accounting_status: "void", accounting_amount_cents: 50000 },
+    { accounting_document_id: "2", accounting_status: "paid", accounting_amount_cents: 50000 },
+    { accounting_document_id: "3", accounting_status: "overdue", accounting_amount_cents: 50000, accounting_paid_amount_cents: 10000 },
+    { accepted_invoice_number: "A1", accepted_invoice_status: "issued", accepted_invoice_total_cents: 20000 },
+    { accepted_total_cents: 25000, invoice_status: "issued", invoiced_value_cents: 15000 },
+    { invoice_status: "issued", invoiced_value_cents: 0, accepted_total_cents: 30000 },
+    { invoice_status: "draft", invoiced_value_cents: 10000 },
+    { quick_invoice_number: "Q5", quick_total_cents: 20000, quick_invoice_status: "draft", quick_delivery_status: "failed" },
+  ];
+  const invoices = rows.map(row => invoiceRegisterDisplay(row, projectTradeInvoiceRegisterFinance(row)));
+  assert.deepEqual(invoices.map(item => [item.status, item.outstandingCents]), [
+    ["ready", 0], ["draft", 0], ["part_paid", 17500], ["part_credited", 15500], ["credited", 0],
+    ["void", 0], ["paid", 0], ["overdue", 40000], ["issued", 20000], ["issued", 15000],
+    ["issued", 0], ["draft", 0], ["attention", 0],
+  ]);
+  assert.deepEqual(invoiceRegisterMetrics(invoices), { ready: 1, paid: 1, attention: 2, outstandingCents: 108000 });
+});
+
+test("invoice pages use bounded numeric offsets, deterministic ties and explicit partial totals", () => {
+  assert.equal(invoiceRegisterOffset(new URLSearchParams()), 0);
+  for (const offset of ["0", "250", "500"]) assert.equal(invoiceRegisterOffset(new URLSearchParams({offset})), Number(offset));
+  for (const offset of ["", "-250", "1", "25e1", "250.00", "999999999999"]) assert.equal(invoiceRegisterOffset(new URLSearchParams({offset})), null);
+  assert.match(invoiceRoute, /w\.updated_at DESC, w\.id DESC LIMIT \? OFFSET \?/);
+  assert.match(invoiceRoute, /bind\(identity.uid, INVOICE_REGISTER_PAGE_SIZE \+ 1, offset\)/);
+  assert.match(invoiceUi, /Totals and search cover/);
+  assert.match(invoiceUi, /Load more jobs/);
+  assert.match(invoiceUi, /invoiceRegisterMetrics\(records\)/);
+  assert.match(invoiceUi, /byId\.set\(item.id, item\)/);
+});
+
+test("a second register page returns the final owner job without duplicating same-time records", async () => {
+  const { migratedDataforceSqlite } = await import("./helpers/trade-dataforce-database.mjs");
+  const { sqlite } = migratedDataforceSqlite();
+  try {
+    const insert = sqlite.prepare(`INSERT INTO trade_work_orders
+      (id, firebase_uid, partner_type, work_number, title, created_at, updated_at)
+      VALUES (?, ?, 'installer', ?, 'Test visit', '2026-12-01', '2026-12-01')`);
+    for (let index = 0; index < 251; index++) insert.run(String(index), "owner", "T" + index);
+    insert.run("other", "different-business", "T999");
+    sqlite.exec(`INSERT INTO trade_crm_job_details
+      (id, work_order_id, firebase_uid, invoice_status, invoiced_value_cents, paid_value_cents, created_at, updated_at)
+      VALUES ('details', '0', 'owner', 'issued', 12345, 2000, '2026-12-01', '2026-12-01')`);
+    const sql = invoiceRoute.match(/getD1\(\)\.prepare\(`([^`]+)`\)/)[1]
+      .replace("${TRADE_INVOICE_REGISTER_HANDOFF_JOIN_SQL}", TRADE_INVOICE_REGISTER_HANDOFF_JOIN_SQL);
+    const query = sqlite.prepare(sql);
+    const first = query.all("owner", INVOICE_REGISTER_PAGE_SIZE + 1, 0);
+    assert.equal(first.length, 251);
+    const second = query.all("owner", INVOICE_REGISTER_PAGE_SIZE + 1, 250);
+    assert.equal(second.length, 1);
+    assert.equal(second[0].id, first[250].id);
+    const loaded = [...first.slice(0, 250), ...second];
+    assert.equal(new Set(loaded.map(row => row.id)).size, 251);
+    assert.equal(loaded.some(row => row.id === "other"), false);
+    const displayed = loaded.map(row => invoiceRegisterDisplay(row, projectTradeInvoiceRegisterFinance(row)));
+    assert.equal(invoiceRegisterMetrics(displayed).outstandingCents, 10345);
+  } finally { sqlite.close(); }
 });
 
 test("invoice register keeps an existing accounting invoice authoritative over a reconciliation record", () => {

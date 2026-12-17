@@ -1,3 +1,5 @@
+import { jobInvoicePaymentStatus } from "./trade-job-payment-status.ts";
+
 type InvoiceRegisterRow = Record<string, unknown>;
 
 export const TRADE_INVOICE_REGISTER_HANDOFF_JOIN_SQL = `LEFT JOIN trade_crm_commercial_handovers h
@@ -20,6 +22,47 @@ export const TRADE_INVOICE_REGISTER_HANDOFF_JOIN_SQL = `LEFT JOIN trade_crm_comm
   AND h.work_order_id = w.id
   AND h.firebase_uid = w.firebase_uid
   AND h.crm_customer_id = d.crm_customer_id`;
+
+export const INVOICE_REGISTER_PAGE_SIZE = 250;
+
+export function invoiceRegisterOffset(query: URLSearchParams) {
+  const offset = query.get("offset") ?? "0";
+  if (!/^(0|[1-9]\d{0,8})$/.test(offset) || Number(offset) % INVOICE_REGISTER_PAGE_SIZE) return null;
+  return Number(offset);
+}
+
+export function invoiceRegisterMetrics(invoices: readonly { status: string; outstandingCents: number }[]) {
+  return {
+    ready: invoices.filter(item => item.status === "ready").length,
+    attention: invoices.filter(item => item.status === "attention" || item.status === "overdue").length,
+    paid: invoices.filter(item => item.status === "paid").length,
+    outstandingCents: invoices.reduce((total, item) => total + item.outstandingCents, 0),
+  };
+}
+
+// A quote or a draft can have a total before the customer owes anything.
+// Leave the reconciliation projection unchanged for other consumers.
+export function invoiceRegisterDisplay(row: InvoiceRegisterRow, finance: ReturnType<typeof projectTradeInvoiceRegisterFinance>) {
+  const source = row.quick_invoice_number ? "quick" : row.accounting_document_id ? "accounting"
+    : row.accepted_invoice_number && row.accepted_invoice_status === "issued" ? "accepted" : "manual";
+  const sourceStatus = source === "quick" ? row.quick_invoice_status
+    : source === "accounting" ? row.accounting_status
+    : source === "accepted" ? "issued" : row.invoice_status;
+  const totalCents = source === "manual" && sourceStatus && sourceStatus !== "not_started"
+    ? cents(row.invoiced_value_cents) : finance.totalCents;
+  const payment = jobInvoicePaymentStatus({
+    invoiceStatus: String(sourceStatus || "not_started"),
+    invoicedValueCents: totalCents, paidValueCents: finance.paidCents,
+  });
+  const status = finance.status === "attention" || payment?.status === "unavailable" ? "attention"
+    : !payment || payment.status === "not_started" ? (totalCents > 0 ? "ready" : "not_ready")
+    : sourceStatus === "part_credited" && payment.status !== "paid" ? "part_credited"
+    : payment.status;
+  return {
+    ...finance, status, totalCents,
+    outstandingCents: payment?.tone === "pending" ? Math.max(0, totalCents - finance.paidCents) : 0,
+  };
+}
 
 const cents = (value: unknown) => {
   const parsed = Number(value || 0);

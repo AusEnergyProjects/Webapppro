@@ -2,6 +2,10 @@ import { getD1 } from "../../../../db";
 import { adminJson, sameOrigin } from "@/lib/admin-server";
 import { requireInstallerOperations } from "@/lib/trade-integrations-server";
 import {
+  INVOICE_REGISTER_PAGE_SIZE,
+  invoiceRegisterDisplay,
+  invoiceRegisterMetrics,
+  invoiceRegisterOffset,
   projectTradeInvoiceRegisterFinance,
   TRADE_INVOICE_REGISTER_HANDOFF_JOIN_SQL,
 } from "@/lib/trade-invoice-register";
@@ -22,6 +26,8 @@ export async function GET(request: Request) {
   if (!sameOrigin(request)) return adminJson({ ok: false, error: "Request origin was not accepted." }, 403);
   try {
     const identity = await requireInstallerOperations(request);
+    const offset = invoiceRegisterOffset(new URL(request.url).searchParams);
+    if (offset === null) return adminJson({ ok: false, error: "Invalid invoice page." }, 400);
     const result = await getD1().prepare(`SELECT w.id, w.work_number, w.title, w.stage, w.updated_at,
         d.customer_source, d.invoice_status, d.invoiced_value_cents, d.paid_value_cents, d.payment_due_at,
         c.first_name, c.last_name, c.business_name,
@@ -53,13 +59,14 @@ export async function GET(request: Request) {
       WHERE w.firebase_uid = ? AND w.partner_type = 'installer' AND w.record_status = 'active'
       ORDER BY CASE WHEN a.status IN ('error', 'overdue') THEN 0
                     WHEN COALESCE(h.total_cents, 0) > COALESCE(d.paid_value_cents, 0) THEN 1 ELSE 2 END,
-        w.updated_at DESC LIMIT 250`).bind(identity.uid).all<Record<string, unknown>>();
-    const invoices = result.results.map((row) => {
+        w.updated_at DESC, w.id DESC LIMIT ? OFFSET ?`)
+      .bind(identity.uid, INVOICE_REGISTER_PAGE_SIZE + 1, offset).all<Record<string, unknown>>();
+    const invoices = result.results.slice(0, INVOICE_REGISTER_PAGE_SIZE).map((row) => {
       const protectedJob = row.customer_source === "platform_private";
       const customerName = protectedJob
         ? "Australian Energy Assessments protected customer"
         : String(row.business_name || [row.first_name, row.last_name].filter(Boolean).join(" ") || "Customer not linked");
-      const finance = projectTradeInvoiceRegisterFinance(row);
+      const finance = invoiceRegisterDisplay(row, projectTradeInvoiceRegisterFinance(row));
       return {
         id: row.id, workNumber: row.work_number, title: row.title, customerName, protectedJob,
         stage: row.stage, invoiceStatus: row.invoice_status || "not_started",
@@ -69,12 +76,8 @@ export async function GET(request: Request) {
     return adminJson({
       ok: true,
       invoices,
-      metrics: {
-        ready: invoices.filter((item) => item.status === "ready").length,
-        attention: invoices.filter((item) => item.status === "attention" || item.status === "overdue").length,
-        paid: invoices.filter((item) => item.status === "paid").length,
-        outstandingCents: invoices.reduce((total, item) => total + item.outstandingCents, 0),
-      },
+      nextOffset: result.results.length > INVOICE_REGISTER_PAGE_SIZE ? offset + INVOICE_REGISTER_PAGE_SIZE : null,
+      metrics: invoiceRegisterMetrics(invoices),
     });
   } catch (error) { return invoiceError(error); }
 }
