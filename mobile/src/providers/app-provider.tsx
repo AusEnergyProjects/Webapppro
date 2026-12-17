@@ -241,13 +241,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (generation !== authGeneration.current || switching.current) return;
         setUser(updated);
       }
-      setAccess(approvedAccess);
+      // Approval mounts screens and notification handlers that immediately use SQLite.
       await prepareLocalDataOwner(localOwnerKey);
+      if (generation !== authGeneration.current || switching.current) return;
+      setAccess(approvedAccess);
       const result = await runSync(verified.modes);
       if (generation !== authGeneration.current || switching.current) return;
       setSync((value) => ({ ...value, ...result, running: false, online: true }));
-      setJobs(await listJobs());
-      setAccess(approvedAccess);
+      const refreshed = await listJobs();
+      if (generation !== authGeneration.current || switching.current) return;
+      setJobs(refreshed);
     } catch (error) {
       if (generation !== authGeneration.current || switching.current) return;
       if (error instanceof ApiError && error.code.startsWith('BUSINESS_')) {

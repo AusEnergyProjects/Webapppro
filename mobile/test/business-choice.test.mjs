@@ -153,13 +153,16 @@ test('saved-work callback captures the original business and refuses the replace
   await assert.rejects(callback(), /Choose your business/);
 });
 
-function prepareHarness(counts) {
+function prepareHarness(counts, onPurge = async () => {}) {
   const source = ts.createSourceFile('database.ts', read('../src/lib/database.ts'), ts.ScriptTarget.Latest, true);
-  const fn = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'prepareLocalDataOwner');
+  const setup = source.statements.filter(node =>
+    (ts.isFunctionDeclaration(node) && ['prepareLocalDataOwner', 'prepareOwnerStorage'].includes(node.name?.text)) ||
+    (ts.isVariableStatement(node) && node.declarationList.declarations.some(decl => decl.name.getText(source) === 'preparingOwner'))
+  ).map(node => node.getText(source)).join('\n');
   const state = { owner: 'firebase:alex:business-a:member-1', purged: false };
   const secure = { getItemAsync: async () => state.owner, setItemAsync: async (_key, value) => { state.owner = value; }, WHEN_UNLOCKED_THIS_DEVICE_ONLY: '' };
   const prepare = new Function('SecureStore', 'DATABASE_OWNER_KEY', 'queueCounts', 'purgeLocalData', 'exports',
-    `${compile(fn.getText(source))}; return prepareLocalDataOwner;`)(secure, 'owner', async () => counts, async () => { state.purged = true; }, {});
+    `${compile(setup)}; return prepareLocalDataOwner;`)(secure, 'owner', async () => counts, async () => { state.purged = true; await onPurge(); }, {});
   return { prepare, state };
 }
 
@@ -176,6 +179,35 @@ test('fully synced cache is cleared before the new business owns the device data
   const h = prepareHarness({ actions: 0, uploads: 0, conflicts: 0 });
   await h.prepare('firebase:alex:business-b:member-2');
   assert.equal(h.state.purged, true); assert.equal(h.state.owner, 'firebase:alex:business-b:member-2');
+});
+
+test('overlapping sync and sign-in share one database transition and reject a competing owner', async () => {
+  let purges = 0;
+  const gate = Promise.withResolvers();
+  const h = prepareHarness({ actions: 0, uploads: 0, conflicts: 0 }, async () => { purges++; await gate.promise; });
+  const owner = 'field:business:worker';
+  h.state.owner = '';
+  const first = h.prepare(owner), second = h.prepare(owner);
+  await assert.rejects(h.prepare('field:other:worker'), /account is changing/);
+  assert.equal(h.state.owner, '');
+  gate.resolve();
+  await Promise.all([first, second]);
+  assert.equal(purges, 1);
+  assert.equal(h.state.owner, owner);
+  await h.prepare(owner);
+  assert.equal(purges, 1);
+});
+
+test('a failed local switch releases the guard without claiming the database', async () => {
+  let attempts = 0;
+  const h = prepareHarness({ actions: 0, uploads: 0, conflicts: 0 }, async () => {
+    if (++attempts === 1) throw new Error('storage locked');
+  });
+  h.state.owner = '';
+  await assert.rejects(h.prepare('field:business:worker'), /storage locked/);
+  assert.equal(h.state.owner, '');
+  await h.prepare('field:business:worker');
+  assert.equal(h.state.owner, 'field:business:worker');
 });
 
 function legacyHarness() {

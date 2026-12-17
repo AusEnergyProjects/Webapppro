@@ -1379,9 +1379,26 @@ export async function getJobCompletionQueueState(workOrderId: string): Promise<J
   };
 }
 
+// Sign-in, connectivity and background sync can request the same owner concurrently.
+let preparingOwner: { key: string; ready: Promise<void> } | null = null;
+
 export async function prepareLocalDataOwner(firebaseUid: string) {
   const ownerUid = firebaseUid.trim();
   if (!ownerUid) throw new Error('A signed-in account is required before opening local field data.');
+  if (preparingOwner) {
+    if (preparingOwner.key !== ownerUid) throw new Error('The local account is changing. Try again when it is ready.');
+    return preparingOwner.ready;
+  }
+  const ready = prepareOwnerStorage(ownerUid);
+  preparingOwner = { key: ownerUid, ready };
+  try {
+    await ready;
+  } finally {
+    preparingOwner = null;
+  }
+}
+
+async function prepareOwnerStorage(ownerUid: string) {
   const currentOwnerUid = await SecureStore.getItemAsync(DATABASE_OWNER_KEY);
   if (currentOwnerUid === ownerUid) return;
   if (currentOwnerUid) {
