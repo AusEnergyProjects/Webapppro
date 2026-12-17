@@ -146,7 +146,7 @@ export function TradeJobFormsPanel({ loadBusiness = true, loadSafety = true, tar
   const showLibrary = controlledLibraryOpen ?? libraryOpen ?? !result.forms?.length;
 
   return <div className="crm-job-forms">
-    {loadSafety && <div hidden={Boolean(page && page !== "safety")}><TradeSafetyChecksPanel target={target?.startsWith("safety:") ? target.slice(7) : undefined} user={user} workOrderId={workOrderId} readOnly={readOnly} canManageDelivery={canManageSafetyDelivery} refreshKey={libraryRevision} onChanged={onChanged} /></div>}
+    {loadSafety && <div hidden={Boolean(page && page !== "safety")}><TradeSafetyChecksPanel showList={!page || page === "safety"} target={target?.startsWith("safety:") ? target.slice(7) : undefined} user={user} workOrderId={workOrderId} readOnly={readOnly} canManageDelivery={canManageSafetyDelivery} refreshKey={libraryRevision} onChanged={onChanged} /></div>}
     <div hidden={Boolean(page && page !== "business")}>
       {loadBusiness && loading && <div className="crm-empty"><strong role="status">Opening forms...</strong></div>}
       <section className="crm-active-forms" id="job-files-business" tabIndex={-1}>

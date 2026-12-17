@@ -15,15 +15,15 @@ const safetyKinds: readonly SafetyCheckKind[] = ['electrical_visual', 'electrica
 type Result = { ok: boolean; error?: string; record?: SafetyCheckPresentation; records?: SafetyCheckPresentation[]; canManage?: boolean };
 const same = (left: ActivityAnswers, right: ActivityAnswers) => JSON.stringify(Object.entries(left).sort()) === JSON.stringify(Object.entries(right).sort());
 
-export function TradeSafetyChecksPanel({ target, user, workOrderId, readOnly = false, canManageDelivery = false, refreshKey = 0, onChanged }: {
-  target?: string; user: User; workOrderId: string; readOnly?: boolean; canManageDelivery?: boolean; refreshKey?: number; onChanged?: () => Promise<void>;
+export function TradeSafetyChecksPanel({ showList = true, target, user, workOrderId, readOnly = false, canManageDelivery = false, refreshKey = 0, onChanged }: {
+  showList?: boolean; target?: string; user: User; workOrderId: string; readOnly?: boolean; canManageDelivery?: boolean; refreshKey?: number; onChanged?: () => Promise<void>;
 }) {
   const business = useTradeBusiness();
-  return <SafetyChecks key={`${business?.ownerUid || user.uid}:${workOrderId}`} {...{target, user, workOrderId, readOnly, canManageDelivery, refreshKey, onChanged}} />;
+  return <SafetyChecks key={`${business?.ownerUid || user.uid}:${workOrderId}`} {...{showList, target, user, workOrderId, readOnly, canManageDelivery, refreshKey, onChanged}} />;
 }
 
-function SafetyChecks({ target, user, workOrderId, readOnly, canManageDelivery, refreshKey, onChanged }: {
-  target?: string; user: User; workOrderId: string; readOnly: boolean; canManageDelivery: boolean; refreshKey: number; onChanged?: () => Promise<void>;
+function SafetyChecks({ showList, target, user, workOrderId, readOnly, canManageDelivery, refreshKey, onChanged }: {
+  showList: boolean; target?: string; user: User; workOrderId: string; readOnly: boolean; canManageDelivery: boolean; refreshKey: number; onChanged?: () => Promise<void>;
 }) {
   const fetch = useTradeBusinessFetch();
   const [records, setRecords] = useState<SafetyCheckPresentation[]>([]);
@@ -32,7 +32,9 @@ function SafetyChecks({ target, user, workOrderId, readOnly, canManageDelivery, 
   const [openedFor, setOpenedFor] = useState('');
   const requested = useRef('');
   const [answers, setAnswers] = useState<ActivityAnswers>({});
-  const [canManage, setCanManage] = useState(false), [busy, setBusy] = useState('load');
+  const [canManage, setCanManage] = useState(false), [busy, setBusy] = useState('');
+  const [listVersion, setListVersion] = useState<number | null>(null);
+  const needsList = showList && !target;
   const [error, setError] = useState(''), [notice, setNotice] = useState(''), [section, setSection] = useState('');
   const [ink, setInk] = useState<Record<string, readonly CreditexActivityWorkPackSignatureStroke[]>>({});
   const [accepted, setAccepted] = useState<Record<string, boolean>>({});
@@ -47,13 +49,19 @@ function SafetyChecks({ target, user, workOrderId, readOnly, canManageDelivery, 
     return result;
   }, [fetch, user]);
   useEffect(() => {
+    if (!needsList) return;
     const controller = new AbortController();
     void request(`?workOrderId=${encodeURIComponent(workOrderId)}`, { signal: controller.signal })
-      .then(result => { if (!controller.signal.aborted) { setRecords(result.records || []); setCanManage(Boolean(result.canManage)); setError(''); } })
-      .catch(caught => { if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : 'The safety checks could not be loaded.'); })
-      .finally(() => { if (!controller.signal.aborted) setBusy(''); });
+      .then(result => {
+        if (controller.signal.aborted) return;
+        setRecords(result.records || []);
+        setCanManage(result.canManage === true);
+        setListVersion(refreshKey);
+        setError('');
+      })
+      .catch(caught => { if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : 'The safety checks could not be loaded.'); });
     return () => controller.abort();
-  }, [request, workOrderId, refreshKey]);
+  }, [request, workOrderId, refreshKey, needsList]);
   const dirty = Boolean(record && !same(answers, record.answers));
   const canEdit = canManage && (!readOnly || Boolean(record?.amendment && canManageDelivery));
   const writable = canEdit && record?.status === 'draft' && !record.signatures.length;
@@ -112,6 +120,8 @@ function SafetyChecks({ target, user, workOrderId, readOnly, canManageDelivery, 
     if (dirty) await saved();
     const result = await request(`?recordId=${encodeURIComponent(id)}`);
     if (!result.record || result.record.id !== id || result.record.workOrderId !== workOrderId) throw new Error('This safety check was not found on this job.');
+    setCanManage(result.canManage === true);
+    if (target) setListVersion(null);
     adopt(result.record); setOpenedFor(id);
     setSection(result.record.status === 'complete' ? 'Finish' : result.record.form.fields[0]?.section || 'Sign off');
     setInk({}); setAccepted({}); setGuidance(false);
@@ -150,7 +160,8 @@ function SafetyChecks({ target, user, workOrderId, readOnly, canManageDelivery, 
   }
 
   return <section id="job-files-safety" tabIndex={-1} className={styles.panel} aria-label="Official safety checks">
-    {!target && <>
+    {needsList && listVersion !== refreshKey && !error && <p role="status">Loading safety checks…</p>}
+    {needsList && listVersion === refreshKey && <>
     <header className={styles.heading}><h4>Electrical and gas safety checks</h4></header>
     {readOnly && !records.length && !busy && <p>No safety checks have been added to this job.</p>}
     <div className={styles.choices}>

@@ -124,6 +124,24 @@ async function opened(h) {
 }
 const activeSection = tree => nodes(tree, node => node.type === 'button' && node.props['aria-current'] === 'step').map(text);
 
+test('a linked check uses one scoped detail response, including its edit permission, without loading hidden lists', async () => {
+  const record = fixtureRecord();
+  for (const canManage of [true, false]) {
+    const h = harness({ record, target: record.id, canManage });
+    const tree = await h.settle();
+    assert.match(text(tree), /ESC-EXAMPLE/);
+    assert.equal(h.requests.length, 1);
+    assert.ok(h.requests[0].url.includes('recordId=' + record.id));
+    h.update({ target: undefined, showList: false });
+    await h.settle();
+    assert.equal(h.requests.length, 1);
+    h.update({ showList: true });
+    await h.settle();
+    assert.equal(h.requests.length, 2);
+    assert.match(h.requests[1].url, /workOrderId=example-job/);
+  }
+});
+
 test('switching checks hides old answers, handles a failed load and follows the latest selection', async () => {
   const first = fixtureRecord();
   const second = fixtureRecord({ id: 'second', recordNumber: 'ESC-SECOND' });
