@@ -10,6 +10,15 @@ export async function prepareNamedWorkspace(identity: FirebaseIdentity) {
   const office = "office-review";
   const exists = await db.prepare("SELECT member_uid FROM trade_team_members WHERE id=? AND owner_uid='store-review'")
     .bind(office).first<{member_uid:string}>();
+  // Migration 0097 provisions the partner in this private database. Never create a
+  // second partner or attach the reviewer to an independently configured organisation.
+  const organisation = await db.prepare(`SELECT id FROM compliance_organisations
+    WHERE id='org_creditex_au' AND organisation_code=? AND status='active'
+    AND created_by_uid='platform:creditex-partnership'
+    AND NOT EXISTS (SELECT 1 FROM compliance_users WHERE organisation_id='org_creditex_au'
+      AND id NOT IN ('review-auditor','review-guide'))`)
+    .bind(CREDITEX_PARTNER_ORGANISATION_CODE).first<{id:string}>();
+  if (!organisation) return false;
   if (exists) return exists.member_uid === identity.uid;
   const now = new Date().toISOString();
   const activity = GOVERNMENT_ACTIVITY_TEMPLATES.find(a => a.programCode === "VEU" && a.registryActivityCode === "1");
@@ -25,8 +34,8 @@ export async function prepareNamedWorkspace(identity: FirebaseIdentity) {
     "tasks_create","tasks_assign","tasks_edit","tasks_complete","calculator"]);
   const colleague = (id:string, uid:string, email:string, name:string) => db.prepare(`INSERT INTO compliance_users
     (id,organisation_id,firebase_uid,email,display_name,role,status,created_by_uid,created_at,updated_at,permissions_json)
-    VALUES (?,'review-creditex',?,?,?,'auditor','active','store-review',?,?,?) ON CONFLICT(id) DO NOTHING`)
-    .bind(id,uid,email,name,now,now,permissions);
+    VALUES (?,?,?,?,?,'auditor','active','store-review',?,?,?) ON CONFLICT(id) DO NOTHING`)
+    .bind(id,organisation.id,uid,email,name,now,now,permissions);
   await db.batch([
     db.prepare(`INSERT INTO trade_team_members (id,owner_uid,member_uid,email,display_name,role,status,invited_at,
       accepted_at,created_at,updated_at,job_scope,schedule_scope,can_create_jobs,can_manage_jobs,
@@ -50,20 +59,17 @@ export async function prepareNamedWorkspace(identity: FirebaseIdentity) {
     db.prepare(`INSERT INTO trade_crm_job_details (id,work_order_id,firebase_uid,crm_customer_id,service_site_id,customer_source,description,created_at,updated_at)
       VALUES ('office-detail','office-job','store-review','office-customer','office-site','trade_owned','Sample only. Use fictional details for draft documents.',?,?)
       ON CONFLICT(id) DO NOTHING`).bind(now,now),
-    db.prepare(`INSERT INTO compliance_organisations (id,organisation_code,legal_name,trading_name,abn,status,created_by_uid,created_at,updated_at)
-      VALUES ('review-creditex',?,'Creditex sample workspace','Creditex sample workspace','','active','store-review',?,?)
-      ON CONFLICT(id) DO NOTHING`).bind(CREDITEX_PARTNER_ORGANISATION_CODE,now,now),
     colleague("review-auditor",identity.uid,identity.email,"Sample Auditor"),
     colleague("review-guide","unassigned-review-guide","guide@example.invalid","Sample Colleague"),
     db.prepare(`INSERT INTO portal_team_tasks (id,workspace,scope_id,title,detail,assignee_id,creator_id,creator_uid,creator_name,created_at,updated_at)
-      VALUES ('review-task','creditex','review-creditex','Review the sample job','Open Jobs and check the sample hot water upgrade.',
-      'review-auditor','review-guide','unassigned-review-guide','Sample Colleague',?,?) ON CONFLICT(id) DO NOTHING`).bind(now,now),
+      VALUES ('review-task','creditex',?,'Review the sample job','Open Jobs and check the sample hot water upgrade.',
+      'review-auditor','review-guide','unassigned-review-guide','Sample Colleague',?,?) ON CONFLICT(id) DO NOTHING`).bind(organisation.id,now,now),
     db.prepare(`INSERT INTO trade_work_order_compliance_intents
       (id,work_order_id,installer_uid,compliance_organisation_id,program_template_id,activity_template_id,program_code,
       registry_activity_code,service_category,site_jurisdiction,planned_start,catalogue_reviewed_on,intent_snapshot,
       intent_snapshot_sha256,status,created_by_uid,created_at,updated_at)
-      VALUES ('office-intent','office-job','store-review','review-creditex',?,?,?,?,?,'VIC',?,?,?,?,'planned',?,?,?)
-      ON CONFLICT(id) DO NOTHING`).bind(planned.program.templateId,planned.activity.templateId,planned.program.programCode,
+      VALUES ('office-intent','office-job','store-review',?,?,?,?,?,?,'VIC',?,?,?,?,'planned',?,?,?)
+      ON CONFLICT(id) DO NOTHING`).bind(organisation.id,planned.program.templateId,planned.activity.templateId,planned.program.programCode,
         planned.activity.registryActivityCode,planned.activity.serviceCategory,now,planned.snapshot.catalogueReviewedOn,
         snapshot,hash,identity.uid,now,now),
   ]);

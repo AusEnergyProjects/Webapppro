@@ -194,6 +194,12 @@ test('verified named login supports assigned office drafts and a separate Credit
     },
   });
   t.after(f.close);
+  // The D1 fixture copies schema only. Production migrations also seed the partner row.
+  const lifecycle=await readFile(new URL('../drizzle/0097_creditex_operations_lifecycle.sql',import.meta.url),'utf8');
+  const seed=lifecycle.split('\n').map(sql=>sql.trim()).find(sql=>
+    sql.startsWith('INSERT OR IGNORE INTO `compliance_organisations`'));
+  assert.ok(seed);
+  await f.db.prepare(seed).run();
   const auth=await token();
   const office=(route,body,bearer=auth,extra={})=>f.dispatch(path+route,{method:body?'POST':'GET',
     headers:{...headers,Authorization:'Bearer '+bearer,'content-type':'application/json',
@@ -229,7 +235,9 @@ test('verified named login supports assigned office drafts and a separate Credit
   assert.equal(synced.changes.length,1);
   assert.equal(synced.changes[0].entity.id,'office-job');
   const creditex=await read(await office('creditex/app-access'));
-  assert.equal(creditex.member.organisationId,'review-creditex');
+  assert.equal(creditex.member.organisationId,'org_creditex_au');
+  const orgs=await f.db.prepare('SELECT id FROM compliance_organisations').all();
+  assert.deepEqual(orgs.results.map(row=>row.id),['org_creditex_au']);
   assert.equal(creditex.capabilities.jobs,true);
   assert.equal(creditex.capabilities.tasks,true);
   assert.equal((await read(await office('creditex/job-intents'))).items.length,1);
@@ -255,4 +263,7 @@ test('verified named login supports assigned office drafts and a separate Credit
   const bill=await read(await commercial('trade-quick-invoices',{action:'create_draft',dueAt:date,discountCents:0,
     lines:[{description:'Sample assessment',unitPriceCentsExGst:10000,taxCode:'gst',priceBookItemId:''}]}),201);
   assert.equal(bill.invoice.status,'draft');
+  await f.db.prepare("UPDATE compliance_organisations SET created_by_uid='other' WHERE id='org_creditex_au'").run();
+  assert.equal((await office('creditex/app-access')).status,403);
+  assert.equal((await office('trade-businesses')).status,403);
 });
