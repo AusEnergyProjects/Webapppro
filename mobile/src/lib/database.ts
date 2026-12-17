@@ -1492,7 +1492,13 @@ export async function purgeLocalData() {
       await db.closeAsync();
     }
     purgeRentalLocalPhotos();
-    await SQLite.deleteDatabaseAsync(DATABASE_NAME);
+    // Expo reports a missing database on the first sign-in and after a complete sign-out.
+    // Other failures must leave the key and owner intact for recovery.
+    try {
+      await SQLite.deleteDatabaseAsync(DATABASE_NAME);
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ERR_DATABASE_NOT_FOUND')) throw error;
+    }
     await SecureStore.deleteItemAsync(DATABASE_KEY_NAME);
     await SecureStore.deleteItemAsync(DATABASE_OWNER_KEY);
     purgeEncryptedFiles();

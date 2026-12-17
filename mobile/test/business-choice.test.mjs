@@ -276,3 +276,36 @@ test('interrupted legacy owner write can resume without duplicating or deleting 
     assert.equal(h.db.prepare('SELECT COUNT(*) count FROM settings').get().count, 1);
   } finally { h.db.close(); }
 });
+
+function purgeHarness(deleteFailure) {
+  const source = ts.createSourceFile('database.ts', read('../src/lib/database.ts'), ts.ScriptTarget.Latest, true);
+  const body = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'purgeLocalData').getText(source);
+  const events = [];
+  const deps = {
+    DATABASE_NAME: 'aea-field.db', DATABASE_KEY_NAME: 'key', DATABASE_OWNER_KEY: 'owner',
+    SQLite: { deleteDatabaseAsync: async name => { events.push(name); if (deleteFailure) throw deleteFailure; } },
+    SecureStore: { deleteItemAsync: async name => events.push(name) },
+    purgeRentalLocalPhotos: () => {}, purgeEncryptedFiles: () => events.push('files'),
+    purgeFieldWorkPackReferenceDocuments: () => {}, purgeEncryptionKey: async () => events.push('evidence key'),
+  };
+  const api = {};
+  new Function('exports', ...Object.keys(deps),
+    `let databasePromise = null, purgePromise = null, localOwnerEpoch = 0;
+     const localOwnerListeners = new Set(); ${compile(body)}`)(api, ...Object.values(deps));
+  return { events, purge: api.purgeLocalData };
+}
+
+test('first login with no SQLite file completes cleanup before claiming the new owner', async () => {
+  const h = purgeHarness(Object.assign(new Error('missing database'), { code: 'ERR_DATABASE_NOT_FOUND' }));
+  await h.purge();
+  assert.deepEqual(h.events, ['aea-field.db', 'key', 'owner', 'files', 'evidence key']);
+});
+
+test('an open database, failed deletion or unknown storage error retains ownership and keys', async () => {
+  for (const code of ['ERR_DELETE_DATABASE', 'ERR_DELETE_DATABASE_FILE', undefined]) {
+    const failure = Object.assign(new Error('delete failed'), { code });
+    const h = purgeHarness(failure);
+    await assert.rejects(h.purge(), error => error === failure);
+    assert.deepEqual(h.events, ['aea-field.db']);
+  }
+});
