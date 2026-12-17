@@ -459,12 +459,16 @@ test("the pictured saved-item quote remains valid and produces live numbers", ()
 });
 
 test("preview click exposes, scrolls to and focuses the exact invalid control", () => {
-  const flow = ui.slice(ui.indexOf("function openSendPreview"), ui.indexOf("async function sendPreviewedQuote"));
+  const flow = ui.slice(ui.indexOf("function showQuoteIssue"), ui.indexOf("async function sendPreviewedQuote"));
   assert.match(flow, /if \(quoteValidationIssue\)/);
   assert.match(flow, /data-quote-validation-target/);
   assert.match(flow, /scrollIntoView\(\{ behavior: "smooth", block: "center" \}\)/);
   assert.match(flow, /focus\(\{ preventScroll: true \}\)/);
-  assert.match(flow, /throw new Error\(quoteValidationIssue\.message\)/);
+  for (const action of ["saveDraft", "openSendPreview"]) {
+    const body = flow.split("async function " + action)[1].split("async function ")[0];
+    assert.match(body, /if \(quoteValidationIssue\) \{ showQuoteIssue\(quoteValidationIssue\); return; \}/);
+    assert.ok(body.indexOf("showQuoteIssue(") < body.indexOf("await request("));
+  }
   assert.match(ui, /aria-invalid/);
   assert.match(ui, /className="trade-quote-line-error" role="alert"/);
   assert.match(ui, /tradeQuoteChoiceValidationIssue\(choices, cleanChoiceText\)/);

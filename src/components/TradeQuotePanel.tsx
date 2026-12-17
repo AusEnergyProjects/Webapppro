@@ -323,6 +323,7 @@ export function TradeQuotePanel({ user, workOrderId, available, readOnly = false
   const [acceptedPhotoBusy, setAcceptedPhotoBusy] = useState(false);
   const [acceptedPhotoMessage, setAcceptedPhotoMessage] = useState("");
   const [acceptedPhotoPreview, setAcceptedPhotoPreview] = useState<null | { photo: AcceptedQuotePhoto; url: string; status: "loading" | "ready" | "error" }>(null);
+  const [validationRequested, setValidationRequested] = useState(false);
   const [draftBaseline, setDraftBaseline] = useState<string | null>(null);
   const [pendingSavedQuote, setPendingSavedQuote] = useState("");
   const savedQuoteRequest = useRef<AbortController | null>(null);
@@ -345,6 +346,8 @@ export function TradeQuotePanel({ user, workOrderId, available, readOnly = false
   const acceptedPhotoOpenerRef = useRef<HTMLElement | null>(null);
   const fingerprint = draftFingerprint({ lines, choices, customerEmail, terms, customerMessage, validUntil, roofImage, equipment, designId }, saveAsBusinessDefault);
   const draftDirty = draftBaseline !== null && fingerprint !== draftBaseline || Boolean(recipientFirstName || recipientLastName || recipientEmail || answer);
+  const pristineLine = !quote && !draftDirty && !choices.length && lines.length === 1 && !lines[0].description
+    && quoteValidationIssue?.field === "description" && !validationRequested;
   const editorState = useRef({ busy, draftDirty, fingerprint, reviewing: Boolean(sendPreview) });
   useEffect(() => { editorState.current = { busy, draftDirty, fingerprint, reviewing: Boolean(sendPreview) }; }, [busy, draftDirty, fingerprint, sendPreview]);
   const quoteIdentity = `${businessOwnerUid}:${user.uid}:${workOrderId}`;
@@ -407,6 +410,7 @@ export function TradeQuotePanel({ user, workOrderId, available, readOnly = false
       consumedMapIntent.current = intent.id;
     }
     setRoofImage(draft.roofImage); setEquipment(draft.equipment); setDesignId(draft.designId);
+    setValidationRequested(false);
     setLines(draft.lines); setChoices(draft.choices); setCustomerEmail(draft.customerEmail);
     setTerms(draft.terms); setCustomerMessage(draft.customerMessage); setValidUntil(draft.validUntil);
   }, [businessOwnerUid, readOnly, workOrderId]);
@@ -718,9 +722,18 @@ export function TradeQuotePanel({ user, workOrderId, available, readOnly = false
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not attach this image."); }
     finally { setBusy(""); }
   }
+  function showQuoteIssue(issue: QuoteEditorValidationIssue) {
+    setValidationRequested(true);
+    setMessage("");
+    const targetKey = `${issue.scopeKey}:${issue.lineIndex}:${issue.field}`;
+    const target = Array.from(document.querySelectorAll<HTMLElement>("[data-quote-validation-target]"))
+      .find((element) => element.dataset.quoteValidationTarget === targetKey);
+    target?.scrollIntoView({ behavior: "smooth", block: "center" });
+    target?.focus({ preventScroll: true });
+  }
   async function saveDraft() {
     if (!canEditQuote || busy) return;
-    if (quoteValidationIssue) { setMessage(quoteValidationIssue.message); return; }
+    if (quoteValidationIssue) { showQuoteIssue(quoteValidationIssue); return; }
     setBusy("save_draft"); setMessage("");
     try {
       const result = await request({ method: "POST", body: JSON.stringify({ action: "save_draft", workOrderId, lines, choices, customerEmail, terms, customerMessage, validUntil, saveAsBusinessDefault, equipment: { ...equipment, choices: equipment.choices.filter((group) => choices.some((choice) => choice.clientKey === group.choiceKey)) }, designId, roofImage: roofImage && "dataUrl" in roofImage ? roofImage : roofImage ? undefined : null }) });
@@ -734,14 +747,7 @@ export function TradeQuotePanel({ user, workOrderId, available, readOnly = false
     if (!canSendQuote || busy) return;
     setMessage(""); setSendOutcome({ kind: "idle", message: "" });
     try {
-      if (quoteValidationIssue) {
-        const targetKey = `${quoteValidationIssue.scopeKey}:${quoteValidationIssue.lineIndex}:${quoteValidationIssue.field}`;
-        const target = Array.from(document.querySelectorAll<HTMLElement>("[data-quote-validation-target]"))
-          .find((element) => element.dataset.quoteValidationTarget === targetKey);
-        target?.scrollIntoView({ behavior: "smooth", block: "center" });
-        target?.focus({ preventScroll: true });
-        throw new Error(quoteValidationIssue.message);
-      }
+      if (quoteValidationIssue) { showQuoteIssue(quoteValidationIssue); return; }
       if (!customerEmail) throw new Error("Choose the authorised customer email before previewing and sending.");
       if (!terms.trim()) throw new Error("Record the quote scope, exclusions and completion terms before previewing and sending.");
       if (validUntil && validUntil < new Date().toISOString().slice(0, 10)) throw new Error("The quote expiry date must not be in the past.");
@@ -877,8 +883,8 @@ export function TradeQuotePanel({ user, workOrderId, available, readOnly = false
       : null;
     const validationErrorId = `quote-line-error-${scopeKey.replace(/[^A-Za-z0-9_-]/g, "-")}-${index + 1}`;
     const validationAttributes = (field: TradeQuoteLineValidationField) => lineIssue?.field === field ? {
-      "aria-describedby": validationErrorId,
-      "aria-invalid": true as const,
+      "aria-describedby": pristineLine ? undefined : validationErrorId,
+      "aria-invalid": pristineLine ? undefined : true as const,
       "data-quote-validation-target": `${scopeKey}:${index}:${field}`,
     } : {};
     const changeLine = (field: keyof QuoteLine, value: string) => {
@@ -913,6 +919,7 @@ export function TradeQuotePanel({ user, workOrderId, available, readOnly = false
     };
     const isDragTarget = dragTargetQuoteLine?.scopeKey === scopeKey && dragTargetQuoteLine.index === index;
     const rowDragProps = {
+      "data-single-line": lineCount === 1 || undefined,
       onDragOver: (event: DragEvent<HTMLDivElement>) => {
         if (draggedQuoteLine?.scopeKey !== scopeKey) return;
         event.preventDefault(); event.dataTransfer.dropEffect = "move";
@@ -924,7 +931,7 @@ export function TradeQuotePanel({ user, workOrderId, available, readOnly = false
         setDraggedQuoteLine(null); setDragTargetQuoteLine(null);
       },
     };
-    const orderControls = <div className="trade-quote-order-controls" aria-label={`Reorder ${line.description || `quote line ${index + 1}`}`}>
+    const orderControls = lineCount > 1 && <div className="trade-quote-order-controls" aria-label={`Reorder ${line.description || `quote line ${index + 1}`}`}>
       <button type="button" className="trade-quote-drag-handle" draggable={!busy} disabled={Boolean(busy)} aria-label={`Drag ${line.description || `quote line ${index + 1}`}`} title="Drag to reorder" onDragStart={(event) => {
         event.dataTransfer.effectAllowed = "move";
         event.dataTransfer.setData("text/plain", `${scopeKey}:${index}`);
@@ -944,9 +951,9 @@ export function TradeQuotePanel({ user, workOrderId, available, readOnly = false
         onChange(overallDiscount === "percent" ? "quantity" : "unitPrice", overallDiscount === "percent" ? quantity || "" : value);
       }} /></label>
       {canApplyDiscounts && <button type="button" onClick={onRemove}>Remove</button>}
-      {lineIssue && <p id={validationErrorId} className="trade-quote-line-error" role="alert">{lineIssue.message}</p>}
+      {lineIssue && !pristineLine && <p id={validationErrorId} className="trade-quote-line-error" role="alert">{lineIssue.message}</p>}
     </div>;
-    return <div {...rowDragProps} className={`trade-quote-line${lineIssue ? " invalid" : ""}${isDragTarget ? " drag-target" : ""}`} key={`${index}:${line.id || "new"}`}>
+    return <div {...rowDragProps} className={`trade-quote-line${lineIssue && !pristineLine ? " invalid" : ""}${isDragTarget ? " drag-target" : ""}`} key={`${index}:${line.id || "new"}`}>
       {orderControls}
       <label className="trade-quote-field trade-quote-price-book-field"><span>{solar ? "System pricing" : "Price book item"}</span><select {...validationAttributes("lineType")} aria-label={`Line ${index + 1} price book item`} value={line.priceBookItemId || ""} disabled={discountLocked} onChange={(event) => selectPriceBookItem(event.target.value)}><option value="">{solar ? "Enter system price" : "Custom line"}</option>{compatibleItems.map((item) => <option key={item.id} value={item.id}>{item.name} | {legacySolar && item.id === line.priceBookItemId ? "Existing saved price" : `${money(item.sellPriceCentsExGst)}${mapUnit ? ` / ${item.coverageM2PerUnit || itemPricing ? item.unitLabel : mapUnit}` : ""} ex GST${item.coverageM2PerUnit ? ` | ${item.coverageM2PerUnit} m² coverage` : ""}`}</option>)}</select>{mapKind && !solar && <small>{itemPricing ? "Choose a roll, pack or item price, then enter how many to charge." : `Choose a ${mapUnit} rate or a product with coverage to calculate whole packs.`}</small>}{linked && <small>{solar ? "Select Enter system price to set a custom total. Custom pricing has no saved item cost." : "Current price book details are checked again when saved."}</small>}</label>
       <label className="trade-quote-description"><span>Description and section</span><input {...validationAttributes("description")} aria-label={`Line ${index + 1} description`} value={line.description} maxLength={500} readOnly={linked} onChange={(event) => onChange("description", event.target.value)} placeholder="Description" /><input className="trade-quote-section-input" aria-label={`Line ${index + 1} section heading`} value={line.sectionHeading} maxLength={120} readOnly={Boolean(mapKind)} onChange={(event) => onChange("sectionHeading", event.target.value)} placeholder="Customer section heading" />{line.priceBookItemId && !solar && <small>{line.jobPacketId ? "Common job item" : "Saved item"}, description, price and GST come from the current price book. Change the quantity{mapKind ? " here" : " or customer section here"}.</small>}</label>
@@ -966,7 +973,7 @@ export function TradeQuotePanel({ user, workOrderId, available, readOnly = false
       }} />{solar ? <small>{systemPanels ?? line.quantity} panels in the design. One price for the whole system.</small> : mapKind && !line.unitPrice.trim() && <small>Enter a rate or select a matching price book item.</small>}{discountLocked && <small>Discount amount is read-only for your access.</small>}</label>
       <label className="trade-quote-field"><span>Tax</span><select {...validationAttributes("taxCode")} aria-label={`Line ${index + 1} tax`} value={line.taxCode} disabled={linked || discountLocked} onChange={(event) => changeLine("taxCode", event.target.value)}><option value="gst">GST 10%</option><option value="none">No GST</option></select></label>
       <button type="button" disabled={!canRemove} onClick={onRemove}>Remove</button>
-      {lineIssue && <p id={validationErrorId} className="trade-quote-line-error" role="alert">{lineIssue.message}</p>}
+      {lineIssue && !pristineLine && <p id={validationErrorId} className="trade-quote-line-error" role="alert">{lineIssue.message}</p>}
     </div>;
   }
 
@@ -1008,8 +1015,8 @@ export function TradeQuotePanel({ user, workOrderId, available, readOnly = false
   if (supportReadOnly && !quote) return <section className="trade-quote-panel"><TradeCustomerHubPanel workOrderId={workOrderId}/><h4>No quote saved</h4><p role="status">{busy === "load" ? "Loading the saved quote..." : message || "There is no saved quote for this job."}</p></section>;
   return <section className={`trade-quote-panel ${supportReadOnly ? previewStyles.supportReadOnly : ""}`}>
     <TradeCustomerHubPanel workOrderId={workOrderId}/>
-    <header><div><h4>{quote?.quoteNumber || "New quote"}{current ? ` | Version ${current.versionNumber}` : ""}</h4>{!supportReadOnly && !quote && <p>Add your items and prices, then check the customer preview.</p>}</div>{current && <strong className={`quote-status ${current.status}`}>{current.status.replaceAll("_", " ")}</strong>}</header>
-    {busy === "load" && <p role="status">Loading the authorised quote...</p>}
+    <header><div><h4>{quote?.quoteNumber || "New quote"}{current ? ` | Version ${current.versionNumber}` : ""}</h4></div>{current && <strong className={`quote-status ${current.status}`}>{current.status.replaceAll("_", " ")}</strong>}</header>
+    {busy === "load" && <p role="status">Loading quote...</p>}
     {pendingSavedQuote === quoteIdentity && <div className="trade-quote-enquiry-brief" role="status">
       <p>{busy === "load-saved-quote" ? "Loading the saved quote draft..." : "A saved quote draft is available. Your current edits are kept until you load it."}</p>
       <button type="button" disabled={Boolean(busy)} onClick={() => void loadSavedQuote(true)}>Load saved quote</button>
@@ -1048,7 +1055,7 @@ export function TradeQuotePanel({ user, workOrderId, available, readOnly = false
     {canEditQuote && canApplyDiscounts && rebateDraft && <section className="trade-rebate-document-offer"><div><span>REBATE ESTIMATE READY</span><strong>{rebateDraft.quantity} {rebateDraft.unit} | ${rebateDraft.customerDiscountDollars} customer discount</strong><small>{rebateDraft.activityTitle}</small></div><button type="button" disabled={Boolean(busy)} onClick={applyRebateDiscount}>Add discount to this quote</button></section>}
     <fieldset disabled={!canEditQuote || Boolean(busy)} style={{ border: 0, margin: 0, minWidth: 0, padding: 0 }}>
     {jobPackets.length > 0 && <div className="trade-quote-packets"><label><span>Start from a common job</span><select value={packetId} onChange={(event) => setPacketId(event.target.value)}><option value="">Choose saved common work</option>{jobPackets.map((packet) => <option key={packet.id} value={packet.id} disabled={!packet.canApply}>{packet.name} | {packet.lines.length} items | {money(packet.summary.sellCentsExGst)} ex GST{packet.canApply ? "" : " | needs attention"}</option>)}</select></label><div className="trade-quote-packet-actions"><button type="button" disabled={!packetId} onClick={() => applyPacket(false)}>Use standard job</button><button type="button" disabled={!packetId} onClick={() => applyPacket(true)}>Build Good, Better, Best</button></div><small>One common job can stay simple or become three customer choices. Edit only what differs.</small></div>}
-    {reorderableBaseLineCount > 0 && <section className="trade-quote-base"><header><div><strong>Quote items</strong><span>{choices.length ? "These items are included before any customer choices." : "Choose a saved price-book item on any row, or leave it as Custom line."}</span></div></header><div className="trade-quote-lines"><div className="trade-quote-line headings" aria-hidden="true"><span>Order</span><span>Price book item</span><span>Description and section</span><span>Quantity</span><span>Unit price</span><span>Tax</span><span></span></div>{lines.map((line, index) => overallTradeQuoteDiscountKind(line) === "percent" ? null : lineEditor(line, index, "base", (field, value) => updateBaseLine(index, field, value), (replacement) => replaceBaseLine(index, replacement), () => setLines((currentLines) => currentLines.filter((_, position) => position !== index)), reorderableBaseLineCount > 1 || choices.length > 0, reorderableBaseLineCount, (fromIndex, toIndex) => moveQuoteLine("base", fromIndex, toIndex)))}</div></section>}
+    {reorderableBaseLineCount > 0 && <section className="trade-quote-base"><header><div><strong>Quote items</strong><span>{choices.length ? "These items are included before any customer choices." : "Choose a saved price-book item on any row, or leave it as Custom line."}</span></div></header><div className="trade-quote-lines"><div className="trade-quote-line headings" data-single-line={reorderableBaseLineCount === 1 || undefined} aria-hidden="true">{reorderableBaseLineCount > 1 && <span>Order</span>}<span>Price book item</span><span>Description and section</span><span>Quantity</span><span>Unit price</span><span>Tax</span><span></span></div>{lines.map((line, index) => overallTradeQuoteDiscountKind(line) === "percent" ? null : lineEditor(line, index, "base", (field, value) => updateBaseLine(index, field, value), (replacement) => replaceBaseLine(index, replacement), () => setLines((currentLines) => currentLines.filter((_, position) => position !== index)), reorderableBaseLineCount > 1 || choices.length > 0, reorderableBaseLineCount, (fromIndex, toIndex) => moveQuoteLine("base", fromIndex, toIndex)))}</div></section>}
     <div className="trade-quote-builder-actions"><button className="quote-add-line" type="button" onClick={() => setLines((current) => appendBeforeFinalPercent(current, blankLine()))}>Add included line</button><details className="trade-quote-more"><summary>Extras and discounts</summary><div><button type="button" onClick={addAddon}>Add optional extra</button><button type="button" onClick={addChooseOne}>Add choose-one pair</button>{onOpenPriceBook && <button type="button" onClick={onOpenPriceBook}>Manage price book</button>}{canApplyDiscounts && <button className="quote-discount-action" type="button" onClick={addFixedDiscount}>+ Dollar discount</button>}{canApplyDiscounts && !finalPercentLine && <button type="button" onClick={addFinalPercentDiscount}>Add final percentage discount</button>}</div></details></div>
     {lines.filter((line) => mapQuoteKind(line.sectionHeading) === "solar").length === 1 && <details className={previewStyles.equipmentEditor}><summary>Offer system options</summary><p>Keep one system, or let the customer choose a package. Each option has one complete system price.</p><div className={previewStyles.packageButtons}><button type="button" onClick={() => buildSolarPackages(2)}>Solar or Solar + battery</button><button type="button" onClick={() => buildSolarPackages(3)}>Include hot water option</button></div></details>}
     {choices.length > 0 && <section className="trade-quote-choice-builder"><header><div><span>Customer choices</span><h5>Make the decision easy</h5><p>Packages use one clear selection. Optional extras are independent. Choose-one pairs require one answer.</p></div><button type="button" onClick={() => setChoices([])}>Remove all choices</button></header><div className="trade-quote-choice-grid">{choices.map(choiceEditor)}</div></section>}
@@ -1071,9 +1078,10 @@ export function TradeQuotePanel({ user, workOrderId, available, readOnly = false
       </>
       {finalPercentIssue && <p id={finalPercentErrorId} className="trade-quote-line-error" role="alert">{finalPercentIssue.message}</p>}
     </section>}
-    {quoteValidationIssue && <p className="trade-quote-validation-summary" role="alert"><strong>Fix before preview</strong><span>{quoteValidationIssue.message}</span></p>}
-    <div className="trade-quote-totals"><div><span>Subtotal</span><small>Subtotal ex GST</small><strong aria-live="polite">{liveSummary.error ? "Fix highlighted item" : money(liveSummary.subtotalCents)}</strong></div><div><span>GST</span><strong>{liveSummary.error ? "Fix highlighted item" : money(liveSummary.taxCents)}</strong></div><div><span>Discount incl GST</span><strong>{liveSummary.error ? "Fix highlighted item" : money(liveDiscountCents)}</strong></div><div><span>Total</span><small>Total incl GST</small><strong>{liveSummary.error ? "Fix highlighted item" : money(liveSummary.totalCents)}</strong></div></div>
-    {(current?.internalSummary || priceBookItems.length > 0) && <aside className="trade-quote-internal" aria-label="Internal commercial summary"><div><span>Internal only</span><strong>Live editable scope</strong></div><dl><div><dt>Cost ex GST</dt><dd>{liveSummary.error ? "Fix highlighted item" : money(liveSummary.costCentsExGst)}</dd></div><div><dt>Sell ex GST</dt><dd>{liveSummary.error ? "Fix highlighted item" : money(liveSummary.subtotalCents)}</dd></div><div><dt>Margin ex GST</dt><dd>{liveSummary.error ? "Fix highlighted item" : money(liveSummary.marginCentsExGst)}</dd></div></dl><small>Customers never receive supplier cost, markup or margin.</small></aside>}
+    {quoteValidationIssue?.kind === "line" && quoteValidationIssue.scopeKey === "base" && !lines.length && <p className="trade-quote-validation-summary" role="alert"><strong>Fix before preview</strong><span>{quoteValidationIssue.message}</span></p>}
+    {liveSummary.error && !quoteValidationIssue && <p role="alert">{liveSummary.error}</p>}
+    {!liveSummary.error && <div className="trade-quote-totals"><div><span>Subtotal</span><small>Subtotal ex GST</small><strong aria-live="polite">{money(liveSummary.subtotalCents)}</strong></div><div><span>GST</span><strong>{money(liveSummary.taxCents)}</strong></div><div><span>Discount incl GST</span><strong>{money(liveDiscountCents)}</strong></div><div><span>Total</span><small>Total incl GST</small><strong>{money(liveSummary.totalCents)}</strong></div></div>}
+    {!liveSummary.error && (current?.internalSummary || priceBookItems.length > 0) && <aside className="trade-quote-internal" aria-label="Internal commercial summary"><div><span>Internal only</span><strong>Live editable scope</strong></div><dl><div><dt>Cost ex GST</dt><dd>{money(liveSummary.costCentsExGst)}</dd></div><div><dt>Sell ex GST</dt><dd>{money(liveSummary.subtotalCents)}</dd></div><div><dt>Margin ex GST</dt><dd>{money(liveSummary.marginCentsExGst)}</dd></div></dl><small>Customers never receive supplier cost, markup or margin.</small></aside>}
     </fieldset>
     {!canEditQuote && jobSummary?.customerId && !jobSummary.publicLead && onOpenCustomer && <div className="trade-quote-actions"><button type="button" onClick={() => onOpenCustomer(jobSummary.customerId)}>Open customer details</button></div>}
     {!canEditQuote && <p className="trade-import-status" role="status">View only. You can open the customer context, issued PDF and quote history, but you cannot change this quote.</p>}

@@ -443,7 +443,8 @@ test("quote SQL compiles against its production migration dependencies", () => {
 });
 
 test("installer and customer interfaces expose the version and consent contract", () => {
-  for (const copy of ["Add your items and prices, then check the customer preview", "Build Good, Better, Best", "Add optional extra", "Add choose-one pair", "Send quote to", "Save as next draft", "Preview and send", "Email quote", "Schedule job", "Done", "Internal only", "Quote history", "Retry email"]) assert.match(installerUi, new RegExp(copy));
+  assert.doesNotMatch(installerUi, /Add your items and prices, then check the customer preview/);
+  for (const copy of ["New quote", "Quote items", "Build Good, Better, Best", "Add optional extra", "Add choose-one pair", "Send quote to", "Save as next draft", "Preview and send", "Email quote", "Schedule job", "Done", "Internal only", "Quote history", "Retry email"]) assert.match(installerUi, new RegExp(copy));
   const sendFlow = installerUi.slice(installerUi.indexOf("async function sendPreviewedQuote"), installerUi.indexOf("async function addQuoteRecipient"));
   const previewFlow = installerUi.slice(installerUi.indexOf("async function openSendPreview"), installerUi.indexOf("async function sendPreviewedQuote"));
   assert.match(previewFlow, /action: "save_draft"/);

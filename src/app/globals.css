@@ -2564,6 +2564,8 @@ html[data-tlink-colour-mode="night"] .trade-quote-panel { --trade-document-dange
 .quote-status.declined, .quote-status.superseded { background: #f2eded; color: #795454; }
 .trade-quote-lines { display: grid; gap: 7px; overflow-x: auto; }
 .trade-quote-line { display: grid; gap: 7px; grid-template-columns: 140px 240px minmax(210px, 2fr) 90px 110px 100px 78px; min-width: 1035px; }
+.trade-quote-line:where([data-single-line]) { grid-template-columns: 240px minmax(210px, 2fr) 90px 110px 100px 78px; min-width: 888px; }
+.trade-quote-overall-discount:where([data-single-line]) { grid-template-columns: minmax(150px, .8fr) minmax(230px, 2fr) minmax(145px, .7fr) auto; }
 .trade-quote-line.headings { color: var(--color-aea-muted); font-size: .62rem; font-weight: 850; text-transform: uppercase; }
 .trade-quote-line input, .trade-quote-line select, .trade-quote-settings input, .trade-quote-settings select, .trade-quote-settings textarea { background: var(--trade-surface, #fff); border: 1px solid var(--trade-line, #c8d8d1); border-radius: 7px; min-width: 0; padding: 9px; }
 .trade-quote-field { display: grid; gap: 4px; }

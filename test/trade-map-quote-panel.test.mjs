@@ -516,3 +516,26 @@ test('lost issue response retries the reviewed revision without saving or refres
   assert.deepEqual(posts.map(body => body.action), ['save_draft', 'issue_quote', 'issue_quote']);
   assert.equal(posts[1].expectedUpdatedAt, 'now'); assert.deepEqual(posts[1], posts[2]);
 });
+
+test("new quote shows one actionable message only after validation and reorder controls only for multiple items", async t => {
+  const h = harness(t, result(), { props: { mapQuoteIntent: null } });
+  let tree = await h.settle();
+  const warning = "Quote item 1: add a description.";
+  assert.equal(text(tree).includes(warning), false);
+  assert.equal(field(tree, "Line 1 description").props["aria-invalid"], undefined);
+  assert.equal(button(tree, "Drag"), undefined);
+  button(tree, "Save draft").props.onClick();
+  tree = await h.settle();
+  assert.equal(h.requests.some(request => request.init.method === "POST"), false);
+  assert.equal(field(tree, "Line 1 description").props["aria-invalid"], true);
+  assert.equal(text(tree).split(warning).length - 1, 1);
+  const preview = previewExports.TradeQuoteLivePreview(h.preview(tree).props);
+  assert.match(text(preview), /Total incomplete/);
+  assert.equal(text(preview).includes(warning), false);
+  field(tree, "Line 1 description").props.onChange({ target: { value: "Cooktop" } });
+  tree = await h.settle();
+  assert.equal(text(tree).includes(warning), false);
+  button(tree, "Add included line").props.onClick();
+  tree = await h.settle();
+  assert.equal(nodes(tree, node => node.type === "button" && text(node) === "Drag").length, 2);
+});
