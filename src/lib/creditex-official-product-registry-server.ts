@@ -29,6 +29,11 @@ const PRODUCT_INSERT_MAX_ROWS = 500;
 const PRODUCT_INSERT_MAX_BIND_BYTES = 1_500_000;
 const PRODUCT_INSERT_BATCH_MAX_STATEMENTS = 4;
 const PRODUCT_INSERT_BATCH_MAX_BIND_BYTES = 6_000_000;
+// A full GEMS refresh writes all eleven files in one invocation. Keep each
+// transaction small enough to leave room for concurrent calculator reads.
+const GEMS_WRITE_ROWS = 250;
+const GEMS_STATEMENT_BYTES = 400_000;
+const GEMS_BATCH_STATEMENTS = 2;
 export const CREDITEX_AUTOMATIC_STREAMING_REFRESH_RECORD_BUDGET = 25_000;
 const OFFICIAL_PRODUCT_REFRESH_REPLAY_CONTRACT =
   "creditex-official-product-refresh-replay/v1";
@@ -1620,6 +1625,7 @@ function buildProductInsertStatements(
   currentSnapshotId: string | null,
   records: readonly StagedOfficialProductRecord[],
   fence?: ProductInsertFence,
+  statementBytes = PRODUCT_INSERT_MAX_BIND_BYTES,
 ) {
   const pending: Array<Readonly<{
     statement: D1PreparedStatement;
@@ -1761,14 +1767,14 @@ function buildProductInsertStatements(
       && (
         serializedRows.length >= PRODUCT_INSERT_MAX_ROWS
         || payloadBytes + separatorBytes + serializedRowBytes
-          > PRODUCT_INSERT_MAX_BIND_BYTES
+          > statementBytes
       )
     ) {
       queueRows(serializedRows, payloadBytes);
       serializedRows = [];
       payloadBytes = 2;
     }
-    if (serializedRowBytes + 2 > PRODUCT_INSERT_MAX_BIND_BYTES) {
+    if (serializedRowBytes + 2 > statementBytes) {
       return fail(
         "OFFICIAL_PRODUCT_SOURCE_INVALID",
         502,
@@ -1789,24 +1795,30 @@ async function insertProductChunks(
   snapshotId: string,
   currentSnapshotId: string | null,
   records: readonly StagedOfficialProductRecord[],
+  registryCode: string,
 ) {
-  const pending = buildProductInsertStatements(
-    db,
-    snapshotId,
-    currentSnapshotId,
-    records,
-  );
-  for (let offset = 0; offset < pending.length; offset += PRODUCT_INSERT_BATCH_MAX_STATEMENTS) {
-    const batch = pending.slice(offset, offset + PRODUCT_INSERT_BATCH_MAX_STATEMENTS);
-    const bindBytes = batch.reduce((total, item) => total + item.bindBytes, 0);
-    if (bindBytes > PRODUCT_INSERT_BATCH_MAX_BIND_BYTES) {
-      return fail(
-        "OFFICIAL_PRODUCT_SOURCE_INVALID",
-        502,
-        "Official product staging exceeded its bounded transaction size.",
-      );
+  const gems = registryCode === "gems-products";
+  const windowSize = gems ? GEMS_WRITE_ROWS : records.length;
+  const statementLimit = gems ? GEMS_BATCH_STATEMENTS : PRODUCT_INSERT_BATCH_MAX_STATEMENTS;
+  const statementBytes = gems ? GEMS_STATEMENT_BYTES : PRODUCT_INSERT_MAX_BIND_BYTES;
+  for (let start = 0; start < records.length; start += windowSize) {
+    const pending = buildProductInsertStatements(
+      db, snapshotId, currentSnapshotId,
+      gems ? records.slice(start, start + windowSize) : records,
+      undefined, statementBytes,
+    );
+    for (let offset = 0; offset < pending.length; offset += statementLimit) {
+      const batch = pending.slice(offset, offset + statementLimit);
+      const bindBytes = batch.reduce((total, item) => total + item.bindBytes, 0);
+      if (bindBytes > statementLimit * statementBytes) {
+        return fail(
+          "OFFICIAL_PRODUCT_SOURCE_INVALID",
+          502,
+          "Official product staging exceeded its bounded transaction size.",
+        );
+      }
+      await db.batch(batch.map((item) => item.statement));
     }
-    await db.batch(batch.map((item) => item.statement));
   }
 }
 
@@ -3109,6 +3121,22 @@ async function continueResumableStagingSnapshot(
   };
 }
 
+function gemsDatabaseFailure(error: unknown, stage: string) {
+  if (!(error instanceof Error) || error instanceof CreditexOfficialProductError) return null;
+  const reason = error.message + (error.cause instanceof Error ? " " + error.cause.message : "");
+  if (!/\bD1(?:_| DB\b)|SQLITE_|too many (?:subrequests|API requests)/i.test(reason)) return null;
+  const detail = /SQLITE_FULL|database or disk is full|storage limit/i.test(reason) ? "database storage full"
+    : /overload|too many requests|SQLITE_BUSY/i.test(reason) ? "database busy"
+    : /timeout|timed out|duration|deadline/i.test(reason) ? "database timeout"
+    : /memory|heap/i.test(reason) ? "memory limit"
+    : /too many (?:subrequests|API requests)/i.test(reason) ? "request limit"
+    : /too (?:big|large)|size limit|SQLITE_TOOBIG/i.test(reason) ? "write size limit"
+    : /constraint|SQLITE_CONSTRAINT/i.test(reason) ? "database constraint"
+    : "database error";
+  return new CreditexOfficialProductError("OFFICIAL_PRODUCT_REGISTRY_UNAVAILABLE", 503,
+    `GEMS refresh stopped while ${stage} (${detail}). Check the active register before trying again.`);
+}
+
 async function recordFailure(
   db: D1Database,
   registryCode: string,
@@ -3230,7 +3258,11 @@ export async function syncOfficialProductRegistry(
     : undefined;
   const controlledImportPermissionArtifact =
     options.controlledImportPermissionArtifact;
-  const resumableStagingAllowed = !options.reviewedCountDecrease
+  // Only a single streaming source has a durable replay cursor. A partial
+  // multi-file import must be discarded and fetched again on the next run.
+  const resumableStagingAllowed = definition.sources.length === 1
+    && Boolean(definition.sources[0].streamingParser)
+    && !options.reviewedCountDecrease
     && !options.controlledImportReview
     && !controlledImportPermissionArtifact;
   if (
@@ -3270,6 +3302,7 @@ export async function syncOfficialProductRegistry(
   let leaseAcquired = false;
   let stagingSnapshotId = "";
   let checkpointBefore: string | undefined;
+  let stage = "preparing the register";
   try {
     await acquireLease(
       db,
@@ -3386,6 +3419,7 @@ export async function syncOfficialProductRegistry(
       };
     }
     await cleanStagingRows(db, definition.registryCode);
+    stage = "checking government files";
     // Phase one keeps only compact, custody-verified receipts. Parsed records and
     // source bytes leave scope before the next official source is requested.
     const artifacts: RetainedSourceArtifact[] = [];
@@ -3621,6 +3655,7 @@ export async function syncOfficialProductRegistry(
         checkedAt,
       };
     }
+    stage = "saving the source records";
     stagingSnapshotId = crypto.randomUUID();
     const boundedStreamingSources = artifacts
       .map((artifact, sourceIndex) => ({ artifact, sourceIndex }))
@@ -3760,6 +3795,7 @@ export async function syncOfficialProductRegistry(
     // snapshot. The current snapshot is not changed until every replay reconciles.
     for (let sourceIndex = 0; sourceIndex < artifacts.length; sourceIndex += 1) {
       const artifact = artifacts[sourceIndex];
+      stage = "checking " + artifact.source.sourceKey;
       await renewLease(db, definition.registryCode, leaseId, checkedAt);
       if (artifact.source.streamingParser) {
         let replayComplete = false;
@@ -3812,11 +3848,13 @@ export async function syncOfficialProductRegistry(
             current !== null,
           );
         records = null;
+        stage = "writing " + artifact.source.sourceKey;
         await insertProductChunks(
           db,
           stagingSnapshotId,
           current?.id || null,
           stagedRecords,
+          definition.registryCode,
         );
         stagedRecords = null;
       }
@@ -3854,6 +3892,7 @@ export async function syncOfficialProductRegistry(
         `Official registry ${definition.registryCode} activation progress is invalid.`,
       );
     }
+    stage = "confirming administrator access";
     // A large GEMS import can take time. Re-read the signed identity and
     // current permissions before committing the snapshot and audit together.
     if (options.reviewedCountDecrease?.gemsAdmin
@@ -3861,6 +3900,7 @@ export async function syncOfficialProductRegistry(
       return fail("OFFICIAL_PRODUCT_REQUEST_INVALID", 403,
         "Your administrator access changed. Check your Creditex permissions before approving GEMS.");
     }
+    stage = "activating the reviewed register";
     await activateOfficialProductStagingSnapshot(db, {
       registryCode: definition.registryCode,
       stagingSnapshotId,
@@ -3895,6 +3935,7 @@ export async function syncOfficialProductRegistry(
         leaseFenceAt: options.now ? checkedAt : new Date().toISOString(),
       });
     }
+    stage = "finishing the update";
     await cleanStagingRows(db, definition.registryCode);
     return {
       changed: true,
@@ -3905,7 +3946,9 @@ export async function syncOfficialProductRegistry(
       checkedAt,
       reviewedCountDecrease: acceptedDecreaseReview !== null,
     };
-  } catch (error) {
+  } catch (caught) {
+    const error = definition.registryCode === "gems-products"
+      ? gemsDatabaseFailure(caught, stage) ?? caught : caught;
     const deterministicStagingFailure = error instanceof CreditexOfficialProductError
       && (
         error.code === "OFFICIAL_PRODUCT_SOURCE_INVALID"
@@ -3916,8 +3959,13 @@ export async function syncOfficialProductRegistry(
       && (!resumableStagingAllowed || deterministicStagingFailure)
     ) {
       await db.prepare(`DELETE FROM compliance_official_product_snapshots
-        WHERE id = ? AND status = 'staging'`)
-        .bind(stagingSnapshotId)
+        WHERE id = ? AND status = 'staging' AND ${refreshOwnershipPredicate()}`)
+        .bind(stagingSnapshotId, ...refreshOwnershipBindings({
+          registryCode: definition.registryCode,
+          leaseId,
+          fleetLeaseId: options.fleetLeaseId,
+          leaseFenceAt: options.now ? checkedAt : new Date().toISOString(),
+        }))
         .run()
         .catch(() => undefined);
     }

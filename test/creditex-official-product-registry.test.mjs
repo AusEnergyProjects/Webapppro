@@ -2728,6 +2728,33 @@ test("a non-boundary legacy replay cannot bootstrap over the prior current snaps
     .get(harness.registryCode).count, 1);
 });
 
+test("an interrupted GEMS write preserves the accepted snapshot and reports a safe failure stage", async t => {
+  let writes = 0;
+  const { database, d1, artifactStore } = fixture({
+    onBatch(statements) {
+      if (statements.some(stmt => stmt.sql.includes("INSERT INTO compliance_official_products (")) && ++writes === 3) {
+        throw new Error("D1_ERROR: D1 DB is overloaded. private binding details");
+      }
+    },
+  });
+  t.after(() => database.close());
+  const previous = await syncOfficialProductRegistry(d1, gemsDefinition, { artifactStore, fetchImpl: fetchFixture() });
+  const large = Array.from({ length: 260 }, (_, i) => ({
+    ...rows["fixture-gems-ac"][0], sourceRecordKey: "fixture-" + i, model: "Unit-" + i,
+  }));
+  const registry = { ...gemsDefinition, sources: [{ ...gemsDefinition.sources[0], maximumBytes: 500_000 }] };
+  await assert.rejects(syncOfficialProductRegistry(d1, registry, {
+    artifactStore, fetchImpl: fetchFixture({ "fixture-gems-ac": large }),
+  }), error => error.status === 503 && /writing fixture-gems-ac .*database busy/.test(error.message)
+    && !error.message.includes("private binding"));
+  assert.equal(writes, 3);
+  const status = await loadOfficialProductRegistryStatus(d1, "gems-products");
+  assert.equal(status.snapshotId, previous.snapshotId);
+  assert.equal(status.lastAttempt.status, "failed");
+  assert.doesNotMatch(status.lastAttempt.message, /private binding/);
+  assert.equal(database.prepare("SELECT count(*) n FROM compliance_official_products").get().n, previous.recordCount);
+});
+
 test("product staging keeps every D1 JSON binding below the governed byte budget", async () => {
   const encoder = new TextEncoder();
   const insertPayloads = [];
@@ -2825,6 +2852,8 @@ test("product staging keeps every D1 JSON binding below the governed byte budget
   assert.ok(Math.max(...insertBatches.map(({ statementCount }) => statementCount)) <= 4);
   assert.ok(Math.max(...insertBatches.map(({ bindBytes }) => bindBytes)) <= 6_000_000);
   assert.ok(insertBatches.some(({ statementCount }) => statementCount > 1));
+  assert.ok(insertBatches.every(batch => batch.rowCount <= 250 && batch.bindBytes <= 800_000));
+  assert.ok(insertPayloads.every(payload => payload.byteLength <= 400_000));
   assert.equal(
     insertBatches.reduce((total, { statementCount }) => total + statementCount, 0),
     insertPayloads.length,
