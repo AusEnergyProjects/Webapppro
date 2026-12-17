@@ -12,7 +12,7 @@ import { PUBLIC_SITE } from './public-site';
 import type { PiesaRecord } from './veu-electrical-assessment';
 import type { SafetyCheckRecord } from './job-safety-check';
 
-type Kind='piesa'|'electrical'|'gas';
+type Kind='piesa'|'electrical'|'electrical_visual'|'gas';
 type Context={ownerUid:string;recordId:string;workOrderId:string;kind:Kind;revision:number;pdfSha256:string};
 type Link={id:string;owner_uid:string;work_order_id:string;record_id:string;record_kind:Kind;record_revision:number;pdf_sha256:string;
   crm_customer_id:string;customer_email_sha256:string;token_hash:string;encrypted_token:string;status:string;expires_at:string;created_at:string};
@@ -133,20 +133,29 @@ export async function safetyCustomerReport(token:string):Promise<SafetyCustomerR
     let section=sections.find(item=>item.title===title);if(!section){section={title,items:[]};sections.push(section);}
     section.items.push({label:field.label,value:typeof value==='boolean'?value?'Yes':'No':field.type==='select'?activityOptionLabel(String(value),field.optionLabels?.[String(value)]):String(value)});
   }
-  const outcomeKey=link.record_kind==='gas'?'gas.outcome':link.record_kind==='piesa'?'assessment_outcome':'';
+  const outcomeKey=link.record_kind==='gas'?'gas.outcome':link.record_kind==='piesa'?'assessment_outcome':'electrical.outcome';
   const outcomeValue=outcomeKey?String(record.answers[outcomeKey]||''):'';
   const outcomeField=fields.find(field=>field.key===outcomeKey);
+  function evidenceLabel(key:string) {
+    const field=fields.find(item=>item.key===key);
+    if(!field)return 'Supporting evidence';
+    if(!field.repeatGroup)return field.label;
+    const suffix=field.repeatIndex?`[${field.repeatIndex}]`:'';
+    const appliance=field.repeatGroup==='appliances';
+    const identity=record.answers[(appliance?'gas.appliance.description':'electrical.rcd.circuit_protected')+suffix];
+    return `${appliance?'Appliance':'Circuit'} ${field.repeatIndex+1} · ${identity||''} · ${field.label}`;
+  }
   const report:SafetyCustomerReport={kind:link.record_kind,recordNumber:record.recordNumber,title:record.form.title,
     propertyAddress:String(record.answers.property_address||''),inspectionDate:String(record.answers.inspection_date||''),completedAt:record.completedAt,
     inspectorName:String(record.answers.inspector_name||record.answers.initial_electrician_name||''),
     business:{name:business.business_name,email:business.business_email,phone:business.business_phone,
       ...(business.logo_object_key&&['image/png','image/jpeg'].includes(business.logo_content_type)?{logoUrl:url(token,'brand-logo')}:{})},
     ...(outcomeValue?{outcome:{label:activityOptionLabel(outcomeValue,outcomeField?.optionLabels?.[outcomeValue]),
-      attention:link.record_kind==='gas'&&outcomeValue==='unsafe'?'urgent':link.record_kind==='gas'&&outcomeValue==='non_compliant'
+      attention:outcomeValue==='unsafe'?'urgent':['non_compliant','action_required'].includes(outcomeValue)
         ||link.record_kind==='piesa'&&['rectification_required','onsite_isolation'].includes(outcomeValue)?'follow_up':'normal'}}:{}),
     sections,signatures:record.signatures.map(signature=>({name:signature.signerName,title:record.form.declarations.find(item=>item.key===signature.declarationKey)?.title||'Recorded signature',signedAt:signature.signedAt})),
     evidence:record.evidence.filter(evidence=>allowedEvidence(link.record_kind,evidence)).map(evidence=>({id:evidence.id,
-      label:fields.find(field=>field.key===evidence.fieldKey)?.label||'Supporting evidence',fileName:evidence.fileName,contentType:evidence.contentType,url:url(token,'evidence',evidence.id)})),pdfUrl:url(token,'pdf')};
+      label:evidenceLabel(evidence.fieldKey),fileName:evidence.fileName,contentType:evidence.contentType,url:url(token,'evidence',evidence.id)})),pdfUrl:url(token,'pdf')};
   await authorised(token);return report;
 }
 export async function safetyCustomerReportFile(token:string,view:'pdf'|'evidence'|'brand-logo',evidenceId?:string) {

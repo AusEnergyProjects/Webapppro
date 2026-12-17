@@ -374,3 +374,34 @@ test("web updates old questions only on an explicit clean revision checked actio
   env.busy = 'scope'; assert.equal(button().props.disabled, true); env.busy = '';
   env.activeModule.template.templateVersion = assessment.RENTAL_ASSESSMENT_TEMPLATE_VERSION; assert.equal(button(), undefined);
 });
+
+test("v5 web asks for each identifiable model, indoor and outdoor photos, and an independent second unit", () => {
+  for (const key of ["heating_2027_readiness", "cooling_2027_readiness", "hot_water_2027_readiness", "cooktop_function"]) {
+    const h = card(key, {}, fixtures(key, {}, "meets", 5));
+    let tree = h.render();
+    assert.ok(input(tree, "modelIdentified1"), key);
+    assert.match(text(tree), /Not present/);
+    assert.equal(input(tree, "applianceModel1"), undefined);
+    input(tree, "modelIdentified1").props.onChange({ target: { value: "Yes" } });
+    tree = h.render();
+    assert.ok(input(tree, "applianceModel1").props.required);
+    assert.match(text(tree), /Clear photo of the model number/);
+    if (key === "cooktop_function") assert.match(text(tree), /Wide shot.*isolator/);
+    const add = nodes(tree, node => node.type === "button" && text(node) === "Add another appliance")[0];
+    if (["heating_2027_readiness", "cooling_2027_readiness"].includes(key)) {
+      input(tree, "reverseCycle1").props.onChange({ target: { value: "Yes" } });
+      tree = h.render();
+      assert.match(text(tree), /outside unit/);
+      assert.match(text(tree), /inside unit/);
+      nodes(tree, node => node.type === "button" && text(node) === "Add another appliance")[0].props.onClick();
+      tree = h.render();
+      assert.ok(input(tree, "modelIdentified2"));
+      assert.equal(input(tree, "modelIdentified1").props.value, "Yes");
+      assert.equal(input(tree, "applianceModel2"), undefined);
+    } else assert.equal(add, undefined);
+    h.unmount();
+    const absent = card(key, {}, fixtures(key, { modelIdentified1: "Not present" }, "does_not_meet", 5));
+    assert.equal(input(absent.render(), "applianceModel1"), undefined);
+    absent.unmount();
+  }
+});

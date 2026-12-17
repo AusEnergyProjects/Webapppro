@@ -57,9 +57,16 @@ export async function renderOfficialSafetyCheckPdf(record: SafetyCheckRecord, as
       || activityHash(captured.bytes) !== evidence.sha256) throw new Error('OFFICIAL_SAFETY_EVIDENCE_INTEGRITY');
     await validateActivityEvidenceBytes(captured.bytes, captured.contentType);
   }
-  const asset = assets.get(`official-${record.kind}-template`);
-  if (!asset || asset.contentType !== 'application/pdf' || activityHash(asset.bytes) !== sourceHash[record.kind]) throw new Error('OFFICIAL_SAFETY_SOURCE_INTEGRITY');
-  const original = await PDFDocument.load(asset.bytes); original.registerFontkit(fontkit);
+  let original: PDFDocument;
+  const visual = record.kind === 'electrical_visual';
+  if (record.kind === 'electrical_visual') {
+    original = await PDFDocument.create();
+  } else {
+    const asset = assets.get('official-' + record.kind + '-template');
+    if (!asset || asset.contentType !== 'application/pdf' || activityHash(asset.bytes) !== sourceHash[record.kind]) throw new Error('OFFICIAL_SAFETY_SOURCE_INTEGRITY');
+    original = await PDFDocument.load(asset.bytes);
+  }
+  original.registerFontkit(fontkit);
   const regular = await original.embedFont(fonts.regular, { subset: true });
   const form = original.getForm(), widgetPositions = new Map<string, Rect>();
   for (const field of form.getFields()) {
@@ -119,7 +126,10 @@ export async function renderOfficialSafetyCheckPdf(record: SafetyCheckRecord, as
     if (value === undefined || value === '') continue;
     mapped.add(item.key);
     if (item.value !== undefined) {
-      if (value === item.value) {
+      const visualDefect = item.key.startsWith('electrical.visual.') && value === 'defect';
+      if (visualDefect) continuation.push({ label: 'Visual inspection / ' + item.label, value: 'Defect found. See findings and actions.' });
+      // Section C marks that an inspection occurred. Its finding is separate.
+      if (value === item.value || visualDefect) {
         const pad = Math.min(2, (rect[2] - rect[0]) / 5, (rect[3] - rect[1]) / 5);
         page.drawLine({ start: { x: rect[0] + pad, y: rect[1] + pad }, end: { x: rect[2] - pad, y: rect[3] - pad }, thickness: 1 });
         page.drawLine({ start: { x: rect[0] + pad, y: rect[3] - pad }, end: { x: rect[2] - pad, y: rect[1] + pad }, thickness: 1 });
@@ -139,33 +149,81 @@ export async function renderOfficialSafetyCheckPdf(record: SafetyCheckRecord, as
   }
   for (const field of fields) {
     const value = record.answers[field.key];
-    if (field.type === 'photo' || field.type === 'document' || mapped.has(field.key) || value === undefined || value === '') continue;
+    if (field.type === 'photo' || field.type === 'document' || (mapped.has(field.key) && record.form.version <= 2) || value === undefined || value === '') continue;
     continuation.push({ label: `${field.section} / ${fieldLabel(field.key, field.label)}`, value: field.type === 'date' ? date(String(value)) : field.type === 'select' ? activityOptionLabel(String(value), field.optionLabels?.[String(value)]) : String(value) });
   }
   // Deliver the filled government pages at their original size, without any
   // business or TLink branding. Presentation belongs to the customer link.
   const pdf = original, bodyFont = regular, bold = await original.embedFont(fonts.bold, { subset: true });
   const sourcePageCount = original.getPageCount();
-  // Keep only the source form plus actual overflow and qualifications. Audit
-  // hashes and original evidence remain in the immutable job record.
-  let page: PDFPage | undefined, y = 779;
+  let page: PDFPage | undefined, y = 0;
+  const ink = rgb(.04, .16, .2), accent = rgb(.01, .37, .37);
+  function space(height: number) {
+    if (!page || y - height < 46) {
+      page = pdf.addPage([595.28, 841.89]);
+      page.drawRectangle({ x: 0, y: 782, width: 595.28, height: 60, color: ink });
+      page.drawText(record.form.title, { x: 34, y: 804, size: 16, font: bold, color: rgb(1, 1, 1) });
+      const number = pdf.getPageCount() - sourcePageCount;
+      page.drawText(record.recordNumber + '   /   ' + (visual ? 'Visual inspection ' : 'Continuation ') + number, {
+        x: 34, y: 24, size: 8, font: bodyFont, color: ink });
+      y = 753;
+    }
+    return page;
+  }
   const line = (value: string, heading = false) => {
     const font = heading ? bold : bodyFont, size = heading ? 11 : 10;
-    for (const text of wrapped(value, font, size, 527)) {
-      if (!page || y < 52) {
-        page = pdf.addPage([595.28, 841.89]);
-        page.drawText('Inspection record continuation', { x: 34, y: 807, size: 12, font: bold, color: rgb(.04, .13, .17) });
-        y = 779;
-      }
-      page.drawText(text, { x: 34, y, size, font, color: rgb(.04, .16, .2) }); y -= size + 5;
+    const lines = wrapped(value, font, size, 527);
+    if (heading) space(lines.length * 16 + 20);
+    for (const text of lines) {
+      const current = space(size + 5);
+      current.drawText(text, { x: 34, y, size, font, color: heading ? accent : ink });
+      y -= size + 5;
     }
     y -= 5;
   };
   if (continuation.length) {
-    line(record.recordNumber, true); line(`Property: ${record.answers.property_address}`);
-    for (const [index, item] of continuation.entries()) { line(`Continuation ${index + 1}: ${item.label}`, true); line(item.value); }
+    line(record.recordNumber, true);
+    if (visual) line(record.form.reviewNotes[0]);
+    else line('Property: ' + record.answers.property_address);
+    for (const [index, item] of continuation.entries()) {
+      line(visual ? item.label : 'C' + (index + 1) + '   ' + item.label, true);
+      line(item.value);
+    }
   }
-  for (const [index, current] of pdf.getPages().entries()) if (index >= sourcePageCount) current.drawText(`${record.recordNumber}  |  Continuation ${index - sourcePageCount + 1}`, { x: 34, y: 17, size: 8, font: bodyFont, color: rgb(.3, .43, .47) });
+  if (visual) for (const signature of record.signatures) {
+    space(175);
+    line(signature.signerName + '   /   ' + signature.signedAt, true);
+    line(signature.declarationText);
+    const current = space(70);
+    for (const stroke of signature.strokes) for (let index = 1; index < stroke.points.length; index++) {
+      const previous = stroke.points[index - 1], next = stroke.points[index];
+      current.drawLine({ start: { x: 34 + previous.x * 180, y: y - previous.y * 60 },
+        end: { x: 34 + next.x * 180, y: y - next.y * 60 }, thickness: 1, color: ink });
+    }
+    y -= 75;
+  }
+  // The originals go with the report. Keep large photo sets separate to stay
+  // within the delivery size limit, and always list each attachment by field.
+  if (record.form.version >= 2) {
+    const photos = record.evidence.filter(item => item.contentType.startsWith('image/'));
+    const inline = photos.reduce((sum, item) => sum + item.size, 0) <= 4 * 1024 * 1024;
+    for (const item of record.evidence) {
+      const field = fields.find(field => field.key === item.fieldKey);
+      if (!field) throw new Error('OFFICIAL_SAFETY_EVIDENCE_INTEGRITY');
+      const asset = assets.get(item.id);
+      const showPhoto = inline && item.contentType.startsWith('image/');
+      space(showPhoto ? 320 : 50);
+      line(fieldLabel(item.fieldKey, field.label), true);
+      line(item.fileName);
+      if (showPhoto && asset) {
+        const photo = item.contentType === 'image/jpeg' ? await pdf.embedJpg(asset.bytes) : await pdf.embedPng(asset.bytes);
+        const size = photo.scaleToFit(527, 240);
+        const current = space(size.height + 16);
+        current.drawImage(photo, { x: 34, y: y - size.height, ...size });
+        y -= size.height + 24;
+      }
+    }
+  }
   const completedAt = new Date(record.completedAt); pdf.setCreationDate(completedAt); pdf.setModificationDate(completedAt);
   pdf.setTitle(`${record.form.title} | ${record.recordNumber}`);
   return pdf.save({ useObjectStreams: false });

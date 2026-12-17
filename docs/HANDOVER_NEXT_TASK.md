@@ -1,7 +1,8 @@
 # Next task handover
 
-Status: official safety records and phone completion; matching GitHub/Sites/iOS publication authorised.
-Prepared: 13 October 2026
+## Rental assessments, 17 December 2026
+
+Deploy migration 0264 with the matching API. Production mobile updates target iOS runtime 1.3.4 and Android runtime 1.3.3. When verifying on a device, use an authorised test job, check model-label photos offline and confirm that each duplicate form reopens its own answers. Completing a safety check sends real email to the job customer and business. Use test recipients only for verification.
 
 ## Official safety phone flow, 13 October 2026
 

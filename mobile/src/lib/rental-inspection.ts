@@ -21,6 +21,7 @@ export type RentalAssessmentCheck = {
   requiredPdfCount?: number;
   verificationBasis?: 'licensed_electrician_video_review';
   operationPhotoRequired?: boolean;
+  masterQuestion?: Pick<import("../../../src/lib/rental-form-types").RentalQuestion, "notes" | "extras">;
   responseFields?: Array<{ key: string; label: string; required: boolean }>;
   repeatBy: string;
   photoGuidance: string;

@@ -1774,3 +1774,16 @@ test('previously conflicted legacy identity and queued declarations recover with
     if (answers.coverageConfirmed) assert.equal(h.state.result.modules[0].answers.coverageConfirmed, false);
   }
 });
+
+test('offline appliance label and inside and outside photos retain separate purposes across a restart', async () => {
+  const h = harness(), gate = deferred(), { input } = fixture();
+  const purposes = ['Model label', 'Inside unit', 'Outside unit'];
+  input.photos = purposes.map((purpose, i) => ({ ...photo(i), purpose }));
+  input.draftSnapshot.photos = clone(input.photos);
+  h.state.handler = async () => { await gate.promise; throw new Error('Offline'); };
+  await h.queue.enqueueRentalSave(input);
+  gate.resolve(); await h.queue.processRentalSaveQueue('job-1');
+  const restarted = h.restart();
+  await restarted.queue.processRentalSaveQueue('job-1');
+  assert.deepEqual(h.state.calls.filter(call => call.body?.action === 'link_evidence').map(call => call.body.purpose), purposes);
+});

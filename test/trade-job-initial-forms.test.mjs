@@ -1,3 +1,4 @@
+import * as rentalMasters from '../src/lib/rental-form-masters.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -108,6 +109,7 @@ function fixture(t, accessPatch = {}, options = {}) {
   } };
   sql.exec(read('drizzle/0256_trade_veu_electrical_assessments.sql'));
   sql.exec(read('drizzle/0262_trade_official_safety_checks.sql'));
+  sql.exec(read('drizzle/0264_trade_electrical_visual.sql'));
   const piesaGuards = load('src/lib/trade-veu-electrical-schema-guards.ts', { './tlink-schema-guards': schemaGuardSql });
   for (const guard of piesaGuards.PIESA_SCHEMA_GUARDS) sql.exec(guard.sql);
   const piesaDraft = load('src/lib/trade-veu-electrical-draft.ts', { './trade-activity-forms': activityForms, './veu-electrical-safety-form': electricalForm });
@@ -117,6 +119,10 @@ function fixture(t, accessPatch = {}, options = {}) {
   const access = { ownerUid: 'owner', memberId: 'member', actorUid: 'worker', actorEmail: 'worker@example.test', isOwner: false,
     canCreateJobs: true, canManageCustomers: true, canViewFieldEvidence: true, canManageFieldEvidence: true, canRescheduleJobs: true,
     jobScope: 'own', scheduleScope: 'own', ...accessPatch };
+  if (!options.creditex) {
+    sql.exec("CREATE TABLE compliance_organisations(id TEXT PRIMARY KEY,organisation_code TEXT,status TEXT)");
+    sql.exec(read('drizzle/0170_trade_activity_forms.sql').split(';')[0]);
+  }
   if (options.creditex) {
     sql.exec(`CREATE TABLE compliance_organisations(id TEXT PRIMARY KEY,organisation_code TEXT,status TEXT);
       INSERT INTO compliance_organisations VALUES('creditex','CREDITEX-AU','active');
@@ -197,7 +203,7 @@ function fixture(t, accessPatch = {}, options = {}) {
     '@/lib/trade-schedule': { assertAppointmentSlot: () => {}, assertFutureAppointment: () => {}, australiaLocalDateTime: () => '2026-10-08T00:00',
       appointmentEndsAt: () => '2099-01-01T11:00:00.000Z' },
     '@/lib/trade-calendar-sync-server': { syncCreatedAppointmentToConnectedCalendars: async () => ({ synced: 0, failed: 0 }) },
-    '@/lib/trade-rental-assessment.mjs': rental,
+    '@/lib/rental-form-masters': rentalMasters, '@/lib/trade-rental-assessment.mjs': rental,
     '@/lib/trade-rental-schema-guards': { ensureTradeRentalSchemaGuards: async () => {} },
     '@/lib/trade-veu-electrical-schema-guards': piesaGuards,
     '@/lib/trade-safety-check-schema-guards': safetyGuards,
@@ -752,4 +758,42 @@ test('Creditex premises mismatch is rejected before any job or selected form is 
   const result = await f.send(creditexCreate({ buildingType: 'commercial_office' }));
   assert.equal(result.status, 409, JSON.stringify(result.body)); assert.equal(result.body.code, 'ACTIVITY_PREMISES_VARIANT_INVALID');
   assert.deepEqual(f.state(), before); assert.equal(f.activityOpenCalls.length, 0);
+});
+
+test('scheduled job attaches ten independent safety checks atomically and rejects invalid quantities', async t => {
+  const f = fixture(t); safetyWorker(f);
+  for (const quantity of [0, 1.5, "3", 21]) {
+    const invalid = await f.send(create({ safetyCheckKindsJson: JSON.stringify([{ kind: 'gas', quantity }]) }));
+    assert.equal(invalid.status, 400);
+  }
+  const result = await f.send(create({ action: 'create_scheduled_job',
+    safetyCheckKindsJson: JSON.stringify([{ kind: 'electrical_visual', quantity: 8 }, 'electrical', 'gas']) }));
+  assert.equal(result.status, 201, JSON.stringify(result.body));
+  const rows = f.sql.prepare('SELECT * FROM trade_safety_checks WHERE work_order_id=?').all(result.body.id);
+  assert.equal(rows.length, 10);
+  assert.equal(new Set(rows.map(row => JSON.parse(row.payload).recordNumber)).size, 10);
+  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM trade_safety_check_versions').get().n, 10);
+});
+
+test('0264 preserves existing safety records and their immutable version history with foreign keys enabled', t => {
+  const sql = new DatabaseSync(':memory:');
+  t.after(() => sql.close());
+  sql.exec("PRAGMA foreign_keys = ON; CREATE TABLE trade_work_orders(id TEXT PRIMARY KEY); INSERT INTO trade_work_orders VALUES('job')");
+  sql.exec(read('drizzle/0262_trade_official_safety_checks.sql'));
+  const hashes = { electrical: '6b8cfd0eeacbb58cb78610d4c50e4554f8d46b25e11b7d7747a92c422c49234c',
+    gas: '32c3160d223993a4564f1e79ec53c41b3bf95c9a290682bd1771c31050aec3bc' };
+  for (const kind of Object.keys(hashes)) {
+    const form = safetyForms.createOfficialSafetyCheckForm(kind, 1);
+    assert.equal(activityForms.activityHash(form), hashes[kind]);
+    const payload = JSON.stringify({ id: kind, kind, ownerUid: 'owner', workOrderId: 'job', revision: 1, status: 'draft', completedAt: '', form });
+    sql.prepare("INSERT INTO trade_safety_checks(id,work_order_id,owner_uid,kind,revision,status,payload,payload_sha256,actor_uid,created_at,updated_at) VALUES (?,'job','owner',?,1,'draft',?,?,'worker','before','before')")
+      .run(kind, kind, payload, activityForms.activityHash(payload));
+  }
+  sql.exec('INSERT INTO trade_safety_check_versions SELECT id,revision,payload,payload_sha256,actor_uid,updated_at FROM trade_safety_checks');
+  const history = () => sql.prepare('SELECT * FROM trade_safety_check_versions ORDER BY record_id').all();
+  const before = history();
+  sql.exec(read('drizzle/0264_trade_electrical_visual.sql'));
+  assert.deepEqual(sql.prepare('PRAGMA foreign_key_check').all(), []);
+  assert.deepEqual(history(), before);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM trade_safety_checks WHERE instance=1').get().n, 2);
 });

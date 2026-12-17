@@ -59,12 +59,14 @@ test('work-pack compliance uses stable activity keys, preserves unsaved selectio
   make(true).openWorkPackCompliance({ schema:{ activityTemplateId:'new' } }); assert.deepEqual(writes,[['dirty',false],['key',''],['key','new']]);
   const ast = ts.createSourceFile('governance.tsx',governance,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX), component = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'CreditexActivityWorkPackGovernance');
   const callbacks = component.body.statements.filter(ts.isVariableStatement).flatMap(node => [...node.declarationList.declarations])
-    .filter(node => ['reportFieldFormDirty','reportWorkPackComplianceDirty'].includes(node.name.getText(ast)));
+    .filter(node => ['reportFieldFormDirty','reportWorkPackComplianceDirty','reportRentalFormDirty'].includes(node.name.getText(ast)));
   const field = { current:false }, pack = { current:false }, notifications = [];
   const compiled = compileDeclarations(callbacks.map(node => `const ${node.name.getText(ast)}=${node.initializer.arguments[0].getText(ast)};`).join('\n'),
-    { fieldFormDirty:field,workPackComplianceDirty:pack,onFieldFormDirtyChange:value => notifications.push(value) },['reportFieldFormDirty','reportWorkPackComplianceDirty']);
+    { fieldFormDirty:field,workPackComplianceDirty:pack,rentalFormDirty:{current:false},onFieldFormDirtyChange:value => notifications.push(value) },['reportFieldFormDirty','reportWorkPackComplianceDirty','reportRentalFormDirty']);
   compiled.reportFieldFormDirty(true); compiled.reportWorkPackComplianceDirty(true); compiled.reportFieldFormDirty(false); compiled.reportWorkPackComplianceDirty(false);
   assert.deepEqual(notifications,[true,true,true,false]);
+  compiled.reportRentalFormDirty(true); compiled.reportFieldFormDirty(false); compiled.reportRentalFormDirty(false);
+  assert.deepEqual(notifications.slice(4),[true,true,false]);
 });
 test('admin tab and portal transitions respect independent supporting questionnaire and activity form leave guards', () => {
   const portal = read('../src/components/AdminOperationsPortal.tsx');

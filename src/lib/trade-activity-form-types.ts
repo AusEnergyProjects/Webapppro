@@ -19,7 +19,7 @@ export type ActivityField = {
   sourceRequirementId?: string;
   approvedProduct?: ActivityApprovedProductSelector;
   evidenceFor?: string[];
-  requiredValue?: ActivityAnswer; requireLocation?: boolean;
+  requiredValue?: ActivityAnswer; requireLocation?: boolean; multiline?: boolean;
   referenceDocuments?: { title: string; url: string }[];
 };
 export type ActivityDeclaration = {

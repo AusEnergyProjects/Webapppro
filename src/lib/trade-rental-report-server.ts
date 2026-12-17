@@ -251,8 +251,9 @@ async function reportSource(access: TeamAccess, workOrderId: string, correction?
   }
   const evidenceCounts = Object.fromEntries(activeEvidence.map((evidence) => String(evidence.item_id))
     .map((itemId) => [itemId, activeEvidence.filter((evidence) => String(evidence.item_id) === itemId).length]));
-  const photoCounts = Object.fromEntries(activeItems.map((item) => [String(item.id), activeEvidence.filter((evidence) =>
-    String(evidence.item_id) === String(item.id) && evidence.evidence_type === "photo" && String(evidence.content_type).startsWith("image/")).length]));
+  const photoPurposes = Object.fromEntries(activeItems.map((item) => [String(item.id), activeEvidence.filter((evidence) =>
+    String(evidence.item_id) === String(item.id) && evidence.evidence_type === "photo" && String(evidence.content_type).startsWith("image/")).map((entry) => entry.purpose)]));
+  const photoCounts = Object.fromEntries(Object.entries(photoPurposes).map(([id, purposes]) => [id, purposes.length]));
   const pdfCounts = Object.fromEntries(activeItems.map((item) => [String(item.id), activeEvidence.filter((entry) => entry.item_id === item.id && entry.content_type === "application/pdf").length]));
   const presentedFindings = findingRows.results.filter((finding) => activeItemIds.has(String(finding.item_id))).map(findingPresentation);
   for (const assessmentModule of moduleRows.results) {
@@ -269,7 +270,7 @@ async function reportSource(access: TeamAccess, workOrderId: string, correction?
       })),
       findings: presentedFindings.filter((finding) => finding.moduleId === assessmentModule.id),
       evidenceCounts,
-      photoCounts, pdfCounts,
+      photoCounts, photoPurposes, pdfCounts,
     });
     if (!completion.complete) throw new Error("RENTAL_MODULES_INCOMPLETE");
   }
@@ -456,6 +457,7 @@ async function buildReportSnapshot(source: Awaited<ReturnType<typeof reportSourc
           items: moduleItems.filter((item) => item.sectionKey === section.key).map((item) => {
             const historicalCheck = parsedArray(template.historicalChecks).map(parsedObject).find((entry) => entry.sectionKey === section.key && parsedObject(entry.check).key === item.checkKey);
             const assessmentCheck = checks.map(parsedObject).find((check) => check.key === item.checkKey) || (historicalCheck ? parsedObject(historicalCheck.check) : undefined);
+            const extras = parsedArray(parsedObject(assessmentCheck?.masterQuestion).extras).map(parsedObject);
             const historicalObservation = historicalItemIds.has(String(item.id));
             const observation = historicalObservation
               ? { response: parsedObject(item.response), retainedResponse: {} }
@@ -464,6 +466,7 @@ async function buildReportSnapshot(source: Awaited<ReturnType<typeof reportSourc
               itemKey: String(item.itemKey), sectionKey: String(item.sectionKey), checkKey: String(item.checkKey),
               instanceKey: String(item.instanceKey), locationLabel: String(item.locationLabel || ""),
               outcome: String(item.outcome), response: observation.response, publicNotes: String(item.publicNotes || ""),
+              ...(extras.length ? { responseLabels: Object.fromEntries(extras.map(extra => [String(extra.key), String(extra.label)])) } : {}),
               ...(Object.keys(observation.retainedResponse).length ? { retainedResponse: observation.retainedResponse } : {}),
               answerLabel: rentalReportAnswerPresentation({ ...item, historicalObservation }, {
                 moduleKey: module.module_key, check: assessmentCheck, assessmentScope: template.assessmentScope,

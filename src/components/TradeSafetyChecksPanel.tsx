@@ -5,12 +5,13 @@ import type { User } from 'firebase/auth';
 import type { SafetyCheckKind, SafetyCheckPresentation } from '@/lib/job-safety-check';
 import type { ActivityAnswers } from '@/lib/trade-activity-form-types';
 import type { CreditexActivityWorkPackSignatureStroke } from '@/lib/creditex-activity-work-pack';
-import { activityOptionLabel, activityRepeatCount, boundActivityDeclaration, expandedActivityFields, fieldConditionMet, removeLastActivityRepeat } from '@/lib/trade-activity-form-flow';
+import { activityOptionLabel, activityRepeatCount, activityRepeatItemLabel, boundActivityDeclaration, expandedActivityFields, fieldConditionMet, removeLastActivityRepeat } from '@/lib/trade-activity-form-flow';
 import { TradeWorkPackSignaturePad } from './TradeWorkPackSignaturePad';
 import { useTradeBusiness, useTradeBusinessFetch } from './TradeBusinessProvider';
 import styles from './TradeSafetyChecksPanel.module.css';
 
 const endpoint = '/api/trade-safety-checks';
+const safetyKinds: readonly SafetyCheckKind[] = ['electrical_visual', 'electrical', 'gas'];
 type Result = { ok: boolean; error?: string; record?: SafetyCheckPresentation; records?: SafetyCheckPresentation[]; canManage?: boolean };
 const same = (left: ActivityAnswers, right: ActivityAnswers) => JSON.stringify(Object.entries(left).sort()) === JSON.stringify(Object.entries(right).sort());
 
@@ -82,7 +83,10 @@ function SafetyChecks({ user, workOrderId, readOnly, canManageDelivery, refreshK
   }
   async function go(next: string) { if (writable) await saved(); setSection(next); }
   async function start(kind: SafetyCheckKind) {
-    const result = await request('', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'start', workOrderId, kind }) });
+    if (dirty) await saved();
+    const instance = records.filter(item => item.kind === kind).length + 1;
+    const result = await request('', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'start', workOrderId, kind, instance }) });
+    setInk({}); setAccepted({});
     if (!result.record || result.record.workOrderId !== workOrderId) throw new Error('The new safety check could not be confirmed.');
     adopt(result.record); setSection(result.record.form.fields[0]?.section || 'Sign off');
     await onChanged?.();
@@ -111,23 +115,30 @@ function SafetyChecks({ user, workOrderId, readOnly, canManageDelivery, refreshK
   }
 
   return <section className={styles.panel} aria-label="Official safety checks">
-    <header className={styles.heading}><div><span className={styles.eyebrow}>OFFICIAL FORMS · YOUR BUSINESS</span><h4>Electrical and gas safety checks</h4><p>{readOnly ? "Saved safety checks, signatures and evidence for this job." : "Fill the government form, sign it and send the PDF with its photo evidence."}</p></div></header>
+    <header className={styles.heading}><div><span className={styles.eyebrow}>OFFICIAL FORMS · YOUR BUSINESS</span><h4>Electrical and gas safety checks</h4><p>{readOnly ? "Saved safety checks, signatures and evidence for this job." : "Record findings, add photos and sign the report. A visual inspection alone cannot certify the two-yearly electrical check."}</p></div></header>
     {readOnly && !records.length && !busy && <p>No safety checks have been added to this job.</p>}
-    <div className={styles.choices}>{(['electrical', 'gas'] as const).map(kind => {
-      const attached = records.find(item => item.kind === kind);
-      if (readOnly && !attached) return null;
-      return <button key={kind} type="button" disabled={Boolean(busy) || !attached && (!canManage || readOnly)} onClick={() => void run(kind, () => attached ? open(attached) : start(kind))}>
-        <strong>{kind === 'electrical' ? 'Electrical safety check' : 'Gas safety check'}</strong><span>{attached ? `${attached.status === 'complete' ? 'Completed PDF' : 'Continue form'} · ${attached.recordNumber}` : 'Add official form to this job'}</span>
-      </button>;
-    })}</div>
+    <div className={styles.choices}>
+      {records.map(item => <button key={item.id} type="button" disabled={Boolean(busy)} onClick={() => void run(item.id, () => open(item))}>
+        <strong>{item.form.title}</strong><span>{item.status === 'complete' ? 'Completed PDF' : 'Continue form'} · {item.recordNumber}</span>
+      </button>)}
+      {!readOnly && canManage && safetyKinds.map(kind =>
+        <button key={kind} type="button" disabled={Boolean(busy)} onClick={() => void run(kind, () => start(kind))}>
+          <strong>{kind === 'electrical_visual' ? 'Electrical visual inspection' : kind === 'electrical' ? 'Electrical testing' : 'Gas safety check'}</strong>
+          <span>{records.some(item => item.kind === kind) ? 'Add another form' : 'Add form to this job'}</span>
+        </button>)}
+    </div>
     {record && <div className={styles.form}>
       <header><h5>{record.form.title}</h5><span>{record.recordNumber} · {record.status === 'complete' ? 'Completed' : dirty ? 'Unsaved answers' : 'Saved'}</span></header>
       <nav className={styles.navigation} aria-label="Safety check sections">{[...sections, 'Sign off', 'Finish'].map(name => <button key={name} type="button" aria-current={section === name ? 'step' : undefined} disabled={Boolean(busy)} onClick={() => void run('section', () => go(name))}>{name}</button>)}</nav>
-      {[...new Set(fields.filter(field => field.section === section && field.repeatGroup).map(field => field.repeatGroup!))].map(group => <div className={styles.navigation} key={group}><span>{activityRepeatCount(record.form, answers, group)} {group.replaceAll('_', ' ')} recorded</span><button type="button" disabled={!writable || Boolean(busy) || activityRepeatCount(record.form, answers, group) >= 20} onClick={() => setAnswers(previous => ({ ...previous, [`$repeat.${group}`]: activityRepeatCount(record.form, previous, group) + 1 }))}>Add another</button><button type="button" disabled={!writable || Boolean(busy) || activityRepeatCount(record.form, answers, group) <= 1} onClick={() => setAnswers(previous => removeLastActivityRepeat(record.form, previous, group))}>Remove last</button></div>)}
+      {[...new Set(fields.filter(field => field.section === section && field.repeatGroup).map(field => field.repeatGroup!))].map(group => <div className={styles.navigation} key={group}><span>{activityRepeatCount(record.form, answers, group)} {group.replaceAll('_', ' ')} recorded</span><button type="button" disabled={!writable || Boolean(busy) || activityRepeatCount(record.form, answers, group) >= 20} onClick={() => setAnswers(previous => ({ ...previous, [`$repeat.${group}`]: activityRepeatCount(record.form, previous, group) + 1 }))}>Add another {activityRepeatItemLabel(group)}</button><button type="button" disabled={!writable || Boolean(busy) || activityRepeatCount(record.form, answers, group) <= 1
+        || fields.some(field => field.repeatGroup === group && field.repeatIndex === activityRepeatCount(record.form, answers, group) - 1
+          && record.evidence.some(file => file.fieldKey === field.key))} onClick={() => setAnswers(previous => removeLastActivityRepeat(record.form, previous, group))}>Remove last</button></div>)}
       {fields.filter(field => field.section === section).map(field => <div className={styles.field} key={field.key}>
-        <label htmlFor={`safety-${record.id}-${field.key}`}>{field.label}{field.required ? ' *' : ''}</label>
+        <label htmlFor={`safety-${record.id}-${field.key}`}>{field.repeatGroup && activityRepeatItemLabel(field.repeatGroup) + ' ' + (field.repeatIndex + 1) + ' · '}{field.label}{field.required ? ' *' : ''}</label>
         {field.type === 'photo' || field.type === 'document' ? <><input id={`safety-${record.id}-${field.key}`} type="file" accept={field.type === 'photo' ? 'image/jpeg,image/png' : 'application/pdf'} disabled={!writable || Boolean(busy)} onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void run('upload', () => upload(field.key, file)); }} />{record.evidence.filter(item => item.fieldKey === field.key).map(item => <button key={item.id} type="button" disabled={Boolean(busy)} onClick={() => void run('download', () => download('evidence', item.id))}>{item.fileName}</button>)}</>
           : field.type === 'boolean' || field.type === 'select' ? <select id={`safety-${record.id}-${field.key}`} disabled={!writable || Boolean(busy)} value={String(answers[field.key] ?? '')} onChange={event => setAnswers(previous => ({ ...previous, [field.key]: field.type === 'boolean' && event.target.value !== '' ? event.target.value === 'true' : event.target.value }))}><option value="">Choose an answer</option>{(field.type === 'boolean' ? ['true', 'false'] : field.options).map(value => <option key={value} value={value}>{field.type === 'boolean' ? value === 'true' ? 'Yes' : 'No' : activityOptionLabel(value, field.optionLabels?.[value])}</option>)}</select>
+            : field.multiline ? <textarea id={'safety-' + record.id + '-' + field.key} rows={4} disabled={!writable || Boolean(busy)}
+                value={String(answers[field.key] ?? '')} onChange={event => setAnswers(previous => ({ ...previous, [field.key]: event.target.value }))} />
             : <input id={`safety-${record.id}-${field.key}`} type={field.type === 'date' ? 'date' : field.type === 'number' ? 'number' : 'text'} disabled={!writable || Boolean(busy)} value={String(answers[field.key] ?? '')} onChange={event => setAnswers(previous => ({ ...previous, [field.key]: field.type === 'number' ? event.target.value === '' ? '' : Number(event.target.value) : event.target.value }))} />}
         {field.help && <p>{field.help}</p>}
       </div>)}

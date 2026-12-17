@@ -21,7 +21,6 @@ import {
   rentalCheckIsReadiness,
   rentalAssessmentCompletion,
   rentalAssessmentItemKey,
-  rentalAssessmentTemplateSnapshot,
   rentalAssessmentTemplateWithHistory,
   normalizeRentalAssessmentScope,
   RENTAL_ASSESSMENT_SCOPES,
@@ -29,7 +28,7 @@ import {
 import { rentalEvidenceCapture, rentalEvidencePhotoCapture } from "@/lib/trade-rental-evidence.mjs";
 import { rentalAssessorEvidenceRequirement } from "@/lib/rental-assessor-workflow.mjs";
 import {
-  RENTAL_OBSERVATION_NUMBER_FIELDS,
+  rentalApplianceAnswers, RENTAL_OBSERVATION_NUMBER_FIELDS,
   RENTAL_OBSERVATION_SELECT_OPTIONS,
   RENTAL_QUOTATION_FIELDS,
   rentalObservationNumberIsValid,
@@ -118,9 +117,9 @@ function assessmentDate(answers: Row, recordedAt: unknown, fallback = new Date()
   return date.toLocaleDateString("en-CA", { timeZone: "Australia/Melbourne" });
 }
 
-function responseObject(value: unknown) {
+function responseObject(value: unknown, checkKey: string) {
   const source = parsedObject(value);
-  const result: Row = {};
+  const result: Row = rentalApplianceAnswers(checkKey, source);
   if (source.showerCaptureVersion !== undefined) {
     if (source.showerCaptureVersion !== 1) throw new Error("RENTAL_OBSERVATION_RESPONSE_INVALID");
     result.showerCaptureVersion = 1;
@@ -451,9 +450,10 @@ async function assessmentPayload(context: InspectionContext, origin = "") {
     item.id,
     evidence.filter((entry) => entry.itemId === item.id && entry.status === "active").length,
   ]));
-  const photoCounts = Object.fromEntries(items.map((item) => [item.id,
-    evidence.filter((entry) => entry.itemId === item.id && entry.status === "active" && entry.evidenceType === "photo" && entry.contentType.startsWith("image/")).length,
+  const photoPurposes = Object.fromEntries(items.map((item) => [item.id,
+    evidence.filter((entry) => entry.itemId === item.id && entry.status === "active" && entry.evidenceType === "photo" && entry.contentType.startsWith("image/")).map((entry) => entry.purpose),
   ]));
+  const photoCounts = Object.fromEntries(items.map((item) => [item.id, photoPurposes[item.id].length]));
   const pdfCounts = Object.fromEntries(items.map((item) => [item.id, evidence.filter((entry) => entry.itemId === item.id && entry.status === "active" && entry.contentType === "application/pdf").length]));
   const usedEvidenceBytes = evidenceRows.results
     .filter((entry) => entry.status === "active")
@@ -464,7 +464,7 @@ async function assessmentPayload(context: InspectionContext, origin = "") {
     items: items.filter((item) => item.moduleId === module.id).map((item) => ({ ...item, responseJson: item.response })),
     findings: findings.filter((finding) => finding.moduleId === module.id),
     evidenceCounts,
-    photoCounts, pdfCounts,
+    photoCounts, photoPurposes, pdfCounts,
   })]));
   return {
     inspection: presentInspection(context.inspection),
@@ -650,7 +650,7 @@ async function setAssessmentScope(context: InspectionContext, body: Row) {
   if (!scope) throw new Error("RENTAL_ASSESSMENT_SCOPE_INVALID");
   const expectedRevision = integer(body.expectedModuleRevision);
   if (expectedRevision !== integer(assessmentModule.revision)) throw new Error("RENTAL_MUTATION_CONFLICT");
-  const snapshot = rentalAssessmentTemplateSnapshot(["minimum_standards"], scope);
+  const snapshot = await (await import("@/lib/rental-form-masters")).publishedRentalSnapshot(getD1(), ["minimum_standards"], scope);
   const previousTemplate = parsedObject(assessmentModule.template_snapshot);
   const template = rentalAssessmentTemplateWithHistory(snapshot.modules.minimum_standards, previousTemplate);
   if (previousTemplate.assessmentScope === scope && integer(previousTemplate.templateVersion) === template.templateVersion) {
@@ -746,7 +746,15 @@ async function saveItem(context: InspectionContext, body: Row) {
   const assessmentCheck = parsedObject(located.check);
   const submittedResponse = parsedObject(body.response);
   const currentObservation = rentalObservationResponseProjection(checkKey, cleanAdminText(body.outcome, 60), submittedResponse);
-  const response = responseObject(currentObservation.response);
+  const response = responseObject(currentObservation.response, checkKey);
+  const extras = parsedArray(parsedObject(assessmentCheck.masterQuestion).extras).map(parsedObject);
+  for (const [key, raw] of Object.entries(submittedResponse)) {
+    if (!key.startsWith("extra_")) continue;
+    const field = extras.find((entry) => entry.key === key);
+    if (!field || typeof raw !== "string" || raw.length > 500
+      || (raw.trim() && field.type === "select" && !parsedArray(field.options).includes(raw.trim()))) throw new Error("RENTAL_OBSERVATION_RESPONSE_INVALID");
+    if (raw.trim()) response[key] = raw.trim();
+  }
   // Pending answers captured by an earlier app keep their item identity so
   // their queued photos still attach correctly. The dwelling workflow always
   // submits property; no room roster is needed to save or finish it.
@@ -805,7 +813,7 @@ async function saveItem(context: InspectionContext, body: Row) {
   const previousInactive = rentalObservationResponseProjection(checkKey, outcome, parsedObject(existing?.response_json), submittedResponse).retainedResponse;
   for (const inactive of [previousInactive, currentObservation.retainedResponse]) {
     for (const [key, value] of Object.entries(inactive)) {
-      try { Object.assign(response, responseObject({ [key]: value })); }
+      try { Object.assign(response, responseObject({ [key]: value }, checkKey)); }
       catch (error) {
         if (!(error instanceof Error) || error.message !== "RENTAL_OBSERVATION_RESPONSE_INVALID") throw error;
       }
@@ -1052,7 +1060,7 @@ async function completeModule(context: InspectionContext, body: Row) {
     getD1().prepare(`SELECT * FROM ${rentalAssessmentTables(context.correction).findings} WHERE inspection_id = ? AND module_id = ? AND firebase_uid = ?`)
       .bind(context.inspection.id, moduleId, context.access.ownerUid).all<Row>(),
     getD1().prepare(`SELECT evidence.item_id, COUNT(*) count,
-        SUM(CASE WHEN evidence.evidence_type = 'photo' AND media.content_type LIKE 'image/%' THEN 1 ELSE 0 END) photo_count,
+        json_group_array(evidence.purpose) FILTER (WHERE evidence.evidence_type = 'photo' AND media.content_type LIKE 'image/%') photo_purposes,
         SUM(CASE WHEN media.content_type = 'application/pdf' THEN 1 ELSE 0 END) pdf_count
       FROM ${rentalAssessmentTables(context.correction).evidence} evidence JOIN trade_crm_job_media media ON media.id = evidence.job_media_id
         AND media.firebase_uid = evidence.firebase_uid AND media.work_order_id = ?
@@ -1061,7 +1069,8 @@ async function completeModule(context: InspectionContext, body: Row) {
       .bind(context.workOrderId, context.inspection.id, moduleId, context.access.ownerUid).all<Row>(),
   ]);
   const evidenceCounts = Object.fromEntries(evidenceRows.results.map((row) => [String(row.item_id), integer(row.count)]));
-  const photoCounts = Object.fromEntries(evidenceRows.results.map((row) => [String(row.item_id), integer(row.photo_count)]));
+  const photoPurposes = Object.fromEntries(evidenceRows.results.map((row) => [String(row.item_id), parsedArray(row.photo_purposes)]));
+  const photoCounts = Object.fromEntries(Object.entries(photoPurposes).map(([id, purposes]) => [id, purposes.length]));
   const pdfCounts = Object.fromEntries(evidenceRows.results.map((row) => [String(row.item_id), integer(row.pdf_count)]));
   const now = new Date().toISOString();
   const savedAnswers = parsedObject(assessmentModule.answers);
@@ -1076,7 +1085,7 @@ async function completeModule(context: InspectionContext, body: Row) {
     items: itemRows.results.map((row) => ({ ...presentItem(row), responseJson: parsedObject(row.response_json) })),
     findings: findingRows.results.map(presentFinding),
     evidenceCounts,
-    photoCounts, pdfCounts,
+    photoCounts, photoPurposes, pdfCounts,
   });
   if (!completion.complete) return adminJson({ ok: false, error: "Finish the highlighted assessment items before completing this module.", blockers: completion.blockers }, 409);
   const credential = await currentRentalModuleCredentialSnapshot({

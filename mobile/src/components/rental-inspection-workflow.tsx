@@ -22,7 +22,7 @@ import { RENTAL_ADVERSE_OUTCOMES, newRentalItem,
   type RentalAssessmentModule, type RentalAssessmentSection } from '@/lib/rental-inspection';
 import { colours, radius, spacing } from '@/lib/theme';
 import type { FieldRentalInspectionSummary } from '@/lib/types';
-import { rentalQuotation, rentalAssessorFields, rentalFindingDescriptionLabel, rentalObservationBlockers, rentalSharedObservationResponse, rentalObservationNumberIsValid, rentalObservationFieldIsVisible } from '../../../src/lib/rental-quotation.mjs';
+import { rentalApplianceCapture, rentalApplianceChange, removeLastRentalAppliance, rentalQuotation, rentalAssessorFields, rentalFindingDescriptionLabel, rentalObservationBlockers, rentalSharedObservationResponse, rentalObservationNumberIsValid, rentalObservationFieldIsVisible } from '../../../src/lib/rental-quotation.mjs';
 import { RENTAL_ASSESSMENT_TEMPLATE_VERSION } from '../../../src/lib/trade-rental-assessment.mjs';
 import { RENTAL_ASSESSOR_TITLE, rentalAssessorMetadataField, rentalAssessorOutcomePatch, rentalWindowIsFixed,
   rentalAssessorCheckPresentation, rentalAssessorEvidenceRequirement, rentalAssessorSections,
@@ -362,12 +362,14 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
   }) : [];
   const baseDraft = savedDraft ? { ...savedDraft, locationLabel: cursor.instanceKey === 'property' ? 'Property' : savedDraft.locationLabel } : undefined;
   const presentation = check ? rentalAssessorCheckPresentation(check, { assessmentScope: active?.template.assessmentScope, outcome: baseDraft?.outcome, publicNotes: baseDraft?.publicNotes, response: baseDraft?.response }) : undefined;
-  const photoRequirement = check ? rentalAssessorEvidenceRequirement(check, baseDraft?.outcome || '', baseDraft?.response) : { minimumFiles: 0, minimumPhotos: 0, reason: '' };
+  const version = Number(active?.template.templateVersion || 1);
+  const photoRequirement = check ? rentalAssessorEvidenceRequirement(check, baseDraft?.outcome || '', baseDraft?.response, version) : { minimumFiles: 0, minimumPhotos: 0, reason: '' };
   const sharedObservation = rentalSharedObservationResponse({
     target: { moduleId: active?.id || '', sectionKey: section?.key, checkKey: check?.key || '', instanceKey: cursor.instanceKey, locationLabel: baseDraft?.locationLabel },
     candidates: observationCandidates, currentResponse: baseDraft?.response || {},
   });
   const draft = baseDraft ? { ...baseDraft, response: sharedObservation.response } : undefined;
+  const appliances = rentalApplianceCapture(check?.key || '', version, draft?.outcome || '', draft?.response || {});
   const responseFields = draft && draft.outcome && draft.outcome !== 'not_applicable' && check ? rentalAssessorFields(check, { templateVersion: Number(active?.template.templateVersion || 1) }).filter((entry) =>
     (!showerCheck || entry.key !== 'welsRating')
     && (!entry.legacy || active?.key !== 'minimum_standards' && String(draft.response[entry.key] ?? '').trim())
@@ -408,6 +410,12 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
   const evidence = item ? data.evidence?.filter((e) => e.itemId === item.id && e.status === 'active'
     && !photoRemovals.some((entry) => entry.photoRemoval?.evidenceId === e.id) && !removedMedia.has(e.jobMediaId)) || [] : [];
   const visiblePhotos = draft?.photos.filter((photo) => !photoRemovals.some((entry) => entry.photoRemoval?.uri === photo.uri)) || [];
+  const photoPurposes = new Set([...evidence.filter((entry) => entry.contentType.startsWith('image/')).map((entry) => entry.purpose),
+    ...visiblePhotos.map((photo) => photo.purpose)]);
+  function appliancePhoto(purpose: string) {
+    return photoPurposes.has(purpose) ? <Text key={purpose} style={styles.small}>{purpose} (attached)</Text>
+      : <FieldButton key={purpose} variant="secondary" disabled={!editable || Boolean(busy)} onPress={() => void capture(false, purpose)}>Take photo: {purpose}</FieldButton>;
+  }
   const removalReview = saves.find((entry) => entry.id === photoRemovalReviewId && entry.photoRemoval);
   const removalSource = saves.find((entry) => entry.id === removalReview?.photoRemoval?.sourceSaveId);
   const removalPhoto = removalSource?.photos.find((entry) => entry.uri === removalReview?.photoRemoval?.uri);
@@ -541,7 +549,7 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
       openCheck(section, cursor.checkIndex, nextCursor.instanceKey);
     });
   }
-  async function capture(fromGallery = false) {
+  async function capture(fromGallery = false, purpose?: string) {
     if (!editable || !draft) return;
     if (fromGallery && (active?.key !== 'minimum_standards' || check?.key !== 'ceiling_2027_readiness')) return;
     await perform(fromGallery ? 'gallery' : 'camera', async () => {
@@ -572,7 +580,7 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
       try { await new File(asset.uri).copy(retained); assertLocalDataOwner(owner); }
       catch (error) { if (retained.exists) await retained.delete(); throw error; }
       // Retain the captured bytes before asking for location; a failed GPS fix must not lose the photo.
-      const photo: Photo = { uri: retained.uri, width: asset.width, height: asset.height, capture: observedTime(), location: null, locationPending: true,
+      const photo: Photo = { purpose, uri: retained.uri, width: asset.width, height: asset.height, capture: observedTime(), location: null, locationPending: true,
         ...(fromGallery ? { source: 'native_file_upload' as const } : {}) };
       const currentDraft = cacheRef.current.drafts[key] || draft;
       const next = { ...cacheRef.current, drafts: { ...cacheRef.current.drafts, [key]: { ...currentDraft, photos: [...currentDraft.photos, photo] } } };
@@ -664,8 +672,17 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
         quantityMilli: existingFinding?.quantityMilli || 0, unitLabel: existingFinding?.unitLabel || 'each',
         details: { ...existingFinding?.details, quotation: draft.quotation, immediateAction: draft.immediateAction.trim(), responsiblePeopleNotified: draft.notified } } : undefined };
     const photos = draft.photos.filter((photo) => !saves.some((save) => save.status !== 'conflict' && save.photoRemoval?.uri === photo.uri));
+    if (draft.outcome !== 'not_applicable') for (const extra of check.masterQuestion?.extras || []) {
+      if (extra.required && !String(draft.response[extra.key] || '').trim()) throw new Error('Answer ' + extra.label);
+    }
     const photoCount = evidence.filter((entry) => entry.contentType.startsWith('image/')).length + photos.length;
-    const requirement = rentalAssessorEvidenceRequirement(check, draft.outcome, draft.response);
+    const version = Number(active.template.templateVersion || 1);
+    const appliances = rentalApplianceCapture(check.key, version, draft.outcome, draft.response);
+    if (appliances.blockers.length) throw new Error(appliances.blockers[0]);
+    const missingPhoto = appliances.photos.find((purpose) => !photos.some((photo) => photo.purpose === purpose)
+      && !evidence.some((entry) => entry.contentType.startsWith('image/') && entry.purpose === purpose));
+    if (missingPhoto) throw new Error('Add the required photo: ' + missingPhoto);
+    const requirement = rentalAssessorEvidenceRequirement(check, draft.outcome, draft.response, version);
     if (!check.requiredPdfCount && (evidence.length + photos.length < requirement.minimumFiles || photoCount < requirement.minimumPhotos)) {
       throw new Error(requirement.reason);
     }
@@ -934,7 +951,7 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
         {data.modules && data.modules.length > 1 ? <FieldSelect label="Assessment" value={active.id} disabled={Boolean(busy)} options={data.modules.map((m) => ({ value: m.id, label: m.title }))} onChange={(id) => { setModuleId(id); selectedModuleId.current = id; setFirstSetupModuleId(''); openInitialSetup(data, saves, id); }} /> : null}
         {editable && !data.correction && active.key === 'minimum_standards' && (active.template.assessmentScope !== 'current_minimum_standards' || Number(active.template.templateVersion || 1) < RENTAL_ASSESSMENT_TEMPLATE_VERSION) ? <>
           <FieldButton disabled={Boolean(busy) || hasDraft || earlierDrafts.length > 0 || pendingSaves.length > 0 || !online} onPress={() => void perform('scope', async () => { await request({ action: 'set_assessment_scope', moduleId: active.id, scope: 'current_minimum_standards', expectedInspectionRevision: data.inspection?.revision, expectedModuleRevision: active.revision }); })}>{active.template.assessmentScope === 'current_minimum_standards' ? 'Update assessment questions' : 'Open the complete rental assessment'}</FieldButton>
-          {hasDraft || earlierDrafts.length || pendingSaves.length ? <Text style={styles.small}>Finish or sync your edited answers before updating the assessment questions.</Text> : <Text style={styles.small}>Add the latest quoting questions and HomeStar option. Saved answers and evidence stay attached.</Text>}
+          {hasDraft || earlierDrafts.length || pendingSaves.length ? <Text style={styles.small}>Finish or sync your edited answers before updating the assessment questions.</Text> : <Text style={styles.small}>Add the appliance and photo questions. Saved answers and evidence stay attached.</Text>}
         </> : null}
         <Text style={styles.body}>Check the whole property once in each category. Add photos and total measurements where shown.</Text>
         {earlierItems.length || earlierDrafts.length ? <FieldButton variant="quiet" onPress={() => setPage('earlier')}>Earlier saved observations</FieldButton> : null}
@@ -945,7 +962,10 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
           const entries = data.items?.filter((i) => i.moduleId === active.id && i.sectionKey === s.key && i.checkKey === c.key && (active.key !== 'minimum_standards' || i.instanceKey === 'property')) || [];
           const pending = activeDrafts.some(([draftKey]) => active.key === 'minimum_standards' ? draftKey === itemKey(active, { sectionKey: s.key, checkIndex, instanceKey: 'property' }) : draftKey.startsWith(draftPrefix(active) + [s.key, checkIndex].join(':') + ':'));
           return !pending && entries.length > 0 && entries.every((entry) => {
-            const requirement = rentalAssessorEvidenceRequirement(c, entry.outcome, entry.response);
+            const requirement = rentalAssessorEvidenceRequirement(c, entry.outcome, entry.response, version);
+            const capture = rentalApplianceCapture(c.key, version, entry.outcome, entry.response);
+            if (capture.blockers.length || capture.photos.some((purpose) => !data.evidence?.some((e) => e.itemId === entry.id && e.status === 'active'
+              && e.contentType.startsWith('image/') && e.purpose === purpose))) return false;
             return entry.outcome && (data.evidence?.filter((e) => e.itemId === entry.id && e.status === 'active').length || 0) >= requirement.minimumFiles
               && (data.evidence?.filter((e) => e.itemId === entry.id && e.status === 'active' && e.contentType.startsWith('image/')).length || 0) >= requirement.minimumPhotos;
           });
@@ -1032,6 +1052,28 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
             </View> : null}
             {responseFields.map((responseField) => <RentalObservationInput key={responseField.key} field={responseField} value={draft.response[responseField.key]} editable={editable && !busy}
               onChange={(value) => change({ response: { ...draft.response, [responseField.key]: value } })} />)}
+            {appliances.units.map((unit) => {
+              const update = (field: string, value: string) => change({ response: rentalApplianceChange(draft.response, field, value) });
+              return <View key={unit.status} style={styles.photo}>
+                <Text style={styles.categoryTitle}>{unit.name}</Text>
+                <FieldSelect label="Can the existing model number be identified?" disabled={!editable || Boolean(busy)}
+                  options={unit.statuses.map((value) => ({ value, label: value }))} value={String(draft.response[unit.status] || '')} onChange={(value) => update(unit.status, value)} />
+                {unit.identified && appliancePhoto(unit.labelPhoto)}
+                {unit.identified && <RentalTextField label="Model number" maxLength={120} editable={editable && !busy}
+                  value={String(draft.response[unit.model] || '')} onChange={(value) => update(unit.model, value)} />}
+                {appliances.multiple && unit.present && <>
+                  <RentalTextField label="Room or location" maxLength={120} editable={editable && !busy}
+                    value={String(draft.response[unit.location] || '')} onChange={(value) => update(unit.location, value)} />
+                  <FieldSelect label="Is this a reverse-cycle air conditioner (RCAC)?" disabled={!editable || Boolean(busy)}
+                    options={['Yes', 'No', 'Unknown'].map((value) => ({ value, label: value }))} value={String(draft.response[unit.rcac] || '')} onChange={(value) => update(unit.rcac, value)} />
+                </>}
+              </View>;
+            })}
+            {appliances.canAdd && <FieldButton variant="secondary" disabled={!editable || Boolean(busy)} onPress={() =>
+              change({ response: { ...draft.response, ['modelIdentified' + (appliances.units.length + 1)]: '' } })}>Add another appliance</FieldButton>}
+            {appliances.units.length > 1 && <FieldButton variant="quiet" disabled={!editable || Boolean(busy)} onPress={() =>
+              change({ response: removeLastRentalAppliance(draft.response) })}>Remove last appliance</FieldButton>}
+            {appliances.photos.filter((purpose) => !appliances.units.some((unit) => unit.labelPhoto === purpose)).map(appliancePhoto)}
           </> : null}
           {check.responseType === 'outcome' && !simpleReview && RENTAL_ADVERSE_OUTCOMES.has(draft.outcome) ? <>
             <Text style={styles.label}>{rentalFindingDescriptionLabel(draft.outcome)}</Text>
@@ -1046,13 +1088,14 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
             {active.key === 'minimum_standards' && check.key === 'ceiling_2027_readiness' ? <FieldButton variant="secondary" disabled={!editable || Boolean(busy)} loading={busy === 'gallery'} onPress={() => void capture(true)}>Upload from gallery</FieldButton> : null}
             {evidence.length || visiblePhotos.length || photoRequirement.minimumFiles || photoRequirement.minimumPhotos ? <Text style={styles.small}>{evidence.length} linked · {visiblePhotos.length} on this phone{photoRequirement.minimumPhotos ? ' · ' + photoRequirement.minimumPhotos + ' photos required' : photoRequirement.minimumFiles ? ' · ' + photoRequirement.minimumFiles + ' evidence file required' : ''}</Text> : null}
           {evidence.filter((entry) => entry.contentType.startsWith('image/')).map((entry, index) => <View key={entry.id} style={styles.pendingPhoto}>
-            <Text style={styles.label}>Saved photo {index + 1}</Text>
+            <Text style={styles.label}>{entry.purpose || `Saved photo ${index + 1}`}</Text>
             {entry.capture?.capturedAtUtc ? <Text style={styles.small}>{new Date(entry.capture.capturedAtUtc).toLocaleString()}</Text> : null}
             {entry.caption ? <Text style={styles.small}>{entry.caption}</Text> : null}
             <FieldButton variant="secondary" onPress={() => openPhotoPreview({ jobMediaId: entry.jobMediaId, contentType: entry.contentType, title: `Saved photo ${index + 1}` })}>Preview photo</FieldButton>
             <FieldButton variant="quiet" disabled={!canRemovePhotos || Boolean(busy)} onPress={() => removeSavedPhoto(entry.id)}>Remove photo</FieldButton>
           </View>)}
           {visiblePhotos.map((p, index) => <View key={p.uri} style={styles.pendingPhoto}>
+            {p.purpose ? <Text style={styles.label}>{p.purpose}</Text> : null}
             <Image source={{ uri: p.uri }} style={styles.thumbnail} alt={`Pending photo ${index + 1}`} accessibilityLabel={`Pending photo ${index + 1}`} />
             <FieldButton variant="secondary" onPress={() => openPhotoPreview({ jobMediaId: p.mediaId, uri: p.uri, title: `Photo on this phone ${index + 1}` })}>Preview photo</FieldButton>
             <Text style={styles.small}>Photo {index + 1} {p.source === 'native_file_upload' ? 'added from gallery' : 'saved'} {new Date(p.capture.captureObservedAtUtc).toLocaleTimeString()} · {p.mediaId ? 'Uploaded, ready to link' : p.location?.location.state === 'captured' ? 'GPS ' + Math.round(p.location.location.accuracyMetres || 0) + ' m' : p.locationPending ? 'Recording GPS; you can press Next' : 'GPS needs review; you can keep assessing'}</Text>
@@ -1060,7 +1103,7 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
             <FieldButton variant="quiet" disabled={!canRemovePhotos || Boolean(busy)} onPress={() => void removePhoto(p.uri)}>Remove pending photo</FieldButton>
           </View>)}</View>
           <Pressable onPress={() => setGuidanceOpen(!guidanceOpen)}><Text style={styles.link}>{guidanceOpen ? 'Hide guidance' : 'Standard and guidance'}</Text></Pressable>
-          {guidanceOpen ? <><Text style={styles.body}>{check.help}</Text>{check.effectiveFrom ? <Text style={styles.small}>Applies from {check.effectiveFrom}. {check.trigger}</Text> : null}{check.sourceUrl ? <Pressable onPress={() => void Linking.openURL(check.sourceUrl || '')}><Text style={styles.link}>Official source</Text></Pressable> : null}<RentalTextField label="Optional report note" value={draft.publicNotes} editable={editable && !busy} onChange={(v) => change({ publicNotes: v })} multiline /></> : null}
+          {guidanceOpen ? <><Text style={styles.body}>{check.help}</Text>{check.effectiveFrom ? <Text style={styles.small}>Applies from {check.effectiveFrom}. {check.trigger}</Text> : null}{check.sourceUrl ? <Pressable onPress={() => void Linking.openURL(check.sourceUrl || '')}><Text style={styles.link}>Official source</Text></Pressable> : null}{check.masterQuestion?.notes !== false && <RentalTextField label="Optional report note" value={draft.publicNotes} editable={editable && !busy} onChange={(v) => change({ publicNotes: v })} multiline />}</> : null}
           {active.key !== 'minimum_standards' && check.repeatBy !== 'property' ? <FieldButton variant="quiet" disabled={!editable || Boolean(busy)} onPress={() => void addServiceItem()}>Add another {readable(check.repeatBy)}</FieldButton> : null}
           {active.key !== 'minimum_standards' && check.repeatBy !== 'property' && !storedItem && !queuedAnswer && cache.drafts[key] && !draft.photos.length && !evidence.length ? <FieldButton variant="quiet" disabled={!editable || Boolean(busy)} onPress={() => Alert.alert('Discard unsaved item?', 'This removes this unfinished item from the draft.', [{ text: 'Keep item', style: 'cancel' }, { text: 'Discard item', style: 'destructive', onPress: () => void perform('discard', async () => {
             const currentDraft = cacheRef.current.drafts[key];

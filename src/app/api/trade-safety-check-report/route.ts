@@ -25,9 +25,9 @@ export async function POST(request:Request) {
   try {
     const access=await requireInstallerTeamAccess(request),body=await readBoundedJsonRequest(request,4096);
     if(!body||typeof body!=='object'||Array.isArray(body)||!('action' in body)||body.action!=='revoke'
-      ||!('recordId' in body)||typeof body.recordId!=='string'||!('kind' in body)||!['piesa','electrical','gas'].includes(String(body.kind)))
+      ||!('recordId' in body)||typeof body.recordId!=='string'||!('kind' in body)||!['piesa','electrical','electrical_visual','gas'].includes(String(body.kind)))
       return json({ok:false,error:'Choose the report to revoke.'},400);
-    await revokeSafetyCustomerReportLink(access,body.recordId,body.kind==='piesa'?'piesa':body.kind==='electrical'?'electrical':'gas');
+    await revokeSafetyCustomerReportLink(access,body.recordId,body.kind==='piesa'?'piesa':body.kind==='electrical'?'electrical':body.kind==='electrical_visual'?'electrical_visual':'gas');
     return json({ok:true});
   }catch(error){const mfa=mfaErrorResponse(error);if(mfa)return mfa;
     return json({ok:false,error:'The report link could not be revoked.'},error instanceof BoundedJsonRequestError?error.status:error instanceof SafetyCustomerReportError?404:403);}

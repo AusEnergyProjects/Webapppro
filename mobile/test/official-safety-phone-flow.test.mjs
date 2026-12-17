@@ -96,7 +96,7 @@ async function signActualInk(h) {
   assert.equal(request.strokes[0].points.length, 4);
 }
 
-for (const kind of ['electrical', 'gas']) test(`${kind} official phone flow saves answers and required evidence, draws ink, completes and reopens its PDF without duplicate sending`, async t => {
+for (const kind of ['electrical', 'electrical_visual', 'gas']) test(`${kind} official phone flow saves answers and required evidence, draws ink, completes and reopens its PDF without duplicate sending`, async t => {
   const value = record(kind), target = filled(kind), h = await loaded(harness(value)); t.after(() => h.cleanup());
   assert.ok(h.texts().includes(value.form.title));
   for (const section of [...new Set(target.form.fields.map(field => field.section))]) {
@@ -110,8 +110,8 @@ for (const kind of ['electrical', 'gas']) test(`${kind} official phone flow save
   assert.equal(h.select('Assessment section').props.value, 'signatures');
   assert.equal(h.state.record.signatures.length, 0); await h.press('Review & finish');
   assert.equal(h.select('Assessment section').props.value, 'signatures');
-  assert.ok(h.state.record.evidence.length >= (kind === 'gas' ? 2 : 2));
-  assert.ok(h.state.photoPrepared >= (kind === 'gas' ? 1 : 2));
+  assert.ok(h.state.record.evidence.length >= (kind === 'electrical_visual' ? 1 : 2));
+  assert.ok(h.state.photoPrepared >= (kind === 'electrical' ? 2 : 1));
   await signActualInk(h); await h.press('Review & finish');
   assert.equal(h.select('Assessment section').props.value, 'review');
   assert.equal(h.state.requests.some(item => item.body?.action === 'complete'), false);
@@ -127,7 +127,7 @@ for (const kind of ['electrical', 'gas']) test(`${kind} official phone flow save
   assert.equal(reopened.state.requests.some(item => item.body), false);
   const files = pickerHarness({ entry: 'FieldSafetyCheckPicker', response: { records: [h.state.record], canManage: false } });
   t.after(() => files.cleanup()); files.state.props.mode = 'files'; await loaded(files);
-  await pressPicker(files, `View completed ${kind} safety check`); assert.deepEqual(files.state.opened, [value.id]);
+  await pressPicker(files, `View completed ${kind === 'gas' ? 'Gas safety check' : kind === 'electrical' ? 'Electrical testing' : 'Electrical visual inspection'}`); assert.deepEqual(files.state.opened, [value.id]);
   assert.equal(files.state.requests.some(item => item.init.method === 'POST'), false, 'Files reopens the retained record without creating or resending it');
 });
 
@@ -136,11 +136,11 @@ test('official safety forms remain direct entries when unrelated activity catalo
   t.after(() => outer.cleanup()); outer.state.loadError = new Error('Unrelated catalogue unavailable'); await loaded(outer);
   const entry = outer.nodes().find(node => node.type === 'FieldSafetyCheckPicker'); assert.ok(entry);
   const h = pickerHarness({ entry: 'FieldSafetyCheckPicker' }); t.after(() => h.cleanup()); Object.assign(h.state.props, entry.props); await loaded(h);
-  const button = h.button('Add electrical safety check to this job'); button.props.onPress(); button.props.onPress(); await flush(); h.render();
+  const button = h.button('Add Electrical testing to this job'); button.props.onPress(); button.props.onPress(); await flush(); h.render();
   assert.equal(h.state.requests.filter(item => item.init.method === 'POST').length, 1);
   assert.deepEqual(outer.state.opened, ['check-electrical']); assert.equal(outer.state.changes, 1);
-  assert.deepEqual(JSON.parse(h.state.requests.find(item => item.init.method === 'POST').init.body), { action: 'start', workOrderId: 'job / one', kind: 'electrical' });
-  assert.equal(h.button('Add electrical safety check to this job'), undefined); assert.ok(h.button('Add gas safety check to this job'));
+  assert.deepEqual(JSON.parse(h.state.requests.find(item => item.init.method === 'POST').init.body), { action: 'start', workOrderId: 'job / one', kind: 'electrical', instance: 1 });
+  assert.equal(h.button('Add Electrical testing to this job'), undefined); assert.ok(h.button('Add Gas safety check to this job'));
 });
 
 test('missing photos or full gas consumer records cannot be bypassed by sign-off or finish shortcuts', async t => {
@@ -174,7 +174,7 @@ test('unavailable, offline and cross-job safety lists never produce an empty com
   for (const options of [{ online: false }, { response: { records: [{ ...record('gas'), workOrderId: 'foreign' }], canManage: true } },
     { response: { records: [{ ...record('gas'), kind: 'unrecognised' }], canManage: true } }, { response: { records: [], canManage: false } }]) {
     const h = pickerHarness({ entry: 'FieldSafetyCheckPicker', ...options }); t.after(() => h.cleanup()); await loaded(h);
-    assert.equal(h.button('Add gas safety check to this job'), undefined); assert.equal(h.state.requests.some(item => item.init.method === 'POST'), false);
+    assert.equal(h.button('Add Gas safety check to this job'), undefined); assert.equal(h.state.requests.some(item => item.init.method === 'POST'), false);
     if (options.online === false || options.response.records.length) assert.equal(h.state.states.at(-1).state, 'unavailable');
   }
 });

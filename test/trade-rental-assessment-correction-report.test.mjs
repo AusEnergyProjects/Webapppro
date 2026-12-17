@@ -161,6 +161,7 @@ async function fixture() {
 }
 
 test('freshly completed correction issues a downloadable immutable PDF revision and retains the original accepted report',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:new Date('2026-10-03T00:00:00Z')});
   const f=await fixture();t.after(()=>f.sql.close());
   const issued=await f.issue();
   assert.equal(issued.revision,2);assert.equal(issued.reportNumber,'RMS-TEST-R2');

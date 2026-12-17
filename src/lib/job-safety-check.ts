@@ -1,7 +1,7 @@
 import type { ActivityAnswers, ActivityEvidence, ActivityForm, ActivitySignature } from './trade-activity-form-types';
 import type { FormJobProgress } from './form-job-progress';
 
-export type SafetyCheckKind = 'electrical' | 'gas';
+export type SafetyCheckKind = 'electrical' | 'electrical_visual' | 'gas';
 export type SafetyCheckRecord = {
   id: string; ownerUid: string; workOrderId: string; kind: SafetyCheckKind;
   recordNumber: string; revision: number; status: 'draft' | 'complete';

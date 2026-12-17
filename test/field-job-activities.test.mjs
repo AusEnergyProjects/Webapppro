@@ -8,6 +8,7 @@ import ts from 'typescript';
 import { mfaErrorResponse } from './helpers/admin-response-fixture.mjs';
 import * as catalogue from '../src/lib/australian-government-program-catalogue.ts';
 import * as forms from '../src/lib/trade-activity-forms-library.ts';
+import * as rentalMasters from '../src/lib/rental-form-masters.ts';
 import * as rental from '../src/lib/trade-rental-assessment.mjs';
 import * as safety from '../src/lib/rental-safety-visit.mjs';
 import * as rentalGuards from '../src/lib/trade-rental-schema-guards.ts';
@@ -65,6 +66,7 @@ function fixture(accessOverrides = {}) {
     UPDATE trade_team_members SET can_view_field_evidence=1 WHERE id='worker';
   `);
   // Execute the actual production rental tables and scope amendments, plus the intent table/key migrations.
+  database.exec(read('drizzle/0170_trade_activity_forms.sql').split(';')[0]);
   database.exec(read('drizzle/0160_trade_rental_inspections.sql'));
   database.exec(read('drizzle/0161_trade_field_access_and_rental_scope.sql'));
   database.exec(read('drizzle/0171_trade_rental_assessment_scope.sql'));
@@ -102,7 +104,7 @@ function fixture(accessOverrides = {}) {
     '@/lib/trade-team-server': { requireInstallerTeamAccess: async () => access, canManageJobs: teams.canManageJobs, assignedJob: teams.assignedJob },
     '@/lib/trade-team-sync-server': sync, '@/lib/australian-government-program-catalogue': catalogue,
     '@/lib/trade-activity-forms-library': forms, '@/lib/trade-compliance-intent': intent,
-    '@/lib/rental-safety-visit.mjs': safety, '@/lib/trade-rental-assessment.mjs': rental, '@/lib/trade-rental-schema-guards': rentalGuards,
+    '@/lib/rental-form-masters': rentalMasters, '@/lib/rental-safety-visit.mjs': safety, '@/lib/trade-rental-assessment.mjs': rental, '@/lib/trade-rental-schema-guards': rentalGuards,
     '@/lib/trade-rental-credentials': credentials, '@/lib/bounded-json-request': bounded,
     '@/lib/energy-service-catalogue.mjs': serviceCatalogue,
   });

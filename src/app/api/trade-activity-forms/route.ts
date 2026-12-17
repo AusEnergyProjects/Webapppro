@@ -29,6 +29,7 @@ const errorMessages: Record<string, [number, string]> = {
   ACTIVITY_FORM_VARIANT_INVALID: [400, "Choose an available premises type for this activity."],
   ACTIVITY_DRAFT_REVISION_CONFLICT: [409, "This draft copy changed in another session. Your unsaved edits are retained. Reopen the saved draft before trying again."],
   ACTIVITY_MASTER_CHANGED: [409, "The published form changed after this copy was made. Keep this draft for reference and make a new copy of the current published form."],
+  INVALID_ACTIVITY_MASTER: [400, "Check the question text and answer choices. Each choice must be unique and have a label."],
   ACTIVITY_MASTER_INTEGRITY_FAILED: [409, "This form could not pass its saved integrity check. Ask an administrator to review it."],
   ACTIVITY_RECORD_NOT_FOUND: [404, "This activity form was not found."],
   JOB_NOT_FOUND: [404, "Job not found."], JOB_NOT_ASSIGNED: [403, "This job is assigned to another worker."],
@@ -391,6 +392,11 @@ export async function GET(request: Request) {
     }
     if (!sameOrigin(request)) return adminJson({ ok: false, error: "Request origin was not accepted." }, 403);
     if (query.has("consumerDocument")) return bytesResponse(await readActivityConsumerDocument(query.get("consumerDocument") || ""));
+    if (query.get("view") === "rental_master") {
+      await masterActor(request, query.get("actorMode") || "", false, true);
+      const { rentalMaster } = await import("@/lib/rental-form-masters");
+      return adminJson({ ok: true, master: await rentalMaster(getD1(), query.get("kind")) });
+    }
     if (query.get("view") === "master_drafts") {
       const actor = await masterActor(request, query.get("actorMode") || "", true); const database = getD1();
       if (query.has("draftId")) return adminJson({ ok: true, draft: await readMasterDraft(database, actor.organisationId, query.get("draftId") || "") });
@@ -462,6 +468,11 @@ export async function POST(request: Request) {
     const parsed = await readBoundedJsonRequest(request, 1024 * 1024);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("INVALID_ACTIVITY_REQUEST");
     const body = parsed as Row; const action = str(body.action);
+    if (action === "publish_rental_master") {
+      const actor = await masterActor(request, str(body.actorMode), false, true);
+      const { publishRentalMaster } = await import("@/lib/rental-form-masters");
+      return adminJson({ ok: true, master: await publishRentalMaster(getD1(), actor, body) });
+    }
     if (["create_master_draft", "save_master_draft", "publish_master_draft", "discard_master_draft"].includes(action)) {
       const actor = await masterActor(request, str(body.actorMode), false, action === "publish_master_draft");
       return adminJson({ ok: true, ...await mutateMasterDraft(getD1(), actor, body) });

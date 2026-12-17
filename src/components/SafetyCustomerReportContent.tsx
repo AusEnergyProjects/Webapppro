@@ -35,7 +35,9 @@ export function SafetyCustomerReportContent({ report }: { report: SafetyCustomer
 
       <section id="recorded-findings" className={styles.section} aria-labelledby="findings-title">
         <div className={styles.sectionHeading}><span className={styles.eyebrow}>THE INFORMATION THAT MATTERS</span><h2 id="findings-title">Your recorded findings</h2></div>
+        {report.kind === 'electrical_visual' && <p className={styles.help}>Visual inspection only. This report does not certify testing or fulfil the two-yearly rental electrical safety check.</p>}
         {report.outcome && <div className={`${styles.result} ${resultTone}`}><span className={styles.resultLabel}>INSPECTOR&apos;S RECORDED RESULT</span><strong>{report.outcome.label}</strong>{report.outcome.attention === 'urgent' && <p>Follow the inspecting business&apos;s urgent instructions in the findings below.</p>}</div>}
+        {(report.kind === 'gas' || report.kind === 'electrical') && <p className={styles.help}>Keep the latest check and supporting records until the next check. Give the renter a copy within seven days of a written request. Disclose the last check date and outstanding recommendations before a new agreement.</p>}
         <div className={styles.findings}>{highlights.length ? highlights.map((item, index) => <article key={`${index}-${item.label}`}><h3>{item.label}</h3><p>{displayedValue(item.value)}</p></article>)
           : <p className={styles.help}>Read the recorded answers below and keep the official PDF with your property records.</p>}</div>
       </section>

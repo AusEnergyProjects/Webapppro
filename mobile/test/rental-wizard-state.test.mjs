@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
-import { rentalAssessorFields, rentalObservationNumberIsValid, rentalObservationBlockers, rentalSharedObservationResponse, rentalObservationFieldIsVisible } from '../../src/lib/rental-quotation.mjs';
+import { rentalApplianceCapture, rentalAssessorFields, rentalObservationNumberIsValid, rentalObservationBlockers, rentalSharedObservationResponse, rentalObservationFieldIsVisible } from '../../src/lib/rental-quotation.mjs';
 import { rentalAssessorCheckPresentation, rentalAssessorEvidenceRequirement, rentalAssessorMetadataField, rentalAssessorOutcomePatch } from '../../src/lib/rental-assessor-workflow.mjs';
 import { RENTAL_ASSESSMENT_TEMPLATE_VERSION, rentalAssessmentTemplateSnapshot } from '../../src/lib/trade-rental-assessment.mjs';
 
@@ -363,7 +363,7 @@ function saveEnvironment() {
     active: { id: 'module', revision: 1, template: { templateVersion: 3 } }, item: { revision: 0, instanceKey: 'property', sortOrder: 0 }, storedItem: undefined,
     section: { key: 'bathroom' }, check: { key: 'bathroom', repeatBy: 'property', requiredEvidenceCount: 1, prompt: 'Bathroom condition' },
     draft, saves: [], data: { findings: [] }, evidence: [], simpleReview: false, RENTAL_ADVERSE_OUTCOMES: new Set(), rentalAssessorFields, rentalObservationNumberIsValid, rentalObservationFieldIsVisible, findingDescription,
-    rentalAssessorEvidenceRequirement, rentalObservationBlockers,
+    rentalApplianceCapture, rentalAssessorEvidenceRequirement, rentalObservationBlockers,
     workOrderId: 'job', key: 'draft', cacheRef: { current: { drafts: { draft }, answers: {} } },
     setSaves() {}, setCache() {}, persist: async () => {}, advanced: false,
     onChanged() { throw new Error('Parent network refresh must not block Next'); },
@@ -1466,4 +1466,29 @@ test('review recognises saved offline occupancy but never hides invalid or confl
   assert.deepEqual(rentalPendingCompletionBlockers(result, assessmentModule, [save]), []);
   assert.equal(rentalPendingCompletionBlockers(result, assessmentModule, [{ ...save, status: 'conflict' }]).length, 1);
   assert.equal(rentalPendingCompletionBlockers(result, assessmentModule, [{ ...save, body: { ...save.body, answers: { occupancyAtAssessment: 'invalid' } } }]).length, 1);
+});
+
+test('v5 Next checks model and each unit photo purpose independently, even with enough total photos', async () => {
+  const env = saveEnvironment();
+  env.active.key = 'minimum_standards';
+  env.active.template.templateVersion = 5;
+  env.section.key = 'cooling';
+  env.check.key = 'cooling_2027_readiness';
+  env.draft.response = { modelIdentified1: 'Yes', reverseCycle1: 'Yes', applianceLocation1: 'Living room',
+    modelIdentified2: 'No', reverseCycle2: 'Yes', applianceLocation2: 'Bedroom' };
+  env.enqueueRentalSave = async input => { env.queued = input; return { id: 'saved' }; };
+  env.advanceQuestion = () => { env.advanced = true; };
+  await assert.rejects(mountedSaveAnswer(env), /enter the model number/);
+  env.draft.response.applianceModel1 = 'Example model';
+  const photos = rentalApplianceCapture(env.check.key, 5, 'meets', env.draft.response).photos;
+  env.draft.photos = photos.map((purpose, index) => ({ uri: 'file-' + index, purpose }));
+  const outdoor = env.draft.photos.find(photo => photo.purpose.includes('2 / Clear photo of the outside'));
+  const purpose = outdoor.purpose;
+  outdoor.purpose = photos[0];
+  await assert.rejects(mountedSaveAnswer(env), /outside unit/);
+  assert.equal(env.advanced, false);
+  outdoor.purpose = purpose;
+  await mountedSaveAnswer(env)();
+  assert.equal(env.advanced, true);
+  assert.deepEqual(env.queued.photos.map(photo => photo.purpose), photos);
 });

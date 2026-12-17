@@ -9,7 +9,7 @@ import { guardedOnlineJobMutationBatch, jobSyncChangeStatements, nextJobRevision
 import { GOVERNMENT_ACTIVITY_TEMPLATES, GOVERNMENT_PROGRAM_TEMPLATES } from "@/lib/australian-government-program-catalogue";
 import { activityFieldCatalogue, defaultActivityFieldForm } from "@/lib/trade-activity-forms-library";
 import { CREDITEX_PARTNER_ORGANISATION_CODE, MAX_TRADE_COMPLIANCE_ACTIVITIES, resolveTradeComplianceIntent, stableTradeComplianceIntentJson, TradeComplianceIntentError } from "@/lib/trade-compliance-intent";
-import { RENTAL_ASSESSMENT_MODULES, normalizeRentalAssessmentModules, rentalAssessmentTemplateSnapshot } from "@/lib/trade-rental-assessment.mjs";
+import { RENTAL_ASSESSMENT_MODULES, normalizeRentalAssessmentModules } from "@/lib/trade-rental-assessment.mjs";
 import { ensureTradeRentalSchemaGuards } from "@/lib/trade-rental-schema-guards";
 import { rentalAssignmentCredentialSql, rentalAssignmentRequiredGates } from "@/lib/trade-rental-credentials";
 import { serviceCapabilityIds } from "@/lib/energy-service-catalogue.mjs";
@@ -244,7 +244,7 @@ export async function POST(request: Request) {
       const previousKeys = previous ? normalizeRentalAssessmentModules(previous.selected_modules_snapshot || previous.module_selection_snapshot) : [];
       const moduleKeys = normalizeRentalAssessmentModules([...previousKeys, ...wantedModuleKeys]);
       const missingKeys = moduleKeys.filter((key) => !previousKeys.includes(key));
-      const template = rentalAssessmentTemplateSnapshot(moduleKeys, previous?.assessment_scope || "current_minimum_standards");
+      const template = await (await import("@/lib/rental-form-masters")).publishedRentalSnapshot(db, moduleKeys, text(previous?.assessment_scope) || "current_minimum_standards");
       const inspectionId = text(previous?.id) || crypto.randomUUID();
       if (previous) {
         statements.push(db.prepare(`INSERT INTO trade_work_order_events (id, work_order_id, firebase_uid, event_type, summary, created_at)

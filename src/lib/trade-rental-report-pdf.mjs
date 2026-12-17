@@ -501,7 +501,7 @@ export async function createRentalAssessmentPdfBytes(snapshot, evidenceAssets = 
     const legacyValues = new Set(Object.values(quotation).map((value) => safe(value).trim()).filter(Boolean));
     for (const [key, value] of rentalReportObservationEntries(assessedItem)) {
       const printable = typeof value === "boolean" ? (value ? "Yes" : "No") : safe(value);
-      if (Object.hasOwn(RENTAL_OBSERVATION_NUMBER_FIELDS, key) || !legacyValues.has(printable.trim())) keyValue(rentalObservationResponseLabel(key, assessedItem?.checkKey), printable);
+      if (Object.hasOwn(RENTAL_OBSERVATION_NUMBER_FIELDS, key) || !legacyValues.has(printable.trim())) keyValue(rentalObservationResponseLabel(key, assessedItem?.checkKey, assessedItem?.responseLabels), printable);
     }
     if (assessedItem?.trigger) keyValue("Future requirement trigger", assessedItem.trigger);
     if (Number(finding.quantityMilli) > 0) keyValue("Quantity", `${Number(finding.quantityMilli) / 1000} ${finding.unitLabel || "each"}`);
@@ -565,12 +565,12 @@ export async function createRentalAssessmentPdfBytes(snapshot, evidenceAssets = 
         if (item.locationLabel) keyValue("Location", item.locationLabel);
         if (item.publicNotes) keyValue("Assessor comments", item.publicNotes);
         for (const [key, value] of rentalReportObservationEntries(item)) {
-          keyValue(rentalObservationResponseLabel(key, item.checkKey), typeof value === "boolean" ? (value ? "Yes" : "No") : value);
+          keyValue(rentalObservationResponseLabel(key, item.checkKey, item.responseLabels), typeof value === "boolean" ? (value ? "Yes" : "No") : value);
         }
         const retained = rentalReportRetainedObservationEntries(item);
         if (retained.length) {
           text("Earlier answers retained; these do not apply to the current selection.", { size: 8.3, color: palette.muted });
-          for (const [key, value] of retained) keyValue(`Earlier: ${rentalObservationResponseLabel(key, item.checkKey)}`, typeof value === "boolean" ? (value ? "Yes" : "No") : value);
+          for (const [key, value] of retained) keyValue(`Earlier: ${rentalObservationResponseLabel(key, item.checkKey, item.responseLabels)}`, typeof value === "boolean" ? (value ? "Yes" : "No") : value);
         }
         await evidenceBlock((snapshot.evidence || []).filter((entry) => entry.itemId === item.id));
         y -= 4;

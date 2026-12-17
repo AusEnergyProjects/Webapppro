@@ -5,7 +5,7 @@ import { useTradeBusinessFetch } from "./TradeBusinessProvider";
 import type { User } from "firebase/auth";
 import { FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import { SearchableLookup, type SearchableLookupOption } from "./SearchableLookup";
-import { tradeJobFormSelectionId, type TradeJobFormSelection, type TradeJobFormLibraryOption } from "@/lib/trade-job-form-library";
+import { safetySelectionsJson, tradeJobFormSelectionId, type TradeJobFormSelection, type TradeJobFormLibraryOption } from "@/lib/trade-job-form-library";
 import {
   AustralianAddressLookup,
   type AustralianAddressSuggestion,
@@ -624,6 +624,7 @@ export function TradeNewJobForm({
     ...(attachPiesa ? [{ kind: "piesa" as const, name: "Pre-installation electrical safety assessment (Insulation)" }] : []),
     ...selectedSafetyChecks,
   ];
+  const inspectionCount = selectedRentalInspectionModules.length + selectedSafetyChecks.reduce((sum, item) => sum + (item.quantity ?? 1), 0);
   function selectForm(option: TradeJobFormLibraryOption) {
     if (busy || option.unavailableReason || option.added || allSelectedForms.some(item => tradeJobFormSelectionId(item) === option.id)) return;
     const selection = option.selection;
@@ -817,7 +818,7 @@ export function TradeNewJobForm({
     <input type="hidden" name="rentalInspectionModulesJson" value={rentalInspectionModulesJson} />
     <input type="hidden" name="attachVeuElectricalAssessment" value={String(attachPiesa)} />
     <input type="hidden" name="formSelectionsJson" value={JSON.stringify(selectedForms.map(({ templateKey, templateVersion }) => ({ templateKey, templateVersion })))} />
-    <input type="hidden" name="safetyCheckKindsJson" value={JSON.stringify(selectedSafetyChecks.map(selection => selection.checkKind))} />
+    <input type="hidden" name="safetyCheckKindsJson" value={safetySelectionsJson(selectedSafetyChecks)} />
     <input type="hidden" name="programTemplateId" value={legacyComplianceActivity?.programTemplateId || ""} />
     <input type="hidden" name="activityTemplateId" value={legacyComplianceActivity?.activityTemplateId || ""} />
     <input type="hidden" name="siteLabel" value="Primary site" />
@@ -940,7 +941,14 @@ export function TradeNewJobForm({
       </>}
       {canManageFieldEvidence && (formPickerOpen || allSelectedForms.length > 0) && <section className="crm-compliance-notice" aria-label="Forms to add to the new job">
         <strong>Selected job forms</strong>
-        {allSelectedForms.length > 0 && <ul>{allSelectedForms.map(form => <li key={tradeJobFormSelectionId(form)}><span>{form.name}{form.kind === "business" ? ` | Version ${form.templateVersion}` : ""}</span> <button type="button" className="crm-text-action" disabled={busy} onClick={() => removeForm(form)}>Remove {form.name}</button></li>)}</ul>}
+        {allSelectedForms.length > 0 && <ul>{allSelectedForms.map(form => <li key={tradeJobFormSelectionId(form)}><span>{form.name}{form.kind === "business" ? ` | Version ${form.templateVersion}` : ""}</span>
+          {form.kind === "safety-check" && <label>Copies of {form.name}
+            <select disabled={busy} value={form.quantity ?? 1} onChange={event => {
+              const quantity = Number(event.target.value);
+              setSelectedSafetyChecks(current => current.map(item => item.checkKind === form.checkKind ? { ...item, quantity } : item));
+            }}>{Array.from({ length: 20 }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}</select>
+          </label>}
+          <button type="button" className="crm-text-action" disabled={busy} onClick={() => removeForm(form)}>Remove {form.name}</button></li>)}</ul>}
         {step === 3 && formPickerOpen && <TradeJobFormLibrary user={user} serviceCategory={serviceCategory} addressState={siteJurisdiction} buildingType={buildingType} selectedIds={allSelectedForms.map(tradeJobFormSelectionId)} disabled={busy} onSelect={selectForm} />}
       </section>}
       <div className="crm-wizard-actions"><button type="button" onClick={() => setStep(2)}>Back</button><button type="button" className="btn" onClick={() => next(4)}>Set appointment</button></div>
@@ -989,7 +997,7 @@ export function TradeNewJobForm({
     </section>
 
     <section data-step="5" hidden={step !== 5} className="crm-wizard-panel"><header><span>5 of 5</span><h3 tabIndex={-1}>Review and create</h3><p>Confirm the complete work record. Saving creates the TLink job, field appointment and attached workflow together.</p></header>
-      <div className="crm-review-header"><div><span>New TLink job</span><strong>{customerName} | {serviceLabels[serviceCategory]}</strong><small>{reviewAddress}</small></div><div><span>{serviceCategory === "rental-inspection" ? "Inspection workflow" : "Compliance review"}</span><strong>{serviceCategory === "rental-inspection" ? `${selectedRentalInspectionModules.length} ${selectedRentalInspectionModules.length === 1 ? "module" : "modules"} attach immediately` : plannedActivities.length > 0 ? `${plannedActivities.length} ${plannedActivities.length === 1 ? "activity" : "activities"} start immediately` : "Not required"}</strong><small>{serviceCategory === "rental-inspection" ? "Only the selected assessment and safety-check modules" : plannedActivities.length > 0 ? "Private job data available to the assigned compliance team" : "Ordinary trade job"}</small></div></div>
+      <div className="crm-review-header"><div><span>New TLink job</span><strong>{customerName} | {serviceLabels[serviceCategory]}</strong><small>{reviewAddress}</small></div><div><span>{serviceCategory === "rental-inspection" ? "Inspection workflow" : "Compliance review"}</span><strong>{serviceCategory === "rental-inspection" ? `${inspectionCount} ${inspectionCount === 1 ? "form attaches" : "forms attach"} immediately` : plannedActivities.length > 0 ? `${plannedActivities.length} ${plannedActivities.length === 1 ? "activity" : "activities"} start immediately` : "Not required"}</strong><small>{serviceCategory === "rental-inspection" ? "Only the selected assessment and safety-check modules" : plannedActivities.length > 0 ? "Private job data available to the assigned compliance team" : "Ordinary trade job"}</small></div></div>
       <div className="crm-audit-review">
         <section><header><span>Customer and site</span><button type="button" onClick={() => setStep(2)}>Edit</button></header><dl>
           <div><dt>Customer</dt><dd>{customerName}</dd></div>
@@ -1007,7 +1015,8 @@ export function TradeNewJobForm({
         </dl></section>
         <section className="crm-review-activities"><header><span>{serviceCategory === "rental-inspection" ? "Inspection modules" : "Programs and activities"}</span><button type="button" onClick={() => setStep(3)}>Edit</button></header>
           {serviceCategory === "rental-inspection"
-            ? <dl><div className="wide"><dt>Selected</dt><dd>{selectedRentalInspectionModules.map((key) => rentalInspectionModules.find((module) => module.key === key)?.label || key).join(" | ")}</dd></div></dl>
+            ? <dl><div className="wide"><dt>Selected</dt><dd>{allSelectedForms.filter(form => form.kind === "rental" || form.kind === "safety-check").map(form =>
+              form.kind === "safety-check" && (form.quantity ?? 1) > 1 ? form.quantity + " × " + form.name : form.name).join(" | ")}</dd></div></dl>
             : plannedActivityDetails.length === 0
             ? <dl><div className="wide"><dt>Government activity</dt><dd>No government certificate, rebate or support activity added</dd></div></dl>
             : <div className="crm-review-activity-list">{plannedActivityDetails.map(({ selection, program, activity, calculation }, index) => <article className="crm-review-activity-card" key={`${selection.programTemplateId}:${selection.activityTemplateId}`}>
@@ -1028,7 +1037,7 @@ export function TradeNewJobForm({
               <a href={program.officialSourceUrl} target="_blank" rel="noreferrer">Open {program.administeringBody} source</a>
             </article>)}</div>}
         </section>
-        {canManageFieldEvidence && <section><header><span>Job forms</span><button type="button" onClick={() => setStep(3)}>Edit</button></header>{allSelectedForms.length ? <ul>{allSelectedForms.map(form => <li key={tradeJobFormSelectionId(form)}>{form.name}{form.kind === "business" ? ` | Version ${form.templateVersion}` : ""}</li>)}</ul> : <p>No forms selected.</p>}</section>}
+        {canManageFieldEvidence && <section><header><span>Job forms</span><button type="button" onClick={() => setStep(3)}>Edit</button></header>{allSelectedForms.length ? <ul>{allSelectedForms.map(form => <li key={tradeJobFormSelectionId(form)}>{form.kind === "safety-check" && (form.quantity ?? 1) > 1 && form.quantity + " × "}{form.name}{form.kind === "business" ? ` | Version ${form.templateVersion}` : ""}</li>)}</ul> : <p>No forms selected.</p>}</section>}
         <section><header><span>Schedule and field handoff</span><button type="button" onClick={() => setStep(4)}>Edit</button></header><dl>
           <div><dt>Appointment</dt><dd>{appointmentLabels[appointmentType]}</dd></div>
           <div><dt>Date and time</dt><dd>{scheduledStart ? new Date(scheduledStart).toLocaleString("en-AU", { dateStyle: "medium", timeStyle: "short" }) : "Not set"}</dd></div>

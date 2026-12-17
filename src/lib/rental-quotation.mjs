@@ -1,3 +1,6 @@
+import { rentalApplianceInactive, rentalApplianceLabel } from "./rental-appliances.mjs";
+export { rentalApplianceAnswers, rentalApplianceCapture, rentalApplianceChange, removeLastRentalAppliance } from "./rental-appliances.mjs";
+
 /** Public, assessor-recorded information needed to price a finding. Stored with the finding snapshot. */
 export const RENTAL_QUOTATION_FIELDS = Object.freeze([
   { key: "measurements", label: "Measurements and quantity basis", help: "Measured area, length or dimensions, with units and the method used. Identify each affected location." },
@@ -45,7 +48,10 @@ export function rentalObservationNumberIsValid(value, key = "") {
   const text = value.trim();
   return !text || (/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(text) && Number.isFinite(Number(text)));
 }
-export function rentalObservationResponseLabel(key, checkKey = "") {
+export function rentalObservationResponseLabel(key, checkKey = "", responseLabels = {}) {
+  if (key.startsWith("extra_") && responseLabels?.[key]) return responseLabels[key];
+  const appliance = rentalApplianceLabel(key, checkKey);
+  if (appliance) return appliance;
   if (key === "welsRating") return "Existing showerhead WELS rating";
   if (checkKey === "vents_2027_readiness") {
     if (key === "ventType") return "Wall vent type";
@@ -152,6 +158,9 @@ export function rentalObservationFieldIsVisible(field, { outcome, response = {} 
 export function rentalObservationResponseProjection(checkKey, outcome, response = {}, visibilityResponse = response) {
   const fields = rentalObservationFields(checkKey);
   const inactiveKeys = new Set(fields.filter((field) => !rentalObservationFieldIsVisible(field, { outcome, response: visibilityResponse })).map((field) => field.key));
+  for (const key of Object.keys(response)) {
+    if (rentalApplianceInactive(key, checkKey, outcome, visibilityResponse)) inactiveKeys.add(key);
+  }
   return {
     response: Object.fromEntries(Object.entries(response).filter(([key]) => !inactiveKeys.has(key))),
     retainedResponse: Object.fromEntries(Object.entries(response).filter(([key]) => inactiveKeys.has(key))),
@@ -205,17 +214,23 @@ export function rentalObservationFields(checkKey) {
 }
 
 /**
- * @param {{ key: string, responseType?: string, responseFields?: Array<{ key: string, label: string, required: boolean }> }} assessmentCheck
+ * @param {{ key: string, responseType?: string, masterQuestion?: {extras?: Array<{key:string,label:string,required:boolean,type:string,options:string[]}>}, responseFields?: Array<{ key: string, label: string, required: boolean }> }} assessmentCheck
  * @returns {RentalObservationField[]}
  */
 export function rentalAssessorFields(assessmentCheck, { templateVersion = 4 } = {}) {
   if (["test_result", "action_record"].includes(assessmentCheck?.responseType)) return (assessmentCheck.responseFields || []).map((field) => ({ ...field, input: "textarea" }));
-  const fields = rentalObservationFields(assessmentCheck?.key);
+  const fields = rentalObservationFields(assessmentCheck?.key).filter((field) =>
+    templateVersion < 5 || field.key !== "model" || ![...heatingChecks, "cooling_2027_readiness", "hot_water_2027_readiness", "cooktop_function"].includes(assessmentCheck.key));
   // Earlier active assessments may record quoting measurements without replacing their frozen template or completion contract.
   const lengthKey = cableLengthKey(assessmentCheck?.key);
   const cableKeys = new Set(lengthKey ? heatingChecks.includes(assessmentCheck?.key) ? rcacCableKeys : ["cableMeasurementStatus", lengthKey, "cableRouteBasis", "cableLimitationReason"] : []);
-  return fields.length ? fields.filter((field) => !field.captureVersion || templateVersion >= field.captureVersion || cableKeys.has(field.key))
-    : (assessmentCheck?.responseFields || []).map((field) => ({ ...field, input: "text" }));
+  const observations = fields.length ? fields.filter((field) => !field.captureVersion || templateVersion >= field.captureVersion || cableKeys.has(field.key))
+    : (assessmentCheck?.responseFields || []).map((field) => shortText(field.key, field.label, field));
+  for (const extra of assessmentCheck.masterQuestion?.extras || []) {
+    observations.push(extra.type === "select" ? selectField(extra.key, extra.label, choices(extra.options), { required: extra.required })
+      : shortText(extra.key, extra.label, { required: extra.required, input: extra.type === "notes" ? "textarea" : "text" }));
+  }
+  return observations;
 }
 
 const normalizedLocation = (value) => String(value || "").trim().replace(/\s+/g, " ").toLowerCase();

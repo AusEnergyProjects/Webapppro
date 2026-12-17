@@ -1,3 +1,6 @@
+import * as rentalMasters from "../src/lib/rental-form-masters.ts";
+import { rentalAssessorFields, rentalObservationResponseLabel } from "../src/lib/rental-quotation.mjs";
+import { rentalReportAnswerPresentation, rentalReportObservationEntries } from "../src/lib/rental-report-answer.mjs";
 import { installEmptyTradeCrews } from "./helpers/trade-crews-fixture.mjs";
 import { installFieldCorrectionFixture } from "./helpers/activity-field-corrections-fixture.mjs";
 import { FIELD_CORRECTION_GUARD_NAMES, lifecycleGuardFixture } from "./helpers/creditex-lifecycle-guards-fixture.mjs";
@@ -112,6 +115,7 @@ function fixture({ libraryOverrides = {}, serverOverrides = {} } = {}) {
     "./trade-activity-forms-pdf.ts": { validateActivityEvidenceBytes },
   });
   const dependencies = {
+    "@/lib/rental-form-masters": rentalMasters,
     "../../../../db": { getD1: () => d1 },
     "@/lib/admin-server": { mfaErrorResponse, sameOrigin: () => true, adminJson: (body, status = 200) => Response.json(body, { status }),
       requireAdminIdentity: async () => ({ uid: "aea-admin" }) },
@@ -128,7 +132,7 @@ function fixture({ libraryOverrides = {}, serverOverrides = {} } = {}) {
       body: JSON.stringify({ action: "save_master", actorMode, activityTemplateId: form.activityTemplateId, variantId: form.variantId, expectedVersion, form }) }));
     return { status: response.status, body: await response.json() };
   };
-  return { database, save, route, objects };
+  return { database, d1, save, route, objects };
 }
 
 test("every unmodified current activity master and premises variant publishes through the real API", async () => {
@@ -331,4 +335,60 @@ test("saving and reloading a default master changes newly opened field records w
     assert.equal(evidence.latitude, null); assert.equal(evidence.longitude, null); assert.equal(evidence.metadataOrigin, "file_upload");
     assert.equal(evidence.sha256, core.activityHash(bytes)); assert.equal(objects.size, 1);
   } finally { database.close(); }
+});
+
+test("rental masters require the publishing role, freeze labels and enforce valid custom answers", async t => {
+  const { database, d1, route } = fixture();
+  t.after(() => database.close());
+  database.exec("CREATE TABLE compliance_organisations(id TEXT PRIMARY KEY, organisation_code TEXT, status TEXT); INSERT INTO compliance_organisations VALUES('creditex','CREDITEX-AU','active')");
+  const endpoint = "https://test.invalid/api/trade-activity-forms";
+  const get = (kind, actorMode) => route.GET(new Request(endpoint + "?view=rental_master&actorMode=" + actorMode + "&kind=" + kind));
+  const publish = (master, actorMode) => route.POST(new Request(endpoint, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "publish_rental_master", actorMode, kind: master.kind, expectedVersion: master.version, questions: master.questions }) }));
+  assert.equal((await get("gas", "trade")).status, 403);
+  for (const kind of ["minimum_standards", "gas", "electrical", "electrical_visual"]) {
+    const { master } = await (await get(kind, "admin")).json();
+    assert.equal(master.version, 0);
+    const target = kind === "minimum_standards" ? master.questions.find(q => q.key === "cooktop_function")
+      : master.questions.find(q => q.options.length && (kind !== "gas" || q.key.startsWith("gas.appliance.")));
+    assert.ok(target);
+    target.label = "Updated inspection question";
+    target.options[0].label = "Inspection recorded";
+    const extra = { key: "extra_" + crypto.randomUUID(), type: "select", required: true, label: "What was checked?", options: ["Unit A", "Unit B"] };
+    target.extras.push(extra, { key: "extra_" + crypto.randomUUID(), type: "notes", required: false, label: "Follow-up", options: [] });
+    for (const q of master.questions) if (q.notes !== undefined) q.notes = false;
+    assert.equal((await publish(master, "trade")).status, 403);
+    const original = target.options[0].value;
+    target.options[0].value = "bypass";
+    assert.equal((await publish(master, "admin")).status, 400);
+    target.options[0].value = original;
+    const published = await publish(master, "creditex");
+    assert.equal(published.status, 200, JSON.stringify(await published.clone().json()));
+    assert.equal((await publish(master, "admin")).status, 409);
+    const first = await rentalMasters.rentalMaster(d1, kind);
+    assert.equal(first.version, 1);
+    if (kind === "minimum_standards") {
+      const form = (await rentalMasters.publishedRentalSnapshot(d1, [kind], "current_minimum_standards")).modules[kind];
+      const check = form.sections.flatMap(s => s.checks).find(q => q.key === target.key);
+      assert.equal(check.masterQuestion.notes, false);
+      assert.equal(check.prompt, target.label);
+      assert.deepEqual(rentalAssessorFields(check, { templateVersion: 5 }).slice(-2).map(f => f.input), ["select", "textarea"]);
+      const answer = { checkKey: check.key, outcome: original, response: { [extra.key]: "Unit A" } };
+      assert.equal(rentalReportAnswerPresentation(answer, { check, moduleKey: kind }).label, target.options[0].label);
+      assert.equal(rentalReportObservationEntries(answer).find(([key]) => key === extra.key)[1], "Unit A");
+      assert.equal(rentalObservationResponseLabel(extra.key, check.key, { [extra.key]: extra.label }), extra.label);
+    } else {
+      const form = await rentalMasters.publishedSafetyForm(d1, kind);
+      assert.equal(form.version, 3);
+      assert.equal(form.fields.find(f => f.key === target.key).label, target.label);
+      assert.equal(form.fields.find(f => f.key === target.key).optionLabels[original], target.options[0].label);
+      assert.ok(!form.fields.some(f => f.key === "gas.additional_comments"));
+      assert.throws(() => core.normaliseActivityAnswers(form, { [extra.key]: "Unit C" }), /INVALID_ACTIVITY_OPTION/);
+      if (kind === "gas") assert.ok(flow.expandedActivityFields(form, { "$repeat.appliances": 2 }).some(f => f.key === extra.key + "[1]"));
+      first.questions.find(q => q.key === target.key).extras = [];
+      assert.equal((await publish(first, "admin")).status, 200);
+      assert.deepEqual(await rentalMasters.publishedSafetyForm(d1, kind, 3), form);
+      assert.ok(!(await rentalMasters.publishedSafetyForm(d1, kind)).fields.some(f => f.key === extra.key));
+    }
+  }
 });

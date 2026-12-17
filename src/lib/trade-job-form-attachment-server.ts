@@ -36,9 +36,19 @@ export function initialSafetyCheckKinds(value: unknown): SafetyCheckKind[] {
   if (typeof value !== "string" || value.length > 256) throw invalid();
   let parsed: unknown;
   try { parsed = JSON.parse(value); } catch { throw invalid(); }
-  if (!Array.isArray(parsed) || parsed.length > 2 || new Set(parsed).size !== parsed.length
-    || parsed.some(kind => kind !== "electrical" && kind !== "gas")) throw invalid();
-  return parsed;
+  if (!Array.isArray(parsed) || parsed.length > 3) throw invalid();
+  const kinds: SafetyCheckKind[] = [];
+  for (const selection of parsed) {
+    const single = typeof selection === "string";
+    if (!single && (!selection || typeof selection !== "object" || Array.isArray(selection)
+      || Object.keys(selection).some(key => key !== "kind" && key !== "quantity"))) throw invalid();
+    const kind = single ? selection : selection.kind;
+    const count = single ? 1 : selection.quantity;
+    if ((kind !== "electrical" && kind !== "electrical_visual" && kind !== "gas") || kinds.includes(kind)
+      || !Number.isSafeInteger(count) || count < 1 || count > 20) throw invalid();
+    for (let i = 0; i < count; i++) kinds.push(kind);
+  }
+  return kinds;
 }
 
 export function tradeFormTemplateMetadata(template: TradeFormTemplate) {

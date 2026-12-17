@@ -1,5 +1,5 @@
 export type SafetyCustomerReport = {
-  kind: 'piesa' | 'electrical' | 'gas'; recordNumber: string; title: string;
+  kind: 'piesa' | 'electrical' | 'electrical_visual' | 'gas'; recordNumber: string; title: string;
   propertyAddress: string; inspectionDate: string; completedAt: string; inspectorName: string;
   business: { name: string; email: string; phone: string; logoUrl?: string };
   outcome?: { label: string; attention: 'normal' | 'follow_up' | 'urgent' };
@@ -27,7 +27,7 @@ function privateUrl(value: unknown, token: string, view: string, evidenceId?: st
 }
 
 export function isSafetyCustomerReport(value: unknown, token: string): value is SafetyCustomerReport {
-  if (!object(value) || !['piesa', 'electrical', 'gas'].includes(String(value.kind))
+  if (!object(value) || !['piesa', 'electrical', 'electrical_visual', 'gas'].includes(String(value.kind))
     || !['recordNumber', 'title', 'propertyAddress', 'inspectionDate', 'completedAt', 'inspectorName'].every(key => text(value[key]))
     || !privateUrl(value.pdfUrl, token, 'pdf')) return false;
   const business = value.business;
@@ -58,5 +58,5 @@ export function safetyReportDate(value: string) {
  */
 export function safetyReportHighlights(report: SafetyCustomerReport) {
   return report.sections.flatMap(section => section.items.filter(item => item.value.trim()
-    && /observations|recommendations|identified faults|remedial action|limitations|next .*(?:check|inspection).*due/i.test(item.label)));
+    && /observations|recommendations|actions taken|identified faults|remedial action|limitations|next .*(?:check|inspection).*due/i.test(item.label)));
 }

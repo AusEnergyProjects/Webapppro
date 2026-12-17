@@ -1,5 +1,13 @@
 # TLink and Australian Energy Assessments release truth
 
+## Rental assessments and repeat safety forms, 17 December 2026
+
+Migration 0264 preserves existing safety checks, versions, receipts, deliveries and customer links. New safety records have a per-job, per-kind instance number. Repeating the same request returns that instance. Each new copy gets an independent record, evidence, signature, report and completion check.
+
+Minimum standards version 5 adds appliance model and photo evidence. Older assessments retain their original template until an explicit upgrade. Electrical visual inspection records visible conditions only. Electrical testing and verification requires a licensed electrician, Section 4 confirmation and the signed Form 1. Gas safety records require the gasfitter's Type A confirmation and complete service record. The gasfitter remains responsible for regulatory lodgement.
+
+Australian Energy Assessments owners and admins and authorised Creditex publishers can edit the four rental forms under Forms. New records use the published wording, answers and extra questions. Existing assessments retain their recorded version. Release identifiers are recorded separately by GitHub, Sites and EAS.
+
 ## Official safety records and phone completion, 13 October 2026
 
 PIESA and the official Victorian electrical and gas safety checks are available directly from a job. Real named consent and drawn signatures bind to the saved answers and evidence. A completed immutable PDF counts towards the existing job-completion rules; other unfinished forms, tasks and visits remain blockers. Explicit progress recovery does not rewrite the assessment or send duplicate mail. Authorised staff retain delivery recovery on completed jobs.

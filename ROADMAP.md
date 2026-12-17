@@ -1,5 +1,9 @@
 # Australian Energy Assessments and TLink forward roadmap
 
+## Rental workflows, 17 December 2026
+
+The four rental form masters support versioned publication. Field verification covers separate visual and testing reports, gas appliance records, repeat copies on a job and offline appliance evidence. Confirm physical camera capture and report receipt with the assessing trades on both mobile platforms.
+
 ## Official safety forms and phone completion, 13 October 2026
 
 Implemented: direct job access to PIESA and official Victorian electrical/gas forms, named touch signatures, immutable completed PDFs, canonical job progress and explicit recovery, separate photo/servicing-document email attachments, a private customer report page with business/TLink branding and readable delivery status. Government PDFs retain their original presentation without business/TLink branding. New legacy electrical/gas checklists are replaced by official selections; existing records and smoke/blinds services remain accessible. Migration 0262 preserves owner scope, record revisions, delivery/mutation receipts and expiring customer report capabilities.

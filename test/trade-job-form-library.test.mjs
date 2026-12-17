@@ -41,12 +41,12 @@ test('new library offers rental assessment and smoke checks alongside PIESA with
   assert.ok(options.some(option => option.selection.kind === 'rental' && option.selection.moduleKey === 'minimum_standards'));
   assert.ok(options.some(option => option.selection.kind === 'rental' && option.selection.moduleKey === 'smoke_alarm_check'));
   assert.ok(!options.some(option => option.selection.kind === 'rental' && ['electrical_safety_check', 'gas_safety_check'].includes(option.selection.moduleKey)));
-  assert.deepEqual(options.filter(option => option.selection.kind === 'safety-check').map(option => option.selection.checkKind).sort(), ['electrical', 'gas']);
-  for (const checkKind of ['electrical', 'gas']) {
+  assert.deepEqual(options.filter(option => option.selection.kind === 'safety-check').map(option => option.selection.checkKind).sort(), ['electrical', 'electrical_visual', 'gas']);
+  for (const checkKind of ['electrical', 'electrical_visual', 'gas']) {
     const check = options.find(option => option.id === `safety-check:${checkKind}`);
     assert.equal(check.name, safetyForms.createOfficialSafetyCheckForm(checkKind).title);
     assert.equal(check.unavailableReason, '');
-    assert.match(check.searchText, new RegExp(`${checkKind}.*safety`));
+    assert.match(check.searchText, new RegExp(`${checkKind.replace('_', ' ')}.*safety`));
   }
   const electrical = options.find(option => option.selection.kind === 'piesa');
   assert.equal(electrical.name, piesa.createVeuElectricalForm().title);

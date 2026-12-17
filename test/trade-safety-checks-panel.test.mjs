@@ -118,7 +118,7 @@ async function click(h, tree, label) {
   target.props.onClick(); return h.settle();
 }
 async function opened(h) {
-  const tree = await h.settle(), choice = nodes(tree, node => node.type === 'button' && text(node).startsWith('Electrical safety check'))[0];
+  const tree = await h.settle(), choice = nodes(tree, node => node.type === 'button' && text(node).startsWith('Electrical Safety Check'))[0];
   assert.ok(choice && !choice.props.disabled); choice.props.onClick(); return h.settle();
 }
 const activeSection = tree => nodes(tree, node => node.type === 'button' && node.props['aria-current'] === 'step').map(text);

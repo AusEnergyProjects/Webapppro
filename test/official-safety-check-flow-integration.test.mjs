@@ -1,3 +1,4 @@
+import * as rentalMasters from '../src/lib/rental-form-masters.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -178,7 +179,7 @@ function fixture(t) {
   const service = load('../src/lib/trade-safety-checks-server.ts', {
     'cloudflare:workers': { env: { EVIDENCE: bucket } }, '../../db': { getD1: () => db }, './trade-job-collaboration': membership,
     './trade-account-predicates': predicates, './trade-activity-forms': activity, './trade-activity-form-flow': flow,
-    './official-safety-check-forms': forms, './job-safety-check': records,
+    './rental-form-masters': rentalMasters, './official-safety-check-forms': forms, './job-safety-check': records,
     './trade-safety-check-draft': load('../src/lib/trade-safety-check-draft.ts', { './trade-activity-forms': activity, './official-safety-check-forms': forms }),
     './trade-safety-check-schema-guards': load('../src/lib/trade-safety-check-schema-guards.ts', { './tlink-schema-guards': schemaGuards }),
     './trade-rental-credentials': rentalCredentials, './safety-check-email': draftEmail, './trade-email-server': email,
@@ -203,7 +204,7 @@ function fixture(t) {
   });
   async function answersAndEvidence(kind, repeats = 1, answerPatch = {}) {
     let record = await service.startSafetyCheckRecord(worker, jobId, kind); const answers = { ...record.answers, ...answerFixture(record.form, kind, repeats), ...answerPatch };
-    answers.inspector_name = worker.displayName; answers.inspector_licence = kind === 'electrical' ? 'SYNTHETIC-ELEC-ONLY' : 'SYNTHETIC-GAS-ONLY';
+    answers.inspector_name = worker.displayName; answers.inspector_licence = kind !== 'gas' ? 'SYNTHETIC-ELEC-ONLY' : 'SYNTHETIC-GAS-ONLY';
     record = await service.saveSafetyCheckAnswers(worker, record.id, record.revision, answers, `synthetic-answers-${kind}`);
     const support = await pdfLib.PDFDocument.create(); support.addPage(); const supportBytes = await support.save();
     for (const field of flow.expandedActivityFields(record.form, answers).filter(field => ['photo', 'document'].includes(field.type) && field.required)) {
@@ -240,7 +241,7 @@ test('admin support reads the same saved safety answers while job scope and writ
 });
 
 function answerFixture(form, kind, repeats = 1) {
-  const answers = { [`$repeat.${kind === 'gas' ? 'appliances' : 'circuits'}`]: repeats };
+  const answers = kind === 'electrical_visual' ? {} : { [`$repeat.${kind === 'gas' ? 'appliances' : 'circuits'}`]: repeats };
   for (const field of flow.expandedActivityFields(form, answers)) {
     if (['photo', 'document'].includes(field.type)) continue;
     answers[field.key] = field.type === 'date' ? field.key.includes('next') ? field.key.includes('smoke') ? '2027-10-13' : '2028-10-13' : '2026-10-13'
@@ -276,9 +277,13 @@ async function customerToken(h,record) {
   return decodeURIComponent(new URL(url).pathname.split('/').at(-1));
 }
 
-for (const kind of ['electrical', 'gas']) test(`${kind} true phone-flow chain retains its official PDF, named ink and every separate evidence attachment, emails both copies and closes the job once`, async t => {
+for (const kind of ['electrical_visual', 'electrical', 'gas']) test(`${kind} true phone-flow chain retains its official PDF, named ink and every separate evidence attachment, emails both copies and closes the job once`, async t => {
   const h = fixture(t), signed = await h.signed(kind), result = await h.service.completeSafetyCheckRecordWithProgress(worker, signed.id, signed.revision, 'synthetic-complete');
   const proof = await assertCompleted(h, result.record); assert.equal(result.jobProgress.stage, 'completed');
+  const token = await customerToken(h, result.record);
+  const report = await h.reportBackend.safetyCustomerReport(token);
+  assert.ok(isSafetyCustomerReport(report, token));
+  assert.equal(report.kind, kind);
   const keys = [...h.objects.keys()], before = h.state(signed.id);
   const repeated = await h.service.completeSafetyCheckRecord(worker, signed.id, signed.revision, 'synthetic-complete');
   await h.service.retrySafetyCheckDelivery(worker, signed.id, repeated.revision);
@@ -500,8 +505,8 @@ test('HTTP boundary uses the real authoritative flow, strict input, private bina
   actor = { ...worker, canManageFieldEvidence: false };
   assert.equal((await route.POST(json({ action: 'start', kind: 'gas', workOrderId: jobId }))).status, 403); actor = worker;
   const catalogue = await (await route.GET(new Request('https://test.example/api?view=catalogue'))).json();
-  assert.deepEqual(catalogue.forms.map(form => form.id), ['official-vic-electrical-safety-check', 'official-vic-gas-safety-check']);
-  assert.deepEqual(catalogue.forms.map(form => form.sources[0].sha256), ['electrical', 'gas'].map(kind => forms.createOfficialSafetyCheckForm(kind).sources[0].sha256));
+  assert.deepEqual(catalogue.forms.map(form => form.id), ['vic-electrical-visual', 'official-vic-electrical-safety-check', 'official-vic-gas-safety-check']);
+  assert.deepEqual(catalogue.forms.map(form => form.sources[0].sha256), ['electrical_visual', 'electrical', 'gas'].map(kind => forms.createOfficialSafetyCheckForm(kind).sources[0].sha256));
   const initial = await (await route.POST(json({ action: 'start', kind: 'gas', workOrderId: jobId }))).json();
   assert.equal(initial.record.kind, 'gas'); assert.equal('ownerUid' in initial.record, false);
   assert.equal((await route.PATCH(json({ recordId: initial.record.id, baseRevision: '1', answers: {} }, 'PATCH'))).status, 400);
@@ -588,4 +593,23 @@ test('revocation before actual provider transport prevents a failed delivery ret
   h.onQuery(query=>{if(!revoked&&query.includes("AND status='sending' AND lease_token=?")){revoked=true;h.sqlite.prepare("UPDATE trade_safety_report_links SET status='revoked'").run();}});
   await h.service.retrySafetyCheckDelivery(worker,record.id);assert.equal(revoked,true);assert.equal(h.providerRequests.length,2);
   assert.ok(h.state(record.id).deliveries.every(row=>row.status==='failed'));assert.equal(h.state(record.id).job.stage,'completed');
+});
+
+test('ten independent forms on one job keep separate evidence and retry the same copy safely', async t => {
+  const h = fixture(t);
+  const check = instance => h.service.startSafetyCheckRecord(worker, jobId, 'electrical_visual', instance);
+  const first = await h.signed('electrical_visual');
+  for (let i = 2; i <= 10; i++) await check(i);
+  const last = await check(10);
+  await assert.rejects(check(12), /Refresh/);
+  assert.deepEqual(last.evidence, []);
+  assert.deepEqual(last.signatures, []);
+  const list = await h.service.listSafetyCheckRecords(worker, jobId);
+  assert.equal(list.length, 10);
+  assert.equal(new Set(list.map(item => item.recordNumber)).size, 10);
+  assert.equal(new Set(list.map(item => item.id)).size, 10);
+  const result = await h.service.completeSafetyCheckRecordWithProgress(worker, first.id, first.revision, 'synthetic-first-of-ten');
+  assert.equal(result.record.status, 'complete');
+  assert.notEqual(result.jobProgress.stage, 'completed');
+  assert.equal((await check(10)).status, 'draft');
 });

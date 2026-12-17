@@ -14,9 +14,9 @@ import { rentalAssessmentTemplateSnapshot, rentalAssessmentCompletion, rentalChe
 const quotation = { status: "ready", measurements: "6 x 4 m = 24 m2, tape measured", specification: "R5 to bare area", access: "Hallway hatch; electrical clearance before work", exclusions: "Electrical rectification separately quoted" };
 const finding = () => ({ title: "Insulate bare ceiling area", description: "Bare area above rear bedroom", tradeCategory: "Insulation installer", scopeSummary: "Install suitable R5 insulation to the measured area after clearance", quantityMilli: 24000, unitLabel: "m2", details: { quotation: { ...quotation } } });
 
-test("version four adds default-off HomeStar setup and quote capture through explicit template adoption", () => {
+test("version five preserves default-off HomeStar setup and quote capture through explicit template adoption", () => {
   const template = rentalAssessmentTemplateSnapshot(["minimum_standards"]).modules.minimum_standards;
-  assert.equal(template.templateVersion, 4);
+  assert.equal(template.templateVersion, 5);
   const commissioning = template.metadataFields.find((entry) => entry.key === "homeStarCommissioned");
   assert.equal(commissioning.type, "checkbox");
   assert.equal(commissioning.phase, "setup");
@@ -193,10 +193,11 @@ test("rating status, stars, climate zone, evidence and unavailable reason no lon
     const item = { id: checkKey, itemKey: checkKey, instanceKey: "property", sectionKey: section.key, checkKey, outcome: "meets" };
     const answers = { inspectionDate: "2026-10-08", dwellingClass: "house", occupancyAtAssessment: "vacant", rentalRegime: "ordinary_residential", agreementStartDate: "2026-10-01", coverageConfirmed: true, assessorDeclaration: true };
     for (const status of [undefined, "Label recorded", "Not available", "Unreadable", "Unverified", "Not applicable"]) {
-      const partialRating = { ...response, ...(status === undefined ? {} : { [`${mode}GemsStatus`]: status }) };
+      const partialRating = { ...response, modelIdentified1: "No", reverseCycle1: "No", ...(status === undefined ? {} : { [`${mode}GemsStatus`]: status }) };
       for (const outcome of ["meets", "does_not_meet"]) assert.deepEqual(rentalObservationBlockers({ ...input, outcome, response: partialRating }), []);
       const complete = rentalAssessmentCompletion({ moduleTemplate, items: [{ ...item, responseJson: JSON.stringify(partialRating) }], answers,
-        evidenceCounts: { [checkKey]: 2 }, photoCounts: { [checkKey]: 2 } });
+        evidenceCounts: { [checkKey]: 2 }, photoCounts: { [checkKey]: 2 },
+        photoPurposes: { [checkKey]: ["Air conditioner 1 / Controller switched on or operating indicator"] } });
       assert.equal(complete.complete, true, JSON.stringify(complete.blockers));
     }
   }
@@ -540,7 +541,7 @@ test("latest queued or local shared capture supersedes older saved values withou
   assert.equal(showerChecks.length, 2);
 });
 
-test("web markup uses compact controls and removes already captured equipment fields on later heater checks", async () => {
+test("v4 web markup uses compact controls and removes already captured equipment fields on later heater checks", async () => {
   const source = (await readFile(new URL("../src/components/TradeRentalInspectionPanel.tsx", import.meta.url), "utf8"))
     .replace("function AssessmentItemCard(", "export function AssessmentItemCard(");
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText.replaceAll('require("./TradeBusinessProvider")', '({ useTradeBusinessFetch: () => fetch, useTradeBusiness: () => null })');
@@ -560,7 +561,7 @@ test("web markup uses compact controls and removes already captured equipment fi
   const template = rentalAssessmentTemplateSnapshot(["minimum_standards"]).modules.minimum_standards;
   const section = template.sections.find((entry) => entry.key === "heating");
   const baseItem = { id: "", moduleId: "module", sectionKey: "heating", checkKey: "main_living_heater", instanceKey: "property", locationLabel: "", outcome: "meets", response: {}, revision: 0, publicNotes: "", requiredEvidenceCount: 1 };
-  const props = { module: { id: "module", template }, section, item: baseItem, evidence: [], observationCandidates: [], busy: "", readOnly: false,
+  const props = { module: { id: "module", template: { ...template, templateVersion: 4 } }, section, item: baseItem, evidence: [], observationCandidates: [], busy: "", readOnly: false,
     onSave() {}, onUpload() {}, onUnlink() {}, onDirtyChange() {}, onRegisterDraft() {}, onObservationChange() {} };
   const render = (key, candidates = []) => renderToStaticMarkup(React.createElement(record.exports.AssessmentItemCard, { ...props, check: section.checks.find((entry) => entry.key === key), item: { ...baseItem, checkKey: key }, observationCandidates: candidates }));
   const first = render("main_living_heater");

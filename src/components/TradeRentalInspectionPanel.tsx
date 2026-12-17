@@ -11,7 +11,7 @@ import {
   useState,
 } from "react";
 import type { User } from "firebase/auth";
-import { RENTAL_QUOTATION_FIELDS, rentalQuotation, rentalAssessorFields, rentalFindingDescriptionLabel, rentalSharedObservationResponse, rentalObservationNumberIsValid, rentalObservationFieldIsVisible, rentalObservationBlockers } from "@/lib/rental-quotation.mjs";
+import { rentalApplianceCapture, rentalApplianceChange, removeLastRentalAppliance, RENTAL_QUOTATION_FIELDS, rentalQuotation, rentalAssessorFields, rentalFindingDescriptionLabel, rentalSharedObservationResponse, rentalObservationNumberIsValid, rentalObservationFieldIsVisible, rentalObservationBlockers } from "@/lib/rental-quotation.mjs";
 import { RENTAL_ASSESSMENT_TEMPLATE_VERSION, rentalCheckIsReadiness } from "@/lib/trade-rental-assessment.mjs";
 import { RENTAL_SHOWER_CHOICES, rentalAssessorSections, rentalShowerChoicePatch, rentalShowerChoiceValue, rentalAssessorCheckPresentation, rentalAssessorEvidenceRequirement, rentalAssessorOutcomePatch, rentalWindowIsFixed, rentalAssessorMetadataField } from "@/lib/rental-assessor-workflow.mjs";
 import styles from "./TradeRentalInspectionPanel.module.css";
@@ -43,6 +43,7 @@ type AssessmentCheck = {
   verificationBasis?: string;
   assessmentPhase?: string;
   trigger?: string;
+  masterQuestion?: Pick<import("@/lib/rental-form-types").RentalQuestion, "notes" | "extras">;
   responseFields?: Array<{ key: string; label: string; required: boolean }>;
 };
 
@@ -136,7 +137,8 @@ type AssessmentEvidence = {
 };
 
 type CompletionBlocker = { key: string; label: string };
-type AssessmentItemDraft = { item: LocalItem; body: Record<string, unknown> };
+type AppliancePhoto = { purpose: string; file: File };
+type AssessmentItemDraft = { item: LocalItem; body: Record<string, unknown>; photos: AppliancePhoto[] };
 type AssessmentItemDraftProvider = () => AssessmentItemDraft;
 type AssessmentResult = {
   ok?: boolean;
@@ -459,7 +461,7 @@ function AssessmentItemCard({
   onObservationChange: (item: AssessmentItem) => void;
   busy: string;
   readOnly: boolean;
-  onSave: (body: Record<string, unknown>) => Promise<void>;
+  onSave: (body: Record<string, unknown>, photos: AppliancePhoto[]) => Promise<void>;
   onUpload: (item: AssessmentItem, file: File, purpose: string) => Promise<void>;
   onUnlink: (item: AssessmentItem, evidenceId: string) => Promise<void>;
   onDirtyChange: (itemKey: string, dirty: boolean) => void;
@@ -475,7 +477,7 @@ function AssessmentItemCard({
   const [responseValues, setResponseValues] = useState<Record<string, unknown>>(item.response);
   const presentation = rentalAssessorCheckPresentation(check, { assessmentScope: module.template.assessmentScope, outcome, publicNotes, response: responseValues });
   const fixedWindow = check.key === "window_operation_security" && rentalWindowIsFixed(outcome, publicNotes);
-  const evidenceRequirement = rentalAssessorEvidenceRequirement(check, outcome, responseValues);
+  const version = Number(module.template.templateVersion || 1);
   const quotation = rentalQuotation(finding?.details.quotation);
   const responseFields = rentalAssessorFields(check, { templateVersion: Number(module.template.templateVersion || 1) });
   const shower = ["showerhead_rating", "shower_2027_readiness"].includes(check.key);
@@ -485,14 +487,17 @@ function AssessmentItemCard({
   const shared = rentalSharedObservationResponse({ target: { ...item, locationLabel },
     candidates: dwelling && !historical ? observationCandidates.map((candidate) => candidate.moduleId === module.id && candidate.instanceKey === "property" ? { ...candidate, locationLabel: "Property" } : candidate) : observationCandidates,
     currentResponse: responseValues });
+  const capture = rentalApplianceCapture(check.key, version, outcome, shared.response);
+  const evidenceRequirement = rentalAssessorEvidenceRequirement(check, outcome, shared.response, version);
   const equipmentFields = responseFields.filter((field) => field.shared);
   const equipmentKeys = equipmentFields.map((field) => field.key);
+  if (version >= 5 && shared.response.model && !equipmentKeys.includes("model") && shared.recordedKeys.includes("model")) equipmentKeys.push("model");
   const hasRecordedEquipmentValue = (value: unknown) => typeof value === "number" ? Number.isFinite(value) : typeof value === "string" && Boolean(value.trim());
   const ownEquipmentRecorded = Boolean(item.id) && equipmentKeys.some((key) => hasRecordedEquipmentValue(item.response[key]));
   const recordedKeys = ownEquipmentRecorded ? equipmentFields.filter((field) => !field.captureVersion
     || hasRecordedEquipmentValue(item.response[field.key]) || shared.recordedKeys.includes(field.key)).map((field) => field.key) : shared.recordedKeys;
   const visibleFields = responseFields.filter((field) => {
-    if (shower && field.key === "welsRating") return false;
+    if (shower && field.key === "welsRating" || outcome === "not_applicable" && field.key.startsWith("extra_")) return false;
     const value = String(shared.response[field.key] ?? "").trim();
     if (field.shared && recordedKeys.includes(field.key) && !editEquipment) return false;
     if (field.legacy && (!historical || !value)) return false;
@@ -515,6 +520,21 @@ function AssessmentItemCard({
     const response: Record<string, unknown> = { ...(locationChanged ? responseValues : shared.response) };
     for (const field of responseFields) if (values.has(field.key) && !(locationChanged && field.shared && !Object.hasOwn(responseValues, field.key))) response[field.key] = String(values.get(field.key) || "");
     return response;
+  }
+
+  function appliancePhotos(form: HTMLFormElement) {
+    const values = new FormData(form);
+    return capture.photos.flatMap((purpose) => {
+      const file = values.get(purpose);
+      return file instanceof File && file.name ? [{ purpose, file }] : [];
+    });
+  }
+
+  function appliancePhoto(purpose: string) {
+    const linked = evidence.some((entry) => entry.contentType.startsWith("image/") && entry.purpose === purpose);
+    return <label key={purpose}><span>{purpose}{linked ? " (attached)" : ""}</span>
+      {!linked && !readOnly && <input type="file" name={purpose} accept="image/*" capture="environment" disabled={Boolean(busy)} />}
+    </label>;
   }
 
   function mutationBody(form: HTMLFormElement) {
@@ -552,6 +572,8 @@ function AssessmentItemCard({
         notificationTime: String(values.get("notificationTime") || ""),
       },
     } : undefined;
+    const applianceIssues = rentalApplianceCapture(check.key, version, outcome, response).blockers;
+    if (applianceIssues.length) throw new Error(applianceIssues[0]);
     const enforceQuoteCapture = Number(module.template.templateVersion || 0) >= 4;
     if (isAdverse || enforceQuoteCapture) {
       const blockers = rentalObservationBlockers({ checkKey: check.key, outcome, response, finding: findingBody, enforceQuoteCapture });
@@ -579,7 +601,7 @@ function AssessmentItemCard({
     const provider = () => {
       const form = formRef.current;
       if (!form) throw new Error("This assessment answer is not ready to save.");
-      return { item, body: mutationBody(form) };
+      return { item, body: mutationBody(form), photos: appliancePhotos(form) };
     };
     onRegisterDraft(dirtyKey, provider);
     return () => onRegisterDraft(dirtyKey, null);
@@ -589,7 +611,7 @@ function AssessmentItemCard({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    await onSave(mutationBody(event.currentTarget));
+    await onSave(mutationBody(event.currentTarget), appliancePhotos(event.currentTarget));
     onDirtyChange(dirtyKey, false);
   }
 
@@ -673,7 +695,7 @@ function AssessmentItemCard({
 
       {fixedWindow ? <><input type="hidden" name="publicNotes" value={publicNotes} /><p>{publicNotes}</p></>
         : isAdverse && !simpleReview || outcome === "not_applicable" ? reportNote
-          : <details className={styles.technicalDetails}><summary>Add a report note, optional</summary>{reportNote}</details>}
+          : check.masterQuestion?.notes === false ? null : <details className={styles.technicalDetails}><summary>Add a report note, optional</summary>{reportNote}</details>}
 
       {recordedKeys.length > 0 && <aside className={styles.guidance}>
         <strong>Equipment details already recorded</strong>
@@ -682,7 +704,7 @@ function AssessmentItemCard({
       </aside>}
       <div className={styles.detailGrid}>{visibleFields.map((field) => {
         const value = String(shared.response[field.key] ?? "");
-        const required = field.required && ["meets", "does_not_meet"].includes(outcome);
+        const required = field.required && (field.key.startsWith("extra_") || ["meets", "does_not_meet"].includes(outcome));
         const change = (next: string) => setResponseValues((current) => ({ ...current, [field.key]: next }));
         return <label key={field.key}><span>{field.label}{field.unit ? ` (${field.unit})` : ""}</span>
           {field.input === "select" ? <select name={field.key} value={value} onChange={(event) => change(event.target.value)} disabled={readOnly} required={required}>
@@ -694,6 +716,42 @@ function AssessmentItemCard({
           {field.help && <small>{field.help}</small>}
         </label>;
       })}</div>
+      {capture.units.map((unit) => {
+        const update = (key: string, value: string) => setResponseValues(rentalApplianceChange(shared.response, key, value));
+        return <fieldset key={unit.status} className={styles.detailGrid}>
+          <legend>{unit.name}</legend>
+          <label><span>Can the existing model number be identified?</span>
+            <select required disabled={readOnly} name={unit.status} value={String(shared.response[unit.status] || "")} onChange={(event) => update(unit.status, event.target.value)}>
+              <option value="">Select an answer</option>
+              {unit.statuses.map((value) => <option key={value}>{value}</option>)}
+            </select>
+          </label>
+          {unit.identified && appliancePhoto(unit.labelPhoto)}
+          {unit.identified && <label><span>Model number</span><input name={unit.model} required disabled={readOnly} maxLength={120}
+            value={String(shared.response[unit.model] || "")} onChange={(event) => update(unit.model, event.target.value)} /></label>}
+          {capture.multiple && unit.present && <>
+            <label><span>Room or location</span><input name={unit.location} required={capture.units.length > 1} disabled={readOnly} maxLength={120}
+              value={String(shared.response[unit.location] || "")} onChange={(event) => update(unit.location, event.target.value)} /></label>
+            <label><span>Is this a reverse-cycle air conditioner (RCAC)?</span>
+              <select name={unit.rcac} required disabled={readOnly} value={String(shared.response[unit.rcac] || "")} onChange={(event) => update(unit.rcac, event.target.value)}>
+                <option value="">Select an answer</option><option>Yes</option><option>No</option><option>Unknown</option>
+              </select>
+            </label>
+          </>}
+        </fieldset>;
+      })}
+      {capture.photos.length > 0 && <div className={styles.detailGrid}>
+        {capture.photos.filter((purpose) => !capture.units.some((unit) => unit.labelPhoto === purpose)).map(appliancePhoto)}
+        {!readOnly && <small>Selected photos upload when you save. Allow location access for the GPS record.</small>}
+      </div>}
+      {!readOnly && capture.canAdd && <button type="button" className={styles.secondaryButton} onClick={() => {
+        setResponseValues({ ...shared.response, [`modelIdentified${capture.units.length + 1}`]: "" });
+        onDirtyChange(dirtyKey, true);
+      }}>Add another appliance</button>}
+      {!readOnly && capture.units.length > 1 && <button type="button" className={styles.secondaryButton} onClick={() => {
+        setResponseValues(removeLastRentalAppliance(shared.response));
+        onDirtyChange(dirtyKey, true);
+      }}>Remove last appliance</button>}
       {needsSpecialistCredential && dwelling && <p>Matching qualifications are taken from the assigned assessor’s Team profile. Attach the test or verification record supporting this result.</p>}
       {needsSpecialistCredential && !dwelling && <details className={styles.technicalDetails} open>
         <summary>Specialist verification used for this result</summary>
@@ -885,8 +943,14 @@ export function TradeRentalInspectionPanel({ user, workOrderId, readOnly = false
     await mutate({ action: "save_module_answers", moduleId: activeModule.id, expectedRevision: activeModule.revision, answers }, `metadata:${activeModule.id}`, "Assessment details saved.");
   }
 
-  async function saveItem(item: LocalItem, body: Record<string, unknown>) {
-    await mutate(body, `item:${item.instanceKey}`, "Assessment answer saved.");
+  async function saveItem(item: LocalItem, body: Record<string, unknown>, photos: AppliancePhoto[]) {
+    const saved = await mutate(body, `item:${item.instanceKey}`, "Assessment answer saved.");
+    if (photos.length) {
+      setBusy("appliance-photos");
+      try { await uploadAppliancePhotos(saved, item, photos); }
+      catch (error) { setStatus(error instanceof Error ? error.message : "Answer saved. Check the missing photos and attach them again."); }
+      finally { setBusy(""); }
+    }
     if (item.localOnly) {
       const key = `${item.moduleId}:${item.sectionKey}:${item.checkKey}`;
       setLocalItems((current) => ({ ...current, [key]: (current[key] || []).filter((candidate) => candidate.instanceKey !== item.instanceKey) }));
@@ -897,48 +961,62 @@ export function TradeRentalInspectionPanel({ user, workOrderId, readOnly = false
     if (!activeModule) return;
     setBusy(`upload:${item.id}`);
     setStatus("Uploading private assessment evidence...");
-    try {
-      const preparedFile = await prepareRentalEvidenceFile(file);
-      if (preparedFile.size > 8 * 1024 * 1024) throw new Error("Each evidence file must be no larger than 8 MB.");
-      const usedBytes = data.evidenceBudget?.usedBytes || 0;
-      const maxBytes = data.evidenceBudget?.maxBytes || 32 * 1024 * 1024;
-      if (usedBytes + preparedFile.size > maxBytes) {
-        throw new Error(`This assessment has ${bytesLabel(Math.max(0, maxBytes - usedBytes))} of evidence space left. Compress or remove another file before adding this one.`);
-      }
-      const token = await user.getIdToken();
-      const evidenceEnvelope = await browserEvidenceEnvelope(preparedFile);
-      const form = new FormData();
-      form.set("workOrderId", workOrderId);
-      form.set("category", "progress");
-      form.set("caption", purpose);
-      form.set("evidenceEnvelope", JSON.stringify(evidenceEnvelope));
-      form.set("file", preparedFile);
-      const uploadResponse = await fetch("/api/trade-field-work", { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form });
-      const uploadResult = await uploadResponse.json().catch(() => ({})) as FieldUploadResult;
-      if (!uploadResponse.ok || !uploadResult.ok || !uploadResult.media?.[0]?.id) throw new Error(uploadResult.error || "The evidence file could not be uploaded.");
-      const latest = uploadResult.media[0];
-      const response = await fetch("/api/trade-rental-inspections", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ workOrderId, action: "link_evidence", itemId: item.id,
-          jobMediaId: latest.id, purpose, expectedModuleRevision: activeModule.revision }),
-      });
-      const result = await response.json().catch(() => ({})) as AssessmentResult;
-      if (!response.ok || !result.ok) {
-        await fetch(`/api/trade-field-work?id=${encodeURIComponent(latest.id)}`, {
-          method: "DELETE",
-          headers: { Authorization: `Bearer ${token}` },
-        }).catch(() => undefined);
-        throw new Error(result.error || "The uploaded file could not be linked to this answer.");
-      }
-      setData(result);
-      setStatus("Evidence uploaded and linked to this answer.");
-      await onChanged?.().catch(() => undefined);
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : "The evidence file could not be uploaded.");
-    } finally {
-      setBusy("");
+    try { await linkPhotoOrDocument(data, item, file, purpose); }
+    catch (error) { setStatus(error instanceof Error ? error.message : "The evidence file could not be uploaded."); }
+    finally { setBusy(""); }
+  }
+
+  async function uploadAppliancePhotos(current: AssessmentResult, draft: LocalItem, photos: AppliancePhoto[]) {
+    const item = current.items?.find((entry) => entry.moduleId === draft.moduleId && entry.sectionKey === draft.sectionKey
+      && entry.checkKey === draft.checkKey && entry.instanceKey === draft.instanceKey);
+    if (!item) throw new Error("Answer saved. Reload this assessment to attach the appliance photos.");
+    for (const { purpose, file } of photos) {
+      setStatus(`Uploading ${purpose}...`);
+      current = await linkPhotoOrDocument(current, item, file, purpose);
     }
+    return current;
+  }
+
+  async function linkPhotoOrDocument(current: AssessmentResult, item: AssessmentItem, file: File, purpose: string) {
+    const assessmentModule = current.modules?.find((entry) => entry.id === item.moduleId);
+    if (!assessmentModule) throw new Error("Reload this assessment to attach evidence.");
+    const preparedFile = await prepareRentalEvidenceFile(file);
+    if (preparedFile.size > 8 * 1024 * 1024) throw new Error("Each evidence file must be no larger than 8 MB.");
+    const usedBytes = current.evidenceBudget?.usedBytes || 0;
+    const maxBytes = current.evidenceBudget?.maxBytes || 32 * 1024 * 1024;
+    if (usedBytes + preparedFile.size > maxBytes) {
+      throw new Error(`This assessment has ${bytesLabel(Math.max(0, maxBytes - usedBytes))} of evidence space left. Compress or remove another file before adding this one.`);
+    }
+    const token = await user.getIdToken();
+    const evidenceEnvelope = await browserEvidenceEnvelope(preparedFile);
+    const form = new FormData();
+    form.set("workOrderId", workOrderId);
+    form.set("category", "progress");
+    form.set("caption", purpose);
+    form.set("evidenceEnvelope", JSON.stringify(evidenceEnvelope));
+    form.set("file", preparedFile);
+    const uploadResponse = await fetch("/api/trade-field-work", { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form });
+    const uploadResult = await uploadResponse.json().catch(() => ({})) as FieldUploadResult;
+    if (!uploadResponse.ok || !uploadResult.ok || !uploadResult.media?.[0]?.id) throw new Error(uploadResult.error || "The evidence file could not be uploaded.");
+    const latest = uploadResult.media[0];
+    const response = await fetch("/api/trade-rental-inspections", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ workOrderId, action: "link_evidence", itemId: item.id,
+        jobMediaId: latest.id, purpose, expectedModuleRevision: assessmentModule.revision }),
+    });
+    const result = await response.json().catch(() => ({})) as AssessmentResult;
+    if (!response.ok || !result.ok) {
+      await fetch(`/api/trade-field-work?id=${encodeURIComponent(latest.id)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => undefined);
+      throw new Error(result.error || "The uploaded file could not be linked to this answer.");
+    }
+    setData(result);
+    setStatus("Evidence uploaded and linked to this answer.");
+    await onChanged?.().catch(() => undefined);
+    return result;
   }
 
   async function unlinkEvidence(item: AssessmentItem, evidenceId: string) {
@@ -1128,6 +1206,7 @@ export function TradeRentalInspectionPanel({ user, workOrderId, readOnly = false
           current = result;
           savedCount += 1;
           setData(result);
+          if (draft.photos.length) current = await uploadAppliancePhotos(current, draft.item, draft.photos);
           setDirtyItems((existing) => {
             const next = new Set(existing);
             next.delete(draft.dirtyKey);
@@ -1186,7 +1265,7 @@ export function TradeRentalInspectionPanel({ user, workOrderId, readOnly = false
     <aside className={styles.boundary}>
       <strong>{activeModule.template.title}</strong>
       <p>{activeModule.template.reportBoundary}</p>
-      {canEdit && !latestReport && activeModule.key === "minimum_standards" && (activeModule.template.assessmentScope !== "current_minimum_standards" || Number(activeModule.template.templateVersion || 1) < RENTAL_ASSESSMENT_TEMPLATE_VERSION) && <><button type="button" className={styles.primaryButton} disabled={Boolean(busy) || dirtyItems.size > 0 || dirtyMetadata.size > 0} onClick={() => void mutate({ action: "set_assessment_scope", moduleId: activeModule.id, scope: "current_minimum_standards", expectedInspectionRevision: data.inspection?.revision, expectedModuleRevision: activeModule.revision }, "scope", "Assessment questions updated. Saved observations and evidence retained; review the added questions.")}>{activeModule.template.assessmentScope === "current_minimum_standards" ? "Update assessment questions" : "Expand to full minimum standards + 2027 readiness"}</button>{dirtyItems.size > 0 || dirtyMetadata.size > 0 ? <p>Save your edited answers before updating the assessment questions.</p> : <p>Add the latest quoting questions and HomeStar option while keeping saved answers and evidence.</p>}</>}
+      {canEdit && !latestReport && activeModule.key === "minimum_standards" && (activeModule.template.assessmentScope !== "current_minimum_standards" || Number(activeModule.template.templateVersion || 1) < RENTAL_ASSESSMENT_TEMPLATE_VERSION) && <><button type="button" className={styles.primaryButton} disabled={Boolean(busy) || dirtyItems.size > 0 || dirtyMetadata.size > 0} onClick={() => void mutate({ action: "set_assessment_scope", moduleId: activeModule.id, scope: "current_minimum_standards", expectedInspectionRevision: data.inspection?.revision, expectedModuleRevision: activeModule.revision }, "scope", "Assessment questions updated. Saved observations and evidence retained; review the added questions.")}>{activeModule.template.assessmentScope === "current_minimum_standards" ? "Update assessment questions" : "Expand to full minimum standards + 2027 readiness"}</button>{dirtyItems.size > 0 || dirtyMetadata.size > 0 ? <p>Save your edited answers before updating the assessment questions.</p> : <p>Add the appliance and photo questions while keeping saved answers and evidence.</p>}</>}
       <span>Required issuer capability: {activeModule.requiredCapability.replaceAll("_", " ")}</span>
     </aside>
 
@@ -1227,7 +1306,7 @@ export function TradeRentalInspectionPanel({ user, workOrderId, readOnly = false
                return <AssessmentItemCard key={`${item.id || item.instanceKey}:${item.revision}`}
                 module={activeModule} section={section} check={check} item={{ ...item, sortOrder: (sections.findIndex((candidate) => candidate.key === section.key) + 1) * 100 + checkIndex * 10 + instanceIndex }}
                 finding={finding} evidence={evidence} observationCandidates={observationCandidates} onObservationChange={recordObservation} busy={busy} readOnly={!canEdit || activeModule.status === "complete"}
-                onSave={(body) => saveItem(item, body)} onUpload={uploadEvidence} onUnlink={unlinkEvidence} onDirtyChange={markItemDirty} onRegisterDraft={registerItemDraft} />;
+                onSave={(body, photos) => saveItem(item, body, photos)} onUpload={uploadEvidence} onUnlink={unlinkEvidence} onDirtyChange={markItemDirty} onRegisterDraft={registerItemDraft} />;
             })}
             {historicalItems.length > 0 && <details className={styles.technicalDetails}>
               <summary>Earlier observations and evidence ({historicalItems.length})</summary>

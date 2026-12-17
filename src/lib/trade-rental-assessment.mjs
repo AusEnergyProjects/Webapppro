@@ -1,4 +1,4 @@
-import { rentalObservationBlockers, rentalObservationFields } from "./rental-quotation.mjs";
+import { rentalApplianceCapture, rentalObservationBlockers, rentalObservationFields } from "./rental-quotation.mjs";
 import { rentalAssessorEvidenceRequirement, rentalAssessorMetadataField, rentalAssessorCheckPresentation, rentalShowerAssessmentProjection } from "./rental-assessor-workflow.mjs";
 
 import { RENTAL_SAFETY_TEMPLATE_VERSION, rentalSafetyVisitTemplate, rentalSafetyVisitBlockers } from "./rental-safety-visit.mjs";
@@ -6,7 +6,7 @@ import { RENTAL_SAFETY_TEMPLATE_VERSION, rentalSafetyVisitTemplate, rentalSafety
 export const RENTAL_INSPECTION_SERVICE_CATEGORY = "rental-inspection";
 
 export const RENTAL_ASSESSMENT_TEMPLATE_KEY = "vic-rental-minimum-standards";
-export const RENTAL_ASSESSMENT_TEMPLATE_VERSION = 4;
+export const RENTAL_ASSESSMENT_TEMPLATE_VERSION = 5;
 export const RENTAL_ASSESSMENT_TEMPLATE_EFFECTIVE_FROM = "2026-06-30";
 export const RENTAL_REPORT_LINK_DAYS = 60;
 
@@ -211,7 +211,7 @@ const minimumStandardsSections = Object.freeze([
     title: "Electrical safety minimum standard",
     summary: "Record the switchboard and obtain licensed verification of circuit breaker and residual current device protection where required.",
     checks: Object.freeze([
-      check("outlet_lighting_protection", "Does the switchboard meet the circuit breaker and safety-switch requirement?", { verificationBasis: "licensed_electrician_video_review", credentialGate: "assigned_assessor", help: "Record the licensed electrician's answer from the video review as the assessment result. Photograph the accessible switchboard front and labels. Do not remove covers or touch electrical parts.", photoGuidance: "Take a clear photo of the accessible switchboard front showing circuit breakers, safety switches and readable labels. Record the licensed electrician's Meets or Doesn't meet answer from the video review." }),
+      check("outlet_lighting_protection", "Does the switchboard meet the circuit breaker and safety-switch requirement?", { verificationBasis: "licensed_electrician_video_review", credentialGate: "assigned_assessor", help: "Record the licensed electrician's answer from the video review as the assessment result. Photograph the accessible switchboard front and labels. Do not remove covers or touch electrical parts.", photoGuidance: "Take a clear photo of the accessible meter box / switchboard showing circuit breakers, safety switches, each switch capacity (amp rating) and readable labels. Record the licensed electrician's Meets or Doesn't meet answer from the video review." }),
     ]),
   }),
   Object.freeze({
@@ -231,7 +231,7 @@ const minimumStandardsSections = Object.freeze([
     checks: Object.freeze([
       check("kitchen_preparation", "The kitchen has a dedicated food preparation and cooking area.", { photoGuidance: "Take a wide photo that shows the preparation surface, sink and cooking appliances together." }),
       check("kitchen_sink_water", "The kitchen sink has hot and cold water.", { photoGuidance: "Photograph the sink and taps, then capture hot and cold water running." }),
-      check("cooktop_function", "The cooktop is in good working order with at least two working burners.", { help: "Record the number of working burners and demonstrate operation only where safe.", photoGuidance: "Photograph the cooktop and each burner operating. Keep flammable objects clear." }),
+      check("cooktop_function", "The cooktop is in good working order with at least two working burners.", { help: "Record the number of working burners and demonstrate operation only where safe.", photoGuidance: "Take a wide shot of the kitchen showing possible isolator locations. Photograph the cooktop and each burner operating where safe. Keep flammable objects clear." }),
       check("oven_function", "The oven functions when an oven is provided.", { photoGuidance: "Photograph the oven, controls and operating indicator. Select Not applicable only when no oven is provided." }),
     ]),
   }),
@@ -530,21 +530,21 @@ const energyReadinessSections = Object.freeze([
     key: "heating", title: "Heating", summary: "Check the main living area heater and its rating.", checks: [
       energyCheck("heating_2027_readiness", "Does the fixed heater already meet the 2027 replacement standard?",
         "Check heating operation and the local-climate GEMS rating: non-ducted electric heating needs at least 2 stars; ducted electric heating needs HSPF 3.2. A working heater meeting today's rules can stay. The change starts when it fails beyond repair from 1 March 2027. Record LPG, wood, hydronic or other exception evidence separately.",
-        { trigger: "Irreparable failure from 1 March 2027", sourceUrl: energySources[1].url, photoGuidance: "Capture the fixed heater in the living area, data plate and rating. Note its type, model and whether it works." }),
+        { trigger: "Irreparable failure from 1 March 2027", sourceUrl: energySources[1].url, photoGuidance: "Capture the fixed heater in the living area and any readable rating. For reverse-cycle air conditioning (RCAC), take separate clear photos of the outside unit and the inside unit." }),
     ],
   },
   {
     key: "cooling", title: "Cooling", summary: "Check fixed cooling in the main living area.", checks: [
       energyCheck("cooling_2027_readiness", "Does the main living area already have qualifying fixed cooling?",
         "Check operation and the local-climate GEMS rating: non-ducted cooling needs at least 3 stars; ducted cooling needs TCSPF 3.8. From 1 March 2027 a new or converted periodic agreement triggers installation where no fixed cooler exists; replacement is triggered by irreparable failure. All rentals need qualifying cooling from 1 July 2030, subject to applicable exceptions. A ducted evaporative replacement may be permitted.",
-        { operationPhotoRequired: true, trigger: "New agreement, periodic conversion or irreparable failure from 1 March 2027; all rentals from 1 July 2030", sourceUrl: energySources[2].url, photoGuidance: "Photograph the cooling equipment and readable label, plus the controller switched on or operating indicator. Record actual operation observed; an indicator alone does not prove cooling performance." }),
+        { operationPhotoRequired: true, trigger: "New agreement, periodic conversion or irreparable failure from 1 March 2027; all rentals from 1 July 2030", sourceUrl: energySources[2].url, photoGuidance: "For reverse-cycle air conditioning (RCAC), take separate clear photos of the outside unit and the inside unit. Photograph the cooling equipment and any readable label, plus the controller switched on or operating indicator. Record actual operation observed; an indicator alone does not prove cooling performance." }),
     ],
   },
   {
     key: "hot_water", title: "Hot water", summary: "Identify the system and check hot water is available.", checks: [
       energyCheck("hot_water_2027_readiness", "Does the hot water system already meet the 2027 replacement standard?",
         "Record operation and system type. Qualifying replacements are heat pumps or electric-boosted solar meeting the Plumbing Code energy-saving or STC threshold. This applies after irreparable failure from 1 March 2027; functioning systems can stay. LPG replacements and other exemptions need their actual supporting basis. Lack of hot water needs action now.",
-        { trigger: "Irreparable failure from 1 March 2027", sourceUrl: energySources[3].url, photoGuidance: "Capture the complete system and data plate. Record make, model and whether hot water runs." }),
+        { trigger: "Irreparable failure from 1 March 2027", sourceUrl: energySources[3].url, photoGuidance: "Capture the complete system and any readable data plate. Record whether hot water runs." }),
     ],
   },
   {
@@ -782,7 +782,15 @@ export function rentalAssessmentCompletion(input) {
         const response = parsedObject(item.responseJson);
         const evidenceRequirement = rentalAssessorEvidenceRequirement({ ...evidenceCheck,
           requiredEvidenceCount: Math.max(Number((evidenceSource || item).requiredEvidenceCount || 0), Number(evidenceCheck.requiredEvidenceCount || 0)) }, evidenceSource?.outcome || outcome,
-        evidenceSource ? parsedObject(evidenceSource.responseJson) : response);
+        evidenceSource ? parsedObject(evidenceSource.responseJson) : response, Number(moduleTemplate.templateVersion || 1));
+        const capture = rentalApplianceCapture(assessmentCheck.key, Number(moduleTemplate.templateVersion || 1), outcome, response);
+        for (const [index, message] of capture.blockers.entries()) {
+          blockers.push({ key: `appliance:${item.itemKey}:${index}`, label: `${itemLabel}: ${message}` });
+        }
+        const purposes = input.photoPurposes?.[item.id] || [];
+        for (const purpose of capture.photos) {
+          if (!purposes.includes(purpose)) blockers.push({ key: `photo:${item.itemKey}:${purpose}`, label: `${itemLabel}: ${purpose}` });
+        }
         const requiredEvidenceCount = evidenceRequirement.minimumFiles;
         const suppliedEvidenceCount = Math.max(0, Number(evidenceCounts[evidenceSource?.id || item.id] ?? evidenceCounts[evidenceSource?.itemKey || item.itemKey] ?? 0));
         if (suppliedEvidenceCount < requiredEvidenceCount) {
@@ -799,6 +807,12 @@ export function rentalAssessmentCompletion(input) {
           for (const [index, message] of rentalObservationBlockers({ checkKey: assessmentCheck.key, outcome, response, finding,
             enforceQuoteCapture: Number(moduleTemplate.templateVersion || 0) >= 4 }).entries()) {
             blockers.push({ key: `observation:${item.itemKey}:${index}`, label: `${itemLabel}: ${message}` });
+          }
+        }
+        if (outcome !== "not_applicable") for (const extra of assessmentCheck.masterQuestion?.extras || []) {
+          const answer = String(response[extra.key] || "").trim();
+          if ((extra.required && !answer) || (answer && extra.type === "select" && !extra.options.includes(answer))) {
+            blockers.push({ key: `response:${item.itemKey}:${extra.key}`, label: `${itemLabel}: check the answer for ${extra.label}` });
           }
         }
         for (const responseField of assessmentCheck.responseFields || []) {

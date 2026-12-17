@@ -79,7 +79,7 @@ export function FieldOfficialAssessmentWizard({ workOrderId, recordId, online, o
   usePreventRemove(Boolean(busy || dirty || ink || pending), ({ data }) => confirmLeave(() => navigation.dispatch(data.action)));
   const adopt = useCallback((next: OfficialAssessmentPresentation, saved = false, includePrefills = false) => {
     if (!next || next.id !== recordId || next.workOrderId !== workOrderId || !['draft', 'complete'].includes(next.status)
-      || (service === 'safety' ? !('kind' in next) || !['electrical', 'gas'].includes(next.kind) : 'kind' in next)
+      || (service === 'safety' ? !('kind' in next) || !['electrical', 'electrical_visual', 'gas'].includes(next.kind) : 'kind' in next)
       || !Number.isSafeInteger(next.revision) || !Array.isArray(next.form?.fields) || !Array.isArray(next.form.declarations)
       || !next.answers || typeof next.answers !== 'object' || Array.isArray(next.answers) || !next.signerFields
       || !Array.isArray(next.evidence) || !Array.isArray(next.signatures) || !Array.isArray(next.missing)
@@ -215,7 +215,7 @@ export function FieldOfficialAssessmentWizard({ workOrderId, recordId, online, o
     const original = new File(uri);
     const maximumMb = service === 'piesa' ? 8 : field.type === 'photo' || /\.(jpe?g|png)$/i.test(name) ? 2 : 6;
     if (!original.exists || original.size < 5 || original.size > maximumMb * 1024 * 1024) throw new Error(`Choose an evidence file under ${maximumMb} MB.`);
-    if (service === 'safety' && record && (record.evidence.length >= 20 || record.evidence.reduce((sum, item) => sum + item.size, 0) + original.size > 12 * 1024 * 1024)) throw new Error('Keep evidence within 20 files and 12 MB in total so it can be attached to the email.');
+    if (service === 'safety' && record && (record.evidence.length >= 24 || record.evidence.reduce((sum, item) => sum + item.size, 0) + original.size > 12 * 1024 * 1024)) throw new Error('Keep evidence within 24 files and 12 MB in total so it can be attached to the email.');
     const kept = new File(Paths.document, `${service}-${Crypto.randomUUID()}-${name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-100)}`);
     original.copy(kept); const item = { fieldKey: field.key, uri: kept.uri, name };
     setPending(item); await upload(item);
@@ -236,7 +236,7 @@ export function FieldOfficialAssessmentWizard({ workOrderId, recordId, online, o
       const result = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 1, allowsEditing: false, exif: true, cameraType: ImagePicker.CameraType.back });
       if (!result.canceled && result.assets[0]) await retainPhoto(field, result.assets[0].uri, result.assets[0].fileName || 'Assessment-photo.jpg');
     } else {
-      const result = await DocumentPicker.getDocumentAsync({ type: field.type === 'photo' ? ['image/jpeg', 'image/png'] : ['application/pdf', 'image/jpeg', 'image/png'], copyToCacheDirectory: true, multiple: false });
+      const result = await DocumentPicker.getDocumentAsync({ type: field.type === 'photo' ? ['image/jpeg', 'image/png'] : service === 'safety' ? ['application/pdf'] : ['application/pdf', 'image/jpeg', 'image/png'], copyToCacheDirectory: true, multiple: false });
       if (!result.canceled && result.assets[0]) {
         const file = result.assets[0];
         if (field.type === 'photo' || file.mimeType?.startsWith('image/') || /\.(jpe?g|png|heic|heif)$/i.test(file.name)) await retainPhoto(field, file.uri, file.name);
@@ -306,11 +306,13 @@ export function FieldOfficialAssessmentWizard({ workOrderId, recordId, online, o
             {field.type === 'photo' ? <FieldButton variant="secondary" disabled={fieldsDisabled || Boolean(pending)} onPress={() => void perform('camera', () => capture(field, true))}>Take evidence photo</FieldButton> : null}
             <FieldButton variant="secondary" disabled={fieldsDisabled || Boolean(pending)} onPress={() => void perform('document', () => capture(field, false))}>Choose {field.type === 'photo' ? 'evidence photo' : 'document'}</FieldButton>
             {evidence.map(item => <FieldButton key={item.id} variant="quiet" disabled={Boolean(busy) || !online} onPress={() => void perform('file', () => saveFile('evidence', item.id))}>Save evidence · {item.fileName}</FieldButton>)}
-          </> : <TextInput accessibilityLabel={field.label} value={String(answers[field.key] ?? '')} editable={!fieldsDisabled} multiline={field.key.includes('notes')} keyboardType={field.type === 'number' ? 'decimal-pad' : 'default'} style={styles.input}
+          </> : <TextInput accessibilityLabel={field.label} value={String(answers[field.key] ?? '')} editable={!fieldsDisabled} multiline={field.multiline || field.key.includes('notes')} keyboardType={field.type === 'number' ? 'decimal-pad' : 'default'} style={styles.input}
             onChangeText={value => edit(field.key, field.type === 'number' && value !== '' && Number.isFinite(Number(value)) ? Number(value) : value)} />}
       {field.repeatGroup && field.repeatIndex === activityRepeatCount(record!.form, answers, field.repeatGroup) - 1 && fields.filter(item => item.repeatGroup === field.repeatGroup && item.repeatIndex === field.repeatIndex).at(-1)?.key === field.key ? <>
         <FieldButton variant="secondary" disabled={fieldsDisabled || activityRepeatCount(record!.form, answers, field.repeatGroup) >= 20} onPress={() => edit(`$repeat.${field.repeatGroup}`, activityRepeatCount(record!.form, answers, field.repeatGroup!) + 1)}>Add another {activityRepeatItemLabel(field.repeatGroup)}</FieldButton>
-        {field.repeatIndex > 0 ? <FieldButton variant="quiet" disabled={fieldsDisabled} onPress={() => {
+        {field.repeatIndex > 0 ? <FieldButton variant="quiet" disabled={fieldsDisabled || service === 'safety' &&
+          fields.some(item => item.repeatGroup === field.repeatGroup && item.repeatIndex === field.repeatIndex &&
+            record?.evidence.some(file => file.fieldKey === item.key))} onPress={() => {
           const next = removeLastActivityRepeat(record!.form, current.current.answers, field.repeatGroup!);
           current.current.answers = next; setAnswers(next); setNotice('');
         }}>Remove last {activityRepeatItemLabel(field.repeatGroup)}</FieldButton> : null}

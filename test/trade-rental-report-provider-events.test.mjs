@@ -22,12 +22,12 @@ const eventInput = (overrides = {}) => ({ providerMessageId: 'provider-a', event
 function loadRoute(dependencies) {
   const source = fs.readFileSync(new URL('../src/app/api/service-reminder-provider-events/resend/route.ts', import.meta.url), 'utf8');
   const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  const module = { exports: {} };
+  const routeModule = { exports: {} };
   new Function('require', 'module', 'exports', output)(name => {
     assert.ok(Object.hasOwn(dependencies, name), `Unexpected dependency ${name}`);
     return dependencies[name];
-  }, module, module.exports);
-  return module.exports;
+  }, routeModule, routeModule.exports);
+  return routeModule.exports;
 }
 
 function fixture({ accepted = true, otherDelivery = false } = {}) {

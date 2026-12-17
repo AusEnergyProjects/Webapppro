@@ -1,3 +1,4 @@
+import * as rentalMasters from '../src/lib/rental-form-masters.ts';
 import { mfaErrorResponse } from "./helpers/admin-response-fixture.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -74,9 +75,12 @@ test("readiness still requires actual observations, evidence, findings and final
   const items = moduleTemplate.sections.flatMap((section) => section.checks.map((check) => ({
     id: check.key, itemKey: check.key, instanceKey: "property", sectionKey: section.key, checkKey: check.key,
     locationLabel: "Recorded area", outcome: "meets", requiredEvidenceCount: 1,
-    responseJson: ["heating_2027_readiness", "hot_water_2027_readiness"].includes(check.key) ? { cableMeasurementStatus: "Unable to determine", cableLimitationReason: "Concealed route was not accessible" } : {},
+    responseJson: ["heating_2027_readiness", "hot_water_2027_readiness"].includes(check.key)
+      ? { modelIdentified1: "No", ...(check.key === "heating_2027_readiness" ? { reverseCycle1: "No" } : {}),
+        cableMeasurementStatus: "Unable to determine", cableLimitationReason: "Concealed route was not accessible" }
+      : check.key === "cooling_2027_readiness" ? { modelIdentified1: "No", reverseCycle1: "No" } : {},
   })));
-  const input = { moduleTemplate, items, findings: [], evidenceCounts: Object.fromEntries(items.map((item) => [item.id, item.checkKey === "cooling_2027_readiness" ? 2 : 1])), photoCounts: Object.fromEntries(items.map((item) => [item.id, item.checkKey === "cooling_2027_readiness" ? 2 : 1])),
+  const input = { moduleTemplate, items, findings: [], photoPurposes: { cooling_2027_readiness: ["Air conditioner 1 / Controller switched on or operating indicator"] }, evidenceCounts: Object.fromEntries(items.map((item) => [item.id, item.checkKey === "cooling_2027_readiness" ? 2 : 1])), photoCounts: Object.fromEntries(items.map((item) => [item.id, item.checkKey === "cooling_2027_readiness" ? 2 : 1])),
     answers: { inspectionDate: "2026-09-07", rentalRegime: "ordinary_residential", dwellingClass: "house", coverageConfirmed: true, assessorDeclaration: true } };
   assert.equal(templates.rentalAssessmentCompletion(input).complete, true);
   assert.equal(templates.rentalAssessmentCompletion({ ...input, evidenceCounts: {} }).complete, false);
@@ -103,6 +107,8 @@ function frozenVersionThreeTemplate() {
 
 function databaseFixture() {
   const sql = new DatabaseSync(":memory:");
+  sql.exec("CREATE TABLE compliance_organisations(id TEXT PRIMARY KEY,organisation_code TEXT,status TEXT)");
+  sql.exec(fs.readFileSync(new URL("../drizzle/0170_trade_activity_forms.sql", import.meta.url), "utf8").split(";")[0]);
   sql.exec(`
     CREATE TABLE trade_team_members (id TEXT, owner_uid TEXT, status TEXT, display_name TEXT, first_name TEXT, last_name TEXT);
     INSERT INTO trade_team_members VALUES ('worker','owner','active','Assigned profile','Alex','Installer');
@@ -171,7 +177,7 @@ function loadRoute(fixture, permissions = {}, reportApi = {}, runtime = {}) {
           fixture.sql.exec("COMMIT");
         } catch (error) { fixture.sql.exec("ROLLBACK"); throw error; }
       } },
-    "@/lib/trade-rental-assessment.mjs": templates,
+    "@/lib/rental-form-masters": rentalMasters, "@/lib/trade-rental-assessment.mjs": templates,
     "@/lib/rental-quotation.mjs": quotation,
     "@/lib/rental-assessor-workflow.mjs": workflow,
     "@/lib/trade-rental-evidence.mjs": evidence,
@@ -303,7 +309,7 @@ test("invalid non-IC4 counts and invented capture choices cause no assessment, e
   } finally { fixture.sql.close(); }
 });
 
-test("same-scope question upgrade adopts v4 once with CAS and preserves existing answers, items, findings and photo links", async () => {
+test("same-scope question upgrade adopts v5 once with CAS and preserves existing answers, items, findings and photo links", async () => {
   const fixture = databaseFixture();
   try {
     const oldTemplate = frozenVersionThreeTemplate();
@@ -321,8 +327,8 @@ test("same-scope question upgrade adopts v4 once with CAS and preserves existing
     const response = await post(route, request);
     assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
     const payload = await response.json();
-    assert.equal(payload.inspection.templateVersion, 4);
-    assert.equal(payload.modules[0].template.templateVersion, 4);
+    assert.equal(payload.inspection.templateVersion, 5);
+    assert.equal(payload.modules[0].template.templateVersion, 5);
     assert.equal(payload.modules[0].template.historicalChecks[0].check.key, "switchboard_observation");
     assert.equal(payload.modules[0].answers.homeStarCommissioned, false);
     for (const key of ["dwellingClass", "occupancyAtAssessment", "rentalRegime", "agreementStartDate", "roomRoster"]) assert.deepEqual(payload.modules[0].answers[key], oldAnswers[key]);
@@ -1586,4 +1592,38 @@ test('an owner delivery hold allows the assigned assessor to generate the report
     assert.equal(issuanceCalls, 1);
     assert.equal(emailCalls, 0);
   } finally { f.sql.close(); }
+});
+
+test("v5 persists model answers and checks appliance-specific evidence before completion", async t => {
+  const fixture = databaseFixture();
+  t.after(() => fixture.sql.close());
+  const current = templates.rentalAssessmentTemplateSnapshot(["minimum_standards"]).modules.minimum_standards;
+  const key = "cooling_2027_readiness";
+  const section = current.sections.find(entry => entry.key === "cooling");
+  const check = section.checks.find(entry => entry.key === key);
+  fixture.sql.prepare("UPDATE trade_rental_inspection_modules SET template_snapshot=?, template_version=5").run(JSON.stringify(current));
+  const request = { action: "save_item", moduleId: "module", expectedModuleRevision: 1, expectedItemRevision: 0,
+    sectionKey: section.key, checkKey: key, instanceKey: "property", outcome: "meets" };
+  const route = loadRoute(fixture);
+  const answers = { modelIdentified1: "Yes", applianceModel1: "AC-A", applianceLocation1: "Living room", reverseCycle1: "Yes",
+    modelIdentified2: "No", applianceLocation2: "Bedroom", reverseCycle2: "Yes" };
+  for (const response of [{ modelIdentified2: "Not present" }, { applianceModel21: "Out of range" }, { reverseCycle1: "Perhaps" }, { extra_forged: "Hidden" }]) {
+    assert.equal((await post(route, { ...request, response })).status, 400);
+  }
+  const saved = await post(route, { ...request, response: answers });
+  assert.equal(saved.status, 200, JSON.stringify(await saved.clone().json()));
+  const row = fixture.sql.prepare("SELECT response_json FROM trade_rental_inspection_items WHERE check_key=?").get(key);
+  assert.deepEqual(JSON.parse(row.response_json), answers);
+  const photos = quotation.rentalApplianceCapture(key, 5, "meets", answers).photos;
+  assert.equal(photos.length, 6);
+  const verify = purposes => templates.rentalAssessmentCompletion({
+    moduleTemplate: { ...current, metadataFields: [], sections: [{ ...section, checks: [check] }] },
+    items: [{ ...request, id: "item", itemKey: "cooling", responseJson: row.response_json }],
+    evidenceCounts: { item: photos.length }, photoCounts: { item: photos.length }, photoPurposes: { item: purposes },
+  });
+  const wrong = verify(photos.map(purpose => purpose.includes("2 / Clear photo of the outside") ? photos[0] : purpose));
+  assert.ok(wrong.blockers.some(blocker => blocker.label.includes("2 / Clear photo of the outside unit")));
+  assert.deepEqual(verify(photos).blockers, []);
+  assert.equal(quotation.rentalApplianceCapture(key, 4, "meets", {}).units.length, 0);
+  assert.equal(quotation.rentalApplianceCapture(key, 5, "does_not_meet", { modelIdentified1: "Not present" }).photos.length, 0);
 });

@@ -1,3 +1,5 @@
+import { rentalApplianceCapture } from "./rental-appliances.mjs";
+
 /** Presentation and evidence policy for the assessor workflow, not a legal certification rule. */
 export const RENTAL_ASSESSOR_TITLE = "Rental assessment + 2027";
 
@@ -147,7 +149,21 @@ const sharedHotWaterPhotoGuidance = "Add a photo of the accessible apartment tap
  * @param {unknown} check @param {unknown} outcome @param {unknown} [response]
  * @returns {{minimumFiles:number, minimumPhotos:number, reason:string}}
  */
-export function rentalAssessorEvidenceRequirement(check, outcome, response) {
+export function rentalAssessorEvidenceRequirement(check, outcome, response, templateVersion = 4) {
+  const base = baseEvidenceRequirement(check, outcome, response);
+  const capture = rentalApplianceCapture(checkKey(check), templateVersion, outcome, record(response));
+  if (!capture.units.length) return base;
+  if (capture.absent) return { minimumFiles: capture.photos.length, minimumPhotos: capture.photos.length,
+    reason: capture.photos.join(". ") || "No equipment photo is required for an absent appliance." };
+  if (!capture.photos.length) return base;
+  // A label close-up never replaces the equipment overview or a defect photo.
+  const labels = capture.units.filter((unit) => unit.identified).length;
+  const minimumPhotos = Math.max(base.minimumPhotos + labels, capture.photos.length);
+  return { minimumFiles: Math.max(base.minimumFiles, minimumPhotos), minimumPhotos,
+    reason: [base.reason, ...capture.photos].join(". ") };
+}
+
+function baseEvidenceRequirement(check, outcome, response) {
   const definition = record(check);
   const key = checkKey(check);
   if (Number(definition.requiredPdfCount || 0) > 0 && ["meets", "does_not_meet"].includes(outcome)) return { minimumFiles: Number(definition.requiredPdfCount), minimumPhotos: 0, reason: "Attach the complete authenticated professional PDF. A photo or a repair certificate alone does not replace this record." };
@@ -156,7 +172,7 @@ export function rentalAssessorEvidenceRequirement(check, outcome, response) {
   const credential = String(definition.credentialGate || "assigned_assessor");
   const specialist = !["assigned_assessor", "qualified_assessor"].includes(credential) || ["test_result", "action_record"].includes(String(definition.responseType));
   if (key === "outlet_lighting_protection" && definition.verificationBasis === "licensed_electrician_video_review") return { minimumFiles: Math.max(1, requiredFiles), minimumPhotos: 1,
-    reason: "Add a clear photo of the accessible switchboard front and readable labels, with the licensed electrician's selected video-review result. Do not remove covers or touch electrical parts." };
+    reason: "Add a clear photo of the accessible meter box / switchboard showing each switch capacity (amp rating) and readable labels, with the licensed electrician's selected video-review result. Do not remove covers or touch electrical parts." };
   if (key === "cooling_2027_readiness" && definition.operationPhotoRequired === true && outcome === "meets") return { minimumFiles: Math.max(2, requiredFiles), minimumPhotos: 2,
     reason: "Add a photo identifying the cooling equipment and a photo of its controller switched on or operating indicator. Record what was observed; an indicator photo alone does not prove cooling performance." };
   const sealOrVent = ["doors_2027_readiness", "windows_2027_readiness", "vents_2027_readiness"].includes(key);
@@ -226,6 +242,14 @@ const presentation = {
  * @returns {{prompt:string,help:string,phaseLabel:string,outcomeOptions:Array<{value:string,label:string}>,photoGuidance?:string}}
  */
 export function rentalAssessorCheckPresentation(check, options = {}) {
+  const view = baseCheckPresentation(check, options);
+  const question = record(check).masterQuestion;
+  if (!question || checkKey(check) === "hot_water_2027_readiness" && record(options.response).hotWaterSupplyType === "Shared building system") return view;
+  return { ...view, prompt: question.label, help: question.help, outcomeOptions: view.outcomeOptions.map((option) =>
+    question.options.find((choice) => choice.value === option.value) || option) };
+}
+
+function baseCheckPresentation(check, options) {
   const definition = record(check);
   if (checkKey(check) === "outlet_lighting_protection" && definition.verificationBasis === "licensed_electrician_video_review") return {
     prompt: String(definition.prompt), help: String(definition.help || ""), phaseLabel: "Current requirement",

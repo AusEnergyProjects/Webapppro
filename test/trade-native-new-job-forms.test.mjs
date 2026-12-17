@@ -231,3 +231,14 @@ test('worker eligibility refresh clears a previous self-assignment when selected
   assert.equal(select(tree, 'Assign to').props.value, ''); assert.deepEqual(select(tree, 'Assign to').props.options, []);
   assert.equal(button(tree, 'Create scheduled job').props.disabled, true); assert.equal(h.created.length, 0);
 });
+
+test('native job creation keeps ten intentional gas forms through assignment and review', async t => {
+  const h = newJob(); t.after(() => h.unmount());
+  let tree = await customerAndWork(h);
+  picker(tree).props.onSelect(option(gas)); tree = await h.settle();
+  picker(tree).props.onQuantity('gas', 10); tree = await h.settle();
+  button(tree, 'Next').props.onPress(); tree = await h.settle();
+  select(tree, 'Assign to').props.onChange('kris'); tree = await h.settle();
+  button(tree, 'Create scheduled job').props.onPress(); await h.settle();
+  assert.deepEqual(JSON.parse(h.created[0].safetyCheckKindsJson), [{ kind: 'gas', quantity: 10 }]);
+});

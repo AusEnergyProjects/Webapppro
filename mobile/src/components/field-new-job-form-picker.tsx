@@ -5,11 +5,12 @@ import { tradeJobFormSelectionId, type TradeJobFormLibraryOption, type TradeJobF
 import { colours, radius, spacing } from '@/lib/theme';
 import { FieldButton } from './field-button';
 
-export function FieldNewJobFormPicker({ options, selections, onSelect, onRemove, loading, error, disabled, onRetry }: {
+export function FieldNewJobFormPicker({ options, selections, onSelect, onRemove, onQuantity, loading, error, disabled, onRetry }: {
   options: TradeJobFormLibraryOption[];
   selections: TradeJobFormSelection[];
   onSelect: (option: TradeJobFormLibraryOption) => void;
   onRemove: (selection: TradeJobFormSelection) => void;
+  onQuantity: (kind: Extract<TradeJobFormSelection, { kind: 'safety-check' }>['checkKind'], quantity: number) => void;
   loading: boolean;
   error: string;
   disabled: boolean;
@@ -27,13 +28,20 @@ export function FieldNewJobFormPicker({ options, selections, onSelect, onRemove,
     <Text style={styles.heading}>Job forms</Text>
     <Text style={styles.help}>Search all rental assessments, safety checks, Creditex forms and business forms. Add the forms needed for this job.</Text>
     {selections.length ? <View style={styles.selected}>
-      <Text style={styles.label}>Selected forms ({selections.length})</Text>
+      <Text style={styles.label}>Selected forms ({selections.reduce((sum, item) => sum + (item.kind === 'safety-check' ? item.quantity ?? 1 : 1), 0)})</Text>
       {selections.map((selection) => {
         const id = tradeJobFormSelectionId(selection);
         const option = options.find((candidate) => candidate.id === id);
         const reason = !loading && !error ? option?.unavailableReason || (!option ? 'This form is no longer available. Remove it before continuing.' : '') : '';
         return <View key={id} style={styles.selection}>
           <Text style={styles.name}>{selection.name}</Text>
+          {selection.kind === 'safety-check' && !reason ? <View style={styles.quantity}>
+            <FieldButton variant="quiet" disabled={disabled || (selection.quantity ?? 1) <= 1}
+              onPress={() => onQuantity(selection.checkKind, (selection.quantity ?? 1) - 1)}>Fewer</FieldButton>
+            <Text accessibilityLiveRegion="polite" style={styles.label}>Copies {selection.quantity ?? 1}</Text>
+            <FieldButton variant="secondary" disabled={disabled || (selection.quantity ?? 1) >= 20}
+              onPress={() => onQuantity(selection.checkKind, (selection.quantity ?? 1) + 1)}>Add another</FieldButton>
+          </View> : null}
           {reason ? <Text style={styles.error}>{reason}</Text> : null}
           <FieldButton variant="quiet" disabled={disabled} onPress={() => onRemove(selection)}>Remove {selection.name}</FieldButton>
         </View>;
@@ -73,6 +81,7 @@ const styles = StyleSheet.create({
   help: { color: colours.muted, lineHeight: 21 },
   error: { color: colours.red, lineHeight: 21 },
   search: { borderColor: colours.line, borderRadius: radius.sm, borderWidth: 1, color: colours.ink, minHeight: 48, padding: spacing.sm },
+  quantity: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm },
   selected: { gap: spacing.sm },
   selection: { borderColor: colours.green, borderLeftWidth: 3, gap: spacing.xs, paddingLeft: spacing.sm },
   option: { borderColor: colours.line, borderRadius: radius.sm, borderWidth: 1, gap: spacing.xs, minHeight: 48, padding: spacing.md },

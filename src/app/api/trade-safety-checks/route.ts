@@ -3,8 +3,8 @@ import { requireAdminJobReadAccess, adminJobReadError, rejectAdminJobMutation } 
 import { requireInstallerTeamAccess } from "@/lib/trade-team-server";
 import { BoundedJsonRequestError, readBoundedJsonRequest } from "@/lib/bounded-json-request";
 import { SafetyCheckError, type SafetyCheckKind, type SafetyCheckRecord } from "@/lib/job-safety-check";
-import { createOfficialSafetyCheckForm, OFFICIAL_SAFETY_SIGNER_FIELDS } from "@/lib/official-safety-check-forms";
-import { completeSafetyCheckRecordWithProgress, listSafetyCheckRecords, safetyCheckPresentation, readSafetyCheckEvidence,
+import { OFFICIAL_SAFETY_SIGNER_FIELDS } from "@/lib/official-safety-check-forms";
+import { safetyCheckCatalogue, completeSafetyCheckRecordWithProgress, listSafetyCheckRecords, safetyCheckPresentation, readSafetyCheckEvidence,
   readSafetyCheckPdf, readSafetyCheckRecord, recoverSafetyCheckJobProgress, retrySafetyCheckDelivery,
   saveSafetyCheckAnswers, signSafetyCheckDeclaration, startSafetyCheckRecord, uploadSafetyCheckEvidence } from "@/lib/trade-safety-checks-server";
 
@@ -14,7 +14,7 @@ const isObject = (value: unknown): value is Record<string, unknown> => Boolean(v
 function invalid(): never { throw new SafetyCheckError(400, "SAFETY_CHECK_INPUT_INVALID", "Check the safety check request and try again."); }
 function string(value: unknown): string { if (typeof value !== "string" || !value || value.length > 600) invalid(); return value; }
 function revision(value: unknown): number { if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) invalid(); return value; }
-function kind(value: unknown): SafetyCheckKind { if (value !== "electrical" && value !== "gas") invalid(); return value; }
+function kind(value: unknown): SafetyCheckKind { if (value !== "electrical" && value !== "electrical_visual" && value !== "gas") invalid(); return value; }
 function failure(error: unknown) {
   const supportError = adminJobReadError(error); if (supportError) return supportError;
   const mfa = mfaErrorResponse(error); if (mfa) return mfa;
@@ -36,7 +36,7 @@ export async function GET(request: Request) {
     if (!access.canViewFieldEvidence) throw new SafetyCheckError(403, "SAFETY_CHECK_ACCESS_REQUIRED", "Your access does not include job safety checks.");
     const query = new URL(request.url).searchParams;
     if (query.get("view") === "catalogue" || query.get("catalogue") === "1") return adminJson({ ok: true,
-      forms: [createOfficialSafetyCheckForm("electrical"), createOfficialSafetyCheckForm("gas")],
+      forms: await safetyCheckCatalogue(),
       signerFields: OFFICIAL_SAFETY_SIGNER_FIELDS, canManage: access.canManageFieldEvidence });
     const id = query.get("recordId");
     if (id) {
@@ -76,7 +76,7 @@ async function mutate(request: Request, patch: boolean) {
       const body = await readBoundedJsonRequest(request, 256 * 1024); if (!isObject(body)) invalid();
       const requestKey = body.requestKey ?? body.requestId, key = requestKey === undefined ? undefined : string(requestKey);
       if (patch || body.action === "save") record = await saveSafetyCheckAnswers(access, string(body.recordId), revision(body.baseRevision), body.answers, key);
-      else if (body.action === "start") record = await startSafetyCheckRecord(access, string(body.workOrderId), kind(body.kind));
+      else if (body.action === "start") record = await startSafetyCheckRecord(access, string(body.workOrderId), kind(body.kind), body.instance);
       else if (body.action === "complete" || body.action === "recover_progress") {
         const completed = body.action === "complete"
           ? await completeSafetyCheckRecordWithProgress(access, string(body.recordId), revision(body.baseRevision), key)

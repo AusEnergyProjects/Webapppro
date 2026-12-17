@@ -20,6 +20,7 @@ import {
 import { CreditexOfficialSourceBatchAcquisition } from "./CreditexOfficialSourceBatchAcquisition";
 import { CreditexWorkPackDocumentOutputEditor } from "./CreditexWorkPackDocumentOutputEditor";
 import { CreditexStatutorySourceLibrary } from "./CreditexStatutorySourceLibrary";
+import { RentalFormEditor } from "./RentalFormEditor";
 import { CreditexFieldFormMasters } from "./CreditexFieldFormMasters";
 import { FormComplianceEditor } from './FormCompliancePanel';
 import styles from "./CreditexActivityWorkPackGovernance.module.css";
@@ -1096,10 +1097,12 @@ export function CreditexActivityWorkPackGovernance({
   const [selectedActivityId, setSelectedActivityId] = useState("");
   const [selectedVersionId, setSelectedVersionId] = useState("");
   const [complianceTemplateId, setComplianceTemplateId] = useState('');
+  const rentalFormDirty = useRef(false);
   const fieldFormDirty = useRef(false);
   const workPackComplianceDirty = useRef(false);
-  const reportFieldFormDirty = useCallback((dirty: boolean) => { fieldFormDirty.current = dirty; onFieldFormDirtyChange?.(dirty || workPackComplianceDirty.current); }, [onFieldFormDirtyChange]);
-  const reportWorkPackComplianceDirty = useCallback((dirty: boolean) => { workPackComplianceDirty.current = dirty; onFieldFormDirtyChange?.(dirty || fieldFormDirty.current); }, [onFieldFormDirtyChange]);
+  const reportRentalFormDirty = useCallback((dirty: boolean) => { rentalFormDirty.current = dirty; onFieldFormDirtyChange?.(dirty || fieldFormDirty.current || workPackComplianceDirty.current); }, [onFieldFormDirtyChange]);
+  const reportFieldFormDirty = useCallback((dirty: boolean) => { fieldFormDirty.current = dirty; onFieldFormDirtyChange?.(dirty || rentalFormDirty.current || workPackComplianceDirty.current); }, [onFieldFormDirtyChange]);
+  const reportWorkPackComplianceDirty = useCallback((dirty: boolean) => { workPackComplianceDirty.current = dirty; onFieldFormDirtyChange?.(dirty || rentalFormDirty.current || fieldFormDirty.current); }, [onFieldFormDirtyChange]);
   useEffect(() => () => onFieldFormDirtyChange?.(false), [onFieldFormDirtyChange]);
   const [draft, setDraft] = useState<WorkPackDraft | null>(null);
   const [status, setStatus] = useState("");
@@ -1461,6 +1464,8 @@ export function CreditexActivityWorkPackGovernance({
 
   return (
     <section className={styles.workspace} aria-label={`${contextLabel} compliance form governance`}>
+      {(fieldMasterCanAuthor ?? snapshot.access.canAuthor) && (fieldMasterCanPublish ?? true) &&
+        <RentalFormEditor api={api} actorMode={endpoint.startsWith('/api/admin/') ? 'admin' : 'creditex'} onDirtyChange={reportRentalFormDirty} />}
       <CreditexFieldFormMasters api={api} actorMode={endpoint.startsWith('/api/admin/') ? 'admin' : 'creditex'} canAuthor={fieldMasterCanAuthor ?? snapshot.access.canAuthor} canPublish={fieldMasterCanPublish} onManageAccess={onManageFormAccess} onDirtyChange={reportFieldFormDirty} />
 
       {canManageGovernance && <details className={styles.advancedGovernance}>

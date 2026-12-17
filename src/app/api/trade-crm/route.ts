@@ -119,7 +119,6 @@ import {
   RENTAL_INSPECTION_SERVICE_CATEGORY,
   normalizeRentalAssessmentScope,
   rentalInspectionServiceAddressAccepted,
-  rentalAssessmentTemplateSnapshot,
 } from "@/lib/trade-rental-assessment.mjs";
 import { ensureTradeRentalSchemaGuards } from "@/lib/trade-rental-schema-guards";
 import { loadTradeMapDataset, tradeMapAddressSql, TradeMapInputError, type TradeMapDataset } from "@/lib/trade-map-dataset-server";
@@ -2442,7 +2441,7 @@ export async function POST(request: Request) {
       }
       const requiredServiceCategories = [...new Set([serviceCategory, ...complianceIntents.map((intent) => intent.activity.serviceCategory),
         ...(rentalModuleKeys.length ? [RENTAL_INSPECTION_SERVICE_CATEGORY] : []),
-        ...safetyCheckKinds.map(kind => `${kind}-safety-check`)])];
+        ...safetyCheckKinds.map(kind => kind === "gas" ? "gas-safety-check" : "electrical-safety-check")])];
       const trainingActivities = certificateActivityIds(complianceIntents.map((intent) => intent.activity.templateId));
       if (trainingActivities.length) await assertCertificateActivityEligibility(db, {
         ownerUid: identity.uid, actorMemberId: identity.memberId, assignedMemberId: assigneeMemberId,
@@ -2522,10 +2521,10 @@ export async function POST(request: Request) {
       const rentalAssessmentScope = normalizeRentalAssessmentScope(body.rentalAssessmentScope);
       if (rentalModuleKeys.length && !rentalAssessmentScope) return adminJson({ ok: false, error: "Choose a valid rental assessment scope." }, 400);
       const rentalTemplate = rentalModuleKeys.length
-        ? rentalAssessmentTemplateSnapshot(rentalModuleKeys, rentalAssessmentScope)
+        ? await (await import("@/lib/rental-form-masters")).publishedRentalSnapshot(db, rentalModuleKeys, rentalAssessmentScope)
         : null;
       const rentalGates = rentalAssignmentRequiredGates([...rentalModuleKeys,
-        ...safetyCheckKinds.map(kind => kind === "electrical" ? "electrical_safety_check" : "gas_safety_check")]);
+        ...safetyCheckKinds.map(kind => kind !== "gas" ? "electrical_safety_check" : "gas_safety_check")]);
       const credentialDate = scheduledStart.slice(0, 10) || now.slice(0, 10);
       if (rentalGates.length && assigneeMemberId) {
         const eligible = await db.prepare(`SELECT member.id FROM trade_team_members member
@@ -2562,20 +2561,29 @@ export async function POST(request: Request) {
         await ensureSafetyCheckSchemaGuards(db);
         const customerName = createCustomer ? [firstName, lastName].filter(Boolean).join(" ")
           : [existingCustomer?.first_name, existingCustomer?.last_name].filter(Boolean).join(" ");
-        return safetyCheckKinds.map(kind => createSafetyCheckDraft({
-          id: crypto.randomUUID(), workOrderId, ownerUid: identity.uid, kind, createdAt: now, customerName,
-          answers: {
-            property_address: [serviceSite?.address_line_1, serviceSite?.address_line_2,
-              ...(kind === "electrical" ? [serviceSite?.suburb, serviceSite?.address_state, serviceSite?.postcode] : [])].filter(Boolean).join(", "),
-            ...(kind === "gas" ? { "gas.client_name": customerName, "gas.suburb": String(serviceSite?.suburb || ""), "gas.postcode": String(serviceSite?.postcode || "") } : {}),
-          },
+        const { publishedSafetyForm } = await import("@/lib/rental-form-masters");
+        const groups = await Promise.all([...new Set(safetyCheckKinds)].map(async kind => {
+          const form = await publishedSafetyForm(db, kind);
+          const quantity = safetyCheckKinds.filter(item => item === kind).length;
+          return Array.from({ length: quantity }, (_, index) => ({
+            instance: index + 1,
+            draft: createSafetyCheckDraft({
+              id: crypto.randomUUID(), workOrderId, ownerUid: identity.uid, kind, form, createdAt: now, customerName,
+              answers: {
+                property_address: [serviceSite?.address_line_1, serviceSite?.address_line_2,
+                  ...(kind !== "gas" ? [serviceSite?.suburb, serviceSite?.address_state, serviceSite?.postcode] : [])].filter(Boolean).join(", "),
+                ...(kind === "gas" ? { "gas.client_name": customerName, "gas.suburb": String(serviceSite?.suburb || ""), "gas.postcode": String(serviceSite?.postcode || "") } : {}),
+              },
+            }),
+          }));
         }));
+        return groups.flat();
       })() : [];
       const safetyDraftStatements: D1PreparedStatement[] = [];
       if (safetyDrafts.length) {
         const { initialSafetyCheckDraftStatement } = await import("@/lib/trade-safety-check-draft");
-        for (const draft of safetyDrafts) safetyDraftStatements.push(
-          initialSafetyCheckDraftStatement(db, draft, identity.access.actorUid),
+        for (const { draft, instance } of safetyDrafts) safetyDraftStatements.push(
+          initialSafetyCheckDraftStatement(db, draft, identity.access.actorUid, instance),
           db.prepare(`INSERT INTO trade_work_order_events (id, work_order_id, firebase_uid, event_type, summary, created_at)
             VALUES (?, ?, ?, 'field_form_started', ?, ?)`)
             .bind(crypto.randomUUID(), workOrderId, identity.uid, `${draft.form.title} started.`, now),

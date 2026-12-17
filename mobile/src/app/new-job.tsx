@@ -21,7 +21,7 @@ import { Screen } from '@/components/screen';
 import { ApiError } from '@/lib/api';
 import { colours, radius, spacing } from '@/lib/theme';
 import { useApp } from '@/providers/app-provider';
-import { tradeJobFormSelectionId, type TradeJobFormLibraryOption, type TradeJobFormSelection } from '../../../src/lib/trade-job-form-library';
+import { safetySelectionsJson, tradeJobFormSelectionId, type TradeJobFormLibraryOption, type TradeJobFormSelection } from '../../../src/lib/trade-job-form-library';
 
 type Locality = { suburb: string; state: string };
 type AddressPrediction = { id: string; label: string; provider: string };
@@ -137,7 +137,7 @@ export default function NewJobScreen() {
   const plannedActivities: PlannedFieldActivity[] = selectedForms.flatMap((selection) => selection.kind === 'creditex'
     ? [{ programTemplateId: selection.programTemplateId, activityTemplateId: selection.activityTemplateId, ...(selection.variantId ? { variantId: selection.variantId } : {}) }] : []);
   const rentalModulesJson = JSON.stringify(selectedForms.flatMap((selection) => selection.kind === 'rental' ? [selection.moduleKey] : []));
-  const safetyCheckKindsJson = JSON.stringify(selectedForms.flatMap((selection) => selection.kind === 'safety-check' ? [selection.checkKind] : []));
+  const safetyCheckKindsJson = safetySelectionsJson(selectedForms);
   const activitiesJson = JSON.stringify(plannedActivities);
   const canAddForms = jobOptions?.permissions.canAddForms === true;
   const formLibraryKey = JSON.stringify([user?.localOwnerKey, serviceCategory, addressState, buildingType, formLibraryAttempt, canAddForms]);
@@ -440,7 +440,8 @@ export default function NewJobScreen() {
         <FieldSelect label="Premises type" value={buildingType} disabled={busy} options={fieldBuildingTypeOptions} onChange={changeBuildingType} placeholder="Choose the premises" />
       </> : null}
       {serviceCategory && (canAddForms || selectedForms.length > 0) ? <FieldNewJobFormPicker options={formOptions} selections={selectedForms}
-        onSelect={selectForm} onRemove={removeForm} loading={formsLoading} error={formLibraryError} disabled={busy}
+        onSelect={selectForm} onRemove={removeForm} onQuantity={(kind, quantity) =>
+          setSelectedForms(current => current.map(item => item.kind === 'safety-check' && item.checkKind === kind ? { ...item, quantity } : item))} loading={formsLoading} error={formLibraryError} disabled={busy}
         onRetry={() => setFormLibraryAttempt((current) => current + 1)} /> : null}
       {serviceCategory && jobOptions && !canAddForms ? <Text style={styles.help}>Your Team permissions do not allow adding job forms.</Text> : null}
     </View> : null}
@@ -454,7 +455,7 @@ export default function NewJobScreen() {
       </> : null}
       {optionsLoading ? <Text style={styles.help}>Checking worker access for the selected work...</Text> : null}
       {optionsError ? <><Text style={styles.error}>{optionsError}</Text><FieldButton variant="secondary" onPress={() => setOptionsAttempt((value) => value + 1)}>Retry worker options</FieldButton></> : null}
-      {selectedForms.length ? <View style={styles.formSummary}><Text style={styles.label}>Forms to create with this job</Text>{selectedForms.map((selection) => <Text key={tradeJobFormSelectionId(selection)} style={styles.help}>{selection.name}</Text>)}</View> : null}
+      {selectedForms.length ? <View style={styles.formSummary}><Text style={styles.label}>Forms to create with this job</Text>{selectedForms.map((selection) => <Text key={tradeJobFormSelectionId(selection)} style={styles.help}>{selection.kind === 'safety-check' && (selection.quantity ?? 1) > 1 ? selection.quantity + ' × ' : ''}{selection.name}</Text>)}</View> : null}
       <View style={styles.dateStrip}>{dates.map((date) => { const key = dateKey(date); const selected = key === selectedDate; return <Pressable accessibilityRole="radio" accessibilityState={{ selected }} key={key} onPress={() => setSelectedDate(key)} style={[styles.date, selected && styles.dateSelected]}><Text style={[styles.dateDay, selected && styles.selectedText]}>{date.toLocaleDateString('en-AU', { weekday: 'short' })}</Text><Text style={[styles.dateNumber, selected && styles.selectedText]}>{date.getDate()}</Text></Pressable>; })}</View>
       <FieldDatePicker label="Appointment date" value={selectedDate} minimum={dateKey(new Date())} onChange={setSelectedDate} disabled={busy} />
       <Text style={styles.label}>Start time</Text><Pressable accessibilityRole="button" accessibilityLabel={`Start time ${displayTime(time)}`} onPress={() => setTimePickerOpen(true)} style={styles.timeField}><MaterialCommunityIcons name="clock-outline" size={24} color={colours.green} /><View style={styles.timeFieldCopy}><Text style={styles.timeValue}>{displayTime(time)}</Text><Text style={styles.help}>Choose any 15-minute time across the full day</Text></View><MaterialCommunityIcons name="chevron-down" size={24} color={colours.muted} /></Pressable>

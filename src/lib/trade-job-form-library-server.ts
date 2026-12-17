@@ -75,11 +75,13 @@ export function buildTradeJobFormLibrary({ addressState, buildingType, businessT
       ? "The pre-installation electrical safety assessment covers Victorian properties." : piesaUnavailableReason,
     ...(saved ? { added: piesaAdded } : {}),
   }));
-  for (const checkKind of ["electrical", "gas"] as const) {
+  for (const checkKind of ["electrical_visual", "electrical", "gas"] as const) {
     const form = createOfficialSafetyCheckForm(checkKind);
     options.push(option({ kind: "safety-check", checkKind, name: form.title }, {
-      group: "Rental assessments", jurisdiction: "VIC", categories: [`${checkKind}-safety-check`],
-      description: `Official ${checkKind} safety check with the inspector's answers, evidence, signature and completed PDF.`,
+      group: "Rental assessments", jurisdiction: "VIC", categories: [checkKind === "gas" ? "gas-safety-check" : "electrical-safety-check"],
+      description: checkKind === "electrical_visual" ? "Visual observations, defects and photos only. Does not certify the two-yearly electrical safety check."
+        : checkKind === "electrical" ? "Licensed electrical testing, circuit results and Section 4 verification with a signed PDF."
+          : "Gas installation, appliance service checks, evidence and signed PDF.",
       unavailableReason: addressState !== "VIC" ? "Official safety check forms currently cover Victorian properties."
         : safetyCheckUnavailableReason || (saved ? saved.unavailableReason : ""),
       ...(saved ? { added: attachedSafetyCheckKinds.includes(checkKind) } : {}),

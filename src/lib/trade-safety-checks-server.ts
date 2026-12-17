@@ -7,7 +7,7 @@ import { activityCanonical, activityConditionMet, activityDeclarationText, activ
   activitySigningScope, normaliseActivityAnswers, validateActivityStrokes } from "./trade-activity-forms";
 import { expandedActivityFields } from "./trade-activity-form-flow";
 import type { ActivityEvidence, ActivitySignature } from "./trade-activity-form-types";
-import { createOfficialSafetyCheckForm, OFFICIAL_SAFETY_SIGNER_FIELDS } from "./official-safety-check-forms";
+import { OFFICIAL_SAFETY_SIGNER_FIELDS } from "./official-safety-check-forms";
 import { SafetyCheckError, type SafetyCheckRecord, type SafetyCheckPresentation, type SafetyCheckDelivery, type SafetyCheckKind, type SafetyCheckBranding } from "./job-safety-check";
 import { ensureSafetyCheckSchemaGuards } from "./trade-safety-check-schema-guards";
 import { currentRentalModuleCredentialSnapshot, rentalModuleProfileAnswers, type RentalCredentialSnapshot } from "./trade-rental-credentials";
@@ -74,9 +74,16 @@ async function scope(access:TeamAccess,workOrderId:string,mutate=false,allowClos
   if (mutate && !allowClosed && !job.is_victorian_site) fail("SAFETY_CHECK_JURISDICTION_REQUIRED","The official safety check requires a current Victorian service address and an accessible job customer.",400);
   return job;
 }
-function parse(row:Row):SafetyCheckRecord {
+export async function safetyCheckCatalogue() {
+  const {publishedSafetyForm}=await import("./rental-form-masters");
+  return Promise.all((["electrical_visual","electrical","gas"] as const).map(kind=>publishedSafetyForm(getD1(),kind)));
+}
+
+async function parse(row:Row):Promise<SafetyCheckRecord> {
   let value:unknown;try{value=JSON.parse(row.payload);}catch{fail("SAFETY_CHECK_INTEGRITY","The saved assessment could not pass its integrity check.");}
-  const form=createOfficialSafetyCheckForm(row.kind);
+  const version=object(value)&&object(value.form)?value.form.version:undefined;
+  if(typeof version!=="number"||!Number.isSafeInteger(version)||version<1||(row.kind==="electrical_visual"&&version===1))fail("SAFETY_CHECK_INTEGRITY","The saved safety form version is invalid.");
+  const form=await (await import("./rental-form-masters")).publishedSafetyForm(getD1(),row.kind,version);
   if (!object(value) || activityHash(row.payload)!==row.payload_sha256 || value.id!==row.id || value.workOrderId!==row.work_order_id
     || value.kind!==row.kind || value.ownerUid!==row.owner_uid || value.revision!==Number(row.revision) || value.status!==row.status
     || value.completedAt!==row.completed_at || !text(value.recordNumber) || !text(value.createdAt) || !text(value.updatedAt)
@@ -102,7 +109,7 @@ function parse(row:Row):SafetyCheckRecord {
   });
   if(value.status==="complete") {
     let credential:unknown;try{credential=JSON.parse(row.credential_snapshot);}catch{fail("SAFETY_CHECK_INTEGRITY","The inspector credential audit is invalid.");}
-    const moduleKey=row.kind==="electrical"?"electrical_safety_check":"gas_safety_check",gate=row.kind==="electrical"?"licensed_electrician":"licensed_gasfitter";
+    const moduleKey=row.kind!=="gas"?"electrical_safety_check":"gas_safety_check",gate=row.kind!=="gas"?"licensed_electrician":"licensed_gasfitter";
     const name=(input:unknown)=>String(input||"").trim().replace(/\s+/g," ").toLocaleLowerCase("en-AU");
     if(!object(credential)||credential.schemaVersion!=="tlink-rental-module-credential-v1"||credential.moduleKey!==moduleKey||credential.gate!==gate
       ||credential.verificationBasis!=="manager_attested_document"||credential.confirmedAt!==value.completedAt||!text(credential.assessorMemberId)||!credential.assessorMemberId
@@ -117,7 +124,7 @@ async function stored(access:TeamAccess,id:string,mutate=false) {
   const row=await getD1().prepare("SELECT * FROM trade_safety_checks WHERE id=? AND owner_uid=?").bind(identifier(id),access.ownerUid).first<Row>();
   if(!row) fail("SAFETY_CHECK_NOT_FOUND","This assessment was not found in your business.",404);
   await scope(access,row.work_order_id,mutate);
-  return {row,record:parse(row)};
+  return {row,record:await parse(row)};
 }
 export async function readSafetyCheckRecord(access:TeamAccess,id:string) {return (await stored(access,id)).record;}
 /** Internal adapter for the separately authorised, immutable customer-report capability. */
@@ -125,13 +132,13 @@ export async function completedSafetyReportSnapshot(ownerUid:string,id:string,wo
   const row=await getD1().prepare("SELECT * FROM trade_safety_checks WHERE id=? AND owner_uid=? AND work_order_id=? AND revision=? AND status='complete' AND pdf_sha256=?")
     .bind(identifier(id),ownerUid,identifier(workOrderId),revision,pdfSha256).first<Row>();
   if(!row)fail("SAFETY_CHECK_NOT_FOUND","This completed safety check was not found.",404);
-  const record=parse(row);if(!safetyCheckCompletion(record).ready)fail("SAFETY_CHECK_INTEGRITY","The completed safety check could not pass its integrity check.");
+  const record=await parse(row);if(!safetyCheckCompletion(record).ready)fail("SAFETY_CHECK_INTEGRITY","The completed safety check could not pass its integrity check.");
   return {record,pdfObjectKey:row.pdf_object_key,pdfSha256:row.pdf_sha256,pdfSize:row.pdf_size_bytes};
 }
 export async function listSafetyCheckRecords(access:TeamAccess,workOrderId:string) {
   await scope(access,workOrderId);
   const rows=await getD1().prepare("SELECT * FROM trade_safety_checks WHERE work_order_id=? AND owner_uid=? ORDER BY created_at").bind(workOrderId,access.ownerUid).all<Row>();
-  return Promise.all(rows.results.map(row=>safetyCheckPresentation(access,parse(row))));
+  return Promise.all(rows.results.map(async row=>safetyCheckPresentation(access,await parse(row))));
 }
 async function recipients(ownerUid:string,workOrderId:string) {
   const row=await getD1().prepare(`SELECT a.email business_email,c.email customer_email,d.customer_source,w.source_type
@@ -166,28 +173,31 @@ async function safetyCheckProfileDefaults(access:TeamAccess,workOrderId:string,k
   if(!context)fail("SAFETY_CHECK_ACCESS_REQUIRED","Your current business or job access does not include this assessment.",403);
   if(String(context.address_state||"").trim().toUpperCase()!=="VIC")fail("SAFETY_CHECK_JURISDICTION_REQUIRED","The official safety check requires a Victorian service address.",400);
   const profile=await rentalModuleProfileAnswers({db,ownerUid:access.ownerUid,assessorMemberId:access.memberId,
-    moduleKey:kind==="electrical"?"electrical_safety_check":"gas_safety_check",requiredCapability:kind==="electrical"?"licensed_electrician":"licensed_gasfitter",checkedAt:stamp()});
+    moduleKey:kind!=="gas"?"electrical_safety_check":"gas_safety_check",requiredCapability:kind!=="gas"?"licensed_electrician":"licensed_gasfitter",checkedAt:stamp()});
   return {context,profile};
 }
-export async function startSafetyCheckRecord(access:TeamAccess,workOrderId:string,kind:SafetyCheckKind):Promise<SafetyCheckRecord> {
-  if(kind!=="electrical"&&kind!=="gas")fail("SAFETY_CHECK_INPUT_INVALID","Choose an electrical or gas safety check.",400);
+export async function startSafetyCheckRecord(access:TeamAccess,workOrderId:string,kind:SafetyCheckKind,instance:unknown=1):Promise<SafetyCheckRecord> {
+  if(typeof instance!=="number"||!Number.isSafeInteger(instance)||instance<1)fail("SAFETY_CHECK_INPUT_INVALID","Invalid safety check number.",400);
+  if(kind!=="electrical"&&kind!=="electrical_visual"&&kind!=="gas")fail("SAFETY_CHECK_INPUT_INVALID","Choose an electrical or gas safety check.",400);
   const job=await scope(access,workOrderId,true),db=getD1();await ensureSafetyCheckSchemaGuards(db);
-  const existing=await db.prepare("SELECT * FROM trade_safety_checks WHERE work_order_id=? AND owner_uid=? AND kind=?").bind(workOrderId,access.ownerUid,kind).first<Row>();
+  const existing=await db.prepare("SELECT * FROM trade_safety_checks WHERE work_order_id=? AND owner_uid=? AND kind=? AND instance=?").bind(workOrderId,access.ownerUid,kind,instance).first<Row>();
   if(existing)return parse(existing);
+  if(instance>1&&!await db.prepare("SELECT 1 FROM trade_safety_checks WHERE work_order_id=? AND owner_uid=? AND kind=? AND instance=?")
+    .bind(workOrderId,access.ownerUid,kind,instance-1).first())fail("SAFETY_CHECK_REVISION_CONFLICT","Refresh the safety checks before adding another.");
   const {context,profile}=await safetyCheckProfileDefaults(access,workOrderId,kind),now=stamp(),id=crypto.randomUUID();
-  const workerName=String(profile[kind==="electrical"?"electricianName":"gasfitterName"]||"");
+  const workerName=String(profile[kind!=="gas"?"electricianName":"gasfitterName"]||"");
   const licence=String(profile.licenceNumber||"");
-  const record=createSafetyCheckDraft({id,ownerUid:access.ownerUid,workOrderId,kind,createdAt:now,customerName:[context.first_name,context.last_name].filter(Boolean).join(" "),
-    answers:{property_address:[context.address_line_1,context.address_line_2,...(kind==="electrical"?[context.suburb,context.address_state,context.postcode]:[])].filter(Boolean).join(", "),
+  const record=createSafetyCheckDraft({id,form:await (await import("./rental-form-masters")).publishedSafetyForm(db,kind),ownerUid:access.ownerUid,workOrderId,kind,createdAt:now,customerName:[context.first_name,context.last_name].filter(Boolean).join(" "),
+    answers:{property_address:[context.address_line_1,context.address_line_2,...(kind!=="gas"?[context.suburb,context.address_state,context.postcode]:[])].filter(Boolean).join(", "),
     inspector_name:workerName,inspector_licence:licence,...(kind==="gas"?{"gas.client_name":[context.first_name,context.last_name].filter(Boolean).join(" "),
       "gas.suburb":context.suburb||"","gas.postcode":context.postcode||""}:{})}});
   const payload=activityCanonical(record),guard=currentAccess(access,true);
   await scope(access,workOrderId,true);
-  await db.prepare(`INSERT OR IGNORE INTO trade_safety_checks(id,work_order_id,owner_uid,kind,revision,status,payload,payload_sha256,actor_uid,created_at,updated_at)
-    SELECT ?,?,?,?,1,'draft',?,?,?,?,? WHERE EXISTS(SELECT 1 FROM trade_work_orders w WHERE w.id=? AND w.firebase_uid=? AND w.revision=?
+  await db.prepare(`INSERT OR IGNORE INTO trade_safety_checks(id,work_order_id,owner_uid,kind,instance,revision,status,payload,payload_sha256,actor_uid,created_at,updated_at)
+    SELECT ?,?,?,?,?,1,'draft',?,?,?,?,? WHERE EXISTS(SELECT 1 FROM trade_work_orders w WHERE w.id=? AND w.firebase_uid=? AND w.revision=?
       AND w.record_status='active' AND w.stage NOT IN ('imported','cancelled','completed') AND ${guard.sql} AND ${VICTORIAN_SERVICE_SITE_SQL})`)
-    .bind(id,workOrderId,access.ownerUid,kind,payload,activityHash(payload),access.actorUid,now,now,workOrderId,access.ownerUid,job.revision,...guard.values).run();
-  const saved=await db.prepare("SELECT * FROM trade_safety_checks WHERE work_order_id=? AND owner_uid=? AND kind=?").bind(workOrderId,access.ownerUid,kind).first<Row>();
+    .bind(id,workOrderId,access.ownerUid,kind,instance,payload,activityHash(payload),access.actorUid,now,now,workOrderId,access.ownerUid,job.revision,...guard.values).run();
+  const saved=await db.prepare("SELECT * FROM trade_safety_checks WHERE work_order_id=? AND owner_uid=? AND kind=? AND instance=?").bind(workOrderId,access.ownerUid,kind,instance).first<Row>();
   if(!saved)fail("SAFETY_CHECK_REVISION_CONFLICT","This job changed. Open the safety check again.");
   await scope(access,workOrderId);return parse(saved);
 }
@@ -204,12 +214,24 @@ export function safetyCheckCompletion(record:SafetyCheckRecord) {
     if(due<=inspection||due>limit.toISOString().slice(0,10))policy(key,label);
   };
   withinYears("next_safety_check_due",2,"Next safety check must follow this inspection and be due within 24 months.");
-  if(record.kind==="electrical") {
+  if(record.kind!=="gas") {
     const excluded=Object.entries(record.answers).some(([key,value])=>/^electrical\.(scope|visual|polarity|earth)\./.test(key)&&value==="not_included");
     if(excluded&&!answered("electrical.scope.limitations"))policy("electrical.scope.limitations","Record the parts excluded from this safety check and their inspection or testing limitations.");
     const defect=Object.entries(record.answers).some(([key,value])=>/^electrical\.rcd\.(push_button_test|time_test)(?:\[\d+\])?$/.test(key)&&value==="fail")
       ||record.answers["electrical.smoke_alarms"]==="no";
     if(defect&&!answered("electrical.observations"))policy("electrical.observations","Record observations and recommended action for the failed safety check results.");
+    if(record.form.version >= 2) {
+      const entries=Object.entries(record.answers);
+      const visualDefect=entries.some(([key,value])=>key.startsWith("electrical.visual.")&&value==="defect");
+      if((visualDefect||defect||excluded)&&record.answers["electrical.outcome"]==="no_defects")
+        policy("electrical.outcome","Record action or urgent follow-up for defects, failed tests or excluded areas.");
+      if(record.kind==="electrical_visual"&&!entries.some(([key,value])=>key.startsWith("electrical.visual.")&&["verified","defect"].includes(String(value))))
+        policy("electrical.visual.switchboards","Record the visual inspection before signing.");
+      if(record.kind==="electrical")for(const group of ["polarity","earth"]) {
+        if(!entries.some(([key,value])=>key.startsWith(`electrical.${group}.`)&&value==="tested"))
+          policy(`electrical.${group}`,"Record polarity and earth continuity testing before signing.");
+      }
+    }
     withinYears("electrical.next_smoke_alarm_check_due",1,"Next smoke alarm check must follow this inspection and be due within 12 months.");
   } else {
     const fields=expandedActivityFields(record.form,record.answers);
@@ -226,15 +248,38 @@ export function safetyCheckCompletion(record:SafetyCheckRecord) {
       &&record.answers[field.key]==="no");
     for(const suffixValue of new Set(failedAppliances.map(field=>suffix(field.key))))if(!answered(`gas.appliance.comments${suffixValue}`)&&!hasFault)
       policy(`gas.appliance.comments${suffixValue}`,"Describe this appliance's failed check in its comments or identified faults.");
+    if(record.form.version >= 2) {
+      const answers=record.answers;
+      const failed=fields.filter(field=>field.repeatGroup==="appliances"&&field.type==="select"
+        &&["no","fail"].includes(String(answers[field.key])));
+      const installationFailed=answers["gas.installation_leakage_test"]==="fail"||answers["gas.lpg_components"]==="no"
+        ||answers["gas.installation_electrically_safe"]==="no";
+      if(answers["gas.supply"]==="both"||answers["gas.supply"]==="lpg") {
+        if(answers["gas.lpg_components"]==="not_applicable")policy("gas.lpg_components","Record the LPG installation check for this supply.");
+      }
+      for(const index of new Set(failed.map(field=>field.repeatIndex))) {
+        const key=`gas.appliance.comments${index?`[${index}]`:""}`;
+        if(!answered(key)&&!missing.some(item=>item.key===key))policy(key,`Explain the failed checks for appliance ${index+1}.`);
+      }
+      for(const fault of faults) {
+        const action=`gas.fault.remedial_action${suffix(fault.key)}`;
+        if(answered(fault.key)!==answered(action))policy(answered(action)?fault.key:action,`Complete both the fault and remedial action for fault ${fault.repeatIndex+1}.`);
+      }
+      const unserviced=failed.some(field=>field.baseKey==="gas.appliance.as4575_service");
+      if(unserviced&&answers["gas.all_appliances_serviced"]==="yes")
+        policy("gas.all_appliances_serviced","The service declaration conflicts with an appliance that was not serviced.");
+      if(answers["gas.outcome"]==="compliant"&&(installationFailed||failed.length||answers["gas.all_appliances_serviced"]!=="yes"))
+        policy("gas.outcome","A compliant result conflicts with a failed installation, appliance or servicing check.");
+    }
   }
   return {missing,ready:missing.length===0};
 }
 async function currentSafetyCheckCredential(access:TeamAccess,record:SafetyCheckRecord,confirmedAt:string):Promise<RentalCredentialSnapshot> {
   try {
     return await currentRentalModuleCredentialSnapshot({db:getD1(),ownerUid:access.ownerUid,assessorMemberId:access.memberId,
-      moduleKey:record.kind==="electrical"?"electrical_safety_check":"gas_safety_check",
-      requiredCapability:record.kind==="electrical"?"licensed_electrician":"licensed_gasfitter",confirmedAt,
-      answers:{licenceNumber:record.answers.inspector_licence,[record.kind==="electrical"?"electricianName":"gasfitterName"]:record.answers.inspector_name,
+      moduleKey:record.kind!=="gas"?"electrical_safety_check":"gas_safety_check",
+      requiredCapability:record.kind!=="gas"?"licensed_electrician":"licensed_gasfitter",confirmedAt,
+      answers:{licenceNumber:record.answers.inspector_licence,[record.kind!=="gas"?"electricianName":"gasfitterName"]:record.answers.inspector_name,
         credentialConfirmed:true,assessorDeclaration:true}});
   } catch(error) {
     if(error instanceof Error&&error.message==="RENTAL_MODULE_CREDENTIAL_REQUIRED")fail("SAFETY_CHECK_CREDENTIAL_REQUIRED","The actual inspector must use their current matching licence and supporting credential from their team profile.",403);
@@ -259,7 +304,7 @@ async function mutationSnapshot(access:TeamAccess,id:string,key:string,expectedM
   if(!row)fail("SAFETY_CHECK_NOT_FOUND","This assessment was not found in your business.",404);
   if(!access.canViewFieldEvidence||!access.canManageFieldEvidence||!row.current_write_access)
     fail("SAFETY_CHECK_ACCESS_REQUIRED","Your current business or job access does not include this assessment.",403);
-  const record=parse(row);
+  const record=await parse(row);
   if(row.mutation_key===null)return {record,receipt:null};
   if(row.mutation_actor_uid!==access.actorUid||row.mutation_operation!==expectedMutation.operation||row.mutation_base_revision!==expectedMutation.baseRevision
     ||expectedMutation.requestSha256 && expectedMutation.requestSha256!==row.mutation_request_sha256||record.revision!==row.mutation_result_revision||row.payload_sha256!==row.mutation_record_sha256)
@@ -319,6 +364,10 @@ export async function saveSafetyCheckAnswers(access:TeamAccess,id:string,baseRev
   const key=requestKey(keyInput),previous=await readSafetyCheckRecord(access,id),answers=normaliseActivityAnswers(previous.form,raw);
   const requestHash=activityHash({operation:"save",baseRevision,answers}),duplicate=await replay(access,id,key,"save",baseRevision,requestHash);if(duplicate)return duplicate;
   expected(previous,baseRevision);
+  const activeFields = new Set(expandedActivityFields(previous.form,answers).map(field => field.key));
+  if(previous.evidence.some(item => !activeFields.has(item.fieldKey))) {
+    fail("SAFETY_CHECK_EVIDENCE_ATTACHED","An appliance or circuit with saved evidence cannot be removed. Keep it in the report and correct its details.",400);
+  }
   const next={...previous,answers};
   signedScope(previous,next);
   return commit(access,previous,next,"save",key,requestHash);
@@ -353,7 +402,7 @@ export async function uploadSafetyCheckEvidence(access:TeamAccess,id:string,base
   const bytes=new Uint8Array(await file.arrayBuffer()),signature=new TextDecoder().decode(bytes.slice(0,5));
   const contentType=signature==="%PDF-"?"application/pdf":bytes[0]===0xff&&bytes[1]===0xd8?"image/jpeg":bytes[0]===0x89&&bytes[1]===0x50?"image/png":"";
   if(!contentType||field.type==="photo"&&contentType==="application/pdf"||field.type==="document"&&contentType!=="application/pdf")
-    fail("SAFETY_CHECK_FILE_INVALID",field.type==="document"?"Attach the full appliance servicing record as a PDF.":"Use an actual JPEG or PNG photo.",400);
+    fail("SAFETY_CHECK_FILE_INVALID",field.type==="document"?`Attach the required PDF for ${field.label}.`:"Use an actual JPEG or PNG photo.",400);
   const perFileLimit=contentType==="application/pdf"?6*1024*1024:2*1024*1024;
   if(bytes.length>perFileLimit)fail("SAFETY_CHECK_FILE_TOO_LARGE",contentType==="application/pdf"?"Choose a PDF up to 6 MB.":"Choose a photo up to 2 MB.",413);
   const {validateActivityEvidenceBytes}=await import("./trade-activity-forms-pdf");await validateActivityEvidenceBytes(bytes,contentType);
@@ -465,12 +514,16 @@ export async function retrySafetyCheckDelivery(access:TeamAccess,id:string,baseR
     if(draft)return draft;
     const {safetyCustomerReportUrl}=await import('./trade-safety-customer-report-server');
     reportUrl=await safetyCustomerReportUrl(access,record,record.kind,activityHash(pdf.bytes));
+    const outcomeKey=record.kind==="gas"?"gas.outcome":"electrical.outcome";
+    const result=String(record.answers[outcomeKey]||"");
     draft=safetyCheckEmailDraft({businessName:business.businessName,recordNumber:record.recordNumber,title:record.form.title,
     reportUrl,
     propertyAddress:String(record.answers.property_address||""),inspectionDate:String(record.answers.inspection_date||""),inspectorName:String(record.answers.inspector_name||""),
     photoCount:record.evidence.filter(item=>item.contentType.startsWith("image/")).length,supportingDocumentCount:record.evidence.filter(item=>item.contentType==="application/pdf").length,
     businessEmail:business.businessEmail,businessPhone:business.businessPhone,
-    outcome:record.kind==="gas"?record.form.fields.find(field=>field.key==="gas.outcome")?.optionLabels?.[String(record.answers["gas.outcome"])]||String(record.answers["gas.outcome"]||""):"",
+    outcome:record.form.fields.find(field=>field.key===outcomeKey)?.optionLabels?.[result]||result,
+    ...(record.kind!=="gas"&&result==="unsafe"?{attention:"urgent",actionRequired:"Follow the inspecting electrician's urgent safety instructions immediately."}:
+      result==="action_required"?{attention:"follow_up",actionRequired:"Contact the electrician about the recorded repairs or outstanding inspection work."}:{}),
     ...(record.kind==="gas"&&record.answers["gas.outcome"]==="unsafe"?{attention:"urgent",actionRequired:"Contact the inspecting gasfitter immediately about the recorded unsafe finding and required actions. Read the attached report before using the affected installation."}:
       record.kind==="gas"&&record.answers["gas.outcome"]==="non_compliant"?{attention:"follow_up",actionRequired:"Contact the inspecting gasfitter about the recorded faults and remedial actions in the attached report."}:{})});return draft;
   };

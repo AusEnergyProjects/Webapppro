@@ -9,8 +9,8 @@ type Check = { id: string; workOrderId: string; kind: SafetyCheckKind; recordNum
 type Result = { records: Check[]; canManage: boolean };
 export type FieldSafetyCheckState = { workOrderId: string; state: 'loading' | 'attached' | 'empty' | 'unavailable' };
 const endpoint = '/api/trade-safety-checks';
-const kinds: SafetyCheckKind[] = ['electrical', 'gas'];
-const title = (kind: SafetyCheckKind) => kind === 'electrical' ? 'Electrical safety check' : 'Gas safety check';
+const kinds: SafetyCheckKind[] = ['electrical_visual', 'electrical', 'gas'];
+const title = (kind: SafetyCheckKind) => kind === 'electrical_visual' ? 'Electrical visual inspection' : kind === 'electrical' ? 'Electrical testing' : 'Gas safety check';
 const verified = (record: Check, workOrderId: string) => Boolean(record && typeof record.id === 'string' && record.id
   && record.workOrderId === workOrderId && kinds.includes(record.kind) && ['draft', 'complete'].includes(record.status)
   && typeof record.recordNumber === 'string');
@@ -56,13 +56,13 @@ export function FieldSafetyCheckPicker({ workOrderId, online, onChanged, onOpen,
     return () => { state.alive = false; subscription.remove(); };
   }, []);
   async function add(kind: SafetyCheckKind) {
-    if (mode !== 'library' || !online || loading || !canManage || records.some(record => record.kind === kind) || current.current.busy) return;
+    if (mode !== 'library' || !online || loading || !canManage || current.current.busy) return;
     current.current.busy = true; setBusy(kind); setError(''); setMessage('');
     try {
-      const result = await apiRequest<{ record: Check }>(endpoint, { method: 'POST', body: JSON.stringify({ action: 'start', workOrderId, kind }) });
+      const result = await apiRequest<{ record: Check }>(endpoint, { method: 'POST', body: JSON.stringify({ action: 'start', workOrderId, kind, instance: records.filter(record => record.kind === kind).length + 1 }) });
       if (!current.current.alive) return;
       if (!verified(result.record, workOrderId) || result.record.kind !== kind) throw new Error('The added safety check could not be verified for this job.');
-      setRecords(previous => [...previous.filter(record => record.kind !== kind), result.record]); setMessage(`${title(kind)} added to this job.`);
+      setRecords(previous => [...previous.filter(record => record.id !== result.record.id), result.record]); setMessage(`${title(kind)} added to this job.`);
       onStateChange?.({ workOrderId, state: 'attached' }); onOpen(result.record.id);
       try { await onChanged(); } catch { if (current.current.alive) setMessage('Safety check added. Refresh the job to see it.'); }
     } catch (caught) { if (current.current.alive) setError(caught instanceof Error ? caught.message : 'The safety check could not be added.'); }
@@ -72,13 +72,13 @@ export function FieldSafetyCheckPicker({ workOrderId, online, onChanged, onOpen,
   if (mode !== 'library' && !visible.length && !loading && !error && online) return null;
   return <View style={styles.section}>
     <Text style={styles.title}>Official safety checks</Text>
-    {mode === 'library' ? <Text style={styles.help}>Complete the official Victorian electrical or gas safety form with evidence and signatures.</Text> : null}
+    {mode === 'library' ? <Text style={styles.help}>Choose a visual inspection, electrical testing or a gas safety check. A visual inspection alone cannot certify the two-yearly electrical check.</Text> : null}
     {loading ? <Text style={styles.help}>Loading this job&apos;s safety checks...</Text> : null}
     {visible.map(record => <View key={record.id} style={styles.section}>
       <Text style={styles.title}>{title(record.kind)}</Text><Text style={styles.help}>{record.recordNumber} · {record.status === 'complete' ? 'Completed safety check PDF' : 'Saved draft'}</Text>
-      <FieldButton variant="secondary" disabled={!online || Boolean(busy)} onPress={() => onOpen(record.id)}>{`${record.status === 'complete' ? 'View completed' : 'Open'} ${record.kind} safety check`}</FieldButton>
+      <FieldButton variant="secondary" disabled={!online || Boolean(busy)} onPress={() => onOpen(record.id)}>{`${record.status === 'complete' ? 'View completed' : 'Open'} ${title(record.kind)}`}</FieldButton>
     </View>)}
-    {mode === 'library' && !loading && canManage ? kinds.filter(kind => !records.some(record => record.kind === kind)).map(kind => <FieldButton key={kind} disabled={!online || Boolean(busy)} onPress={() => void add(kind)}>{busy === kind ? `Adding ${kind} safety check...` : `Add ${kind} safety check to this job`}</FieldButton>) : null}
+    {mode === 'library' && !loading && canManage ? kinds.map(kind => <FieldButton key={kind} disabled={!online || Boolean(busy)} onPress={() => void add(kind)}>{busy === kind ? `Adding ${title(kind)}...` : `Add ${records.some(record => record.kind === kind) ? 'another ' : ''}${title(kind)} to this job`}</FieldButton>) : null}
     {mode === 'library' && !loading && online && !error && !canManage ? <Text style={styles.help}>Your access does not include adding safety checks.</Text> : null}
     {!online ? <Text style={styles.help}>Connect to check, add or open the saved official safety forms.</Text> : null}
     {error ? <><Text accessibilityRole="alert" style={styles.error}>{error}</Text><FieldButton variant="quiet" disabled={!online || Boolean(busy) || loading} onPress={() => setLoadAttempt(value => value + 1)}>Refresh safety checks</FieldButton></> : null}

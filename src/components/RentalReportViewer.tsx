@@ -60,6 +60,7 @@ type ReportItem = {
   retainedResponse?: Record<string, unknown>;
   outcome: string;
   response: Record<string, unknown>;
+  responseLabels?: Record<string, string>;
   publicNotes: string;
   trigger?: string;
   effectiveFrom?: string;
@@ -305,7 +306,7 @@ export function RentalReportViewer({ token }: { token: string }) {
               <div className={styles.scopeRow}><dt>{historical ? "Recorded work scope" : "Work required"}</dt><dd>{finding.scopeSummary}</dd></div>
               {RENTAL_QUOTATION_FIELDS.map((field) => rentalQuotation(finding.details.quotation)[field.key] ? <div key={field.key}><dt>{field.label}</dt><dd>{rentalQuotation(finding.details.quotation)[field.key]}</dd></div> : null)}
               {finding.quantityMilli > 0 && <div><dt>Quantity</dt><dd>{finding.quantityMilli / 1000} {finding.unitLabel}</dd></div>}
-              {rentalReportObservationEntries(assessedItem).map(([key, value]) => <div key={key}><dt>{rentalObservationResponseLabel(key, assessedItem?.checkKey)}</dt><dd>{typeof value === "boolean" ? value ? "Yes" : "No" : String(value)}</dd></div>)}
+              {rentalReportObservationEntries(assessedItem).map(([key, value]) => <div key={key}><dt>{rentalObservationResponseLabel(key, assessedItem?.checkKey, assessedItem?.responseLabels)}</dt><dd>{typeof value === "boolean" ? value ? "Yes" : "No" : String(value)}</dd></div>)}
               {finding.standardReference && <div><dt>Reference</dt><dd>{finding.standardReference}</dd></div>}
               {finding.severity === "immediate_safety_risk" && <>
                 <div className={styles.dangerRow}><dt>Immediate action</dt><dd>{String(finding.details.immediateAction || "Not recorded")}</dd></div>
@@ -355,8 +356,8 @@ export function RentalReportViewer({ token }: { token: string }) {
               {answer.context && <p>{answer.context}</p>}
               {item.trigger && <p>Applies when: {item.trigger}</p>}
               {item.publicNotes && <p className={styles.assessorComment}><strong>Assessor comments: </strong>{item.publicNotes}</p>}
-              {rentalReportObservationEntries(item).length > 0 && <dl>{rentalReportObservationEntries(item).map(([key, value]) => <div key={key}><dt>{rentalObservationResponseLabel(key, item.checkKey)}</dt><dd>{typeof value === "boolean" ? value ? "Yes" : "No" : String(value)}</dd></div>)}</dl>}
-              {rentalReportRetainedObservationEntries(item).length > 0 && <details><summary>Earlier answers retained</summary><p>These answers do not apply to the current selection.</p><dl>{rentalReportRetainedObservationEntries(item).map(([key, value]) => <div key={key}><dt>{rentalObservationResponseLabel(key, item.checkKey)}</dt><dd>{typeof value === "boolean" ? value ? "Yes" : "No" : String(value)}</dd></div>)}</dl></details>}
+              {rentalReportObservationEntries(item).length > 0 && <dl>{rentalReportObservationEntries(item).map(([key, value]) => <div key={key}><dt>{rentalObservationResponseLabel(key, item.checkKey, item.responseLabels)}</dt><dd>{typeof value === "boolean" ? value ? "Yes" : "No" : String(value)}</dd></div>)}</dl>}
+              {rentalReportRetainedObservationEntries(item).length > 0 && <details><summary>Earlier answers retained</summary><p>These answers do not apply to the current selection.</p><dl>{rentalReportRetainedObservationEntries(item).map(([key, value]) => <div key={key}><dt>{rentalObservationResponseLabel(key, item.checkKey, item.responseLabels)}</dt><dd>{typeof value === "boolean" ? value ? "Yes" : "No" : String(value)}</dd></div>)}</dl></details>}
               <EvidenceGallery entries={report.evidence.filter((entry) => entry.itemId === item.id)} standards={itemStandards} />
             </article>; })}</div>
           </details>)}

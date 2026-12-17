@@ -13,6 +13,7 @@ const GAS_SOURCE = {
 };
 
 export const OFFICIAL_SAFETY_SIGNER_FIELDS: Readonly<Record<SafetyCheckKind, Readonly<Record<string, string>>>> = {
+  electrical_visual: { visual_inspector_declaration: 'inspector_name' },
   electrical: { electrical_inspector_declaration: 'inspector_name' },
   gas: { gasfitter_declaration: 'inspector_name' },
 };
@@ -325,10 +326,129 @@ const GAS_PDF_MAP: OfficialSafetyPdfField[] = [
   { key: 'next_safety_check_due', page: 2, rect: [328, 219.29, 555, 231.29], label: 'Next gas safety check due' },
 ];
 export const OFFICIAL_SAFETY_PDF_MAP: Readonly<Record<SafetyCheckKind, readonly OfficialSafetyPdfField[]>> = {
-  electrical: ELECTRICAL_PDF_MAP, gas: GAS_PDF_MAP,
+  electrical_visual: [], electrical: ELECTRICAL_PDF_MAP, gas: GAS_PDF_MAP,
 };
 
-export function createOfficialSafetyCheckForm(kind: SafetyCheckKind): ActivityForm {
+// Version 1 must reproduce the exact signed form hash, including its original
+// titles and help. Version 2 adds findings on the existing PDF continuation.
+function electricalRentalFields(): ActivityField[] {
+  const findings = 'F. Observations and recommendations for any actions to be taken';
+  const evidence = 'TLink electrical supporting evidence';
+  return electricalFields().flatMap((item): ActivityField[] => {
+    if (item.key.startsWith('electrical.visual.')) return [{
+      ...item, label: item.label.replace('Celling', 'Ceiling'),
+      options: ['verified', 'defect', 'not_applicable', 'not_included'],
+      optionLabels: { ...STATUS_LABELS, verified: 'Inspected, no visible defect', defect: 'Inspected, defect found' },
+      help: 'Look for visible damage, deterioration and unsafe conditions. Record the location and action for defects in section F.',
+    }];
+    switch (item.key) {
+      case 'property_address': return [{ ...item, help: 'Victorian rental check by the licensed electrician. Include all installations, fixtures, fittings and provider-supplied appliances. A visual inspection alone cannot complete this check.' }];
+      case 'electrical.scope.limitations': return [item,
+        field('electrical.scope.other', 'Other areas, fixed equipment and supplied appliances inspected', item.section, 'text',
+          { help: 'Include outbuildings, external wiring and equipment outside the listed rooms. Record none if there are no other items.' })];
+      case 'electrical.rcd.time_test': return [{ ...item, help: 'Record the time test outcome for this circuit.' },
+        field('electrical.rcd.trip_time', 'Measured trip time (ms) or reason no reading was obtained', item.section, 'text', { repeatGroup: 'circuits' })];
+      case 'electrical.observations': return [
+        field('electrical.visual_record', 'Visual inspection findings and reference to the inspection record', findings, 'text', {
+          multiline: true, help: 'Include the visual findings for this verification and identify the signed record covering the inspected areas. The visual-only report cannot replace the full check.',
+        }),
+        selection('electrical.outcome', 'Electrical findings', findings, ['no_defects', 'action_required', 'unsafe'],
+          'Consider the inspection, tests and any exclusions. Record immediate risks and required repairs.', {
+            optionLabels: { no_defects: 'No defects identified', action_required: 'Action or further inspection required', unsafe: 'Unsafe, urgent action required' },
+          }),
+        { ...item, multiline: true, help: 'Identify each affected item, room or circuit, what was observed and the repair or further verification needed. Record none if there are no findings.' },
+        field('electrical.actions', 'Repairs, actions taken and outstanding recommendations', findings, 'text', {
+          multiline: true, help: 'Record any immediate safety action and who was notified. Include the COES reference for repair work where issued. State explicitly when no action was needed.',
+        })];
+      case 'electrical.inspection_standard': return [{ ...item, help: 'Record the actual inspection and testing standard. Section 4 applies to Victorian rental safety checks.' },
+        selection('electrical.section4', 'Has the AS/NZS 3019 Section 4 inspection and testing been completed?', item.section, YES_NO,
+          'Only sign after completing the required inspection and testing.', { requiredValue: 'yes' })];
+      case 'electrical.switchboard_photo': return [{ ...item, label: 'Clear meter box / switchboard photo showing each switch capacity (amp rating) and readable labels' }];
+      case 'electrical.test_evidence_photo': return [item,
+        field('electrical.verification_certificate', 'Signed AS/NZS 3019 verification certificate (Form 1)', evidence, 'document',
+          { help: 'Attach the signed PDF for the rental provider or agent. A certificate for repair work does not replace the inspection record.' })];
+      default: return [item];
+    }
+  });
+}
+
+function gasRentalFields(): ActivityField[] {
+  const appliance = { repeatGroup: 'appliances' };
+  const applianceCheck = (key: string, label: string, options = YES_NO, help = '') =>
+    selection('gas.appliance.' + key, label, 'Gas appliance', options, help, appliance);
+  return gasFields().flatMap((item): ActivityField[] => {
+    switch (item.key) {
+      case 'inspection_date': return [{ ...item, help: 'For Victorian rental properties with gas appliances, fixtures or fittings. Check the whole installation and record every appliance.' },
+        selection('gas.type_a_authority', 'Do you hold current registration or licensing for Type A appliance servicing?', item.section, YES_NO,
+          'The person carrying out this work must hold the specialised endorsement.', { requiredValue: 'yes' })];
+      case 'gas.lpg_components': return [
+        selection('gas.supply', 'Gas supply', item.section, ['natural_gas', 'lpg', 'both'], '', { optionLabels: { lpg: 'LPG', both: 'Natural gas and LPG' } }),
+        item, selection('gas.installation_electrically_safe', 'Is the gas installation electrically safe?', item.section, YES_NO),
+        field('gas.installation_photo', 'Photo of the installation, meter or LPG supply', item.section, 'photo', { required: false })];
+      case 'gas.installation_leakage_test': return [item,
+        field('gas.leakage_details', 'Leakage test scope, readings, units and limitations', item.section, 'text', {
+          help: 'Identify the installation tested, test duration and results. Explain any areas excluded from the test.',
+        })];
+      case 'gas.appliance.description': return [
+        { ...item, label: 'Appliance type and location', help: 'Identify the appliance and room or external location. Add a separate entry for each appliance.' },
+        field('gas.appliance.identity', 'Make, model and serial number', item.section, 'text', {
+          ...appliance, help: 'Transcribe the data plate. Identify any unreadable or unavailable details.',
+        }),
+        applianceCheck('certification', 'Is there evidence of appliance certification?'),
+        applianceCheck('accessible', 'Are the appliance and components accessible for service and adjustment?'),
+        applianceCheck('restraint', 'Is the appliance adequately restrained against tipping?', YES_NO_NA),
+        applianceCheck('flue_condition', 'Are the flue and chimney in safe condition?', YES_NO_NA),
+      ];
+      case 'gas.appliance.as4575_service': return [
+        applianceCheck('leakage', 'Appliance leakage test result', PASS_FAIL),
+        applianceCheck('negative_pressure', 'Negative pressure test result', [...PASS_FAIL, 'not_applicable']),
+        applianceCheck('spillage', 'Combustion spillage test result', [...PASS_FAIL, 'not_applicable']),
+        { ...item, help: 'Complete the applicable AS 4575 service, including Appendix E. Attach the full consumer record under Appliance servicing.' },
+      ];
+      case 'gas.appliance.comments': return [{ ...item, multiline: true, label: 'Appliance findings, test readings and limitations',
+        help: 'Explain failures and any tests that do not apply. Record actions against this appliance.' }];
+      case 'gas.consumer_record_provided': return [{ ...item, label: 'Has the full service record been given to the rental provider?',
+        help: 'Within five days provide the full record including Appendix E to the consumer and lodge the prescribed details with the BPC. TLink does not lodge them for you.' }];
+      case 'gas.as4575_consumer_record': return [{ ...item,
+        help: 'Attach one PDF containing the complete AS 4575 consumer record and Appendix E for every serviced appliance.' }];
+      case 'gas.additional_comments': return [{ ...item, multiline: true },
+        field('gas.fault_photo', 'Photo of the affected area or defect', item.section, 'photo', { required: false }),
+        field('gas.actions', 'Actions taken, notifications and work still required', item.section, 'text', {
+          multiline: true, help: 'For a safety-critical issue record the immediate make-safe action, who was notified and when, and any escalation. Record none if no action was required.',
+        })];
+      default: return [item];
+    }
+  });
+}
+
+export function createOfficialSafetyCheckForm(kind: SafetyCheckKind, version: 1 | 2 = 2): ActivityForm {
+  if (kind === 'electrical_visual') {
+    const boundary = 'Visual observations only. This report does not certify electrical testing or fulfil the two-yearly Victorian rental safety check.';
+    const fields = electricalRentalFields().filter(item => item.key.startsWith('electrical.visual.')
+      || ['property_address', 'electrical.scope.limitations', 'electrical.outcome', 'electrical.observations', 'electrical.actions',
+        'inspector_name', 'inspector_licence', 'inspection_date', 'electrical.switchboard_photo'].includes(item.key));
+    for (const item of fields) {
+      item.section = item.key.startsWith('electrical.visual.') ? 'Visual inspection'
+        : ['property_address', 'electrical.scope.limitations'].includes(item.key) ? 'Site and scope'
+        : ['electrical.outcome', 'electrical.observations', 'electrical.actions'].includes(item.key) ? 'Findings and follow-up'
+        : item.type === 'photo' ? 'Photos' : 'Inspector';
+      if (item.key === 'property_address') item.help = boundary;
+      if (item.key === 'electrical.scope.limitations') item.label = 'Areas inspected, exclusions and access limitations';
+      if (item.key === 'inspector_name') item.label = 'Visual inspection completed by';
+      if (item.key === 'electrical.outcome') item.help = 'Consider visible defects and areas that need further inspection.';
+      if (item.key.startsWith('electrical.visual.')) item.help = 'Record visible damage, deterioration or unsafe conditions in Findings and follow-up.';
+    }
+    fields.push(field('electrical.findings_photo', 'Photo of the affected area or visible defect', 'Photos', 'photo',
+      { required: false, help: 'Add a clear overview and close-up where safe.' }));
+    return {
+      id: 'vic-electrical-visual', activityTemplateId: 'vic-electrical-visual', variantId: kind, version: 2,
+      title: 'Electrical visual inspection', variantOptions: [{ id: kind, label: 'Visual inspection' }], programCode: 'VIC_RENTAL_SAFETY',
+      fields, declarations: [{ key: 'visual_inspector_declaration', title: 'Visual inspection signature', role: 'technician',
+        phase: 'after', required: true, sourceUrl: ELECTRICAL_SOURCE.url, sourceTextSha256: ELECTRICAL_SOURCE.sha256,
+        text: 'I confirm that I recorded the visible condition, limitations and findings of my inspection. ' + boundary }],
+      sources: [{ ...ELECTRICAL_SOURCE }], reviewNotes: [boundary],
+    };
+  }
   const electrical = kind === 'electrical';
   const source = electrical ? ELECTRICAL_SOURCE : GAS_SOURCE;
   const declaration: ActivityDeclaration = {
@@ -338,11 +458,16 @@ export function createOfficialSafetyCheckForm(kind: SafetyCheckKind): ActivityFo
     role: 'technician', phase: 'after', required: true, sourceUrl: source.url, sourceTextSha256: source.sha256,
   };
   return {
-    id: `official-vic-${kind}-safety-check`, title: electrical ? 'Electrical Safety Check Report' : 'Gas Safety Check',
-    version: 1, activityTemplateId: `official-vic-${kind}-safety-check`, programCode: 'VIC_RENTAL_SAFETY',
+    id: `official-vic-${kind}-safety-check`, title: electrical ? version === 1 ? 'Electrical Safety Check Report' : 'Electrical Safety Check - testing and verification' : 'Gas Safety Check',
+    version, activityTemplateId: `official-vic-${kind}-safety-check`, programCode: 'VIC_RENTAL_SAFETY',
     variantId: kind, variantOptions: [{ id: kind, label: electrical ? 'Electrical safety check' : 'Gas safety check' }],
-    fields: electrical ? electricalFields() : gasFields(), declarations: [declaration], sources: [{ ...source }],
-    reviewNotes: electrical ? [
+    fields: version === 1 ? (electrical ? electricalFields() : gasFields()) : (electrical ? electricalRentalFields().filter(item => !item.key.startsWith('electrical.visual.')) : gasRentalFields()),
+    declarations: [declaration], sources: [{ ...source }],
+    reviewNotes: version === 2 ? [
+      electrical ? 'Licensed testing and verification. Attach the signed Form 1 covering the required inspection and testing. The separate visual report cannot replace verification.'
+        : 'Record each appliance, its checks, photo and actions. Attach the complete service record. Regulatory lodgement remains with the gasfitter.',
+      'Provide the latest record within seven days of a written renter request. Keep it until replaced and disclose outstanding recommendations.',
+    ] : electrical ? [
       'Uses the blank ESV-RTR-ESC 01.1 April 2021 government report. Source visual/testing instructions retain their AS/NZS 3019:2007 reference; the actual AS/NZS 3019:2022 standard used is recorded separately.',
       'Each circuit is a separate record in the existing repeat flow, with a maximum of 20. Identifying switchboard and testing evidence photos are required by TLink; individual circuit photos are optional supporting evidence.',
       'No visual, testing, smoke alarm or RCD result is defaulted. Only the actual inspecting electrician signs the source certification.',

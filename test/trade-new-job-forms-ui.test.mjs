@@ -527,3 +527,14 @@ test("rejected initial form selections keep job setup open and never claim saved
   assert.ok(!h.changes.some(([kind]) => kind === "creating"));
   assert.deepEqual(h.changes.filter(([kind]) => kind === "status").at(-1), ["status", "Selected form is no longer published", "error"]);
 });
+
+test('web job setup can request ten copies without duplicate library entries', async () => {
+  const h = wizard();
+  let tree = await openForms(h);
+  libraryIn(tree).props.onSelect(formOption(gasSelection)); tree = h.render();
+  const copies = nodes(tree, node => node.type === "label" && text(node).startsWith("Copies of"))[0];
+  const select = nodes(copies, node => node.type === "select")[0];
+  select.props.onChange({ target: { value: "10" } }); tree = h.render();
+  assert.deepEqual(JSON.parse(inputValue(tree, "safetyCheckKindsJson")), [{ kind: "gas", quantity: 10 }]);
+  assert.equal(libraryIn(tree).props.selectedIds.length, 1);
+});

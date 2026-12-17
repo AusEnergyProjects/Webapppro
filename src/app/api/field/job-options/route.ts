@@ -44,7 +44,7 @@ export async function GET(request: Request) {
     const rentalModules = requestedRentalModules(rawRentalModules, category);
     const safetyCheckKinds = initialSafetyCheckKinds(url.searchParams.get("safetyCheckKinds") ?? undefined);
     const rentalGates = rentalAssignmentRequiredGates([...rentalModules,
-      ...safetyCheckKinds.map((kind) => kind === "electrical" ? "electrical_safety_check" : "gas_safety_check")]);
+      ...safetyCheckKinds.map((kind) => kind !== "gas" ? "electrical_safety_check" : "gas_safety_check")]);
     const selectedActivities = resolveTradeComplianceIntents({
       mode: "none", activities: url.searchParams.get("activities") || "[]", siteJurisdiction: state,
     });
@@ -56,7 +56,7 @@ export async function GET(request: Request) {
     if (category && !services.some((item) => item.id === category)) return adminJson({ ok: false, error: "Choose a valid work type." }, 400);
     const requiredCapabilities = [...new Set([category, ...selectedActivities.map((item) => item.activity.serviceCategory),
       ...(rentalModules.length ? ["rental-inspection"] : []),
-      ...safetyCheckKinds.map((kind) => kind === "electrical" ? "electrical-safety-check" : "gas-safety-check")].filter(Boolean))]
+      ...safetyCheckKinds.map((kind) => kind !== "gas" ? "electrical-safety-check" : "gas-safety-check")].filter(Boolean))]
       .map(serviceCapabilityIds);
     const rows = await getD1().prepare(`SELECT id, display_name FROM trade_team_members
       WHERE owner_uid = ? AND status = 'active' AND (? = 1 OR id = ?)

@@ -24,6 +24,7 @@ const MAX_RENTAL_PHOTO_BYTES = 500 * 1024;
 const RENTAL_IMAGE_ATTEMPTS = [[1600, 0.68], [1600, 0.56], [1400, 0.64], [1200, 0.64], [1000, 0.60]] as const;
 
 export type RentalQueuedPhoto = {
+  purpose?: string;
   uri: string; width: number; height: number;
   source?: 'in_app_camera' | 'native_file_upload';
   capture: ReturnType<typeof observedTime>;
@@ -678,7 +679,7 @@ async function uploadPhoto(owner: LocalDataOwner, record: RentalSaveRecord, phot
   const form = new FormData();
   form.append('workOrderId', record.workOrderId);
   form.append('category', 'progress');
-  form.append('caption', (record.purpose || '').slice(0, 300));
+  form.append('caption', (photo.purpose || record.purpose || '').slice(0, 300));
   form.append('clientUploadId', photo.clientUploadId);
   form.append('evidenceEnvelope', prepared.envelope);
   form.append('file', new File(prepared.uri), prepared.name);
@@ -794,7 +795,7 @@ async function processRecord(owner: LocalDataOwner, record: RentalSaveRecord) {
     if (!linked && photo.linked) throw conflict('A previously saved photo was removed elsewhere. Review the evidence before continuing.');
     if (!linked) {
       result = await request(owner, record.workOrderId, { action: 'link_evidence', itemId: item.id,
-        jobMediaId: photo.mediaId, purpose: record.purpose || '', expectedModuleRevision: assessmentModule.revision });
+        jobMediaId: photo.mediaId, purpose: photo.purpose || record.purpose || '', expectedModuleRevision: assessmentModule.revision });
     }
     photo.linked = true;
     await persist(owner, record);
