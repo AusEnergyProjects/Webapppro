@@ -21,6 +21,7 @@ import { firebaseAuth } from "@/lib/firebase-client";
 import { disableTradeDeviceNotifications } from "@/lib/trade-device-client";
 import { isMfaRequiredResponse, MFA_SETUP_URL } from "@/lib/firebase-mfa";
 import type { FinanceView } from "./TradeFinanceWorkspace";
+import { TLinkMenuTrigger } from "./TLinkMenuTrigger";
 import { TLinkNavigationIcon } from "./TLinkNavigationIcon";
 import { SiteFooter } from "./SiteFooter";
 import { TradeBusinessHub } from "./TradeBusinessHub";
@@ -779,45 +780,8 @@ function DirectTradeDashboardContent() {
     };
   }, []);
   const registerMapSave = useCallback((save: (() => Promise<unknown>) | null) => mapNavigation.register(save), [mapNavigation]);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuTrigger = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!menuOpen) return;
-    const nav = menuTrigger.current?.closest("nav");
-    if (nav) nav.scrollTop = 0;
-    const closeOutside = (event: Event) => {
-      if (event.target instanceof Node && !nav?.contains(event.target)) setMenuOpen(false);
-    };
-    const selectItem = (event: MouseEvent) => {
-      if (event.target instanceof Element && event.target.closest("button:not(.tlink-menu-trigger)")) {
-        setMenuOpen(false);
-        menuTrigger.current?.focus({ preventScroll: true });
-      }
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setMenuOpen(false);
-        menuTrigger.current?.focus({ preventScroll: true });
-      }
-    };
-    nav?.addEventListener("click", selectItem);
-    document.addEventListener("keydown", escape);
-    document.addEventListener("pointerdown", closeOutside);
-    document.addEventListener("focusin", closeOutside);
-    return () => {
-      nav?.removeEventListener("click", selectItem);
-      document.removeEventListener("keydown", escape);
-      document.removeEventListener("pointerdown", closeOutside);
-      document.removeEventListener("focusin", closeOutside);
-    };
-  }, [menuOpen]);
-  const menuButton = <button ref={menuTrigger} className="tlink-menu-trigger" type="button"
-    aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}>
-    <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2">
-      <path d={menuOpen ? "M5 5l14 14M19 5L5 19" : "M3 5h18M3 12h18M3 19h18"} />
-    </svg>
-    {menuOpen ? "Close menu" : "Menu"}
-  </button>;
+  const [jobMenu, setJobMenu] = useState<HTMLDivElement | null>(null);
+  const menuButton = <TLinkMenuTrigger />;
   const setWorkspace = useCallback((next: SetStateAction<DashboardWorkspace>, after?: () => void) => {
     return mapNavigation.run(() => { setWorkspaceState(next); after?.(); });
   }, [mapNavigation]);
@@ -2523,6 +2487,7 @@ function DirectTradeDashboardContent() {
             <>
               <nav className="dashboard-workspace-nav tlink-workspace-nav" aria-label="TLink installer account">
                 {menuButton}
+                <div className="tlink-job-menu" ref={setJobMenu} />
                 <div className="tlink-nav-group" role="group" aria-labelledby="tlink-nav-daily">
                   <h2 id="tlink-nav-daily" className="tlink-nav-heading">Daily work</h2>
                   {([['today', 'Home dashboard', 'home'], ['jobs', 'Jobs', 'jobs'], ['schedule', 'Schedule', 'schedule'], ['customers', 'Customers', 'customers']] as const).map(([view, label, icon]) => <button type="button" key={view} aria-current={workspace === "work" && activeWorkView === view ? "page" : undefined} className={workspace === "work" && activeWorkView === view ? "active" : ""} onClick={() => {
@@ -2544,6 +2509,13 @@ function DirectTradeDashboardContent() {
                   <button type="button" title="Business forms and Creditex compliance forms" aria-current={workspace === 'forms' ? 'page' : undefined} className={workspace === 'forms' ? 'active' : ''} onClick={() => setWorkspace('forms')}><TLinkNavigationIcon name="forms" /><span>Forms</span></button>
                   <button type="button" title="Tasks and your training" aria-current={workspace === "tasks" || workspace === "training" ? "page" : undefined} className={workspace === "tasks" || workspace === "training" ? "active" : ""} onClick={() => setWorkspace("tasks")}><TLinkNavigationIcon name="training" /><span>Tasks &amp; training</span></button>
                   <button type="button" title="SMS and email reminders" aria-current={workspace === "email-templates" ? "page" : undefined} className={workspace === "email-templates" ? "active" : ""} onClick={() => setWorkspace("email-templates")}><TLinkNavigationIcon name="email" /><span>Follow-ups</span></button>
+                  {hasBusinessOperations && ([["templates", "Templates", "forms"], ["import", "Import data", "import"], ["integrations", "Integrations", "network"]] as const).map(([view, label, icon]) =>
+                    <button type="button" key={view} className={workspace === "work" && activeWorkView === view ? "active" : ""}
+                      aria-current={workspace === "work" && activeWorkView === view ? "page" : undefined}
+                      onClick={() => setWorkspace("work", () => {
+                        setCommandTarget({ workspace: "work", kind: "crm-view", id: view, query: "", nonce: Date.now() });
+                        setActiveWorkView(view);
+                      })}><TLinkNavigationIcon name={icon} /><span>{label}</span></button>)}
                   <button type="button" title="Your items, prices and PDFs" aria-current={workspace === "products" ? "page" : undefined} className={workspace === "products" ? "active" : ""} onClick={() => setWorkspace("products", () => setCommandTarget(null))}><TLinkNavigationIcon name="products" /><span>Products</span></button>
                 </div>
                 <div className="tlink-nav-group" role="group" aria-labelledby="tlink-nav-specialist">
@@ -2589,6 +2561,7 @@ function DirectTradeDashboardContent() {
                 key={`${user.uid}:${workspace}:${workspace === "map" ? mapNavigationNonce : 0}`}
                 user={user}
                 partnerType="installer"
+                jobMenu={jobMenu}
                 fullAccess={hasBusinessOperations}
                 teamAccess={hasTeamAccess}
                 mapWorkspace={workspace === "map"}

@@ -496,7 +496,7 @@ test("all installer Schedule entry paths use the one permanent CRM dispatch work
 test("job Files renders every planned compliance activity without exposing raw governance copy", () => {
   assert.match(crm, /complianceIntents: ComplianceIntent\[\]/);
   assert.match(crm, /const complianceIntents = job\.complianceIntents\?\.length \? job\.complianceIntents : job\.complianceIntent \? \[job\.complianceIntent\] : \[\]/);
-  assert.match(crm, /\(complianceIntents\.length > 0 \|\| activityRecordsRequested\) && <div id="job-files-activity-records" tabIndex=\{-1\}><TradeActivityFieldRecords/);
+  assert.match(crm, /\(complianceIntents\.length > 0 \|\| activityRecordsRequested\) && <div id="job-files-activity-records" tabIndex=\{-1\} hidden=\{!showFilePage\("job-files-activity-records"\)\}><TradeActivityFieldRecords/);
   const fieldRecords = fs.readFileSync(new URL("../src/components/TradeActivityFieldRecords.tsx", import.meta.url), "utf8");
   assert.match(fieldRecords, /records\.map\(\(item\) => <article key=\{item\.intentId\}>/);
   assert.match(crm, /const canOpenDirectCustomerCompliance = !permissions\s+&& canManageFieldEvidence\s+&& job\.sourceType === "internal"\s+&& job\.customerSource === "trade_owned"/);

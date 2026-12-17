@@ -503,7 +503,7 @@ html[data-tlink-colour-mode="night"] .trade-portal-shell :is(
   color: var(--trade-accent-readable);
 }
 
-html[data-tlink-colour-mode="night"] .trade-portal-shell .crm-job-tabs {
+html[data-tlink-colour-mode="night"] .trade-portal-shell .crm-job-card .crm-job-tabs {
   background: var(--trade-surface-soft);
 }
 
@@ -516,11 +516,11 @@ html[data-tlink-colour-mode="night"] .trade-portal-shell .crm-job-card-header .c
   color: #ffffff;
 }
 
-html[data-tlink-colour-mode="night"] .trade-portal-shell :is(.crm-job-tabs button, .crm-job-more > button) {
+html[data-tlink-colour-mode="night"] .trade-portal-shell .crm-job-card :is(.crm-job-tabs button, .crm-job-more > button) {
   color: var(--trade-muted);
 }
 
-html[data-tlink-colour-mode="night"] .trade-portal-shell :is(.crm-job-tabs button.active, .crm-job-more > button.active) {
+html[data-tlink-colour-mode="night"] .trade-portal-shell .crm-job-card :is(.crm-job-tabs button.active, .crm-job-more > button.active) {
   background: var(--trade-surface-raised);
   color: var(--trade-accent-readable);
 }

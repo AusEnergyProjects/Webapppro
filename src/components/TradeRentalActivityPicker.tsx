@@ -55,7 +55,7 @@ export function TradeRentalActivityPicker({ user, workOrderId, refreshKey, readO
     finally { setBusy(false); }
   }
   return <section hidden={!active} aria-label="Rental assessments and safety visits">
-    {!readOnly && <details className="crm-field-secondary" open={open ?? !attached} onToggle={(event) => onOpenChange?.(event.currentTarget.open)}>
+    {!readOnly && <details hidden={open === false} className="crm-field-secondary" open={open ?? !attached} onToggle={(event) => { if (event.currentTarget.open !== open) onOpenChange?.(event.currentTarget.open); }}>
       <summary>Add activity</summary><p>Choose individual checks or a visit bundle. One report covers the work performed on this visit.</p>
       <label><span>Assessment or safety visit</span><select value={selection} disabled={busy || !catalogue?.canAdd} onChange={(event) => setSelection(event.target.value)}>
         <option value="">Choose services</option>{choices.map((entry) => <option key={`${entry.kind}:${entry.id}`} value={`${entry.kind}:${entry.id}`}>{entry.title}{entry.added ? " (attached)" : ""}</option>)}
@@ -66,6 +66,6 @@ export function TradeRentalActivityPicker({ user, workOrderId, refreshKey, readO
       <button type="button" disabled={busy} onClick={() => setAttempt((value) => value + 1)}>Refresh available forms</button>
     </details>}
     {message && <p role="status">{message}</p>}
-    {active && attached && <TradeRentalInspectionPanel key={workOrderId + ":" + (catalogue?.rentalModules.filter((entry) => entry.added).length || 0)} user={user} workOrderId={workOrderId} readOnly={readOnly} onChanged={onChanged} />}
+    {active && attached && <div hidden={open === true}><TradeRentalInspectionPanel key={workOrderId + ":" + (catalogue?.rentalModules.filter((entry) => entry.added).length || 0)} user={user} workOrderId={workOrderId} readOnly={readOnly} onChanged={onChanged} /></div>}
   </section>;
 }

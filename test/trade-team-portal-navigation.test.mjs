@@ -16,7 +16,7 @@ const executable = ts.transpileModule(functions.map(node => node.getText(source)
 const jsx = (type, props, ...children) => ({ type, props: { ...props, children } });
 const context = {
   React: { createElement: jsx }, URLSearchParams,
-  TLinkNavigationIcon: 'Icon', TradeMessageUnreadBadge: 'UnreadBadge',
+  TLinkMenuTrigger: 'Menu', TLinkNavigationIcon: 'Icon', TradeMessageUnreadBadge: 'UnreadBadge',
 };
 runInNewContext(`${executable}\nglobalThis.renderNavigation = TeamWorkspaceNavigation;globalThis.workspaceLocation = teamWorkspaceLocation;`, context);
 const flatten = value => Array.isArray(value) ? value.flatMap(flatten)

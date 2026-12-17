@@ -18,9 +18,10 @@ function find(node, predicate) {
 const navigation = find(dashboard, node => ts.isJsxElement(node) && node.openingElement.tagName.getText(dashboard) === "nav"
   && node.openingElement.getText(dashboard).includes('aria-label="TLink installer account"'));
 const headerObserver = find(dashboard, node => ts.isVariableDeclaration(node) && node.name.getText(dashboard) === "observePortalHeader").initializer.arguments[0];
-const trigger = find(dashboard, node => ts.isVariableDeclaration(node) && node.name.getText(dashboard) === "menuButton").initializer;
-const menuButton = Function("require", "exports", "menuTrigger", "menuOpen", `${compile(`const button = (${trigger.getText(dashboard)});`)}\nreturn button;`)(() => jsx, {}, null, false);
-const context = { menuButton, require: () => jsx, exports: {}, workspace: "account", activeWorkView: "today", offeredCount: 0,
+const triggerSource = ts.createSourceFile("TLinkMenuTrigger.tsx", read("../src/components/TLinkMenuTrigger.tsx"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const trigger = find(triggerSource, node => ts.isReturnStatement(node) && node.expression && ts.isJsxElement(node.expression)).expression;
+const menuButton = Function("require", "exports", "menuTrigger", "menuOpen", `${compile(`const button = (${trigger.getText(triggerSource)});`)}\nreturn button;`)(() => jsx, {}, null, false);
+const context = { menuButton, setJobMenu() {}, hasBusinessOperations: true, require: () => jsx, exports: {}, workspace: "account", activeWorkView: "today", offeredCount: 0,
   TLinkNavigationIcon: () => jsx.jsx("svg", { className: "tlink-navigation-icon", "aria-hidden": true }), TradeMessageUnreadBadge: () => null };
 const markup = renderToStaticMarkup(Function(...Object.keys(context), `${compile(`const navigation = (${navigation.getText(dashboard)});`)}\nreturn navigation;`)(...Object.values(context)));
 const styles = ["../src/app/globals.css", "../src/app/protected-workspaces.css", "../src/components/TLinkChrome.css", "../src/app/tlink-colour-mode.css", "../src/components/TradeBusinessProvider.module.css", "../src/components/TLinkWorkspaceBar.module.css"].map(read).join("\n");

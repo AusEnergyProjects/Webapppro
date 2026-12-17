@@ -16,6 +16,7 @@ import { FirebaseAccountSecurity, FirebaseMfaChallenge, useFirebaseMfaChallenge 
 import { SiteFooter } from "./ComparatorChrome";
 import { AeaProductLink, TLinkBrand, TLinkHeader, TLinkMark } from "./TLinkChrome";
 import { DEFAULT_TRADE_BRAND_THEME, type TradeBrandThemeKey } from "@/lib/trade-business-branding";
+import { TLinkMenuTrigger } from "./TLinkMenuTrigger";
 import { TLinkNavigationIcon } from "./TLinkNavigationIcon";
 import type { TLinkColourMode } from "@/lib/trade-device-client";
 import { DEFAULT_TRADE_PERSONAL_APPEARANCE, readTradePersonalAppearance, tradePersonalAppearanceStorageKey, writeTradePersonalAppearance, type TradePersonalAppearance } from "@/lib/trade-personal-appearance";
@@ -75,12 +76,15 @@ function canUseTeamSales(permissions: TradeTeamPermissions | undefined, crewId?:
     && (permissions.jobScope === "own" || permissions.jobScope === "team"));
 }
 
-function TeamWorkspaceNavigation({ permissions, view, crmView, onView, onCrm, crewId }: {
+function TeamWorkspaceNavigation({ permissions, view, crmView, onView, onCrm, crewId, jobMenuRef }: {
+  jobMenuRef: (node: HTMLDivElement | null) => void;
   permissions: TradeTeamPermissions; view: PortalView; crmView: string; crewId?: string;
   onView: (view: PortalView) => void; onCrm: (view: CrmShortcut) => void;
 }) {
   const shortcuts = teamCrmShortcuts(permissions);
   return <nav className="dashboard-workspace-nav tlink-workspace-nav" aria-label="Staff workspace">
+    <TLinkMenuTrigger />
+    <div className="tlink-job-menu" ref={jobMenuRef} />
     <div className="tlink-nav-group" role="group" aria-labelledby="staff-nav-daily">
       <h2 id="staff-nav-daily" className="tlink-nav-heading">Daily work</h2>
       <button type="button" className={view === "business" && crmView === "today" ? "active" : ""} aria-current={view === "business" && crmView === "today" ? "page" : undefined} onClick={() => onCrm("today")}><TLinkNavigationIcon name="home" /><span>Home dashboard</span></button>
@@ -144,6 +148,7 @@ export function TradeTeamPortal() {
 }
 
 function TradeTeamPortalContent({ onInvitationAccepted }: { onInvitationAccepted?: () => void }) {
+  const [jobMenu, setJobMenu] = useState<HTMLDivElement | null>(null);
   const fetch = useTradeBusinessFetch();
   const business = useTradeBusiness();
   const { resolver, captureMfaError, clearMfaChallenge } = useFirebaseMfaChallenge();
@@ -500,7 +505,7 @@ function TradeTeamPortalContent({ onInvitationAccepted }: { onInvitationAccepted
       : loading ? <section className="dashboard-state-card"><p>Opening your workspace...</p></section>
       : !data.access ? <section className="dashboard-state-card"><span>Team access</span><h1>Opening your team</h1><p>{status || "Checking your saved access..."}</p><button className="btn" type="button" onClick={() => void leaveAccount()}>Use another account</button></section> : <>
       <TeamWorkspaceHeader key={user.uid} businessName={data.access.businessName} colourMode={colourMode} onToggleColourMode={toggleColourMode} onProfile={() => setPortalView("profile")} onSignOut={() => void leaveAccount()} getAuthHeaders={async () => ({ Authorization: "Bearer " + await user.getIdToken() })} headerRef={observePortalHeader} />
-      <TeamWorkspaceNavigation permissions={data.access.permissions} crewId={data.access.crewId} view={portalView} crmView={crmView} onView={setPortalView} onCrm={openCrm} />
+      <TeamWorkspaceNavigation jobMenuRef={setJobMenu} permissions={data.access.permissions} crewId={data.access.crewId} view={portalView} crmView={crmView} onView={setPortalView} onCrm={openCrm} />
       <div className="tlink-team-content">
       {portalView === "leads" && leadsAllowed && permissions && <TradeTeamLeadsWorkspace key={salesScopeKey} user={user} permissions={permissions} onOpenJob={openSalesJob} />}
       {portalView === "leads" && !leadsAllowed && <section className="dashboard-state-card"><p role="alert">Your business owner needs to give you View business leads access. Leads are available to business staff outside crew-only access.</p><button type="button" onClick={() => openCrm("jobs")}>Open jobs</button></section>}
@@ -510,7 +515,7 @@ function TradeTeamPortalContent({ onInvitationAccepted }: { onInvitationAccepted
       {portalView === "time" && <TradeTeamTimeWorkspace user={user} />}
       {portalView === "crew" && data.access.crewId && <TradeCrewWorkspace user={user} />}
       {portalView === "messages" && <TradeMessagesWorkspace user={user} initialThreadId={messageTarget.id} initialThreadRevision={messageTarget.revision} onOpenQuote={workOrderId => { setCrmTarget({ workspace: "work", kind: "job", id: workOrderId, jobTab: "quote", query: "", nonce: Date.now() }); setPortalView("business"); }} />}
-      {(portalView === "business" || (portalView === "map" && permissions?.canViewQuotes && permissions.canManageQuotes)) && <InstallerCrmWorkspace key={portalView} user={user} teamAccess={Boolean(permissions?.canManageTeam)} staffPermissions={permissions} hideNavigation={portalView !== "map"} navigationTarget={portalView === "map" ? null : crmTarget} mapWorkspace={portalView === "map"} onRegisterMapSave={registerMapSave} onViewChange={setCrmView} />}
+      {(portalView === "business" || (portalView === "map" && permissions?.canViewQuotes && permissions.canManageQuotes)) && <InstallerCrmWorkspace jobMenu={jobMenu} key={portalView} user={user} teamAccess={Boolean(permissions?.canManageTeam)} staffPermissions={permissions} hideNavigation={portalView !== "map"} navigationTarget={portalView === "map" ? null : crmTarget} mapWorkspace={portalView === "map"} onRegisterMapSave={registerMapSave} onViewChange={setCrmView} />}
       {portalView === 'forms' && <TradeFormsWorkspace user={user} onRegisterLeave={registerMapSave} />}
       {portalView === "wattzun" && <WattzunToolsWorkspace user={user} portal="trade" scopeId={business?.ownerUid} />}
       {(portalView === "tasks" || portalView === "training") && <TradeTasksAndTraining key={user.uid} user={user} tab={portalView} onTab={setPortalView} />}
