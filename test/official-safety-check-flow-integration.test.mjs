@@ -9,6 +9,9 @@ import * as pdfLib from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { migratedDataforceSqlite } from './helpers/trade-dataforce-database.mjs';
 import { certificateTestDependency } from './helpers/creditex-training-fixture.mjs';
+import * as businessLibrary from '../src/lib/trade-form-library.mjs';
+import * as rental from '../src/lib/trade-rental-assessment.mjs';
+import * as assets from '../src/lib/asset-lifecycle.mjs';
 import * as activity from '../src/lib/trade-activity-forms.ts';
 import * as flow from '../src/lib/trade-activity-form-flow.ts';
 import * as forms from '../src/lib/official-safety-check-forms.ts';
@@ -222,7 +225,7 @@ function fixture(t) {
     }, `synthetic-sign-${declaration.key}`);
     assert.equal(service.safetyCheckCompletion(record).ready, true); assert.equal(providerRequests.length, 0); return record;
   }
-  return { sqlite, db, service, reportBackend, progress, objects, providerRequests, state, signed, answersAndEvidence, insert,
+  return { sqlite, db, service, reportBackend, progress, sync, fonts, objects, providerRequests, state, signed, answersAndEvidence, insert,
     loseCommitOnce() { loseCommit = true; }, failProgressOnce() { failProgressRead = true; }, provider(mode) { providerMode = mode; },
     onObjectWrite(callback) { beforeObjectWrite = callback; },onObjectRead(callback){beforeObjectRead=callback;},onQuery(callback){beforeQuery=callback;} };
 }
@@ -308,6 +311,86 @@ test('both official assessments remain independent job requirements; the last re
   const second = await h.service.completeSafetyCheckRecordWithProgress(worker, gas.id, gas.revision, 'synthetic-second-complete');
   assert.equal(second.jobProgress.stage, 'completed'); assert.equal(h.state(gas.id).events.length, 1); assert.equal(h.providerRequests.length, 4);
 });
+test('removed forms restore in scope and completed business revisions preserve original answers and dates', async t => {
+  const h = fixture(t);
+  const business = load('../src/lib/trade-job-forms-server.ts', {
+    '../../db': {getD1:()=>h.db}, './trade-team-server': {}, './trade-form-library.mjs':businessLibrary,
+    './trade-form-job-progress':h.progress, './trade-team-sync-server':h.sync,'./asset-lifecycle.mjs': assets,
+  });
+  const guard = load('../src/lib/trade-job-form-attachment-server.ts', {
+    './trade-message-media-access':actorGuard, './trade-form-templates-server':{}, './trade-rental-assessment.mjs': rental,
+  });
+  const report = load('../src/lib/trade-business-report-pdf.ts', {
+    'pdf-lib':pdfLib, '@pdf-lib/fontkit':fontkit, './trade-form-library.mjs':businessLibrary, './customer-plan-pdf-fonts':h.fonts,
+  });
+  const history = load('../src/lib/trade-job-form-history.ts', {
+    './trade-job-form-attachment-server': guard, './trade-job-forms-server': business, './trade-job-collaboration':membership,
+    './trade-form-library.mjs':businessLibrary, './trade-business-report-pdf':report,
+  });
+  const date = '2026-12-01T00:00:00Z';
+  const job = { id:jobId, ...h.state('unused').job };
+  const template = {fields:[{key:'model',type:'text',label:'Model number',required:true}]};
+  h.insert('trade_job_forms',{id:'form1',work_order_id:jobId,firebase_uid:worker.ownerUid,template_key:'appliance',
+    template_version:1,template_name:'Appliance assessment',template_snapshot:JSON.stringify(template),status:'complete',
+    answers:'{"model":"original"}',completed_by_uid:worker.actorUid,completed_at:date,created_at:date,updated_at:date});
+  const formKey='business:form1';
+  const update = body => history.changeJobForm(h.db, worker, job, {formKey,...body});
+  await assert.rejects(update({action:'remove',formKey:'business:other-job'}),/CONFLICT/);
+  await assert.rejects(history.changeJobForm(h.db,{...worker,canManageFieldEvidence:false},job,{action:'remove',formKey}),/cannot change/);
+  await update({action:'remove'});
+  const change = {action:'revise',version:0,answers:{model:'revised'}};
+  await assert.rejects(update(change),/CONFLICT/);
+  await update({action:'restore'});
+  await assert.rejects(update({...change,answers:{model:''}}), /required/);
+  await assert.rejects(update({...change,answers:{model:'user@example.com'}}), /contact/);
+  await update(change);
+  await assert.rejects(update(change),/CONFLICT/);
+  await update({...change,version:1,answers:{model:'final'}});
+  assert.equal(h.sqlite.prepare('SELECT answers FROM trade_job_forms WHERE id=?').get('form1').answers,'{"model":"original"}');
+  for (const version of [0,1,2]) {
+    const query = new URLSearchParams({formId:'form1',version:String(version)});
+    await assert.rejects(history.businessReport(h.db,'other-owner',jobId,query), /not found/);
+    const response = await history.businessReport(h.db,worker.ownerUid,jobId,query);
+    assert.equal(response.headers.get('Cache-Control'),'private, no-store');
+    const bytes = await response.arrayBuffer();
+    if (version === 2 && process.env.BUSINESS_REVISION_PDF_QA_PATH)
+      fs.writeFileSync(process.env.BUSINESS_REVISION_PDF_QA_PATH, new Uint8Array(bytes));
+    const pdf = await pdfLib.PDFDocument.load(bytes);
+    assert.equal(pdf.getCreationDate().toISOString().slice(0,10),'2026-12-01');
+    assert.equal(pdf.getPageCount(),1);
+  }
+});
+
+test('corrections on a finished job require fresh consent, keep the assessment date and leave the original PDF untouched', async t => {
+  const h = fixture(t), service = h.service, signed = await h.signed('gas');
+  const original = await service.completeSafetyCheckRecord(worker, signed.id, signed.revision);
+  const pdf = await service.readSafetyCheckPdf(worker, original.id);
+  await assert.rejects(service.reviseSafetyCheck(worker, original.id, signed.revision), /latest completed/);
+  await assert.rejects(service.reviseSafetyCheck({...worker,canManageFieldEvidence:false}, original.id, original.revision), /access/);
+  let draft = await service.reviseSafetyCheck(worker, original.id, original.revision);
+  assert.equal((await service.reviseSafetyCheck(worker, original.id, original.revision)).id, draft.id);
+  assert.deepEqual(draft.signatures, []);
+  assert.deepEqual(draft.evidence, original.evidence);
+  assert.equal(draft.amendment.assessmentDate, '2026-10-13');
+  await assert.rejects(service.completeSafetyCheckRecord(worker, draft.id, draft.revision), /required/);
+  draft = await service.saveSafetyCheckAnswers(worker, draft.id, draft.revision, {...draft.answers, property_address:'Corrected synthetic address'});
+  for (const declaration of draft.form.declarations) draft = await service.signSafetyCheckDeclaration(worker, draft.id, draft.revision, {
+    declarationKey: declaration.key, signerName: worker.displayName, strokes: ink, accepted: true,
+    scopeSha256: activity.activitySigningScope(draft, declaration.phase),
+  });
+  const revised = await service.completeSafetyCheckRecord(worker, draft.id, draft.revision);
+  const revisedPdf = await service.readSafetyCheckPdf(worker, revised.id);
+  if (process.env.SAFETY_REVISION_PDF_QA_PATH) fs.writeFileSync(process.env.SAFETY_REVISION_PDF_QA_PATH, revisedPdf.bytes);
+  assert.notDeepEqual(revisedPdf.bytes, pdf.bytes);
+  assert.deepEqual((await service.readSafetyCheckPdf(worker, original.id)).bytes, pdf.bytes);
+  assert.equal(h.state(original.id).events.length, 1);
+  await assert.rejects(service.reviseSafetyCheck(worker, original.id, original.revision), /latest revision/);
+  const next = await service.reviseSafetyCheck(worker, revised.id, revised.revision);
+  assert.equal(next.amendment.number, 2);
+  assert.equal(next.amendment.assessmentDate, '2026-10-13');
+  assert.ok((await service.readSafetyCheckEvidence(worker, next.id, next.evidence[0].id)).bytes.length);
+});
+
 test('exact completion replay recovers a lost database commit acknowledgement without another PDF or email', async t => {
   const h = fixture(t), signed = await h.signed('gas'); h.loseCommitOnce();
   const complete = await h.service.completeSafetyCheckRecord(worker, signed.id, signed.revision, 'synthetic-lost-ack');

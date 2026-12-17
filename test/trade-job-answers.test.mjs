@@ -185,16 +185,19 @@ test('attached assessment and SWMS join the same form choices', async () => {
   assert.equal(rows(result.forms[1]).find(row => row.key === 'safe').answer, 'No');
 });
 
-test('reader has one form selector, vertical question-answer rows, no editor or mutation, and stale-load guards', () => {
+test('job form list has scoped actions, optional read-only answer detail and stale-load guards', () => {
   const source = readFileSync(new URL('../src/components/TradeJobAnswersPanel.tsx', import.meta.url), 'utf8');
-  assert.match(source, /result\.forms\.length > 1/);
+  assert.match(source, /current\.map\(item => row\(item\)\)/);
+  assert.match(source, /canManage && managed/);
+  assert.match(source, /await request\("\/api\/trade-job-forms", \{ method: "PATCH"/);
+  assert.match(source, /trade-safety-checks/);
   assert.match(source, /<dt>/); assert.match(source, /<dd>/);
-  assert.doesNotMatch(source, /<details|<textarea|<input|useFormTimeTracking|method: ['"](?:POST|PATCH|DELETE)|localStorage|sessionStorage/);
+  assert.doesNotMatch(source, /<textarea|<input|useFormTimeTracking|method: ['"](?:POST|DELETE)|localStorage|sessionStorage/);
   assert.match(source, /method: 'GET'/);
   assert.match(source, /active = false; controller\.abort\(\)/);
   assert.match(source, /if \(active\) setLoad/);
   assert.match(source, /load\?\.workOrderId === workOrderId/);
-  assert.match(source, /!result\.forms\.length && !result\.errors\.length/);
+  assert.match(source, /!current\.length && !result\.errors\.length/);
   const css = readFileSync(new URL('../src/components/TradeJobAnswersPanel.module.css', import.meta.url), 'utf8');
   assert.match(css, /data-tlink-colour-mode="night"/);
   assert.match(css, /--question-background/); assert.match(css, /--answer-background/);

@@ -75,6 +75,7 @@ function harness({ record = fixtureRecord(), canManage = true, respond, onChange
     useRef(initialValue) { const index = cursor++; return values[index] ||= { current: initialValue }; },
     useMemo(callback, dependencies) { const index = cursor++; if (!values[index] || changed(values[index].dependencies, dependencies)) values[index] = { dependencies, value: callback() }; return values[index].value; },
     useCallback(callback, dependencies) { return react.useMemo(() => callback, dependencies); },
+    useEffectEvent(callback) { return callback; },
     useEffect(callback, dependencies) { effect(effects, pending, callback, dependencies); },
     useLayoutEffect(callback, dependencies) { effect(layouts, pendingLayouts, callback, dependencies); },
   };
@@ -122,6 +123,17 @@ async function opened(h) {
   assert.ok(choice && !choice.props.disabled); choice.props.onClick(); return h.settle();
 }
 const activeSection = tree => nodes(tree, node => node.type === 'button' && node.props['aria-current'] === 'step').map(text);
+
+test('opening a completed row by id exposes a revision only for an authorised editor', async () => {
+  const record = fixtureRecord({complete:true});
+  const h = harness({record, target:record.id,readOnly:true,canManageDelivery:true});
+  const tree = await h.settle();
+  assert.ok(button(tree,'Edit completed check'));
+  assert.ok(h.requests.some(request=>request.url.includes('recordId='+record.id)));
+  assert.equal(h.requests.some(request=>request.body),false);
+  const viewer = harness({record,target:record.id,readOnly:true,canManage:false});
+  assert.equal(button(await viewer.settle(),'Edit completed check'),undefined);
+});
 
 test('authorised completed-job reader can retry retained email and recover pending job completion', async () => {
   const record = fixtureRecord({ complete: true, delivery: [{ role: 'customer', status: 'failed', message: 'The completed PDF is saved. Email delivery failed and can be retried.', acceptedAt: '' }],

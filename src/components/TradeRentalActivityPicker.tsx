@@ -8,9 +8,9 @@ import { TradeRentalInspectionPanel } from "./TradeRentalInspectionPanel";
 type Choice = { id: string; title: string; added: boolean; unavailableReason: string };
 type Catalogue = { ok?: boolean; revision: number; canAdd: boolean; unavailableReason: string;
   rentalModules: Choice[]; rentalVisits?: Choice[]; message?: string; error?: string };
-export function TradeRentalActivityPicker({ user, workOrderId, refreshKey, readOnly, active, initiallyAttached,
+export function TradeRentalActivityPicker({ moduleId, user, workOrderId, refreshKey, readOnly, active, initiallyAttached,
   open, onOpenChange, onChanged, onAttachmentChanged }: { user: User; workOrderId: string; refreshKey: number; readOnly: boolean;
-  open?: boolean; onOpenChange?: (open: boolean) => void;
+  moduleId?: string; open?: boolean; onOpenChange?: (open: boolean) => void;
   active: boolean; initiallyAttached: boolean; onChanged: () => Promise<void>; onAttachmentChanged: (attached: boolean) => void }) {
   const fetch = useTradeBusinessFetch();
   const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
@@ -66,6 +66,6 @@ export function TradeRentalActivityPicker({ user, workOrderId, refreshKey, readO
       <button type="button" disabled={busy} onClick={() => setAttempt((value) => value + 1)}>Refresh available forms</button>
     </details>}
     {message && <p role="status">{message}</p>}
-    {active && attached && <div hidden={open === true}><TradeRentalInspectionPanel key={workOrderId + ":" + (catalogue?.rentalModules.filter((entry) => entry.added).length || 0)} user={user} workOrderId={workOrderId} readOnly={readOnly} onChanged={onChanged} /></div>}
+    {active && attached && <div hidden={open === true}><TradeRentalInspectionPanel moduleId={moduleId} key={workOrderId + ":" + (catalogue?.rentalModules.filter((entry) => entry.added).length || 0)} user={user} workOrderId={workOrderId} readOnly={readOnly} onChanged={onChanged} /></div>}
   </section>;
 }

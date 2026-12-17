@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import type { SafetyCheckKind, SafetyCheckPresentation } from '@/lib/job-safety-check';
 import type { ActivityAnswers } from '@/lib/trade-activity-form-types';
@@ -15,15 +15,15 @@ const safetyKinds: readonly SafetyCheckKind[] = ['electrical_visual', 'electrica
 type Result = { ok: boolean; error?: string; record?: SafetyCheckPresentation; records?: SafetyCheckPresentation[]; canManage?: boolean };
 const same = (left: ActivityAnswers, right: ActivityAnswers) => JSON.stringify(Object.entries(left).sort()) === JSON.stringify(Object.entries(right).sort());
 
-export function TradeSafetyChecksPanel({ user, workOrderId, readOnly = false, canManageDelivery = false, refreshKey = 0, onChanged }: {
-  user: User; workOrderId: string; readOnly?: boolean; canManageDelivery?: boolean; refreshKey?: number; onChanged?: () => Promise<void>;
+export function TradeSafetyChecksPanel({ target, user, workOrderId, readOnly = false, canManageDelivery = false, refreshKey = 0, onChanged }: {
+  target?: string; user: User; workOrderId: string; readOnly?: boolean; canManageDelivery?: boolean; refreshKey?: number; onChanged?: () => Promise<void>;
 }) {
   const business = useTradeBusiness();
-  return <SafetyChecks key={`${business?.ownerUid || user.uid}:${workOrderId}`} {...{user, workOrderId, readOnly, canManageDelivery, refreshKey, onChanged}} />;
+  return <SafetyChecks key={`${business?.ownerUid || user.uid}:${workOrderId}`} {...{target, user, workOrderId, readOnly, canManageDelivery, refreshKey, onChanged}} />;
 }
 
-function SafetyChecks({ user, workOrderId, readOnly, canManageDelivery, refreshKey, onChanged }: {
-  user: User; workOrderId: string; readOnly: boolean; canManageDelivery: boolean; refreshKey: number; onChanged?: () => Promise<void>;
+function SafetyChecks({ target, user, workOrderId, readOnly, canManageDelivery, refreshKey, onChanged }: {
+  target?: string; user: User; workOrderId: string; readOnly: boolean; canManageDelivery: boolean; refreshKey: number; onChanged?: () => Promise<void>;
 }) {
   const fetch = useTradeBusinessFetch();
   const [records, setRecords] = useState<SafetyCheckPresentation[]>([]);
@@ -52,8 +52,9 @@ function SafetyChecks({ user, workOrderId, readOnly, canManageDelivery, refreshK
     return () => controller.abort();
   }, [request, workOrderId, refreshKey]);
   const dirty = Boolean(record && !same(answers, record.answers));
-  const writable = canManage && !readOnly && record?.status === 'draft' && !record.signatures.length;
-  const signable = canManage && !readOnly && record?.status === 'draft';
+  const canEdit = canManage && (!readOnly || Boolean(record?.amendment && canManageDelivery));
+  const writable = canEdit && record?.status === 'draft' && !record.signatures.length;
+  const signable = canEdit && record?.status === 'draft';
   const fields = record ? expandedActivityFields(record.form, answers).filter(field => fieldConditionMet(field.condition, answers, record.form, field.repeatGroup, field.repeatIndex)) : [];
   const sections = [...new Set(fields.map(field => field.section))];
   const steps = [...sections, "Sign off", "Finish"];
@@ -108,6 +109,20 @@ function SafetyChecks({ user, workOrderId, readOnly, canManageDelivery, refreshK
     if (!result.record || result.record.workOrderId !== workOrderId) throw new Error('This safety check was not found on this job.');
     adopt(result.record); setSection(result.record.status === 'complete' ? 'Finish' : result.record.form.fields[0]?.section || 'Sign off'); setInk({}); setAccepted({});
   }
+  const openTarget = useEffectEvent((id: string) => {
+    const item = records.find(candidate => candidate.id === id);
+    if (item && current.current.record?.id !== id) void run(id, () => open(item));
+  });
+  const targetAvailable = busy !== "load" && records.some(item => item.id === target);
+  useEffect(() => {
+    if (target && targetAvailable) openTarget(target);
+  }, [target, targetAvailable]);
+
+  async function revise() {
+    const next = await mutate("revise");
+    setInk({}); setAccepted({}); setSection(next.form.fields[0]?.section || "Sign off");
+    await onChanged?.();
+  }
   async function upload(fieldKey: string, file: File) {
     const selected = await saved(), data = new FormData();
     data.set('action', 'upload'); data.set('recordId', selected.id); data.set('baseRevision', String(selected.revision));
@@ -126,7 +141,8 @@ function SafetyChecks({ user, workOrderId, readOnly, canManageDelivery, refreshK
   }
 
   return <section id="job-files-safety" tabIndex={-1} className={styles.panel} aria-label="Official safety checks">
-    <header className={styles.heading}><div><span className={styles.eyebrow}>OFFICIAL FORMS · YOUR BUSINESS</span><h4>Electrical and gas safety checks</h4><p>{readOnly ? "Saved safety checks, signatures and evidence for this job." : "Record findings, add photos and sign the report. A visual inspection alone cannot certify the two-yearly electrical check."}</p></div></header>
+    {!target && <>
+    <header className={styles.heading}><h4>Electrical and gas safety checks</h4></header>
     {readOnly && !records.length && !busy && <p>No safety checks have been added to this job.</p>}
     <div className={styles.choices}>
       {records.map(item => <button key={item.id} type="button" aria-pressed={record?.id === item.id} disabled={Boolean(busy)} onClick={() => void run(item.id, () => open(item))}>
@@ -138,8 +154,13 @@ function SafetyChecks({ user, workOrderId, readOnly, canManageDelivery, refreshK
           <span>{records.some(item => item.kind === kind) ? 'Add another form' : 'Add form to this job'}</span>
         </button>)}
     </div>
+    </>}
     {record && <div className={styles.form}>
       <header><h5 tabIndex={-1} ref={formHeading}>{record.form.title}</h5><span>{record.recordNumber} · {record.status === 'complete' ? 'Completed' : dirty ? 'Unsaved answers' : 'Saved'}</span></header>
+      {record.amendment && <p>Revision {record.amendment.number} of {record.amendment.sourceNumber}. Original assessment {record.amendment.assessmentDate.slice(0,10)}.</p>}
+      {record.kind === "electrical_visual" && <p>A visual inspection alone cannot certify the two-yearly electrical check.</p>}
+      {record.status === "complete" && canManage && (!readOnly || canManageDelivery) && !records.some(item => item.amendment?.sourceId === record.id) &&
+        <button type="button" disabled={Boolean(busy)} onClick={() => void run("revise", revise)}>Edit completed check</button>}
       <nav className={styles.navigation} aria-label="Safety check sections">{steps.map(name => <button key={name} type="button" aria-current={section === name ? 'step' : undefined} disabled={Boolean(busy)} onClick={() => void run('section', () => go(name))}>{name}</button>)}</nav>
       {[...new Set(fields.filter(field => field.section === section && field.repeatGroup).map(field => field.repeatGroup!))].map(group => <div className={styles.navigation} key={group}><span>{activityRepeatCount(record.form, answers, group)} {group.replaceAll('_', ' ')} recorded</span><button type="button" disabled={!writable || Boolean(busy) || activityRepeatCount(record.form, answers, group) >= 20} onClick={() => setAnswers(previous => ({ ...previous, [`$repeat.${group}`]: activityRepeatCount(record.form, previous, group) + 1 }))}>Add another {activityRepeatItemLabel(group)}</button><button type="button" disabled={!writable || Boolean(busy) || activityRepeatCount(record.form, answers, group) <= 1
         || fields.some(field => field.repeatGroup === group && field.repeatIndex === activityRepeatCount(record.form, answers, group) - 1
@@ -155,9 +176,9 @@ function SafetyChecks({ user, workOrderId, readOnly, canManageDelivery, refreshK
       </div>)}
       {section === 'Sign off' && record.form.declarations.filter(declaration => !declaration.condition || fieldConditionMet(declaration.condition, answers, record.form)).map(declaration => {
         const signature = record.signatures.find(item => item.declarationKey === declaration.key), name = String(answers[record.signerFields[declaration.key]] || '');
-        return <div className={styles.declaration} key={declaration.key}><h5>{declaration.title}</h5><p>{boundActivityDeclaration(declaration, answers)}</p>{signature ? <p>Signed by {signature.signerName} · {signature.signedAt}</p> : <><label><input type="checkbox" checked={Boolean(accepted[declaration.key])} disabled={!signable || Boolean(busy) || dirty} onChange={event => setAccepted(previous => ({ ...previous, [declaration.key]: event.target.checked }))} /> I am the named signer and agree to this declaration.</label><TradeWorkPackSignaturePad label="Draw your signature" signerName={name} signerCapacity={declaration.title} value={ink[declaration.key] || []} disabled={!signable || Boolean(busy) || dirty || !accepted[declaration.key] || !name} onChange={value => setInk(previous => ({ ...previous, [declaration.key]: value }))} /><button type="button" disabled={!canManage || readOnly || Boolean(busy) || dirty || !accepted[declaration.key] || !(ink[declaration.key]?.length) || record.missing.some(item => item.kind !== 'signature')} onClick={() => void run('sign', async () => { await mutate('sign', { declarationKey: declaration.key, signerName: name, accepted: true, scopeSha256: record.signingScopes[declaration.phase], strokes: ink[declaration.key].map(stroke => ({ points: stroke.points.map(point => ({ x: point.x, y: point.y })) })) }); setInk(previous => ({ ...previous, [declaration.key]: [] })); })}>Save signature</button></>}</div>;
+        return <div className={styles.declaration} key={declaration.key}><h5>{declaration.title}</h5><p>{boundActivityDeclaration(declaration, answers)}</p>{signature ? <p>Signed by {signature.signerName} · {signature.signedAt}</p> : <><label><input type="checkbox" checked={Boolean(accepted[declaration.key])} disabled={!signable || Boolean(busy) || dirty} onChange={event => setAccepted(previous => ({ ...previous, [declaration.key]: event.target.checked }))} /> I am the named signer and agree to this declaration.</label><TradeWorkPackSignaturePad label="Draw your signature" signerName={name} signerCapacity={declaration.title} value={ink[declaration.key] || []} disabled={!signable || Boolean(busy) || dirty || !accepted[declaration.key] || !name} onChange={value => setInk(previous => ({ ...previous, [declaration.key]: value }))} /><button type="button" disabled={!canEdit || Boolean(busy) || dirty || !accepted[declaration.key] || !(ink[declaration.key]?.length) || record.missing.some(item => item.kind !== 'signature')} onClick={() => void run('sign', async () => { await mutate('sign', { declarationKey: declaration.key, signerName: name, accepted: true, scopeSha256: record.signingScopes[declaration.phase], strokes: ink[declaration.key].map(stroke => ({ points: stroke.points.map(point => ({ x: point.x, y: point.y })) })) }); setInk(previous => ({ ...previous, [declaration.key]: [] })); })}>Save signature</button></>}</div>;
       })}
-      {section === 'Finish' && <div className={styles.finish}>{record.status === 'draft' ? <><h5>Finish and send your records</h5><p>Completing this check saves its final PDF and automatically emails the customer and business copies with the required evidence attachments.</p>{record.missing.length > 0 && <ul>{record.missing.map(item => <li key={item.key}>{item.label}</li>)}</ul>}<button type="button" disabled={!canManage || readOnly || Boolean(busy) || dirty || !record.ready} onClick={() => void run('complete', async () => { await mutate('complete'); await onChanged?.(); })}>Complete check and email PDF</button></> : <><h5>Your completed record is saved</h5><button type="button" disabled={Boolean(busy)} onClick={() => void run('download', () => download('pdf'))}>Download completed PDF</button>{record.delivery.map(delivery => <p key={delivery.role}><strong>{delivery.role === 'customer' ? 'Customer copy' : 'Business copy'}</strong> · {delivery.message}</p>)}{canManage && (!readOnly || canManageDelivery) && <><button type="button" disabled={Boolean(busy)} onClick={() => void run('delivery', async () => { await mutate('retry_delivery'); })}>Check or retry email delivery</button><button type="button" disabled={Boolean(busy)} onClick={() => void run('progress', async () => { await mutate('recover_progress'); await onChanged?.(); })}>Refresh job completion</button></>}</>}{record.jobProgress?.blockers.map(blocker => <p key={blocker.key}>{blocker.label}</p>)}</div>}
+      {section === 'Finish' && <div className={styles.finish}>{record.status === 'draft' ? <><h5>Finish and send your records</h5><p>Completing this check saves its final PDF and automatically emails the customer and business copies with the required evidence attachments.</p>{record.missing.length > 0 && <ul>{record.missing.map(item => <li key={item.key}>{item.label}</li>)}</ul>}<button type="button" disabled={!canEdit || Boolean(busy) || dirty || !record.ready} onClick={() => void run('complete', async () => { await mutate('complete'); await onChanged?.(); })}>Complete check and email PDF</button></> : <><h5>Your completed record is saved</h5><button type="button" disabled={Boolean(busy)} onClick={() => void run('download', () => download('pdf'))}>Download completed PDF</button>{record.delivery.map(delivery => <p key={delivery.role}><strong>{delivery.role === 'customer' ? 'Customer copy' : 'Business copy'}</strong> · {delivery.message}</p>)}{canManage && (!readOnly || canManageDelivery) && <><button type="button" disabled={Boolean(busy)} onClick={() => void run('delivery', async () => { await mutate('retry_delivery'); })}>Check or retry email delivery</button><button type="button" disabled={Boolean(busy)} onClick={() => void run('progress', async () => { await mutate('recover_progress'); await onChanged?.(); })}>Refresh job completion</button></>}</>}{record.jobProgress?.blockers.map(blocker => <p key={blocker.key}>{blocker.label}</p>)}</div>}
       <div className={styles.stepActions}>
         {step > 0 && <button type="button" disabled={Boolean(busy)} onClick={() => void run("section", () => go(steps[step - 1]))}>Previous</button>}
         {step >= 0 && <span>Section {step + 1} of {steps.length}</span>}

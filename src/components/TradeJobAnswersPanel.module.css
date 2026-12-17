@@ -16,14 +16,11 @@
 }
 .heading, .formHeading { align-items: flex-start; display: flex; gap: 16px; justify-content: space-between; flex-wrap: wrap; }
 .heading h3, .formHeading h4 { color: inherit; margin: 0 0 6px; font-size: 1.15rem; }
-.heading p, .formHeading small, .selector > span { color: var(--trade-muted, #5d756d); font-size: .83rem; margin: 0; }
-.shell button, .selector select { background: var(--trade-field, #fff); border: 1px solid var(--trade-line, #cadbd4); border-radius: 8px; color: var(--trade-ink, #19372e); font: inherit; font-size: .84rem; min-height: 44px; padding: 10px 13px; }
+.heading p, .formHeading small { color: var(--trade-muted, #5d756d); font-size: .83rem; margin: 0; }
+.shell button { background: var(--trade-field, #fff); border: 1px solid var(--trade-line, #cadbd4); border-radius: 8px; color: var(--trade-ink, #19372e); font: inherit; font-size: .84rem; min-height: 44px; padding: 10px 13px; }
 .shell button { cursor: pointer; }
 .shell button:disabled { cursor: wait; opacity: .6; }
 .shell :is(button, select):focus-visible { outline: 3px solid var(--trade-accent, #087f5b); outline-offset: 3px; }
-.selector { display: grid; gap: 8px; }
-.selector label { font-size: .85rem; font-weight: 800; }
-.selector select { width: 100%; max-width: 100%; }
 .form { background: var(--trade-surface, #fff); border: 1px solid var(--trade-line, #cadbd4); border-radius: 14px; overflow: hidden; min-width: 0; }
 .formHeading { padding: 20px; border-bottom: 1px solid var(--trade-line, #cadbd4); }
 .formHeading > div { min-width: 0; }
@@ -51,4 +48,18 @@
   .formHeading { padding: 16px; }
   .section { padding: 16px 12px 0; }
   .row dt, .row dd { padding: 12px; }
+}
+
+.list { list-style: none; padding: 0; margin: 0; }
+.entry { display: grid; grid-template-columns: minmax(0,1fr) auto auto; align-items: center; gap: 14px; padding: 14px 0; border-block-start: 1px solid var(--trade-line, #cadbd4); }
+.entry strong, .entry small { display: block; overflow-wrap: anywhere; }
+.entry small { color: var(--trade-muted, #546b65); margin-top: 4px; font-size: .82rem; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.shell .primary { background: #1254a5; color: white; border-color: transparent; font-weight: 700; }
+.shell summary { cursor: pointer; padding-block: 10px; }
+.shell button:hover { box-shadow: inset 0 0 0 1px currentColor; }
+@media (max-width: 760px) {
+  .entry { grid-template-columns: minmax(0,1fr) auto; gap: 10px; }
+  .entry .actions { grid-column: 1/-1; }
+  .entry .actions button { flex: 1; }
 }

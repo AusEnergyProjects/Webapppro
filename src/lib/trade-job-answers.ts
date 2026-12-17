@@ -11,7 +11,7 @@ export { jobAnswerValue, type JobAnswerForm, type JobAnswerRow, type JobAnswerSe
 
 export type SavedBusinessForm = {
   id: string; templateName: string; templateVersion: number; status: string;
-  completedAt?: string; updatedAt?: string;
+  completedAt?: string; amendedAt?: string; amendmentNumber?: number; updatedAt?: string;
   template: { fields: BusinessFormField[] };
   answers: Record<string, string | boolean>;
 };
@@ -42,9 +42,9 @@ export function businessFormAnswers(form: SavedBusinessForm): JobAnswerForm {
       key: field.key, question: field.label, answer: jobAnswerValue(form.answers[field.key]),
     });
   }
-  return { key: `business:${form.id}`, title: form.templateName, source: 'Business form',
+  return { key: `business:${form.id}`, title: form.templateName, source: form.amendmentNumber ? `Business form · Revision ${form.amendmentNumber}` : 'Business form',
     status: form.status === 'complete' ? 'Complete' : 'Draft', version: form.templateVersion,
-    recordedAt: form.completedAt || form.updatedAt, sections };
+    recordedAt: form.amendedAt || form.completedAt || form.updatedAt, sections };
 }
 
 export function activityFormAnswers(record: SavedActivityAnswers): JobAnswerForm {

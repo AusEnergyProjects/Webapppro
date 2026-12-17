@@ -409,7 +409,11 @@ export async function createRentalAssessmentPdfBytes(snapshot, evidenceAssets = 
   text(snapshot.property.address, { bold: true, size: 16, lineHeight: 20, width: CONTENT_WIDTH, after: 12 });
   text(snapshot.inspection?.title || "Victorian rental minimum standards assessment", { size: 9, lineHeight: 13, color: palette.muted, after: 18 });
   text(rentalReportScopeText(snapshot), { size: 9, lineHeight: 13, after: 12 });
-  keyValue("Assessment date", dateOnly(snapshot.inspection?.assessmentDate || snapshot.report.issuedAt));
+  const assessmentDate = snapshot.inspection?.assessmentDate || snapshot.report.issuedAt;
+  keyValue("Assessment completed", assessmentDate.length === 10 ? dateOnly(assessmentDate) : dateTime(assessmentDate));
+  if (snapshot.report.assessmentCorrection || snapshot.report.answerCorrection) {
+    keyValue("Revision completed", dateTime(snapshot.report.issuedAt));
+  }
   keyValue("Prepared by", brief(snapshot.issuer?.name, 85));
   keyValue("Assessment provider", branding.issuerLabel);
   if (branding.homestar) keyValue("Commissioned by", branding.commissionerLabel);

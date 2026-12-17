@@ -467,7 +467,7 @@ async function assessmentPayload(context: InspectionContext, origin = "") {
     photoCounts, photoPurposes, pdfCounts,
   })]));
   return {
-    inspection: presentInspection(context.inspection),
+    inspection: { ...presentInspection(context.inspection), originalId: String(context.inspection.source_inspection_id || context.inspection.id) },
     correction: context.correction ? { id: inspectionId, sourceReportId: String(context.inspection.source_report_id), status: String(context.inspection.status) } : null,
     assessmentScopes: RENTAL_ASSESSMENT_SCOPES,
     modules,

@@ -157,6 +157,7 @@ function loadRoute(db, accessPatch = {}) {
 
 function fixture(accessPatch = {}) {
   const database = new DatabaseSync(":memory:");
+  database.exec(fs.readFileSync(new URL("../drizzle/0266_trade_job_form_history.sql", import.meta.url), "utf8"));
   database.exec(fs.readFileSync(new URL("../drizzle/0170_trade_activity_forms.sql", import.meta.url), "utf8"));
   installFieldCorrectionFixture(database);
   database.exec(`
@@ -713,6 +714,22 @@ test("saved form editing starts work without claiming travel or arrival, and tim
     database.exec("UPDATE trade_job_forms SET status='complete'");
     assert.equal((await progress.reconcileTradeFormJobProgress(progressAccess, "job-1", { db, startOnly: true })).stage, "in_progress");
     assert.equal(database.prepare("SELECT completed_at FROM trade_crm_appointments").get().completed_at, "");
+  } finally { database.close(); }
+});
+
+test("removed drafts stop blocking a job and restored drafts become requirements again", async () => {
+  const { database, db, progress } = progressFixture();
+  try {
+    database.exec("UPDATE trade_job_forms SET status='complete' WHERE id='form-1'");
+    const remove = database.prepare("INSERT INTO trade_job_form_removals VALUES(?, 'job-1', 'business:form-2', 'actor-1', '2026-12-17')");
+    remove.run("another-owner");
+    assert.equal((await progress.reconcileTradeFormJobProgress(progressAccess, "job-1", { db })).stage, "in_progress");
+    remove.run("owner-1");
+    database.exec("DELETE FROM trade_job_form_removals WHERE owner_uid='owner-1'");
+    assert.equal((await progress.reconcileTradeFormJobProgress(progressAccess, "job-1", { db })).stage, "in_progress");
+    remove.run("owner-1");
+    assert.equal((await progress.reconcileTradeFormJobProgress(progressAccess, "job-1", { db })).stage, "completed");
+    assert.equal(database.prepare("SELECT status FROM trade_job_forms WHERE id='form-2'").get().status, "draft");
   } finally { database.close(); }
 });
 

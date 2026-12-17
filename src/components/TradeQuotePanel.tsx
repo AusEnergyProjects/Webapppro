@@ -1008,7 +1008,7 @@ export function TradeQuotePanel({ user, workOrderId, available, readOnly = false
   if (supportReadOnly && !quote) return <section className="trade-quote-panel"><TradeCustomerHubPanel workOrderId={workOrderId}/><h4>No quote saved</h4><p role="status">{busy === "load" ? "Loading the saved quote..." : message || "There is no saved quote for this job."}</p></section>;
   return <section className={`trade-quote-panel ${supportReadOnly ? previewStyles.supportReadOnly : ""}`}>
     <TradeCustomerHubPanel workOrderId={workOrderId}/>
-    <header><div><span>{supportReadOnly ? "Saved quote" : "Prepare quote"}</span><h4>{quote?.quoteNumber || "New quote"}{current ? ` | Version ${current.versionNumber}` : ""}</h4><p>{supportReadOnly ? "Saved prices, customer questions, delivery status and version history." : "Add your items and prices, then check the customer preview."}</p></div>{current && <strong className={`quote-status ${current.status}`}>{current.status.replaceAll("_", " ")}</strong>}</header>
+    <header><div><h4>{quote?.quoteNumber || "New quote"}{current ? ` | Version ${current.versionNumber}` : ""}</h4>{!supportReadOnly && !quote && <p>Add your items and prices, then check the customer preview.</p>}</div>{current && <strong className={`quote-status ${current.status}`}>{current.status.replaceAll("_", " ")}</strong>}</header>
     {busy === "load" && <p role="status">Loading the authorised quote...</p>}
     {pendingSavedQuote === quoteIdentity && <div className="trade-quote-enquiry-brief" role="status">
       <p>{busy === "load-saved-quote" ? "Loading the saved quote draft..." : "A saved quote draft is available. Your current edits are kept until you load it."}</p>

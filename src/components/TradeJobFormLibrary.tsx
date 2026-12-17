@@ -57,15 +57,16 @@ export function TradeJobFormLibrary({ user, serviceCategory, addressState = "", 
 
   const isSelected = (option: TradeJobFormLibraryOption) => selectedIds.includes(option.id) || option.selection.kind === "business" && selectedIds.some(id => id.startsWith(`business:${option.selection.kind === "business" ? option.selection.templateKey : ""}:`));
 
+  const alreadyAdded = (option: TradeJobFormLibraryOption) => option.added && option.selection.kind !== "safety-check";
   async function add(option: TradeJobFormLibraryOption) {
-    if (disabled || inFlight.current || loading || option.added || option.unavailableReason || isSelected(option)) return;
+    if (disabled || inFlight.current || loading || alreadyAdded(option) || option.unavailableReason || isSelected(option)) return;
     inFlight.current = true; setAdding(option.id);
     try { await onSelect(option, current?.revision); }
     finally { inFlight.current = false; setAdding(""); }
   }
 
   return <section className="crm-form-library" aria-label="Choose job forms">
-    <div><strong>Form library</strong><span>{workOrderId ? "Add a form to this job." : "Selected forms will be attached when you create the job."}</span></div>
+    {!workOrderId && <div><strong>Form library</strong><span>Selected forms will be attached when you create the job.</span></div>}
     <label><span>Search forms</span><input ref={searchInput} type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search rental, Creditex or business forms" /></label>
     <div><button type="button" onClick={() => setSearch("rental minimum standards")}>Rental assessment</button><button type="button" onClick={() => setSearch("PIESA")}>Pre-insulation electrical safety</button>{search && <button type="button" onClick={() => setSearch("")}>Show all forms</button>}</div>
     {loading ? <p role="status">Loading form library...</p> : error ? <div role="alert"><p>{error}</p><button type="button" disabled={disabled || Boolean(adding)} onClick={() => setRetry(value => value + 1)}>Retry form library</button></div> : <div>
@@ -79,7 +80,7 @@ export function TradeJobFormLibrary({ user, serviceCategory, addressState = "", 
         return entries.length ? <section key={group} aria-label={group}><h4>{group}</h4>{entries.map(option => {
           const selected = isSelected(option);
           return <article key={option.id}><div><span>{option.jurisdiction}{option.selection.kind === "business" ? ` | Version ${option.selection.templateVersion}` : ""}</span><strong>{option.name}</strong><p>{option.description}</p>{option.unavailableReason && !option.added && <small>{option.unavailableReason}</small>}</div>
-            <button type="button" disabled={disabled || Boolean(adding) || selected || option.added || Boolean(option.unavailableReason)} onClick={() => void add(option)}>{adding === option.id ? "Adding..." : option.added ? "Added" : selected ? "Selected" : "Add form"}</button></article>;
+            <button type="button" disabled={disabled || Boolean(adding) || selected || alreadyAdded(option) || Boolean(option.unavailableReason)} onClick={() => void add(option)}>{adding === option.id ? "Adding..." : alreadyAdded(option) ? "Added" : option.added ? "Add another" : selected ? "Selected" : "Add form"}</button></article>;
         })}</section> : null;
       })}
     </div>}

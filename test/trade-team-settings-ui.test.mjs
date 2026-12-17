@@ -193,7 +193,8 @@ test("staff portal delegates job operations to the canonical permission-scoped C
   assert.doesNotMatch(portal, /TradeInvoiceWorkspace/);
   assert.doesNotMatch(portal, /\{data\.access\.role\} portal/);
   assert.match(field, /if \(readOnly\) return/);
-  assert.match(forms, /readOnly \? "Saved job forms"/);
+  assert.match(forms, /const locked = disabled \|\| \(form\.status === "complete" \? !revising \|\| !canRevise : readOnly\)/);
+  assert.match(forms, /!readOnly && form\.status !== "complete"/);
 });
 
 test("quote and invoice viewers keep context while every mutation follows exact access", () => {
@@ -305,7 +306,7 @@ test("the combined Schedule tab respects own-schedule visibility and remains ava
   assert.match(crm, /const jobReadyForScheduling = !isImported && job\.scheduleReady/);
   assert.match(crm, /Wait for the customer to accept the current quote before adding an appointment/);
   assert.match(crm, /canViewTeamSchedule \|\| appointment\.assigneeMemberId === selfMember\?\.id/);
-  assert.match(crm, /if \(canOpenJobSchedule\) mainTabs\.push\(\["schedule", `Schedule \(\$\{visibleJobAppointments\.length\}\)`\]\)/);
+  assert.match(crm, /if \(canOpenJobSchedule\) mainTabs\.push\(\["schedule", visibleJobAppointments\.length \? `Schedule \(\$\{visibleJobAppointments\.length\}\)` : "Schedule"\]\)/);
   assert.match(crm, /visibleJobAppointments\.map\(\(item\)/);
   assert.match(crm, /\{canCompleteAppointment\(item\) && <button/);
   assert.match(crm, /<form className="crm-job-booking-form" onSubmit=\{addAppointment\}>/);

@@ -163,7 +163,8 @@ type AssessmentResult = {
     internalPdfUrl: string;
     link: null | { id: string; status: string; expiresAt: string; viewCount: number; downloadCount: number; shareUrl: string; pdfUrl: string } }>;
   issuedReport?: { reportId: string; reportNumber: string; issuedAt: string; expiresAt: string; shareUrl: string; pdfUrl: string };
-  permissions?: { canEdit: boolean; canIssue: boolean; canRevokeLink: boolean; isAssignedAssessor: boolean; canManageDeliveryReview: boolean; canCorrectReportFormatting: boolean };
+  correction?: { id: string; sourceReportId: string; status: string } | null;
+  permissions?: { canCorrectReport: boolean; canEdit: boolean; canIssue: boolean; canRevokeLink: boolean; isAssignedAssessor: boolean; canManageDeliveryReview: boolean; canCorrectReportFormatting: boolean };
   formattingRevisionPending?: boolean;
   deliveryReview?: { status: "held" | "released"; message: string } | null;
   deliveryRecipient?: { email: string; name: string } | null;
@@ -832,7 +833,8 @@ function AssessmentItemCard({
   </article>;
 }
 
-export function TradeRentalInspectionPanel({ user, workOrderId, readOnly = false, onChanged }: {
+export function TradeRentalInspectionPanel({ moduleId, user, workOrderId, readOnly = false, onChanged }: {
+  moduleId?: string;
   user: User;
   workOrderId: string;
   readOnly?: boolean;
@@ -846,6 +848,7 @@ export function TradeRentalInspectionPanel({ user, workOrderId, readOnly = false
   const [pendingPhotos, setPendingPhotos] = useState<Record<string, PendingPhotos>>({});
   const [deliveryCheckRequired, setDeliveryCheckRequired] = useState(false);
   const [status, setStatus] = useState("");
+  const [revisionReason, setRevisionReason] = useState("");
   const [activeModuleId, setActiveModuleId] = useState("");
   const [activeSectionKey, setActiveSectionKey] = useState("");
   const sectionStart = useRef<HTMLDivElement>(null);
@@ -914,6 +917,15 @@ export function TradeRentalInspectionPanel({ user, workOrderId, readOnly = false
     return () => { active = false; window.cancelAnimationFrame(frame); };
   }, [load]);
 
+  const requestedModule = data.modules?.find(item => item.id === moduleId)?.id;
+  useEffect(() => {
+    if (!requestedModule) return;
+    const frame = window.requestAnimationFrame(() => {
+      setActiveModuleId(current => current === requestedModule ? current : requestedModule);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [requestedModule]);
+
   const activeModule = data.modules?.find((module) => module.id === activeModuleId) || data.modules?.[0];
   const sections = useMemo(() => rentalAssessorSections(activeModule?.template), [activeModule]);
   const activeItems = useMemo(() => (data.items || []).filter((item) => item.moduleId === activeModule?.id), [data.items, activeModule?.id]);
@@ -925,7 +937,8 @@ export function TradeRentalInspectionPanel({ user, workOrderId, readOnly = false
     enabled: !loading && canEdit && activeModule?.status !== "complete", activateOnOpen: Boolean(activeSection) });
   const moduleCompletion = activeModule ? data.completion?.[activeModule.id] : undefined;
   const allModulesComplete = (data.modules || []).length > 0 && (data.modules || []).every((module) => module.status === "complete");
-  const latestReport = data.reports?.find((report) => report.status === "issued");
+  const revising = Boolean(data.correction && data.correction.status !== "issued");
+  const latestReport = revising ? undefined : data.reports?.find((report) => report.status === "issued");
 
   const progress = useMemo(() => {
     const allChecks = (data.modules || []).flatMap((assessmentModule) => {
@@ -1092,8 +1105,22 @@ export function TradeRentalInspectionPanel({ user, workOrderId, readOnly = false
       action === "complete_module" ? "Module completed and locked." : "Module reopened for correction.");
   }
 
+  async function changeRevision(discard: boolean) {
+    if (discard && !window.confirm("Discard the unsent changes and return to the issued report?")) return;
+    try {
+      const next = await mutate({ action: discard ? "discard_report_correction" : "begin_report_correction",
+        reportId: latestReport?.id, expectedInspectionRevision: data.inspection?.revision, reason: revisionReason.trim() },
+        "report-revision", discard ? "Revision discarded." : "Edit the assessment, then complete each module to issue the revised PDF.");
+      setRevisionReason("");
+      setActiveModuleId(next.modules?.[0]?.id || "");
+      setActiveSectionKey("");
+      setDirtyItems(new Set());
+      window.requestAnimationFrame(() => document.getElementById("job-files-rental")?.scrollIntoView({ block: "start" }));
+    } catch { /* mutate displays the server error and retains the current assessment. */ }
+  }
+
   async function issueReport() {
-    await mutate({ action: "issue_report" }, "issue-report", "Report issued. The secure link is ready to share for 60 days.");
+    await mutate({ action: "issue_report", ...(revising ? { expectedInspectionRevision: data.inspection?.revision } : {}) }, "issue-report", "Report issued. The secure link is ready to share for 60 days.");
     timing.markCompleted();
   }
 
@@ -1316,6 +1343,16 @@ export function TradeRentalInspectionPanel({ user, workOrderId, readOnly = false
       <small>Rule version effective {new Date(`${data.inspection.rulesEffectiveFrom}T00:00:00`).toLocaleDateString("en-AU", { dateStyle: "medium" })}. The saved job keeps this exact form version.</small>
     </header>
 
+    {!activeSection && <>
+      {!readOnly && latestReport && data.permissions?.canCorrectReport && <details>
+        <summary>Edit completed assessment</summary>
+        <p>The original PDF stays on file. Review and sign the updated assessment before issuing a new PDF.</p>
+        <label>Reason for revision<input value={revisionReason} maxLength={1000} onChange={event => setRevisionReason(event.target.value)} /></label>
+        <button type="button" className={styles.primaryButton} disabled={Boolean(busy) || !revisionReason.trim()} onClick={() => void changeRevision(false)}>Start revision</button>
+      </details>}
+      {revising && canEdit && <button type="button" className={styles.secondaryButton} disabled={Boolean(busy)} onClick={() => void changeRevision(true)}>Discard revision</button>}
+    </>}
+
     {!activeSection && <><nav className={styles.moduleNav} aria-label="Assessment modules">
       {(data.modules || []).map((module) => <button type="button" disabled={Boolean(busy)} className={module.id === activeModule.id ? styles.activeModule : ""} onClick={() => { setActiveModuleId(module.id); setActiveSectionKey(""); }} key={module.id}>
         <span>{module.required ? "Included" : "Optional"}</span>
@@ -1411,7 +1448,7 @@ export function TradeRentalInspectionPanel({ user, workOrderId, readOnly = false
     </section>
 
     <section className={styles.issueCard}>
-      <header><div><span>Final assessor issue</span><h4>{latestReport ? latestReport.reportNumber : "Issue the complete rental report"}</h4></div><strong>{latestReport ? "Issued" : allModulesComplete ? "Ready" : "Waiting"}</strong></header>
+      <header><div><span>{revising ? "Revision in progress" : "Rental report"}</span><h4>{latestReport ? latestReport.reportNumber : "Issue the complete rental report"}</h4></div><strong>{latestReport ? "Issued" : allModulesComplete ? "Ready" : "Waiting"}</strong></header>
       {data.deliveryReview?.status === "held" && <p role="status">Email paused for owner review. The completed PDF can be saved and opened before it is emailed.</p>}
       {data.formattingRevisionPending && <p role="status">The corrected PDF is being prepared. Refresh shortly to open it. Email remains paused.</p>}
       {supportReadOnly && <><p>{data.reportDelivery?.message || "No report email delivery is recorded."}</p>{data.deliveryRecipient && <p>Customer email: {data.deliveryRecipient.email}</p>}</>}
@@ -1450,7 +1487,7 @@ export function TradeRentalInspectionPanel({ user, workOrderId, readOnly = false
             ? "The assigned assessor can now create the immutable PDF and the no-account 60-day quick-view link."
             : "Complete and lock every selected module before issuing. The server will recheck every answer, evidence requirement, finding, trade scope and credential declaration."}</p>
         {!supportReadOnly && !data.permissions?.isAssignedAssessor && <small>Only the assigned assessor can issue the final report.</small>}
-        {!readOnly && !latestReport && data.permissions?.canIssue && <button type="button" className={styles.primaryButton} disabled={Boolean(busy) || !allModulesComplete} onClick={() => void issueReport()}>{busy === "issue-report" ? "Creating and verifying report..." : "Issue report and create 60-day link"}</button>}
+        {!readOnly && !latestReport && data.permissions?.canIssue && <button type="button" className={styles.primaryButton} disabled={Boolean(busy) || !allModulesComplete} onClick={() => void issueReport()}>{busy === "issue-report" ? "Creating and verifying report..." : revising ? "Issue revised PDF" : "Issue report and create 60-day link"}</button>}
         {latestReport?.internalPdfUrl && <button type="button" className={styles.secondaryButton} disabled={Boolean(busy)} onClick={() => void downloadIssuedReport()}>{busy === "download-report" ? "Downloading..." : "Download issued PDF"}</button>}
         {!readOnly && latestReport && data.permissions?.canRevokeLink && latestReport.link?.status !== "active" && <button type="button" className={styles.primaryButton} disabled={Boolean(busy)} onClick={() => void renewReportLink()}>{busy === "renew-report-link" ? "Creating link..." : "Create a new 60-day link"}</button>}
       </>}

@@ -190,6 +190,8 @@ export function fieldCompletionGuard(ownerUid: string, workOrderId: string, phot
       AND NOT EXISTS (
         SELECT 1 FROM trade_job_forms blocker
         WHERE blocker.work_order_id = ? AND blocker.firebase_uid = ?
+          AND NOT EXISTS (SELECT 1 FROM trade_job_form_removals removed WHERE removed.owner_uid=blocker.firebase_uid
+            AND removed.work_order_id=blocker.work_order_id AND removed.form_key='business:' || blocker.id)
           AND blocker.status <> 'complete'
       )
       AND NOT EXISTS (
@@ -200,6 +202,8 @@ export function fieldCompletionGuard(ownerUid: string, workOrderId: string, phot
       AND NOT EXISTS (
         SELECT 1 FROM trade_safety_checks assessment
         WHERE assessment.work_order_id = ? AND assessment.owner_uid = ?
+          AND NOT EXISTS (SELECT 1 FROM trade_job_form_removals removed WHERE removed.owner_uid=assessment.owner_uid
+            AND removed.work_order_id=assessment.work_order_id AND removed.form_key='safety:' || assessment.id)
           AND NOT (${COMPLETED_ELECTRICAL_ASSESSMENT_SQL})
       )
       AND NOT EXISTS (
@@ -226,6 +230,8 @@ export function fieldCompletionGuard(ownerUid: string, workOrderId: string, phot
       AND NOT EXISTS (
         SELECT 1 FROM trade_rental_inspections blocker
         WHERE blocker.work_order_id = ? AND blocker.firebase_uid = ?
+          AND NOT EXISTS (SELECT 1 FROM trade_job_form_removals removed WHERE removed.owner_uid=blocker.firebase_uid
+            AND removed.work_order_id=blocker.work_order_id AND removed.form_key='rental:' || blocker.id)
           AND blocker.status <> 'issued'
       )
       AND NOT EXISTS (${UNSATISFIED_COMPLIANCE_REQUIREMENTS_SQL})
@@ -321,15 +327,21 @@ const VISIT_SNAPSHOT_SQL = `COALESCE((SELECT json_group_array(json(visit_snapsho
 ) visit_snapshot), '[]')`;
 
 const COMPLETED_FORM_SQL = `(EXISTS (SELECT 1 FROM trade_job_forms
-    WHERE work_order_id = ? AND firebase_uid = ? AND status = 'complete')
+    WHERE work_order_id = ? AND firebase_uid = ? AND NOT EXISTS (SELECT 1 FROM trade_job_form_removals removed
+        WHERE removed.owner_uid=trade_job_forms.firebase_uid AND removed.work_order_id=trade_job_forms.work_order_id
+          AND removed.form_key='business:' || trade_job_forms.id) AND status = 'complete')
   OR EXISTS (SELECT 1 FROM trade_veu_electrical_assessments assessment
     WHERE assessment.work_order_id = ? AND assessment.owner_uid = ? AND ${COMPLETED_ELECTRICAL_ASSESSMENT_SQL})
   OR EXISTS (SELECT 1 FROM trade_safety_checks assessment
-    WHERE assessment.work_order_id = ? AND assessment.owner_uid = ? AND ${COMPLETED_ELECTRICAL_ASSESSMENT_SQL})
+    WHERE assessment.work_order_id = ? AND assessment.owner_uid = ?
+      AND NOT EXISTS (SELECT 1 FROM trade_job_form_removals removed WHERE removed.owner_uid=assessment.owner_uid
+        AND removed.work_order_id=assessment.work_order_id AND removed.form_key='safety:' || assessment.id) AND ${COMPLETED_ELECTRICAL_ASSESSMENT_SQL})
   OR EXISTS (SELECT 1 FROM trade_activity_field_records WHERE work_order_id = ? AND owner_uid = ?
     AND status = 'submitted_for_creditex_review' AND pdf_object_key <> '' AND length(pdf_sha256) = 64
     AND NOT EXISTS (SELECT 1 FROM trade_activity_field_records successor WHERE successor.supersedes_record_id = trade_activity_field_records.id))
-  OR EXISTS (SELECT 1 FROM trade_rental_inspections WHERE work_order_id = ? AND firebase_uid = ? AND status = 'issued')
+  OR EXISTS (SELECT 1 FROM trade_rental_inspections WHERE work_order_id = ? AND firebase_uid = ? AND NOT EXISTS (SELECT 1 FROM trade_job_form_removals removed
+        WHERE removed.owner_uid=trade_rental_inspections.firebase_uid AND removed.work_order_id=trade_rental_inspections.work_order_id
+          AND removed.form_key='rental:' || trade_rental_inspections.id) AND status = 'issued')
   OR EXISTS (SELECT 1 FROM compliance_activity_work_pack_instances pack
     JOIN compliance_cases c ON c.id = pack.compliance_case_id AND c.organisation_id = pack.organisation_id
     JOIN compliance_activity_work_pack_final_records final ON final.case_instance_id = pack.id
@@ -384,14 +396,22 @@ async function applyTradeFormJobProgress(access: TeamAccess, workOrderId: string
   // Completion still rechecks every requirement in the atomic mutation guard below.
   const form = await db.prepare(`SELECT
       CASE WHEN ? = 1 THEN EXISTS (SELECT 1 FROM trade_rental_inspections
-        WHERE work_order_id = ? AND firebase_uid = ? AND status = 'issued') ELSE 0 END issued_rental,
+        WHERE work_order_id = ? AND firebase_uid = ? AND NOT EXISTS (SELECT 1 FROM trade_job_form_removals removed
+        WHERE removed.owner_uid=trade_rental_inspections.firebase_uid AND removed.work_order_id=trade_rental_inspections.work_order_id
+          AND removed.form_key='rental:' || trade_rental_inspections.id) AND status = 'issued') ELSE 0 END issued_rental,
       CASE WHEN ? = 1 THEN ${COMPLETED_FORM_SQL} ELSE 0 END completed_form
     WHERE
-      EXISTS (SELECT 1 FROM trade_job_forms WHERE work_order_id = ? AND firebase_uid = ?)
+      EXISTS (SELECT 1 FROM trade_job_forms WHERE work_order_id = ? AND firebase_uid = ? AND NOT EXISTS (SELECT 1 FROM trade_job_form_removals removed
+        WHERE removed.owner_uid=trade_job_forms.firebase_uid AND removed.work_order_id=trade_job_forms.work_order_id
+          AND removed.form_key='business:' || trade_job_forms.id))
       OR EXISTS (SELECT 1 FROM trade_veu_electrical_assessments WHERE work_order_id = ? AND owner_uid = ?)
-      OR EXISTS (SELECT 1 FROM trade_safety_checks WHERE work_order_id = ? AND owner_uid = ?)
+      OR EXISTS (SELECT 1 FROM trade_safety_checks WHERE work_order_id = ? AND owner_uid = ? AND NOT EXISTS (SELECT 1 FROM trade_job_form_removals removed
+        WHERE removed.owner_uid=trade_safety_checks.owner_uid AND removed.work_order_id=trade_safety_checks.work_order_id
+          AND removed.form_key='safety:' || trade_safety_checks.id))
       OR EXISTS (SELECT 1 FROM trade_activity_field_records WHERE work_order_id = ? AND owner_uid = ?)
-      OR EXISTS (SELECT 1 FROM trade_rental_inspections WHERE work_order_id = ? AND firebase_uid = ?)
+      OR EXISTS (SELECT 1 FROM trade_rental_inspections WHERE work_order_id = ? AND firebase_uid = ? AND NOT EXISTS (SELECT 1 FROM trade_job_form_removals removed
+        WHERE removed.owner_uid=trade_rental_inspections.firebase_uid AND removed.work_order_id=trade_rental_inspections.work_order_id
+          AND removed.form_key='rental:' || trade_rental_inspections.id))
       OR EXISTS (SELECT 1 FROM compliance_activity_work_pack_instances pack JOIN compliance_cases c
         ON c.id = pack.compliance_case_id AND c.organisation_id = pack.organisation_id
         WHERE pack.work_order_id = ? AND c.work_order_id = pack.work_order_id AND c.installer_uid = ?)`)
@@ -434,7 +454,9 @@ async function applyTradeFormJobProgress(access: TeamAccess, workOrderId: string
       AND ${VISIT_SNAPSHOT_SQL} = ?
       ${ready ? `AND ${completion.sql}` : ""}
       ${completesJob && !safeCompletionVisit ? unscheduledCompletion ? `AND ${COMPLETED_FORM_SQL}`
-        : `AND EXISTS (SELECT 1 FROM trade_rental_inspections WHERE work_order_id = ? AND firebase_uid = ? AND status = 'issued')` : ""}`;
+        : `AND EXISTS (SELECT 1 FROM trade_rental_inspections WHERE work_order_id = ? AND firebase_uid = ? AND NOT EXISTS (SELECT 1 FROM trade_job_form_removals removed
+        WHERE removed.owner_uid=trade_rental_inspections.firebase_uid AND removed.work_order_id=trade_rental_inspections.work_order_id
+          AND removed.form_key='rental:' || trade_rental_inspections.id) AND status = 'issued')` : ""}`;
     const values = [workOrderId, access.ownerUid, job.stage, Number(job.revision), job.assignee_member_id,
       access.isOwner || access.jobScope === "team" ? 1 : 0, access.memberId, ...actor.values,
       workOrderId, access.ownerUid, job.visit_snapshot, ...(ready ? completion.values : []),

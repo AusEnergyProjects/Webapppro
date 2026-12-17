@@ -180,8 +180,9 @@ function applyMigrationChain(database, names) {
 }
 
 function applyCompleteMigrationChain(database) {
-  assert.equal(completeMigrationChain.length, 265);
-  assert.match(completeMigrationChain.at(-1), /^0265_trade_message_blocks\.sql$/);
+  assert.equal(completeMigrationChain.length, 266);
+  assert.match(completeMigrationChain.at(-1), /^0266_trade_job_form_history\.sql$/);
+  assert.ok(completeMigrationChain.includes("0265_trade_message_blocks.sql"));
   assert.ok(completeMigrationChain.includes("0262_trade_official_safety_checks.sql"));
   assert.ok(completeMigrationChain.includes("0261_trade_team_leads_access.sql"));
   assert.ok(completeMigrationChain.includes("0241_creditex_member_permissions.sql"));

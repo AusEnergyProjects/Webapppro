@@ -6,7 +6,7 @@ import { SafetyCheckError, type SafetyCheckKind, type SafetyCheckRecord } from "
 import { OFFICIAL_SAFETY_SIGNER_FIELDS } from "@/lib/official-safety-check-forms";
 import { safetyCheckCatalogue, completeSafetyCheckRecordWithProgress, listSafetyCheckRecords, safetyCheckPresentation, readSafetyCheckEvidence,
   readSafetyCheckPdf, readSafetyCheckRecord, recoverSafetyCheckJobProgress, retrySafetyCheckDelivery,
-  saveSafetyCheckAnswers, signSafetyCheckDeclaration, startSafetyCheckRecord, uploadSafetyCheckEvidence } from "@/lib/trade-safety-checks-server";
+  reviseSafetyCheck, saveSafetyCheckAnswers, signSafetyCheckDeclaration, startSafetyCheckRecord, uploadSafetyCheckEvidence } from "@/lib/trade-safety-checks-server";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -76,6 +76,7 @@ async function mutate(request: Request, patch: boolean) {
       const body = await readBoundedJsonRequest(request, 256 * 1024); if (!isObject(body)) invalid();
       const requestKey = body.requestKey ?? body.requestId, key = requestKey === undefined ? undefined : string(requestKey);
       if (patch || body.action === "save") record = await saveSafetyCheckAnswers(access, string(body.recordId), revision(body.baseRevision), body.answers, key);
+      else if (body.action === "revise") record = await reviseSafetyCheck(access, string(body.recordId), revision(body.baseRevision));
       else if (body.action === "start") record = await startSafetyCheckRecord(access, string(body.workOrderId), kind(body.kind), body.instance);
       else if (body.action === "complete" || body.action === "recover_progress") {
         const completed = body.action === "complete"

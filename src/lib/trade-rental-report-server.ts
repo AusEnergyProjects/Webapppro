@@ -894,7 +894,10 @@ export async function issueRentalAssessmentCorrection(input: RentalAssessmentCor
   let stored:ImmutableIssuedPdfReference|null=null;
   try {
     const built=await buildReportSnapshot(source,{reportId,reportNumber,revision:reportRevision,issuedAt});
-    const snapshot={...built.snapshot,report:{...parsedObject(built.snapshot.report),assessmentCorrection:{
+    const prior = parsedObject(context.original.report_snapshot);
+    const originalDate = parsedObject(prior.inspection).assessmentDate || context.original.issued_at;
+    const snapshot={...built.snapshot,inspection:{...parsedObject(built.snapshot.inspection),assessmentDate:originalDate},
+      report:{...parsedObject(built.snapshot.report),assessmentCorrection:{
       correctionId:input.correctionId,sourceReportId:String(context.original.id),sourceReportNumber:String(context.original.report_number),
       sourceReportRevision:number(context.original.revision),sourceIssuedAt:String(context.original.issued_at),
       sourceReportPdfSha256:String(context.original.pdf_sha256),sourceSnapshotSha256:String(context.original.source_snapshot_sha256),

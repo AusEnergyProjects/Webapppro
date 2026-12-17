@@ -89,7 +89,7 @@ function parseJson(value: unknown, fallback: unknown) {
   try { return JSON.parse(String(value || "")); } catch { return fallback; }
 }
 
-function containsPrivateData(value: Record<string, unknown>, template: Record<string, unknown>) {
+export function containsPrivateData(value: Record<string, unknown>, template: Record<string, unknown>) {
   const dateFields = new Set<string>();
   for (const field of Array.isArray(template.fields) ? template.fields : []) {
     if (field && typeof field === "object" && field.type === "date" && typeof field.key === "string") dateFields.add(field.key);
@@ -132,7 +132,7 @@ export async function saveTradeJobForm(access: TeamAccess, job: AssignedTradeJob
     return { duplicate: true, jobProgress };
   }
   if (["imported", "completed", "cancelled"].includes(String(row.job_stage))) throw new Error("TERMINAL_JOB_LOCKED");
-  if (row.status === "complete") throw new TradeJobFormError(409, "This completed form is locked. Start a newer template version if the record must be replaced.");
+  if (row.status === "complete") throw new TradeJobFormError(409, "Open the completed form in Forms and choose Edit completed form to issue a revision.");
   const baseRevision = Number(body.baseRevision || row.revision);
   if (!Number.isInteger(baseRevision) || baseRevision !== Number(row.revision)) {
     throw new TradeJobFormError(409, "This form changed elsewhere. Refresh it before saving.", "REVISION_CONFLICT");

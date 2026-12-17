@@ -40,8 +40,13 @@ async function formPayload(ownerUid: string, workOrderId: string) {
     LEFT JOIN trade_crm_job_details d ON d.work_order_id = w.id AND d.firebase_uid = w.firebase_uid
     WHERE w.id = ? AND w.firebase_uid = ? AND w.partner_type = 'installer' AND w.record_status = 'active'`)
     .bind(workOrderId, ownerUid),
-    db.prepare(`SELECT ${TRADE_JOB_FORM_COLUMNS}
-    FROM trade_job_forms WHERE work_order_id = ? AND firebase_uid = ? ORDER BY created_at`)
+    db.prepare(`SELECT form.*, amendment.revision AS amendment_number, amendment.answers AS amended_answers,
+        amendment.completed_at AS amended_at
+      FROM (SELECT ${TRADE_JOB_FORM_COLUMNS}, work_order_id, firebase_uid FROM trade_job_forms WHERE work_order_id = ? AND firebase_uid = ?) form
+      LEFT JOIN trade_job_form_revisions amendment ON amendment.form_id=form.id AND amendment.work_order_id=form.work_order_id
+        AND amendment.owner_uid=form.firebase_uid AND amendment.revision=(SELECT MAX(r.revision) FROM trade_job_form_revisions r
+          WHERE r.owner_uid=form.firebase_uid AND r.work_order_id=form.work_order_id AND r.form_id=form.id)
+      ORDER BY form.created_at`)
     .bind(workOrderId, ownerUid),
   ]);
   if (!Array.isArray(payload) || payload.length !== 2 || !payload[0]?.success || !Array.isArray(payload[0].results) || payload[0].results.length > 1) throw new Error("FORM_PAYLOAD_UNAVAILABLE");
@@ -53,7 +58,10 @@ async function formPayload(ownerUid: string, workOrderId: string) {
     serviceCategory: String(work.service_category),
     protectedJob: work.source_type === "opportunity" || work.customer_source === "platform_private",
     templates: (await publishedTradeFormTemplatesFor(String(work.service_category), undefined, ownerUid, { allCategories: true })).map(tradeFormTemplateMetadata),
-    forms: rows.results.map(tradeJobFormProjection),
+    forms: rows.results.map(row => row.amendment_number ? {
+      ...tradeJobFormProjection({ ...row, answers: row.amended_answers, updated_at: row.amended_at }),
+      amendmentNumber: Number(row.amendment_number), amendedAt: String(row.amended_at),
+    } : tradeJobFormProjection(row)),
   };
 }
 
@@ -80,6 +88,15 @@ export async function GET(request: Request) {
     const workOrderId = cleanAdminText(parameters.get("workOrderId"), 180);
     const { access } = await accessAndJob(request, workOrderId);
     if (!access.canViewFieldEvidence) throw new Error("FIELD_EVIDENCE_VIEW_REQUIRED");
+    if (parameters.get("mode") === "history") {
+      const removed = await getD1().prepare("SELECT form_key FROM trade_job_form_removals WHERE owner_uid=? AND work_order_id=?")
+        .bind(access.ownerUid, workOrderId).all<{ form_key: string }>();
+      return adminJson({ ok: true, removed: removed.results.map(row => row.form_key) });
+    }
+    if (parameters.get("mode") === "pdf") {
+      const { businessReport } = await import("@/lib/trade-job-form-history");
+      return businessReport(getD1(), access.ownerUid, workOrderId, parameters).catch(formError);
+    }
     return adminJson({ ok: true, ...(await formPayload(access.ownerUid, workOrderId)) });
   } catch (error) { return formError(error); }
 }
@@ -181,6 +198,14 @@ export async function PATCH(request: Request) {
     const body = await request.json() as Record<string, unknown>;
     const workOrderId = cleanAdminText(body.workOrderId, 180);
     const { access, job } = await accessAndJob(request, workOrderId);
+    if (body.action === "remove" || body.action === "restore" || body.action === "revise") {
+      if (access.supportWorkOrderId || !access.canManageFieldEvidence) throw new Error("FIELD_EVIDENCE_MANAGEMENT_REQUIRED");
+      await assertTradeFormAttachmentAccess(access, getD1());
+      const { changeJobForm } = await import("@/lib/trade-job-form-history");
+      await changeJobForm(getD1(), access, job, body);
+      if (body.action !== "revise") return adminJson({ ok: true });
+      return adminJson({ ok: true, ...(await formPayload(access.ownerUid, workOrderId)) });
+    }
     const result = await saveTradeJobForm(access, job, { workOrderId, formId: cleanAdminText(body.formId, 180),
       baseRevision: body.baseRevision, answers: body.answers, complete: body.complete }, request.signal);
     return adminJson({ ok: true, ...result, ...(await formPayload(access.ownerUid, workOrderId)) });

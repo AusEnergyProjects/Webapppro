@@ -4,6 +4,7 @@ import type { FormJobProgress } from './form-job-progress';
 export type SafetyCheckKind = 'electrical' | 'electrical_visual' | 'gas';
 export type SafetyCheckRecord = {
   id: string; ownerUid: string; workOrderId: string; kind: SafetyCheckKind;
+  amendment?: { sourceId: string; sourceNumber: string; assessmentDate: string; number: number };
   recordNumber: string; revision: number; status: 'draft' | 'complete';
   form: ActivityForm; formSha256: string; answers: ActivityAnswers;
   evidence: ActivityEvidence[]; signatures: ActivitySignature[];

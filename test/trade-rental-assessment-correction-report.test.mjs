@@ -84,7 +84,7 @@ async function fixture() {
   const originalAt='2026-10-01T00:00:00.000Z',createdAt='2026-10-02T00:00:00.000Z',completedAt='2026-10-02T01:00:00.000Z';
   const originalPdfDocument=await PDFDocument.create();originalPdfDocument.addPage();const originalPdf=await originalPdfDocument.save();
   const originalPdfHash=hash(originalPdf),originalPdfKey=`trade-issued-documents/rental-report/original/revision-1/${originalPdfHash}.pdf`;
-  const originalSnapshot=assessment.canonicalRentalJson({schemaVersion:'tlink-rental-report-v1',report:{id:'original',number:'RMS-TEST-R1',revision:1,issuedAt:originalAt},issuer:{name:'Kris Chen'},modules:[{answers:{recordedAnswer:'Original answer'}}],evidence:[]});
+  const originalSnapshot=assessment.canonicalRentalJson({schemaVersion:'tlink-rental-report-v1',report:{id:'original',number:'RMS-TEST-R1',revision:1,issuedAt:originalAt},inspection:{assessmentDate:'2026-09-30'},issuer:{name:'Kris Chen'},modules:[{answers:{recordedAnswer:'Original answer'}}],evidence:[]});
   sql.prepare(`INSERT INTO trade_rental_inspections(id,work_order_id,firebase_uid,inspection_number,status,template_key,template_version,rules_effective_from,module_selection_snapshot,selected_modules_snapshot,
     property_snapshot,assessor_uid,assessor_member_id,assessor_snapshot,issued_report_id,issued_at,created_by_uid,created_at,updated_at)
     VALUES('inspection','job','owner','RMS-TEST','issued','vic-rental-minimum-standards',1,'2026-06-30','["minimum_standards"]','["minimum_standards"]',
@@ -167,6 +167,7 @@ test('freshly completed correction issues a downloadable immutable PDF revision 
   assert.equal(issued.revision,2);assert.equal(issued.reportNumber,'RMS-TEST-R2');
   const report=f.sql.prepare('SELECT * FROM trade_rental_reports WHERE id=?').get(issued.reportId);
   const snapshot=JSON.parse(report.report_snapshot);
+  assert.equal(snapshot.inspection.assessmentDate,'2026-09-30');
   assert.equal(snapshot.modules[0].answers.recordedAnswer,'Corrected answer');
   assert.equal(snapshot.report.assessmentCorrection.sourceReportId,'original');
   assert.equal(snapshot.report.assessmentCorrection.sourceReportPdfSha256,f.originalReport.pdf_sha256);

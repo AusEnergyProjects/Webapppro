@@ -154,7 +154,7 @@ test("unanswered quotes show the customer decision and an authorised lost action
   assert.equal(nodes(tree, node => node.props?.["aria-label"] === "Job next steps").length, 0);
   const mark = nodes(tree, node => node.type === "button" && text(node) === "Mark as lost")[0];
   mark.props.onClick(); assert.deepEqual(h.outcomes, ["job-1"]);
-  assert.ok(tabButton(tree, "Files")); assert.ok(tabButton(tree, "Schedule (0)"));
+  assert.ok(tabButton(tree, "Files")); assert.ok(tabButton(tree, "Schedule"));
 });
 
 test("draft quotes offer preparation instead of field-work prompts", () => {
@@ -174,9 +174,9 @@ test("accepted work opens the existing booking, forms and actual costs without a
   assert.equal(tabButton(tree, "Files").props.className, "active");
   assert.equal(byId(tree, "field-work-plan").props.open, true);
   prep.props.onOpenTeam(); tree = h.render();
-  assert.equal(tabButton(tree, "Schedule (0)").props.className, "active");
+  assert.equal(tabButton(tree, "Schedule").props.className, "active");
   prep.props.preparation.onOpenFiles(); tree = h.render();
-  assert.equal(byId(tree, "job-files-forms").props.hidden, false);
+  assert.ok(component(tree, "TradeJobAnswersPanel").props.onAdd);
 });
 
 test("accepted planning does not fetch owner cost data for staff or protected jobs", () => {
@@ -200,7 +200,7 @@ test("email-capable staff can reach customer updates without SMS or financial ac
   const h = workspaceHarness({ initialTab: "messages", permissions: { canViewCustomers: true, canManageJobs: true, canSendSms: false, canViewQuotes: false, canViewInvoices: false } });
   const tree = h.render();
   assert.equal(tabButton(tree, "Messages").props.className, "active");
-  assert.match(text(tree), /Keep the customer informed/);
+  assert.match(text(tree), /Customer email/);
   assert.equal(component(tree, "TradeCustomerSmsPanel"), undefined);
   assert.equal(component(tree, "TradeCustomerDeliveryExceptions"), undefined);
 });
@@ -244,7 +244,7 @@ test("a lost record without server authority has no reopen action", () => {
   assert.equal(nodes(tree, node => node.type === "button" && text(node) === "Reopen opportunity").length, 0);
 });
 
-test("legacy Field entry opens Files and neither navigation menu retains Field or Forms tabs", () => {
+test("legacy Field entry opens Files and Forms replaces Answers in the job menu", () => {
   const h = workspaceHarness();
   const tree = h.render();
   assert.equal(tabButton(tree, "Files").props.className, "active");
@@ -256,7 +256,7 @@ test("legacy Field entry opens Files and neither navigation menu retains Field o
   const more = component(jobTabs(tree), "AccessibleMenu");
   labels.push(...more.props.children(() => {}).map(text));
   assert.ok(labels.includes("Files"));
-  for (const obsolete of ["Field work", "Field", "Assessment", "Forms", "Other forms"]) assert.ok(!labels.includes(obsolete), obsolete);
+  for (const obsolete of ["Field work", "Field", "Assessment", "Answers", "Other forms"]) assert.ok(!labels.includes(obsolete), obsolete);
 });
 
 test("switching file pages keeps the same rental editor and supporting forms mounted", () => {
@@ -267,14 +267,16 @@ test("switching file pages keeps the same rental editor and supporting forms mou
     useTradeBusinessFetch: () => async () => { throw new Error("Unexpected request"); },
   });
   let tree = h.render();
-  fileButton(tree, "Rental assessment").props.onClick();
+  tabButton(tree, "Forms").props.onClick();
+  component(h.render(), "TradeJobAnswersPanel").props.onOpen("rental:module-1");
   tree = h.render();
   assert.equal(byId(tree, "job-files-rental").props.hidden, false);
   const beforePicker = component(tree, "TradeRentalActivityPicker");
   pickerHooks.reset();
   const beforeEditor = component(renderPicker(beforePicker.props), "TradeRentalInspectionPanel");
   assert.ok(beforeEditor);
-  fileButton(tree, "Electrical and gas").props.onClick();
+  tabButton(tree, "Forms").props.onClick();
+  component(h.render(), "TradeJobAnswersPanel").props.onOpen("safety:safety-2");
   tree = h.render();
   assert.equal(byId(tree, "job-files-rental").props.hidden, true);
   assert.equal(component(tree, "TradeJobFormsPanel").props.page, "safety");
@@ -292,7 +294,7 @@ test("switching file pages keeps the same rental editor and supporting forms mou
 test("Files preserves staff visibility, commercial restrictions and imported read-only access", () => {
   const noEvidence = workspaceHarness({ permissions: { canViewFieldEvidence: false } }).render();
   assert.equal(tabButton(noEvidence, "Files"), undefined);
-  assert.equal(tabButton(noEvidence, "Answers"), undefined);
+  assert.equal(tabButton(noEvidence, "Forms"), undefined);
   assert.equal(component(workspaceHarness({ initialTab: "answers", permissions: { canViewFieldEvidence: false } }).render(), "TradeJobAnswersPanel"), undefined);
   assert.equal(component(noEvidence, "TradeRentalActivityPicker"), undefined);
   assert.equal(component(noEvidence, "TradeJobFormsPanel"), undefined);
@@ -321,17 +323,17 @@ test("Files preserves staff visibility, commercial restrictions and imported rea
   assert.ok(byId(owner, "field-work-plan"));
 });
 
-test("field checklist opens the Business forms page", () => {
+test("field checklist opens all job forms", () => {
   const h = workspaceHarness();
   assert.equal(byId(h.render(), "job-files-forms").props.hidden, true);
   const field = component(h.render(), "TradeFieldWorkPanel");
   const openChecklist = loadFunction(fieldPanel, "openChecklist", { onNavigate: field.props.onNavigate, setNavigationHint() {} });
   openChecklist("forms");
   const tree = h.render();
-  assert.equal(tabButton(tree, "Files").props.className, "active");
-  assert.equal(byId(tree, "job-files-forms").props.hidden, false);
+  assert.equal(tabButton(tree, "Forms").props.className, "active");
+  assert.ok(component(tree, "TradeJobAnswersPanel"));
   h.runFrames();
-  assert.deepEqual(h.scrolled.map(item => item.id), ["job-files-forms"]);
+  assert.deepEqual(h.scrolled.map(item => item.id), ["job-section-heading"]);
 });
 
 test("a work-plan blocker opens its disclosure before scrolling to the retained target", () => {
@@ -364,19 +366,21 @@ test("Files keeps field records and forms before the archive without a progress 
   assert.ok(!nodes(tree, node => node.type === "summary").map(text).includes("Time, sign-offs and uploads"), "Requirements are no longer hidden behind an unrelated records disclosure");
 });
 
-test("Answers is next to Files and opens only the job's read-only answer reader", () => {
+test("Forms opens the job list without edit rights for read-only staff", () => {
   const h = workspaceHarness({ initialTab: "files", permissions: { canViewFieldEvidence: true, canManageFieldEvidence: false } });
   const before = h.render();
   const labels = nodes(jobTabs(before), node => node.type === "button").map(text);
-  assert.equal(labels[labels.indexOf("Files") + 1], "Answers");
+  assert.equal(labels[labels.indexOf("Files") - 1], "Forms");
   assert.equal(component(before, "TradeJobAnswersPanel"), undefined);
-  tabButton(before, "Answers").props.onClick();
+  tabButton(before, "Forms").props.onClick();
   const after = h.render();
-  assert.equal(tabButton(after, "Answers").props.className, "active");
+  assert.equal(tabButton(after, "Forms").props.className, "active");
   assert.equal(component(after, "TradeJobAnswersPanel").props.workOrderId, "job-1");
   assert.equal(component(after, "TradeFieldWorkPanel"), undefined);
   const files = nodes(after, node => node.props?.["aria-label"] === "Job files and forms")[0];
-  assert.equal(files.props.hidden, true);
+  assert.equal(files.props.hidden, false);
+  assert.equal(component(after, "TradeJobAnswersPanel").props.canManage, false);
+  assert.equal(component(after, "TradeJobAnswersPanel").props.onAdd, undefined);
 });
 
 for (const [target, anchor] of [["rental-assessment", "job-files-rental"], ["activity-forms", "job-files-activity-records"]]) {
@@ -414,16 +418,12 @@ test("readiness assignment opens this job's schedule rather than the global Team
   assert.equal(schedule.props.variant, "job");
 });
 
-test("job next steps open forms directly without duplicate overview form buttons", () => {
-  const h = workspaceHarness({ initialTab: "summary" });
-  const before = h.render();
-  const nextSteps = nodes(before, node => node.props?.["aria-label"] === "Job next steps")[0];
-  const button = nodes(nextSteps, node => node.type === "button" && text(node) === "Forms and files")[0];
-  assert.ok(button);
-  button.props.onClick();
-  assert.equal(tabButton(h.render(), "Files").props.className, "active");
-  assert.equal(byId(h.render(), "job-files-forms").props.hidden, false);
-  assert.equal(nodes(before, node => node.type === "button" && text(node) === "Open forms").length, 0);
+test("overview has no duplicate form navigation and old answer links open Forms", () => {
+  const before = workspaceHarness({ initialTab: "summary" }).render();
+  assert.equal(nodes(before, node => node.type === "button" && text(node) === "Forms and files").length, 0);
+  const after = workspaceHarness({ initialTab: "answers" }).render();
+  assert.equal(tabButton(after, "Forms").props.className, "active");
+  assert.ok(component(after, "TradeJobAnswersPanel"));
 });
 
 test("restricted staff cannot follow a field shortcut into hidden commercial tabs", () => {
@@ -501,17 +501,29 @@ for (const kind of ["upload", "sign-off"]) {
 
 test("each file menu item opens one page while restricted staff cannot add forms", () => {
   const h = workspaceHarness({ initialTab: "files" });
-  for (const [label, id, page] of [
-    ["Files and reports", "archive"], ["Rental assessment", "rental"], ["Electrical and gas", "forms", "safety"],
-    ["Business forms", "forms", "business"], ["Add activity", "add-activity"], ["Add form", "forms", "library"], ["Field work", "field"],
-  ]) {
+  for (const [label, id] of [["Files and reports", "archive"], ["Field work", "field"]]) {
     fileButton(h.render(), label).props.onClick();
     const tree = h.render();
     assert.equal(fileButton(tree, label).props["aria-current"], "page");
-    const visible = ["archive", "rental", "forms", "field", "add-activity"].filter(key => byId(tree, "job-files-" + key)?.props.hidden === false);
-    assert.deepEqual(visible, [id], label);
+    assert.equal(byId(tree, "job-files-" + id).props.hidden, false);
+    assert.equal(byId(tree, "job-files-forms").props.hidden, true);
+    assert.equal(fileButton(tree, "Business forms"), undefined);
+  }
+  for (const [key, id, page] of [["rental:r1","rental"],["safety:g2","forms","safety"],["business:b1","forms","business"],
+    ["add","forms","library"],["activity","add-activity"]]) {
+    tabButton(h.render(), "Forms").props.onClick();
+    const list = component(h.render(), "TradeJobAnswersPanel").props;
+    if (key === "add") list.onAdd();
+    else if (key === "activity") list.onAddActivity();
+    else list.onOpen(key);
+    const tree = h.render();
+    assert.equal(component(tree, "TradeJobAnswersPanel"), undefined);
+    assert.equal(tabButton(tree, "Forms").props["aria-current"], "page");
+    const visible = ["archive", "rental", "forms", "field", "add-activity"].filter(name => byId(tree, "job-files-" + name)?.props.hidden === false);
+    assert.deepEqual(visible, [id], key);
     const forms = component(tree, "TradeJobFormsPanel");
     if (page) assert.equal(forms.props.page, page);
+    if (key.includes(":")) assert.equal(forms.props.target, key);
     assert.equal(forms.props.libraryOpen, page === "library");
   }
   const restricted = workspaceHarness({ initialTab: "files", permissions: { canViewFieldEvidence: true } }).render();
@@ -525,7 +537,7 @@ test("the job menu lives in the rail and a selected file survives page changes o
   skip: !browserPath && "No browser installed for layout checks",
 }, async () => {
   const props = workspaceHarness({ initialTab: "files" }).props;
-  const stubs = Object.keys(componentStubs(workspace, "JobDetail")).filter(name => name !== "TradeRentalActivityPicker");
+  const stubs = Object.keys(componentStubs(workspace, "JobDetail")).filter(name => name !== "TradeRentalActivityPicker" && name !== "TradeJobAnswersPanel");
   const bundle = await build({
     stdin: { loader: "tsx", resolveDir: process.cwd(), contents: `
       import React, {useState, useCallback, useEffect} from "react";
@@ -536,6 +548,8 @@ test("the job menu lives in the rail and a selected file survives page changes o
       const nextAppointmentSlot = () => "", lifecycleLabel = value => value, scheduleProposalKey = () => "";
       const jobCustomerBillingStatus = () => "", serviceLabels = {}, pipelineLabels = {}, workStageLabels = {}, registerStyles = {};
       ${stubs.map(name => "const " + name + " = () => null;").join("\n")}
+      const TradeJobAnswersPanel = ({onOpen}) => <><button onClick={() => onOpen("rental:r1")}>Rental assessment</button>
+        <button onClick={() => onOpen("safety:gas1")}>Gas</button></>;
       const TradeRentalActivityPicker = ({active}) => active && <input aria-label="Test photo" type="file"/>;
       ${declaration(workspace, "JobDetail").getText(workspace)}
       function Fixture(){
@@ -573,12 +587,15 @@ test("the job menu lives in the rail and a selected file survives page changes o
       };
       await page.locator(".tlink-job-menu .crm-job-tabs").waitFor({state: "attached"}).catch(error => assert.fail(errors.join(" ") || error.message));
       assert.equal(await page.locator(".crm-job-card nav").count(), 0);
-      await choose("Rental assessment");
+      await choose("Forms");
+      await page.getByRole("button",{name:"Rental assessment"}).click();
       const photo = page.getByLabel("Test photo");
       await photo.setInputFiles({name: "draft.jpg", mimeType: "image/jpeg", buffer: Buffer.from("pending")});
-      await choose("Electrical and gas");
+      await choose("Forms");
+      await page.getByRole("button",{name:"Gas",exact:true}).click();
       assert.equal(await photo.isVisible(), false);
-      await choose("Rental assessment");
+      await choose("Forms");
+      await page.getByRole("button",{name:"Rental assessment"}).click();
       assert.equal(await photo.isVisible(), true);
       assert.equal(await photo.evaluate(node => node.files[0]?.name), "draft.jpg");
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);

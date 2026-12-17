@@ -444,7 +444,7 @@ export function TradeQuickInvoicePanel({ user, workOrderId, customerName, jobTit
   }
   if (!invoice && !canManageInvoice) return <section className="crm-quick-invoice-panel"><header><div><span>TLink quick invoice</span><h4>No invoice created</h4><p>View only. A team member with invoice access can create this job&apos;s invoice.</p></div><strong>Not started</strong></header>{status && <p className="crm-status" role="status">{status}</p>}</section>;
   if (!invoice) return <section className="crm-quick-invoice-panel">
-    <header><div><span>TLink quick invoice</span><h4>Prepare invoice</h4><p>Add the work and price, then preview before sending.</p></div><strong>Not started</strong></header>
+    <header><div><h4>Prepare invoice</h4></div></header>
     {rebateOffer}
     <div className="crm-invoice-correction-lines">
       <div>
@@ -481,7 +481,7 @@ export function TradeQuickInvoicePanel({ user, workOrderId, customerName, jobTit
   );
   const draftDiscountCents = canApplyDiscounts ? toCents(draftDiscount) : invoice.discountCents;
   return <><section className="crm-quick-invoice-panel">
-    <header><div><span>TLink quick invoice</span><h4>{invoice.invoiceNumber}</h4><p>{reconciliationRequired ? "The email provider accepted a delivery, but TLink could not verify the matching issued record. Do not resend it." : providerAccepted ? `Submitted to the email provider ${new Date(invoice.sentAt).toLocaleString("en-AU", { dateStyle: "medium", timeStyle: "short" })}` : "Saved in this job and waiting to be submitted."}</p></div><strong>{reconciliationRequired ? "Reconciliation required" : invoice.status === "paid" ? "Paid" : invoice.status === "credited" ? "Credited" : providerAccepted ? "Issued" : "Needs attention"}</strong></header>
+    <header><div><h4>{invoice.invoiceNumber}</h4><p>{reconciliationRequired ? "The email provider accepted a delivery, but TLink could not verify the matching issued record. Do not resend it." : providerAccepted ? `Submitted to the email provider ${new Date(invoice.sentAt).toLocaleString("en-AU", { dateStyle: "medium", timeStyle: "short" })}` : "Saved in this job and waiting to be submitted."}</p></div><strong>{reconciliationRequired ? "Reconciliation required" : invoice.status === "paid" ? "Paid" : invoice.status === "credited" ? "Credited" : providerAccepted ? "Issued" : "Needs attention"}</strong></header>
     {rebateOffer}
     <div className="crm-quick-invoice-lines">{invoice.lines.map((line) => <div key={line.lineId}><span>{line.description}<small>{line.taxCode === "gst" ? "GST added" : "GST-free"}</small></span><strong>{money(line.subtotalCents)}</strong></div>)}</div>
     <dl>

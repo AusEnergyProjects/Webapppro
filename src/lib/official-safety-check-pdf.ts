@@ -181,8 +181,15 @@ export async function renderOfficialSafetyCheckPdf(record: SafetyCheckRecord, as
     }
     y -= 5;
   };
-  if (continuation.length) {
+  if (continuation.length || record.amendment) {
     line(record.recordNumber, true);
+    if (record.amendment) {
+      const { number, sourceNumber, assessmentDate } = record.amendment;
+      const localDate = (value: string) => new Intl.DateTimeFormat('en-AU', { dateStyle: 'medium', timeZone: 'Australia/Melbourne' }).format(new Date(value));
+      line(`Revision ${number} of ${sourceNumber}`, true);
+      line(`Assessment completed   ${localDate(assessmentDate)}`);
+      line(`Revision completed   ${localDate(record.completedAt)}`);
+    }
     if (visual) line(record.form.reviewNotes[0]);
     else line('Property: ' + record.answers.property_address);
     for (const [index, item] of continuation.entries()) {

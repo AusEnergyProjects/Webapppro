@@ -62,7 +62,7 @@ function currentAccess(access:TeamAccess,write:boolean) {
     AND ((m.job_scope='team' AND NOT EXISTS(SELECT 1 FROM trade_crew_members restriction WHERE restriction.owner_uid=m.owner_uid AND restriction.member_id=m.id)) OR ${jobMemberSql("w","m.id")}))`,
     values:[access.memberId,write?1:0,access.actorUid,access.fieldSessionId||"",access.actorUid,access.fieldSessionId||"",stamp()]};
 }
-async function scope(access:TeamAccess,workOrderId:string,mutate=false,allowClosed=false) {
+async function scope(access:TeamAccess,workOrderId:string,mutate=false,allowClosed=false,amending=false) {
   if (!(mutate ? access.canManageFieldEvidence : access.canViewFieldEvidence)) fail("SAFETY_CHECK_ACCESS_REQUIRED","Your access does not include this assessment.",403);
   const db=getD1();
   const guard=currentAccess(access,mutate);
@@ -70,7 +70,7 @@ async function scope(access:TeamAccess,workOrderId:string,mutate=false,allowClos
     AND w.record_status='active' AND w.partner_type='installer' AND ${guard.sql}`)
     .bind(identifier(workOrderId),access.ownerUid,...guard.values).first<{id:string;stage:string;revision:number;is_victorian_site:number}>();
   if(!job)fail("SAFETY_CHECK_ACCESS_REQUIRED","Your current business or job access does not include this assessment.",403);
-  if (mutate && !allowClosed && ["imported","cancelled","completed"].includes(job.stage)) fail("SAFETY_CHECK_JOB_LOCKED","Start an active job before changing this assessment.");
+  if (mutate && !allowClosed && (["imported","cancelled"].includes(job.stage) || job.stage==="completed" && !amending)) fail("SAFETY_CHECK_JOB_LOCKED","Start an active job before changing this assessment.");
   if (mutate && !allowClosed && !job.is_victorian_site) fail("SAFETY_CHECK_JURISDICTION_REQUIRED","The official safety check requires a current Victorian service address and an accessible job customer.",400);
   return job;
 }
@@ -116,7 +116,15 @@ async function parse(row:Row):Promise<SafetyCheckRecord> {
       ||name(credential.assessorName)!==name(answers.inspector_name)||String(credential.credentialNumber||"").trim().toUpperCase()!==String(answers.inspector_licence||"").trim().toUpperCase()
       ||!text(credential.supportingFileSha256)||!/^[a-f0-9]{64}$/.test(credential.supportingFileSha256))fail("SAFETY_CHECK_INTEGRITY","The inspector credential audit is invalid.");
   }
-  return {id:row.id,ownerUid:row.owner_uid,workOrderId:row.work_order_id,kind:row.kind,recordNumber:value.recordNumber,revision:Number(row.revision),status:value.status,
+  const revision=value.amendment;
+  let amendment:SafetyCheckRecord["amendment"];
+  if(revision!==undefined) {
+    if(!object(revision)||!text(revision.sourceId)||!text(revision.sourceNumber)||!text(revision.assessmentDate)
+      ||!Number.isFinite(Date.parse(revision.assessmentDate))||typeof revision.number!=="number"||!Number.isSafeInteger(revision.number)||revision.number<1)
+      fail("SAFETY_CHECK_INTEGRITY","The revision history could not be verified.");
+    amendment={sourceId:revision.sourceId,sourceNumber:revision.sourceNumber,assessmentDate:revision.assessmentDate,number:revision.number};
+  }
+  return {...(amendment?{amendment}:{}),id:row.id,ownerUid:row.owner_uid,workOrderId:row.work_order_id,kind:row.kind,recordNumber:value.recordNumber,revision:Number(row.revision),status:value.status,
     form,formSha256:activityHash(form),answers,evidence,signatures,signerDefaults:{customer:value.signerDefaults.customer,technician:value.signerDefaults.technician},
     createdAt:value.createdAt,updatedAt:value.updatedAt,completedAt:value.completedAt};
 }
@@ -201,6 +209,40 @@ export async function startSafetyCheckRecord(access:TeamAccess,workOrderId:strin
   if(!saved)fail("SAFETY_CHECK_REVISION_CONFLICT","This job changed. Open the safety check again.");
   await scope(access,workOrderId);return parse(saved);
 }
+export async function reviseSafetyCheck(access:TeamAccess,sourceId:string,baseRevision:number) {
+  const {record:source,row}=await stored(access,sourceId);
+  const {workOrderId,ownerUid,kind}=source;
+  const job=await scope(access,workOrderId,true,false,true);
+  if(source.status!=="complete" || source.revision!==baseRevision)
+    fail("SAFETY_CHECK_REVISION_CONFLICT","Choose the latest completed safety check.");
+  const db=getD1(),guard=currentAccess(access,true);
+  await ensureSafetyCheckSchemaGuards(db);
+  const id=crypto.randomUUID(),now=stamp();
+  const draft=createSafetyCheckDraft({id,ownerUid,workOrderId,kind,form:source.form,createdAt:now,
+    answers:source.answers,customerName:source.signerDefaults.customer});
+  draft.amendment={sourceId,sourceNumber:source.recordNumber,number:(source.amendment?.number||0)+1,
+    assessmentDate:source.amendment?.assessmentDate || String(source.answers.inspection_date || source.completedAt)};
+  draft.evidence=source.evidence;
+  const payload=activityCanonical(draft);
+  // Allocate the instance and test the parent in the same write. Two editors cannot fork an issued record.
+  await db.prepare(`INSERT INTO trade_safety_checks(id,work_order_id,owner_uid,kind,instance,revision,status,payload,payload_sha256,actor_uid,created_at,updated_at)
+    SELECT ?,w.id,w.firebase_uid,parent.kind,
+      (SELECT max(instance)+1 FROM trade_safety_checks WHERE owner_uid=w.firebase_uid AND work_order_id=w.id AND kind=parent.kind),
+      1,'draft',?,?,?,?,? FROM trade_work_orders w JOIN trade_safety_checks parent
+      ON parent.owner_uid=w.firebase_uid AND parent.work_order_id=w.id
+    WHERE w.id=? AND w.firebase_uid=? AND w.revision=? AND w.record_status='active' AND w.partner_type='installer'
+      AND w.stage NOT IN ('cancelled','imported') AND ${guard.sql} AND ${VICTORIAN_SERVICE_SITE_SQL}
+      AND parent.id=? AND parent.status='complete' AND parent.payload_sha256=?
+      AND NOT EXISTS (SELECT 1 FROM trade_safety_checks child WHERE child.owner_uid=w.firebase_uid AND child.work_order_id=w.id
+        AND json_extract(child.payload,'$.amendment.sourceId')=parent.id)`)
+    .bind(id,payload,activityHash(payload),access.actorUid,now,now,workOrderId,ownerUid,job.revision,...guard.values,sourceId,row.payload_sha256).run();
+  const saved=await db.prepare(`SELECT * FROM trade_safety_checks WHERE owner_uid=? AND work_order_id=?
+    AND json_extract(payload,'$.amendment.sourceId')=?`).bind(ownerUid,workOrderId,sourceId).first<Row>();
+  if(!saved||saved.status!=="draft")fail("SAFETY_CHECK_REVISION_CONFLICT","Open the latest revision from Forms.");
+  await scope(access,workOrderId,true,false,true);
+  return parse(saved);
+}
+
 export function safetyCheckCompletion(record:SafetyCheckRecord) {
   const missing:SafetyCheckPresentation["missing"]=activityMissing(record);
   const answered=(key:string)=>typeof record.answers[key]==="string"&&String(record.answers[key]).trim().length>0;
@@ -323,7 +365,7 @@ async function replay(access:TeamAccess,id:string,key:string,operation:Mutation,
 }
 async function commit(access:TeamAccess,previous:SafetyCheckRecord,next:SafetyCheckRecord,operation:Mutation,key:string,requestHash:string,
   pdf?:{key:string;hash:string;size:number},deliverTo?:Awaited<ReturnType<typeof recipients>>,credential?:RentalCredentialSnapshot) {
-  const db=getD1();await ensureSafetyCheckSchemaGuards(db);await scope(access,previous.workOrderId,true);
+  const db=getD1();await ensureSafetyCheckSchemaGuards(db);await scope(access,previous.workOrderId,true,false,Boolean(previous.amendment));
   next={...next,revision:previous.revision+1,updatedAt:operation==="complete"?next.updatedAt:stamp()};const payload=activityCanonical(next),hash=activityHash(payload);
   const guard=currentAccess(access,true);
   const credentialSql=credential?` AND EXISTS(SELECT 1 FROM trade_team_member_credentials credential
@@ -339,7 +381,8 @@ async function commit(access:TeamAccess,previous:SafetyCheckRecord,next:SafetyCh
     credential.supportingFileSha256,credential.supportingFileRecordedAt,credential.assessorName]:[];
   const update=db.prepare(`UPDATE trade_safety_checks SET revision=?,status=?,payload=?,payload_sha256=?,actor_uid=?,updated_at=?,completed_at=?,pdf_object_key=?,pdf_sha256=?,pdf_size_bytes=?,credential_snapshot=?
     WHERE id=? AND owner_uid=? AND revision=? AND status='draft' AND EXISTS(SELECT 1 FROM trade_work_orders w WHERE w.id=work_order_id AND w.firebase_uid=owner_uid
-      AND w.record_status='active' AND w.stage NOT IN ('imported','cancelled','completed') AND ${guard.sql} AND ${VICTORIAN_SERVICE_SITE_SQL})${credentialSql}`).bind(next.revision,next.status,payload,hash,access.actorUid,next.updatedAt,next.completedAt,pdf?.key||"",pdf?.hash||"",pdf?.size||0,
+      AND w.record_status='active' AND w.stage NOT IN ('imported','cancelled') AND (w.stage<>'completed' OR json_type(trade_safety_checks.payload,'$.amendment')='object')
+      AND ${guard.sql} AND ${VICTORIAN_SERVICE_SITE_SQL})${credentialSql}`).bind(next.revision,next.status,payload,hash,access.actorUid,next.updatedAt,next.completedAt,pdf?.key||"",pdf?.hash||"",pdf?.size||0,
         credential?activityCanonical(credential):"{}",previous.id,access.ownerUid,previous.revision,...guard.values,...credentialValues);
   const statements=[update,db.prepare(`INSERT OR IGNORE INTO trade_safety_check_mutations(record_id,owner_uid,request_key,actor_uid,operation,base_revision,result_revision,request_sha256,record_sha256,created_at)
     SELECT id,owner_uid,?,?,?,?,?,?,?,? FROM trade_safety_checks WHERE id=? AND owner_uid=? AND revision=? AND payload_sha256=? AND actor_uid=?`)
@@ -390,7 +433,12 @@ export async function signSafetyCheckDeclaration(access:TeamAccess,id:string,bas
 }
 export async function readSafetyCheckEvidence(access:TeamAccess,id:string,evidenceId:string) {
   const record=await readSafetyCheckRecord(access,id),item=record.evidence.find(item=>item.id===evidenceId);
-  if(!item||!item.objectKey.startsWith(`safety-checks/${access.ownerUid}/${id}/evidence/`))fail("SAFETY_CHECK_EVIDENCE_NOT_FOUND","This attachment was not found.",404);
+  // Inherited files must match the immutable parent on this job.
+  const own=item?.objectKey.startsWith(`safety-checks/${access.ownerUid}/${id}/evidence/`);
+  const parent=item && record.amendment && !own ? await readSafetyCheckRecord(access,record.amendment.sourceId) : null;
+  const inherited=item && parent && parent.status==="complete" && parent.workOrderId===record.workOrderId
+    && parent.evidence.some(source=>source.id===item.id && source.objectKey===item.objectKey && source.sha256===item.sha256);
+  if(!item||(!inherited&&!own))fail("SAFETY_CHECK_EVIDENCE_NOT_FOUND","This attachment was not found.",404);
   const object=await bucket().get(item.objectKey);if(!object)fail("SAFETY_CHECK_EVIDENCE_UNAVAILABLE","This attachment is unavailable.",503);
   const bytes=new Uint8Array(await object.arrayBuffer());if(bytes.length!==item.size||activityHash(bytes)!==item.sha256)fail("SAFETY_CHECK_EVIDENCE_INTEGRITY","This attachment failed its integrity check.");
   return {bytes,contentType:item.contentType,fileName:item.fileName};
@@ -416,7 +464,7 @@ export async function uploadSafetyCheckEvidence(access:TeamAccess,id:string,base
     capturedAt:"",uploadedAt:now,latitude:null,longitude:null,accuracy:null,metadataOrigin:"file_upload"};
   const next={...previous,evidence:[...previous.evidence,item]};
   signedScope(previous,next);
-  await scope(access,previous.workOrderId,true);await bucket().put(objectKey,bytes,{httpMetadata:{contentType},customMetadata:{sha256:item.sha256,assessmentId:id}});
+  await scope(access,previous.workOrderId,true,false,Boolean(previous.amendment));await bucket().put(objectKey,bytes,{httpMetadata:{contentType},customMetadata:{sha256:item.sha256,assessmentId:id}});
   try{return await commit(access,previous,next,"upload",key,hash);}catch(error){
     const retained=await getD1().prepare("SELECT 1 FROM trade_safety_checks assessment,json_each(assessment.payload,'$.evidence') evidence WHERE assessment.id=? AND assessment.owner_uid=? AND json_extract(evidence.value,'$.objectKey')=?")
       .bind(id,access.ownerUid,objectKey).first();
@@ -429,7 +477,7 @@ export async function completeSafetyCheckRecordWithProgress(access:TeamAccess,id
   if(duplicate){const jobProgress=await reconcileTradeFormJobProgress(access,duplicate.workOrderId,{afterSave:true});await retrySafetyCheckDelivery(access,id);return {record:duplicate,jobProgress};}
   const previous=await readSafetyCheckRecord(access,id);expected(previous,baseRevision);
   const completion=safetyCheckCompletion(previous);if(!completion.ready)fail("SAFETY_CHECK_INCOMPLETE",`Complete the required assessment items: ${completion.missing.map(item=>item.label).join("; ")}`);
-  await scope(access,previous.workOrderId,true);
+  await scope(access,previous.workOrderId,true,false,Boolean(previous.amendment));
   const assets=new Map<string,Uint8Array>();for(const item of previous.evidence)assets.set(item.id,(await readSafetyCheckEvidence(access,id,item.id)).bytes);
   const now=stamp(),next:SafetyCheckRecord={...previous,status:"complete",completedAt:now,revision:previous.revision+1,updatedAt:now};
   const credential=await currentSafetyCheckCredential(access,previous,now);

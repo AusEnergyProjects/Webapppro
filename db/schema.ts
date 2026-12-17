@@ -2839,6 +2839,26 @@ export const tradeDataImportRows = sqliteTable("trade_data_import_rows", {
   index("trade_data_import_rows_target_idx").on(table.firebaseUid, table.targetEntityType, table.targetEntityId),
 ]);
 
+export const tradeJobFormRemovals = sqliteTable("trade_job_form_removals", {
+  ownerUid: text("owner_uid").notNull(),
+  workOrderId: text("work_order_id").notNull(),
+  formKey: text("form_key").notNull(),
+  actorUid: text("actor_uid").notNull(),
+  removedAt: text("removed_at").notNull(),
+}, (table) => [primaryKey({ columns: [table.ownerUid, table.workOrderId, table.formKey] })]);
+
+export const tradeJobFormRevisions = sqliteTable("trade_job_form_revisions", {
+  ownerUid: text("owner_uid").notNull(),
+  workOrderId: text("work_order_id").notNull(),
+  formId: text("form_id").notNull(),
+  revision: integer("revision").notNull(),
+  answers: text("answers").notNull(),
+  actorUid: text("actor_uid").notNull(),
+  completedAt: text("completed_at").notNull(),
+}, (table) => [primaryKey({ columns: [table.ownerUid, table.workOrderId, table.formId, table.revision] }),
+  check("positive_revision", sql`revision > 0`),
+  check("object_answers", sql`json_valid(answers) AND json_type(answers) = 'object'`)]);
+
 export const tradeJobForms = sqliteTable("trade_job_forms", {
   id: text("id").primaryKey(),
   workOrderId: text("work_order_id").notNull(),

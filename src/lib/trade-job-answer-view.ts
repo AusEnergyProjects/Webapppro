@@ -9,7 +9,7 @@ export type JobAnswerRow = {
 export type JobAnswerSection = { key: string; title: string; rows: JobAnswerRow[]; emptyMessage?: string };
 export type JobAnswerForm = {
   key: string; title: string; source: string; status: string; version?: number;
-  recordedAt?: string; sections: JobAnswerSection[]; emptyMessage?: string;
+  removalKey?: string; recordedAt?: string; sections: JobAnswerSection[]; emptyMessage?: string;
 };
 
 export function jobAnswerValue(value: unknown, labels: Readonly<Record<string, string>> = {}, unit = ''): string {

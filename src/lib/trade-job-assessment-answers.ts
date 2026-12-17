@@ -24,7 +24,7 @@ type AssessmentFinding = {
   details?: Record<string, unknown>;
 };
 export type RentalInspectionAnswerPayload = {
-  inspection?: { id: string; status: string };
+  inspection?: { id: string; originalId?: string; status: string };
   modules?: Array<{
     id: string; title: string; status: string; templateVersion?: number; completedAt?: string; updatedAt?: string;
     template: { assessmentScope?: string; templateVersion?: number; metadataFields: AssessmentField[];
@@ -164,7 +164,7 @@ export function rentalInspectionAnswers(payload: RentalInspectionAnswerPayload):
       }
       sections.push({ key: section.key, title: section.title, rows });
     }
-    return { key: `rental:${module.id}`, title: module.title, source: 'Rental assessment',
+    return { key: `rental:${module.id}`, removalKey: `rental:${inspection.originalId || inspection.id}`, title: module.title, source: 'Rental assessment',
       status: module.status === 'complete' ? 'Complete' : humanize(module.status),
       version: module.templateVersion || module.template.templateVersion, recordedAt: module.completedAt || module.updatedAt, sections };
   });

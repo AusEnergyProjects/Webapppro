@@ -412,6 +412,16 @@ test("saved rental, PIESA and official safety choices create their actual canoni
   }
 });
 
+test("adding another check counts only instances of the selected kind", async () => {
+  const h = savedPanel({ libraryOpen: true, respond: async (url, init) => Response.json(
+    url.startsWith("/api/trade-safety-checks?") ? { ok: true, records: [{kind:"gas"},{kind:"electrical"},{kind:"gas"}] }
+      : init?.method === "POST" ? {ok:true} : {ok:true,templates:[],forms:[]}) });
+  const tree = await h.settle();
+  await libraryIn(tree).props.onSelect({...formOption(gasSelection), added:true}, 9);
+  assert.deepEqual(JSON.parse(h.requests[2].init.body), {action:"start",kind:"gas",instance:3,workOrderId:"saved-job"});
+  assert.equal(h.changes, 1);
+});
+
 test("saved Creditex selection attaches with exact revision then opens its actual worker form", async () => {
   const selection = { ...creditexSelection, variantId: "residential_variant" };
   const h = savedPanel({ libraryOpen: true, respond: async (url, init) => Response.json(init?.method === "GET" || url.startsWith("/api/trade-job-forms?")

@@ -93,7 +93,7 @@ async function setup(browser, width, bundle) {
       case "/api/trade-team/work-packs": result = { ok: true, instances: [] }; break;
       case "/api/trade-rental-inspections": result = rental; break;
       case "/api/field/job-activities": result = { ok: true, revision: 1, canAdd: false, rentalModules: [{ id: "minimum_standards", title: assessmentModule.title, added: true, unavailableReason: "" }] }; break;
-      case "/api/trade-job-forms": result = { ok: true, templates: [], forms: [] }; break;
+      case "/api/trade-job-forms": result = { ok: true, templates: [], forms: [], removed: [] }; break;
       case "/api/trade-safety-checks": result = { ok: true, records: [], canManage: false }; break;
       case "/api/trade-job-quote-photos": result = { ok: true, acceptedPhotos: [] }; break;
       case "/api/trade-swms": result = { ok: true, record: null, available: false, capabilities: { canEdit: false, canSign: false, reason: "No SWMS has been added to this job." } }; break;
@@ -130,8 +130,12 @@ test("admin row opens the shared read-only job, all support tabs work at desktop
       await page.screenshot({ path: path.join(process.env.ADMIN_SUPPORT_SCREENSHOTS, `${name}-${width}.png`), fullPage: true });
     };
     await screenshot("overview");
-    for (const [tab, text] of [["Files", "RI-SYNTHETIC"], ["Answers", "Synthetic fixture condition"], ["Quote", "Q-SYNTHETIC"], ["Invoice", "INV-SYNTHETIC"], ["Schedule", "Synthetic inspection appointment"], ["Review", "Synthetic saved review note"], ["Messages", "Synthetic saved customer message"]]) {
+    for (const [tab, text] of [["Files", "RI-SYNTHETIC"], ["Forms", "Synthetic fixture condition"], ["Quote", "Q-SYNTHETIC"], ["Invoice", "INV-SYNTHETIC"], ["Schedule", "Synthetic inspection appointment"], ["Review", "Synthetic saved review note"], ["Messages", "Synthetic saved customer message"]]) {
       await page.getByRole("button", { name: tab === "Schedule" ? /^Schedule \(/ : tab, exact: true }).click();
+      if (tab === "Forms") {
+        assert.equal(await page.getByRole("button", {name:/^(Add form|Remove|Edit|Restore)$/}).count(), 0);
+        await page.getByRole("button", {name:"View", exact:true}).first().click();
+      }
       if (tab === "Messages") await page.getByText("Text messages", { exact: true }).click();
       await page.getByText(text, { exact: false }).first().waitFor().catch(async error => { throw new Error(`${tab}: ${error.message}\n${JSON.stringify(f.errors)}\n${await page.locator('body').innerText()}`); });
       if (tab === "Files") await page.getByRole("region", { name: "Job files", exact: true }).getByText("Synthetic evidence photo", { exact: true }).waitFor().catch(async error => { throw new Error(`${error.message}\n${JSON.stringify(f.errors)}\n${await page.locator('body').innerText()}`); });
@@ -145,7 +149,7 @@ test("admin row opens the shared read-only job, all support tabs work at desktop
       if (tab === "Quote") { assert.equal(await page.getByRole("button", { name: "View complete PDF", exact: true }).isVisible(), true); assert.equal(await page.getByRole("button", { name: "Add included line", exact: true }).count(), 0); assert.equal(await page.locator(".trade-quote-validation-summary").count(), 0); }
       assert.equal(await page.getByRole("button", { name: /^(Save|Send|Add task|Add note|Pass$|Correction required$|Ask Wattzun|Start timer|Create share link|Email report|Revoke|Mark as paid)/ }).count(), 0, `${tab} must not expose mutation controls`);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${tab} overflows at ${width}px`);
-      if (["Files", "Answers", "Quote", "Invoice"].includes(tab)) await screenshot(tab.toLowerCase());
+      if (["Files", "Forms", "Quote", "Invoice"].includes(tab)) await screenshot(tab.toLowerCase());
     }
     for (const [tab, text] of [["Tasks", "Synthetic follow-up task"], ["Notes", "Synthetic saved support note"]]) {
       await page.locator(".crm-job-more > button").click();

@@ -44,6 +44,7 @@ const create = extras => ({ action: 'create_scheduled_job', customerMode: 'new',
 
 function fixture(t, accessPatch = {}, options = {}) {
   const sql = new DatabaseSync(':memory:'); t.after(() => sql.close()); installEmptyTradeCrews(sql);
+  sql.exec(read("drizzle/0266_trade_job_form_history.sql"));
   const tables = {
     trade_accounts: 'firebase_uid address_state',
     trade_crm_customers: 'id firebase_uid customer_number customer_type first_name last_name business_name business_number email phone address_line_1 address_line_2 suburb address_state postcode tags private_notes record_status created_at updated_at',
