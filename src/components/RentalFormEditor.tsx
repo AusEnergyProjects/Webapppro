@@ -100,7 +100,7 @@ export function RentalFormEditor({ api, actorMode, onDirtyChange }: Props) {
           </optgroup>)}
         </select></label>
       </div>
-      {term && <div role="status">{matches.length ? `${matches.length} matching questions` : "No matches. Try a different search."}
+      {term && <div role="status">{matches.length ? `${matches.length} matching question${matches.length === 1 ? "" : "s"}` : "No matches. Try a different search."}
         <button type="button" onClick={() => setSearch("")}>Clear search</button>
       </div>}
       <div className={styles.masterRowActions}>

@@ -158,6 +158,7 @@ export function TLinkCommandCentre({ user, partnerType, features, onNavigate }: 
   }, [activeIndex, resultKey]);
 
   function close() {
+    dialogRef.current?.close();
     setOpen(false);
     setLoading(false);
     setStatus("");

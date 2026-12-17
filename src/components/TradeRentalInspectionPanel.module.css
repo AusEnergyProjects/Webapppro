@@ -484,3 +484,9 @@
 @media (max-width: 780px) {
   .sectionLayout { scroll-margin-block-start: calc(var(--trade-business-bar-height, 0px) + 76px); }
 }
+.workspace .itemForm .outcomes label > span,
+.workspace .itemForm label > span,
+.workspace .evidenceArea label > span { font-size: 14px; line-height: 1.45; }
+@media (max-width: 780px) {
+  .workspace .itemForm :is(select, textarea, input:not([type="radio"], [type="checkbox"], [type="file"])) { font-size: 16px; }
+}

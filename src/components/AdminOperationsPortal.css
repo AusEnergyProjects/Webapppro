@@ -538,3 +538,17 @@
 .admin-shell.admin-workspace[data-portal-mode="night"] { color-scheme: dark; }
 .admin-workspace[data-portal-theme] .admin-content :is(input, select, textarea) { background: var(--portal-input); border-color: var(--portal-line-strong); color: var(--portal-ink); }
 .admin-workspace[data-portal-theme] .admin-content input::placeholder, .admin-workspace[data-portal-theme] .admin-content textarea::placeholder { color: var(--portal-muted); }
+
+.admin-workspace[data-portal-theme] :is(.admin-performance-summary, .admin-performance-slo, .admin-performance-plans article, .admin-choice-row label) {
+  background: var(--portal-soft);
+  border-color: var(--portal-line);
+  color: var(--portal-ink);
+}
+.admin-workspace[data-portal-theme] :is(.admin-performance-summary small, .admin-performance-slo small, .admin-performance-slo span, .admin-performance-plans code) {
+  color: var(--portal-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.admin-workspace[data-portal-theme] .admin-performance-slo .attention { color: var(--portal-warning-ink, var(--portal-ink)); }
+.admin-workspace[data-portal-theme] .admin-skip-link { color: var(--portal-ink); }
+.admin-workspace[data-portal-theme] .admin-form-template-builder button.primary { background: #086548; color: white; }

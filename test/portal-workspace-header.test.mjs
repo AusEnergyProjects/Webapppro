@@ -258,3 +258,25 @@ test("a save response from the previous member never changes the newly signed-in
   assert.equal(h.updated.length, 0);
   h.cleanup();
 });
+
+test("the phone account menu closes on Escape and after a settings or profile selection", () => {
+  const h = headerHarness();
+  let tree = h.render();
+  assert.equal(button(tree, "Account").props["aria-expanded"], false);
+  button(tree, "Account").props.onClick();
+  tree = h.render();
+  assert.equal(button(tree, "Close").props["aria-expanded"], true);
+  nodes(tree, node => node.props?.className === "actions")[0].props.onKeyDown({ key: "Escape" });
+  tree = h.render();
+  assert.equal(button(tree, "Account").props["aria-expanded"], false);
+  assert.equal(h.calls.focus, 1);
+  button(tree, "Account").props.onClick();
+  labelled(h.render(), "Workspace settings").props.onClick();
+  assert.equal(h.calls.settings, 1);
+  assert.equal(button(h.render(), "Account").props["aria-expanded"], false);
+  button(h.render(), "Account").props.onClick();
+  nodes(h.render(), node => node.type === "button" && text(node).trim() === "My profile")[0].props.onClick();
+  assert.equal(h.calls.profile, 1);
+  assert.equal(button(h.render(), "Account").props["aria-expanded"], false);
+  h.cleanup();
+});

@@ -197,7 +197,8 @@ html[data-tlink-colour-mode="night"] .trade-portal-shell .crm-nav button {
 }
 
 html[data-tlink-colour-mode="night"] .trade-portal-shell .crm-nav button.active {
-  color: var(--trade-accent-readable);
+  background: var(--trade-accent-soft);
+  color: var(--trade-accent-soft-ink);
 }
 
 html[data-tlink-colour-mode="night"] .trade-portal-shell .crm-privacy-line strong {

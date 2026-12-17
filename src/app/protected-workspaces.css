@@ -839,15 +839,15 @@
 .crm-form-library > label { display: grid; font-size: .65rem; font-weight: 750; gap: 6px; margin: 12px 0 8px; }
 .crm-form-library input[type="search"] { background: var(--trade-surface-raised, #fff); border: 1px solid var(--trade-line, #d5e3de); border-radius: 8px; color: var(--trade-ink, var(--color-aea-ink)); font-size: .7rem; min-height: 42px; padding: 10px; width: 100%; }
 .crm-form-library > label + div { display: flex; flex-wrap: wrap; gap: 6px; }
-.crm-form-library > div:last-child > section { display: grid; gap: 6px; }
-.crm-form-library > div:last-child h4 { font-size: .72rem; margin: 10px 0 2px; }
-.crm-form-library > div:first-child, .crm-active-forms > header { align-items: center; display: flex; font-size: .56rem; justify-content: space-between; }
+.crm-form-library > div:last-child > section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.crm-form-library > div:last-child h4 { font-size: 16px; margin: 10px 0 2px; }
+.crm-form-library > div:first-child, .crm-active-forms > header { align-items: center; display: flex; font-size: 14px; justify-content: space-between; }
 .crm-form-library > div:first-child span, .crm-active-forms > header span { color: var(--color-aea-muted); }
-.crm-form-library > div:last-child { display: grid; gap: 6px; margin-top: 8px; }
+.crm-form-library > div:last-child { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-top: 8px; }
 .crm-form-library article { align-items: center; background: #fff; border: 1px solid #d5e3de; border-radius: 9px; display: flex; gap: 12px; justify-content: space-between; padding: 9px; }
-.crm-form-library article span { color: var(--color-aea-green-dark); display: block; font-size: .48rem; font-weight: 850; text-transform: uppercase; }
-.crm-form-library article strong { color: var(--color-aea-ink); display: block; font-size: .6rem; margin-top: 2px; }
-.crm-form-library article p, .crm-form-library article small { color: var(--color-aea-muted); display: block; font-size: .51rem; line-height: 1.4; margin: 2px 0 0; }
+.crm-form-library article span { color: var(--color-aea-green-dark); display: block; font-size: 12px; font-weight: 850; text-transform: uppercase; }
+.crm-form-library article strong { color: var(--color-aea-ink); display: block; font-size: 15px; line-height: 1.4; margin-top: 2px; }
+.crm-form-library article p, .crm-form-library article small { color: var(--color-aea-muted); display: block; font-size: 14px; line-height: 1.4; margin: 2px 0 0; }
 .crm-form-library button, .crm-job-form-actions button { background: #fff; border: 1px solid #9fc8b8; border-radius: 7px; color: #174f3e; cursor: pointer; flex: 0 0 auto; font-size: .52rem; font-weight: 850; padding: 7px 9px; }
 .crm-form-library button:disabled { cursor: default; opacity: .55; }
 .crm-active-forms { display: grid; gap: 7px; }
@@ -2690,7 +2690,11 @@ html[data-tlink-colour-mode="night"] :is(.tlink-call-dock,.tlink-call-buttons) {
   scroll-padding-block: 6px;
 }
 .trade-portal-shell .crm-form-library :is(article, article > div) { min-width: 0; overflow-wrap: anywhere; }
-.trade-portal-shell .crm-form-library article > button { min-height: 44px; }
+.trade-portal-shell .crm-form-library button { max-width: 100%; min-height: 44px; white-space: normal; overflow-wrap: anywhere; }
+.trade-portal-shell .crm-form-library > label > span { font-size: 14px; }
+.trade-portal-shell .crm-field-summary article span { color: var(--trade-muted); font-size: 13px; }
+html:not([data-tlink-colour-mode="night"]) .trade-portal-shell :is(.crm-page-heading, .crm-section-heading, .crm-field-card > header) > div > span { color: #116749; }
+.trade-portal-shell .crm-field-secondary .btn:disabled { background: var(--trade-surface-soft); color: var(--trade-muted); border: 1px solid var(--trade-line); opacity: 1; cursor: not-allowed; }
 .trade-portal-shell .crm-job-card-header, .trade-portal-shell .crm-job-card-header > div { min-width: 0; overflow-wrap: anywhere; }
 .trade-portal-shell .crm-photo-proof-readiness header span { color: var(--trade-accent-readable, #116749); }
 .trade-portal-shell :is(.crm-field-form, .crm-field-records) button:not(:disabled) { background: #087452; color: white; }
@@ -2747,6 +2751,7 @@ html:not([data-tlink-colour-mode="night"]) .trade-portal-shell :is(.crm-page-hea
     scroll-margin-block-start: calc(var(--trade-business-bar-height, 0px) + 76px);
   }
   .trade-portal-shell .crm-job-card-header { padding: 12px; gap: 10px; }
+  .trade-portal-shell .crm-form-library article { flex-direction: column; align-items: stretch; gap: 8px; }
   .trade-portal-shell .crm-form-library > div:first-child { flex-wrap: wrap; gap: 4px 12px; }
   .trade-portal-shell .crm-form-library input[type="search"], .trade-portal-shell .tlink-command-input input { font-size: 16px; }
 }
@@ -2763,7 +2768,7 @@ html:not([data-tlink-colour-mode="night"]) .trade-portal-shell :is(.crm-page-hea
     display: flex; align-items: center; flex-wrap: wrap; gap: 8px; width: 100%;
   }
   .trade-portal-shell .crm-job-tabs {
-    grid-template-columns: repeat(auto-fit, minmax(min(102px, 100%), 1fr)); gap: 4px;
+    grid-template-columns: repeat(auto-fit, minmax(min(96px, 100%), 1fr)); gap: 4px;
   }
   .trade-portal-shell .crm-job-tabs button { min-height: 44px; }
   .trade-portal-shell .crm-job-tabs .crm-job-more { margin-left: 0; }

@@ -43,3 +43,26 @@
 .settings { text-transform: capitalize; } @media(max-width:480px) { .settingsPrefix { display:none; } }
 .profile { display:inline-flex; align-items:center; gap:7px; }
 .profile :global(img) { object-fit:cover; }
+
+.header .accountToggle { display: none; }
+@media (max-width: 850px) {
+  .header .bar { gap: 8px; padding: 8px 12px; }
+  .header .actions { display: contents; }
+  .header .brand { margin-right: auto; }
+  .header .accountToggle { display: inline-flex; align-items: center; justify-content: center; }
+  .header .accountToggle[aria-expanded="false"] ~ * { display: none; }
+  .header .search { order: 3; flex: 1 1 100%; min-width: 0; }
+  .header .search input { font-size: 16px; }
+  .header .settings, .header .profile, .header .app, .header .accountToggle ~ button { min-height: 42px; }
+}
+@media (max-width: 560px) {
+  .header .brand :global(.tlink-brand) { gap: 6px; }
+  .header .brand :global(.tlink-brand) small { display: none; }
+  .header .brand img, .header .brand :global(.tlink-brand-mark) { width: 30px; height: 30px; }
+  .header .mode span { width: 26px; height: 26px; }
+  .header .bar { padding-inline: 10px; gap: 8px 6px; }
+  .header .accountToggle { font-size: 13px; min-height: 42px; }
+}
+@media (max-width: 350px) {
+  .header .brand :global(.tlink-brand) > span { display: none; }
+}
