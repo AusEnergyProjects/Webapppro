@@ -346,7 +346,6 @@ type SourceCountRow = {
 };
 
 type EligibilityStartRow = {
-  source_key: string;
   source_record_key: string;
   carried_start: string;
 };
@@ -772,10 +771,6 @@ function approvalStatusIsEligible(registryCode: string, status: string) {
   return !INELIGIBLE_STATUSES.has(status);
 }
 
-function eligibilityIdentity(sourceKey: string, sourceRecordKey: string) {
-  return `${sourceKey.length}:${sourceKey}|${sourceRecordKey.length}:${sourceRecordKey}`;
-}
-
 async function resolveEligibilityStarts(
   db: D1Database,
   registryCode: string,
@@ -796,42 +791,32 @@ async function resolveEligibilityStarts(
     hasAcceptedSnapshot && offset < missing.length;
     offset += PRODUCT_LOOKUP_CHUNK
   ) {
-    const requested = missing
-      .slice(offset, offset + PRODUCT_LOOKUP_CHUNK)
-      .map((record) => ({
-        sourceKey: record.sourceKey,
-        sourceRecordKey: record.sourceRecordKey,
-      }));
+    // validateRecords guarantees one source per batch. Bind its key once and
+    // build one set of identifiers outside the historical product lookup.
+    const keys = missing.slice(offset, offset + PRODUCT_LOOKUP_CHUNK)
+      .map(record => record.sourceRecordKey);
     const rows = await db.prepare(`WITH requested AS (
-        SELECT
-          json_extract(value, '$.sourceKey') AS source_key,
-          json_extract(value, '$.sourceRecordKey') AS source_record_key
-        FROM json_each(?)
+        SELECT value AS source_record_key FROM json_each(?)
       )
-      SELECT
-        requested.source_key,
-        requested.source_record_key,
+      SELECT product.source_record_key,
         min(CASE
           WHEN product.eligible_from <> '' THEN product.eligible_from
           ELSE snapshot.activated_on
         END) AS carried_start
-      FROM requested
-      JOIN compliance_official_products product
-        ON product.source_key = requested.source_key
-        AND product.source_record_key = requested.source_record_key
-      JOIN compliance_official_product_snapshots snapshot
-        ON snapshot.id = product.snapshot_id
+      FROM compliance_official_product_snapshots snapshot
+      CROSS JOIN compliance_official_products product
+        INDEXED BY compliance_official_products_source_record_idx
+        ON product.snapshot_id = snapshot.id
       WHERE snapshot.registry_code = ?
         AND snapshot.status IN ('current', 'superseded')
-      GROUP BY requested.source_key, requested.source_record_key`)
-      .bind(JSON.stringify(requested), registryCode)
+        AND product.source_key = ?
+        AND product.source_record_key IN (SELECT source_record_key FROM requested)
+      GROUP BY product.source_record_key`)
+      .bind(JSON.stringify(keys), registryCode, missing[0].sourceKey)
       .all<EligibilityStartRow>();
     for (const row of rows.results || []) {
       if (DATE_PATTERN.test(row.carried_start)) {
-        carriedStarts.set(
-          eligibilityIdentity(row.source_key, row.source_record_key),
-          row.carried_start,
-        );
+        carriedStarts.set(row.source_record_key, row.carried_start);
       }
     }
   }
@@ -846,9 +831,7 @@ async function resolveEligibilityStarts(
     ) {
       return record;
     }
-    const eligibleFrom = officialStart || carriedStarts.get(
-      eligibilityIdentity(record.sourceKey, record.sourceRecordKey),
-    ) || activatedOn;
+    const eligibleFrom = carriedStarts.get(record.sourceRecordKey) || activatedOn;
     // A first sighting after the official expiry is not an approval start.
     // Keep the absent start and exact expiry; the snapshot boundary still
     // prevents this row from becoming eligible for earlier installations.
@@ -3834,6 +3817,7 @@ export async function syncOfficialProductRegistry(
             `Retained source ${artifact.source.sourceKey} no longer matches its inspected record count.`,
           );
         }
+        stage = "looking up eligibility dates for " + artifact.source.sourceKey;
         records = await resolveEligibilityStarts(
           db,
           definition.registryCode,

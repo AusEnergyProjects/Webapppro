@@ -2728,6 +2728,40 @@ test("a non-boundary legacy replay cannot bootstrap over the prior current snaps
     .get(harness.registryCode).count, 1);
 });
 
+test("GEMS carries missing dates across superseded snapshots using keyed history lookups", async t => {
+  const lookups = [];
+  const { database, d1, artifactStore } = fixture({
+    onBind(sql, values) {
+      if (sql.includes("AS carried_start")) lookups.push({ sql, values });
+    },
+  });
+  t.after(() => database.close());
+  const registry = { ...gemsDefinition, sources: [{ ...gemsDefinition.sources[0], maximumBytes: 500_000 }] };
+  const refresh = (day, first) => syncOfficialProductRegistry(d1, registry, {
+    artifactStore,
+    now: new Date("2026-08-" + day + "T00:00:00Z"),
+    fetchImpl: fetchFixture({
+      "fixture-gems-ac": Array.from({ length: 501 }, (_, index) => ({
+        ...rows["fixture-gems-ac"][0],
+        sourceRecordKey: index === 0 ? first : "unit-" + index,
+        eligibleFrom: "",
+      })),
+    }),
+  });
+  await refresh("08", "returning");
+  await refresh("09", "temporary");
+  const active = await refresh("10", "returning");
+  const result = database.prepare(`SELECT eligible_from, count(*) AS n FROM compliance_official_products
+    WHERE snapshot_id = ? GROUP BY eligible_from`).all(active.snapshotId);
+  assert.deepEqual(result.map(row => [row.eligible_from, row.n]), [["2026-08-08", 501]]);
+  assert.equal(lookups.length, 4);
+  for (const { sql, values } of lookups) {
+    const plan = database.prepare("EXPLAIN QUERY PLAN " + sql).all(...values);
+    assert.ok(plan.some(row => /SEARCH product .*source_record_idx .*snapshot_id=.*source_key=.*source_record_key=/.test(row.detail)));
+    assert.ok(plan.some(row => /LIST SUBQUERY/.test(row.detail)), "collect keys once outside the product lookup");
+  }
+});
+
 test("an interrupted GEMS write preserves the accepted snapshot and reports a safe failure stage", async t => {
   let writes = 0;
   const { database, d1, artifactStore } = fixture({
