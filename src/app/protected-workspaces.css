@@ -2755,22 +2755,49 @@ html:not([data-tlink-colour-mode="night"]) .trade-portal-shell :is(.crm-page-hea
   .trade-portal-shell .crm-form-library > div:first-child { flex-wrap: wrap; gap: 4px 12px; }
   .trade-portal-shell .crm-form-library input[type="search"], .trade-portal-shell .tlink-command-input input { font-size: 16px; }
 }
-.trade-portal-shell .crm-files-shortcuts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px; border-bottom: 1px solid var(--trade-line); }
-.trade-portal-shell .crm-files-shortcuts button {
-  padding: 9px 14px; min-height: 44px; border-radius: 9px; cursor: pointer; font: inherit; font-size: 14px; font-weight: 650;
-  background: var(--trade-surface); color: var(--trade-ink); border: 1px solid var(--trade-line);
+/* Job sections share the workspace rail. Only the selected file page occupies the work area. */
+.tlink-job-menu:empty { display: none; }
+.trade-portal-shell .crm-job-workspace { padding: 0; }
+.trade-portal-shell .crm-job-workspace .crm-job-card { border: 0; border-radius: 0; }
+.trade-portal-shell .crm-job-workspace .crm-job-card-header {
+  flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 18px;
+  padding: 14px 20px; border-bottom: 1px solid var(--trade-line);
+  scroll-margin-top: calc(var(--trade-header-stack-height, 72px) + 8px);
 }
-.trade-portal-shell .crm-files-shortcuts button:hover { border-color: currentColor; }
-.trade-portal-shell .crm-files-shortcuts button:focus-visible { outline: 3px solid var(--trade-ink); outline-offset: 2px; }
-@media (max-width: 580px) { .trade-portal-shell .crm-files-shortcuts button { flex: 1 1 120px; padding: 7px; } }
+.trade-portal-shell .crm-job-card-header > div:last-child {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; text-align: left;
+}
+.trade-portal-shell .crm-job-card-header h3 { font-size: 18px; line-height: 1.3; }
+.trade-portal-shell .crm-job-card-header :is(small, strong, span) { font-size: 13px; }
+.trade-portal-shell .crm-job-workspace .crm-job-section { padding: 16px 20px; min-width: 0; }
+.crm-job-section[hidden], .crm-job-section [hidden] { display: none; }
+.crm-job-accessible-title { position: absolute; height: 1px; width: 1px; overflow: hidden; clip-path: inset(50%); }
+.tlink-job-menu .crm-job-navigation, .tlink-job-menu .crm-job-navigation nav {
+  display: grid; min-width: 0; gap: 2px; background: transparent; padding: 0;
+}
+.trade-portal-shell .tlink-job-menu .crm-job-navigation {
+  padding-bottom: 12px; border-bottom: 1px solid var(--trade-rail-line);
+}
+.trade-portal-shell .tlink-job-menu .tlink-nav-heading { margin: 10px 0 3px; }
+.trade-portal-shell .tlink-job-menu .crm-job-navigation button {
+  display: flex; text-align: left; border-radius: 8px; white-space: normal; overflow-wrap: anywhere;
+  font: inherit; font-size: 14px; font-weight: 600; line-height: 1.35; cursor: pointer;
+  min-height: 38px; padding: 7px 12px; box-shadow: none; width: 100%; justify-content: flex-start;
+}
+.trade-portal-shell .tlink-job-menu .crm-back-button { background: transparent; border-color: var(--trade-rail-line); }
+.trade-portal-shell .tlink-job-menu .crm-back-button::before { content: "←"; }
+.trade-portal-shell .tlink-job-menu .crm-job-navigation button.active { box-shadow: inset 3px 0 currentColor; }
+.trade-portal-shell .tlink-job-menu:not(:empty) ~ .tlink-nav-group button.active,
+.trade-portal-shell .tlink-job-menu .crm-file-pages ~ .crm-job-tabs button.active {
+  background: transparent; border-color: var(--trade-rail-line); box-shadow: none;
+}
 @media (max-width: 780px) {
-  .trade-portal-shell .crm-job-card-header > div:last-child {
-    display: flex; align-items: center; flex-wrap: wrap; gap: 8px; width: 100%;
-  }
-  .trade-portal-shell .crm-job-tabs {
-    grid-template-columns: repeat(auto-fit, minmax(min(96px, 100%), 1fr)); gap: 4px;
-  }
-  .trade-portal-shell .crm-job-tabs button { min-height: 44px; }
-  .trade-portal-shell .crm-job-tabs .crm-job-more { margin-left: 0; }
-  .trade-portal-shell .crm-job-tabs .crm-job-more > button { width: 100%; }
+  .trade-portal-shell .crm-job-workspace .crm-job-card-header { padding: 10px 12px; }
+  .trade-portal-shell .crm-job-workspace .crm-job-section { padding: 12px; }
+  .trade-portal-shell .tlink-job-menu:not(:empty), .trade-portal-shell .tlink-job-menu .crm-job-navigation,
+  .trade-portal-shell .tlink-job-menu .crm-job-navigation nav { display: contents; }
+  .trade-portal-shell .tlink-job-menu .crm-job-navigation button { min-height: 44px; }
+  .trade-portal-shell .tlink-menu-trigger[aria-expanded="true"] ~ .tlink-job-menu .tlink-nav-heading { display: block; grid-column: 1 / -1; }
+  .trade-portal-shell .tlink-menu-trigger[aria-expanded="false"] ~ .tlink-job-menu:not(:empty) ~ .tlink-nav-group .active,
+  .trade-portal-shell .tlink-menu-trigger[aria-expanded="false"] ~ .tlink-job-menu .crm-file-pages ~ .crm-job-tabs .active { display: none; }
 }

@@ -389,7 +389,7 @@ function unreachableCustomerRegisterColumn(key: never): never {
   throw new Error(`Unsupported customer register column: ${String(key)}`);
 }
 
-type InstallerCrmWorkspaceProps = { user: User; teamAccess: boolean; staffPermissions?: TradeTeamPermissions; navigationTarget?: TLinkCommandTarget | null; mapWorkspace?: boolean; hideNavigation?: boolean; designWorkspace?: { onOpenMap: () => void }; onRegisterMapSave?: (save: (() => Promise<unknown>) | null) => void; onOpenSchedule?: (weekStart?: string) => void; onViewChange?: (view: View) => void; onOpenInvoices?: () => void; onOpenFinance?: (view: "pricebook" | "reports", priceBookView?: "items" | "packets") => void; onCloseJobNavigation?: () => void };
+type InstallerCrmWorkspaceProps = { jobMenu?: HTMLDivElement | null; user: User; teamAccess: boolean; staffPermissions?: TradeTeamPermissions; navigationTarget?: TLinkCommandTarget | null; mapWorkspace?: boolean; hideNavigation?: boolean; designWorkspace?: { onOpenMap: () => void }; onRegisterMapSave?: (save: (() => Promise<unknown>) | null) => void; onOpenSchedule?: (weekStart?: string) => void; onViewChange?: (view: View) => void; onOpenInvoices?: () => void; onOpenFinance?: (view: "pricebook" | "reports", priceBookView?: "items" | "packets") => void; onCloseJobNavigation?: () => void };
 
 function mapQuotePermissions(staffPermissions?: TradeTeamPermissions) {
   return !staffPermissions || (staffPermissions.canViewQuotes && staffPermissions.canManageQuotes)
@@ -401,7 +401,7 @@ export function InstallerCrmWorkspace(props: InstallerCrmWorkspaceProps) {
   return <InstallerCrmWorkspaceView {...props} />;
 }
 
-function InstallerCrmWorkspaceView({ user, teamAccess, staffPermissions, navigationTarget, mapWorkspace = false, hideNavigation = false, onRegisterMapSave, onOpenSchedule, onViewChange, onOpenInvoices, onOpenFinance, onCloseJobNavigation }: InstallerCrmWorkspaceProps) {
+function InstallerCrmWorkspaceView({ jobMenu, user, teamAccess, staffPermissions, navigationTarget, mapWorkspace = false, hideNavigation = false, onRegisterMapSave, onOpenSchedule, onViewChange, onOpenInvoices, onOpenFinance, onCloseJobNavigation }: InstallerCrmWorkspaceProps) {
   const fetch = useTradeBusinessFetch();
   const [templates, setTemplates] = useState<JobTemplate[]>([]);
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
@@ -1015,7 +1015,7 @@ function InstallerCrmWorkspaceView({ user, teamAccess, staffPermissions, navigat
         navigationTarget.id === "jobs" || navigationTarget.id === "customers"
         || navigationTarget.id === "pricebook" || navigationTarget.id === "today"
         || navigationTarget.id === "schedule" || navigationTarget.id === "leads"
-        || navigationTarget.id === "integrations"
+        || navigationTarget.id === "integrations" || navigationTarget.id === "templates" || navigationTarget.id === "import"
       )) {
         if (navigationTarget.id === "schedule") {
           setScheduleWeekStart(
@@ -1436,6 +1436,7 @@ function InstallerCrmWorkspaceView({ user, teamAccess, staffPermissions, navigat
     if (saved) form.reset();
   }
 
+  const viewingJob = view === "jobs" && !creating && Boolean(focusedJobId);
   return <section id="business-hub" className="installer-crm" aria-label={view === "today" ? "Home dashboard" : undefined} aria-labelledby={view === "today" ? undefined : "installer-crm-title"}>
     {salesOutcomeJob && <TradeJobSalesOutcomeDialog user={user} job={salesOutcomeJob} onClose={() => setSalesOutcomeJob(null)} onSaved={(reopened) => {
       setSalesOutcomeJob(null); setSelectedJobDetail(null); setIndexedJobs([]);
@@ -1454,11 +1455,11 @@ function InstallerCrmWorkspaceView({ user, teamAccess, staffPermissions, navigat
       </form>
     </dialog>}
     {followUpJobId && <TradeFollowUpDialog user={user} workOrderId={followUpJobId} onClose={() => { const id=followUpJobId; setFollowUpJobId(""); requestAnimationFrame(() => { [...document.querySelectorAll<HTMLButtonElement>("[data-job-action-trigger]")].find(button => button.dataset.jobActionTrigger === id)?.focus(); }); }} />}
-    {view !== "today" && <header className="crm-hero">
-      <div>{!mapWorkspace && <span>Installer business workspace</span>}<h2 id="installer-crm-title" ref={crmHeadingRef} tabIndex={-1}>{mapWorkspace ? "Jobs & customer map" : view === "jobs" ? "Jobs" : view === "customers" ? "Customers" : view === "schedule" ? "Schedule" : "Business workspace"}</h2><p>{mapWorkspace ? "Find your jobs and customers by location. Open Design & Measure from the menu for solar designs and insulation tools." : "Your records and next actions, together."}</p></div>
+    {viewingJob ? <h2 className="crm-job-accessible-title" id="installer-crm-title" ref={crmHeadingRef} tabIndex={-1}>Job details</h2> : view !== "today" && <header className="crm-hero">
+      <div><h2 id="installer-crm-title" ref={crmHeadingRef} tabIndex={-1}>{mapWorkspace ? "Jobs & customer map" : view === "jobs" ? "Jobs" : view === "customers" ? "Customers" : view === "schedule" ? "Schedule" : "Business workspace"}</h2>{mapWorkspace && <p>Find your jobs and customers by location. Open Design &amp; Measure from the menu for solar designs and insulation tools.</p>}</div>
       {!mapWorkspace && (canCreateJob || canCreateCustomer) && <div className="crm-primary-actions"><AccessibleMenu className="crm-quick-create" label="New">{(close) => <>{canCreateQuote && <button role="menuitem" type="button" onClick={() => { setNewJobSeed(null); setFocusedJobId(""); setView("jobs"); setCreating("quote"); close(); }}>Quote</button>}{canCreateJob && <button role="menuitem" type="button" onClick={() => { setNewJobSeed(null); setView("jobs"); setCreating("job"); close(); }}>Job</button>}{canCreateCustomer && allowedViews.includes("customers") && <button role="menuitem" type="button" onClick={() => { setView("customers"); setCreating("customer"); close(); }}>Customer</button>}</>}</AccessibleMenu></div>}
     </header>}
-    {view !== "today" && !hideNavigation && <nav className="crm-nav" aria-label={mapWorkspace ? "Map records" : "Installer CRM"}>
+    {view !== "today" && !viewingJob && !hideNavigation && <nav className="crm-nav" aria-label={mapWorkspace ? "Map records" : "Installer CRM"}>
       {allowedViews.filter((item) => mapWorkspace ? item === "jobs" || item === "customers" : !onOpenFinance || (item !== "pricebook" && item !== "reports")).map((item) => <button key={item} type="button" className={view === item ? "active" : ""} aria-current={view === item ? "page" : undefined} onClick={() => void mapNavigation.run(() => {
         if (mapWorkspace) { setFocusedJobId(""); setSelectedCustomerIdState(""); setSelectedCustomerDetail(null); }
         if (item === "schedule") { openVisualSchedule(); return; }
@@ -1468,7 +1469,7 @@ function InstallerCrmWorkspaceView({ user, teamAccess, staffPermissions, navigat
         setCreatingState(""); setViewState(item);
       })}>{item === "today" ? "Home dashboard" : item === "pricebook" ? "Price book" : item === "import" ? "Import data" : item[0].toUpperCase() + item.slice(1)}</button>)}
     </nav>}
-    {!mapWorkspace && view !== "today" && <div className="crm-privacy-line"><strong>Clear privacy boundary</strong><span><b>Australian Energy Assessments protected:</b> reference and region only</span><span><b>Your customer:</b> contacts your business already owns</span></div>}
+    {!mapWorkspace && !viewingJob && view !== "today" && <div className="crm-privacy-line"><strong>Clear privacy boundary</strong><span><b>Australian Energy Assessments protected:</b> reference and region only</span><span><b>Your customer:</b> contacts your business already owns</span></div>}
 
     {mapWorkspace && (view === "jobs" || view === "customers") && !creating && (view === "jobs" ? !focusedJobId : !selectedCustomerId) && <div className="crm-view">
       <div className={mapWorkspaceStyles.toolbar}>
@@ -1517,8 +1518,7 @@ function InstallerCrmWorkspaceView({ user, teamAccess, staffPermissions, navigat
     </div>}
 
     {view === "jobs" && creating !== "job" && creating !== "quote" && focusedJobId && <div className="crm-view crm-job-workspace">
-      <div className="crm-page-heading"><div><span>Job workspace</span><h3>{selectedJobDetail?.id === focusedJobId ? selectedJobDetail.workNumber : "Opening job"}</h3><p>Manage the job, schedule, files, quote and invoice in one place.</p></div><button type="button" className="crm-back-button" onClick={closeFocusedJob}>{jobReturnTarget.kind === "customer" ? `Back to ${jobReturnTarget.customerName}` : mapWorkspace ? "Back to map" : jobFilter === "lost" ? "Back to Lost archive" : "Back to all jobs"}</button></div>
-      {selectedJobDetail?.id === focusedJobId ? <JobDetail key={`${selectedJobDetail.id}:${focusedJobTab}`} job={selectedJobDetail} customer={selectedJobCustomer || undefined} sites={selectedJobSites} user={user} busy={busy} refreshing={focusedJobRefreshing} teamMembers={teamMembers} permissions={staffPermissions} initialTab={focusedJobTab} onSalesOutcome={setSalesOutcomeJob} onEditPayment={() => editInvoicePayment(selectedJobDetail)} onCrm={crmRequest} onWorkOrder={crmRequest} onOpenJob={(workOrderId) => openFocusedJob(workOrderId, "schedule")} onOpenPriceBook={() => openPriceBook()} onOpenCustomer={(customerId) => { setFocusedJobId(""); setSelectedJobDetail(null); setSelectedCustomerId(customerId); setView("customers"); }} onOpenIntegrations={() => setView("integrations")} onReload={async () => { setFocusedJobRefreshing(true); setRefreshNonce((value) => value + 1); }} /> : <div className="crm-empty"><strong>Loading job...</strong><span>The full job record will open here.</span></div>}
+      {selectedJobDetail?.id === focusedJobId ? <JobDetail jobMenu={jobMenu} backButton={<button type="button" className="crm-back-button" onClick={closeFocusedJob}>{jobReturnTarget.kind === "customer" ? `Back to ${jobReturnTarget.customerName}` : mapWorkspace ? "Back to map" : jobFilter === "lost" ? "Back to Lost archive" : "Back to all jobs"}</button>} key={`${selectedJobDetail.id}:${focusedJobTab}`} job={selectedJobDetail} customer={selectedJobCustomer || undefined} sites={selectedJobSites} user={user} busy={busy} refreshing={focusedJobRefreshing} teamMembers={teamMembers} permissions={staffPermissions} initialTab={focusedJobTab} onSalesOutcome={setSalesOutcomeJob} onEditPayment={() => editInvoicePayment(selectedJobDetail)} onCrm={crmRequest} onWorkOrder={crmRequest} onOpenJob={(workOrderId) => openFocusedJob(workOrderId, "schedule")} onOpenPriceBook={() => openPriceBook()} onOpenCustomer={(customerId) => { setFocusedJobId(""); setSelectedJobDetail(null); setSelectedCustomerId(customerId); setView("customers"); }} onOpenIntegrations={() => setView("integrations")} onReload={async () => { setFocusedJobRefreshing(true); setRefreshNonce((value) => value + 1); }} /> : <div className="crm-empty"><strong>Loading job...</strong><span>The full job record will open here.</span></div>}
     </div>}
 
     {!mapWorkspace && view === "jobs" && creating !== "job" && creating !== "quote" && !focusedJobId && <div className="crm-view">
@@ -1769,7 +1769,7 @@ function CrmAddressFields({ user, initialValue }: { user: User; initialValue?: C
   </>;
 }
 
-export function JobDetail({ job, customer, sites, user, busy, refreshing = false, teamMembers, permissions, supportReadOnly = false, initialTab = "summary", onSalesOutcome, onEditPayment, onCrm, onWorkOrder, onOpenJob, onOpenPriceBook, onOpenCustomer, onOpenIntegrations, onReload }: { job: Job; customer?: Customer; sites: ServiceSite[]; user: User; busy: string; refreshing?: boolean; teamMembers: TeamMember[]; permissions?: TradeTeamPermissions; supportReadOnly?: boolean; initialTab?: JobDetailTab; onSalesOutcome: (job: Job) => void; onEditPayment: () => void; onCrm: (method: "POST" | "PATCH", body: Record<string, unknown>, key: string, success: string) => Promise<boolean>; onWorkOrder: (method: "POST" | "PATCH", body: Record<string, unknown>, key: string, success: string) => Promise<boolean>; onOpenJob: (workOrderId: string) => void; onOpenPriceBook: () => void; onOpenCustomer: (customerId: string) => void; onOpenIntegrations: () => void; onReload: () => Promise<void> }) {
+export function JobDetail({ jobMenu, backButton, job, customer, sites, user, busy, refreshing = false, teamMembers, permissions, supportReadOnly = false, initialTab = "summary", onSalesOutcome, onEditPayment, onCrm, onWorkOrder, onOpenJob, onOpenPriceBook, onOpenCustomer, onOpenIntegrations, onReload }: { jobMenu?: HTMLDivElement | null; backButton?: React.ReactNode; job: Job; customer?: Customer; sites: ServiceSite[]; user: User; busy: string; refreshing?: boolean; teamMembers: TeamMember[]; permissions?: TradeTeamPermissions; supportReadOnly?: boolean; initialTab?: JobDetailTab; onSalesOutcome: (job: Job) => void; onEditPayment: () => void; onCrm: (method: "POST" | "PATCH", body: Record<string, unknown>, key: string, success: string) => Promise<boolean>; onWorkOrder: (method: "POST" | "PATCH", body: Record<string, unknown>, key: string, success: string) => Promise<boolean>; onOpenJob: (workOrderId: string) => void; onOpenPriceBook: () => void; onOpenCustomer: (customerId: string) => void; onOpenIntegrations: () => void; onReload: () => Promise<void> }) {
   useJobTimeTracking(supportReadOnly ? "" : job.id);
   const fetch = useTradeBusinessFetch();
   const business = useTradeBusiness();
@@ -1780,21 +1780,12 @@ export function JobDetail({ job, customer, sites, user, busy, refreshing = false
     .join("|");
   const hasActiveJobAppointment = Boolean(activeJobAppointmentKey);
   const [tab, setTab] = useState<JobDetailTab>(initialTab);
-  const [formsOpen, setFormsOpen] = useState(true);
-  const [formLibraryOpen, setFormLibraryOpen] = useState<boolean | undefined>();
-  function openFileSection(id: string) {
-    setFormsOpen(true);
-    window.requestAnimationFrame(() => {
-      const section = document.getElementById(id);
-      section?.scrollIntoView({ block: "start" });
-      const target = id === "job-files-form-library" ? section?.querySelector<HTMLInputElement>('input[type="search"]') : section;
-      target?.focus({ preventScroll: true });
-    });
-  }
-  const [activityPickerOpen, setActivityPickerOpen] = useState<boolean | undefined>();
+  type FilePage = "job-files-archive" | "job-files-field" | "job-files-rental" | "job-files-safety" | "job-files-forms"
+    | "job-files-activity-records" | "job-files-add-activity" | "job-files-form-library" | "job-files-request";
+  const [filePage, setFilePage] = useState<FilePage>(initialTab === "field" ? "job-files-field" : "job-files-archive");
+  const [rentalOpened, setRentalOpened] = useState(false);
   const [workPlanOpen, setWorkPlanOpen] = useState(initialTab === "field");
   const [activityRecordsRequested, setActivityRecordsRequested] = useState(false);
-  const [photoRequestOpen, setPhotoRequestOpen] = useState(false);
   const [customerFollowUpOpen, setCustomerFollowUpOpen] = useState(false);
   const [filesRevision, setFilesRevision] = useState(0);
   const refreshJobFiles = async () => { setFilesRevision((value) => value + 1); await onReload(); };
@@ -1970,8 +1961,59 @@ export function JobDetail({ job, customer, sites, user, busy, refreshing = false
     const frame = window.requestAnimationFrame(() => void loadAllJobAssignees());
     return () => window.cancelAnimationFrame(frame);
   }, [activeTab, canAssignJobs, loadAllJobAssignees]);
-  return <article className="crm-job-card"><header className="crm-job-card-header"><div><span>{job.workNumber}</span><h3>{job.title}</h3><small>{serviceLabels[job.serviceCategory] || job.serviceCategory}{job.siteArea ? ` | ${job.siteArea}` : ""}</small></div><div className="crm-job-header-actions"><strong>{displayedLifecycle}</strong><span className={isProtected ? "protected" : "owned"}>{isProtected ? "Australian Energy Assessments protected" : customer ? "Your customer" : "Internal"}</span>{!supportReadOnly && business && !isProtected && job.sourceType !== "opportunity" && (!isReleasedLead || canViewQuotes && canManageQuotes) && <button type="button" className="crm-request-info-button" onClick={() => void requestWattzunAssistant({ userUid: user.uid, portal: "trade", scopeId: business.ownerUid, mode: "message", workReference: { kind: "trade_job", recordId: job.id }, initialMessage: "Summarise this job, what is missing and the next steps." })}>Ask Wattzun</button>}{canViewFieldEvidence && canManageFieldEvidence && !permissions && !isProtected && customer && <button type="button" className="crm-request-info-button" onClick={() => { setTab("files"); setPhotoRequestOpen(true); }}>Request info</button>}</div></header>
-    <nav className="crm-job-tabs" aria-label="Job card sections">{mainTabs.map(([value, label]) => <button key={value} type="button" aria-current={activeTab === value ? "page" : undefined} className={activeTab === value ? "active" : ""} onClick={() => setTab(value)}>{label}</button>)}<AccessibleMenu className="crm-job-more" active={moreActive} label={moreActive ? activeTab[0].toUpperCase() + activeTab.slice(1) : "More"}>{(close) => moreTabs.map(([value, label]) => <button role="menuitem" key={value} type="button" className={activeTab === value ? "active" : ""} onClick={() => { setTab(value); close(); }}>{label}</button>)}</AccessibleMenu></nav>
+  function focusPage(id: string) {
+    window.requestAnimationFrame(() => {
+      const section = document.getElementById(id);
+      section?.scrollIntoView({ block: "start" });
+      const target = id === "job-files-form-library" ? section?.querySelector<HTMLInputElement>('input[type="search"]') : section;
+      target?.focus({ preventScroll: true });
+    });
+  }
+  function openFileSection(id: FilePage) {
+    setTab("files");
+    setFilePage(id);
+    if (id === "job-files-rental") setRentalOpened(true);
+    if (id === "job-files-activity-records") setActivityRecordsRequested(true);
+    focusPage(id);
+  }
+  const canRequestPhotos = canViewFieldEvidence && canManageFieldEvidence && !permissions && !isProtected && Boolean(customer);
+  const canAddForms = canManageFieldEvidence && !["completed", "cancelled"].includes(job.stage);
+  const filePages: [FilePage, string][] = [["job-files-archive", "Files and reports"]];
+  if (rentalAttached) filePages.push(["job-files-rental", "Rental assessment"]);
+  filePages.push(["job-files-safety", "Electrical and gas"], ["job-files-forms", "Business forms"]);
+  if (complianceIntents.length || activityRecordsRequested) filePages.push(["job-files-activity-records", "Activity records"]);
+  filePages.push(["job-files-field", "Field work"]);
+  if (canRequestPhotos) filePages.push(["job-files-request", "Request photos"]);
+  if (canAddForms) filePages.push(["job-files-add-activity", "Add activity"], ["job-files-form-library", "Add form"]);
+  const selectedFilePage = filePages.some(([id]) => id === filePage) ? filePage : "job-files-archive";
+  const showFilePage = (id: FilePage) => supportReadOnly || selectedFilePage === id;
+  useEffect(() => {
+    const rail = jobMenu?.closest("nav");
+    if (rail) rail.scrollTop = 0;
+  }, [jobMenu, job.id, activeTab]);
+  const navigation = <div className="crm-job-navigation">
+    {backButton}
+    {activeTab === "files" && !supportReadOnly && <nav className="crm-file-pages" aria-label="Job files">
+      <h2 className="tlink-nav-heading">Job files</h2>
+      {filePages.map(([id, label]) => <button key={id} type="button" aria-current={selectedFilePage === id ? "page" : undefined}
+        className={selectedFilePage === id ? "active" : ""} onClick={() => openFileSection(id)}>{label}</button>)}
+    </nav>}
+    {jobMenu && <h2 className="tlink-nav-heading">Job sections</h2>}
+    <nav className="crm-job-tabs" aria-label="Job card sections">
+      {(jobMenu ? [...mainTabs, ...moreTabs] : mainTabs).map(([value, label]) =>
+        <button key={value} type="button" aria-current={activeTab === value ? "page" : undefined}
+          className={activeTab === value ? "active" : ""} onClick={() => {
+            if (value === "files") openFileSection("job-files-archive");
+            else { setTab(value); focusPage("job-section-heading"); }
+          }}>{label}</button>)}
+      {!jobMenu && <AccessibleMenu className="crm-job-more" active={moreActive} label={moreActive ? activeTab[0].toUpperCase() + activeTab.slice(1) : "More"}>
+        {(close) => moreTabs.map(([value, label]) => <button role="menuitem" key={value} type="button" className={activeTab === value ? "active" : ""} onClick={() => { setTab(value); close(); }}>{label}</button>)}
+      </AccessibleMenu>}
+    </nav>
+  </div>;
+  return <article className="crm-job-card">
+    {jobMenu ? createPortal(navigation, jobMenu) : navigation}
+    <header className="crm-job-card-header" id="job-section-heading" tabIndex={-1}><div><span>{job.workNumber}</span><h3>{job.title}</h3>{activeTab === "summary" && <small>{serviceLabels[job.serviceCategory] || job.serviceCategory}{job.siteArea ? ` | ${job.siteArea}` : ""}</small>}</div><div className="crm-job-header-actions"><strong>{displayedLifecycle}</strong><span className={isProtected ? "protected" : "owned"}>{isProtected ? "Australian Energy Assessments protected" : customer ? "Your customer" : "Internal"}</span>{activeTab === "summary" && !supportReadOnly && business && !isProtected && job.sourceType !== "opportunity" && (!isReleasedLead || canViewQuotes && canManageQuotes) && <button type="button" className="crm-request-info-button" onClick={() => void requestWattzunAssistant({ userUid: user.uid, portal: "trade", scopeId: business.ownerUid, mode: "message", workReference: { kind: "trade_job", recordId: job.id }, initialMessage: "Summarise this job, what is missing and the next steps." })}>Ask Wattzun</button>}{activeTab === "summary" && canRequestPhotos && <button type="button" className="crm-request-info-button" onClick={() => openFileSection("job-files-request")}>Request info</button>}</div></header>
     {activeTab === "messages" && !isProtected && (supportReadOnly || !isLost) && <section className="crm-job-section">
       {canEmailCustomer && <section className="crm-job-next-actions" aria-label="Customer email"><div><h4>Keep the customer informed</h4><p>Email booking details, updates and completion information from your business mailbox. Customers can review quotes and invoices without creating an account.</p>{!customer?.email && <p>Add a customer email address before sending.</p>}</div><div className="crm-job-next-actions-buttons">{customer?.email && <><TradeCustomerEmailComposer user={user} workOrderId={job.id} recipient={customer.email} recipientName={customer.displayName} label="Email customer" initialSubject={`${job.workNumber} | ${job.title}`} /><button type="button" onClick={() => setCustomerFollowUpOpen(true)}>Use email template</button></>}{canViewQuotes && <button type="button" onClick={() => setTab("quote")}>Quote and delivery</button>}{canViewInvoices && <button type="button" onClick={() => setTab("invoice")}>Invoice and delivery</button>}</div></section>}
       {canEmailCustomer && requiresBookingDocuments && <TradeCustomerDocumentDeliveryPanel delivery={job.customerDocuments} jobId={job.id} onReload={onReload} user={user} />}
@@ -1983,12 +2025,12 @@ export function JobDetail({ job, customer, sites, user, busy, refreshing = false
         {isLost && <section className="crm-job-next-actions" aria-label="Lost opportunity"><div><h4>Lost opportunity</h4><p>This opportunity is kept for reference. Its quotes, files and history remain available. No further action is required.</p>{job.salesOutcome?.lostReason && <p>Reason: {job.salesOutcome.lostReason}</p>}{job.salesOutcome?.lostAt && <small>Marked as lost {dateLabel(job.salesOutcome.lostAt, true)}</small>}</div>{!supportReadOnly && job.salesOutcome?.canReopen && <button type="button" onClick={() => onSalesOutcome(job)}>Reopen opportunity</button>}</section>}
         {quoteDecisionPending && <section className="crm-job-next-actions" aria-label="Customer quote decision"><div><h4>{job.quoteStatus === "declined" ? "Customer declined the quote" : job.quoteStatus === "issued" ? "Quote awaiting a decision" : "Waiting for the customer"}</h4><p>{job.quoteStatus === "declined" ? "Review the quote or mark the opportunity as lost to keep it out of your active workload." : job.quoteStatus === "issued" ? "Open the quote to check its delivery and customer decision. It does not need a work booking yet." : "The quote is awaiting a decision. It does not need a work booking yet. Mark it as lost if you are no longer pursuing it."}</p></div><div className="crm-job-next-actions-buttons"><button type="button" onClick={() => setTab("quote")}>View quote</button>{!supportReadOnly && job.salesOutcome?.canMarkLost && <button type="button" onClick={() => onSalesOutcome(job)}>Mark as lost</button>}</div></section>}
         {quotePreparation && <section className="crm-job-next-actions" aria-label="Quote preparation"><div><h4>Prepare the quote</h4><p>Review the draft and send it when ready. A draft quote does not need a work booking.</p></div><div className="crm-job-next-actions-buttons"><button type="button" onClick={() => setTab("quote")}>Open quote</button>{!supportReadOnly && job.salesOutcome?.canMarkLost && <button type="button" onClick={() => onSalesOutcome(job)}>Mark as lost</button>}</div></section>}
-        {acceptedPreparation && <TradeJobReadinessPanel key={job.id} user={user} workOrderId={job.id} onChanged={onReload} onOpenTeam={() => setTab("schedule")} preparation={{ hasBooking: hasActiveJobAppointment, onOpenFiles: () => { setTab("files"); setFormsOpen(true); }, onOpenPlan: () => { setTab("files"); setWorkPlanOpen(true); }, onOpenQuote: () => setTab("quote") }} />}
-        {workComplete && !isLost && <section className="crm-job-next-actions" aria-label="Completed work"><div><h4>Work complete</h4><p>Review the saved records, check the invoice and keep the customer informed.</p></div><div className="crm-job-next-actions-buttons">{canViewFieldEvidence && <button type="button" onClick={() => setTab("files")}>View job files</button>}{canViewInvoices && <button type="button" onClick={() => setTab("invoice")}>View invoice</button>}{canEmailCustomer && <button type="button" onClick={() => setTab("messages")}>Email the customer</button>}</div></section>}
+        {acceptedPreparation && <TradeJobReadinessPanel key={job.id} user={user} workOrderId={job.id} onChanged={onReload} onOpenTeam={() => setTab("schedule")} preparation={{ hasBooking: hasActiveJobAppointment, onOpenFiles: () => openFileSection("job-files-forms"), onOpenPlan: () => { openFileSection("job-files-field"); setWorkPlanOpen(true); }, onOpenQuote: () => setTab("quote") }} />}
+        {workComplete && !isLost && <section className="crm-job-next-actions" aria-label="Completed work"><div><h4>Work complete</h4><p>Review the saved records, check the invoice and keep the customer informed.</p></div><div className="crm-job-next-actions-buttons">{canViewFieldEvidence && <button type="button" onClick={() => openFileSection("job-files-archive")}>View job files</button>}{canViewInvoices && <button type="button" onClick={() => setTab("invoice")}>View invoice</button>}{canEmailCustomer && <button type="button" onClick={() => setTab("messages")}>Email the customer</button>}</div></section>}
         {!isImported && !isLost && !workComplete && !quoteDecisionPending && !quotePreparation && !acceptedPreparation && <section className="crm-job-next-actions" aria-label="Job next steps">
           <div><h4>Next steps</h4><p>{job.nextAction || (canViewFieldEvidence ? "Open Files to complete forms or add evidence. Open Answers to read the saved responses." : "Check your assigned tasks, notes and visit details.")}</p></div>
           <div className="crm-job-next-actions-buttons">
-            {canViewFieldEvidence && <button type="button" onClick={() => { setTab("files"); setFormsOpen(true); }}>{canManageFieldEvidence ? "Forms and files" : "View job files"}</button>}
+            {canViewFieldEvidence && <button type="button" onClick={() => openFileSection("job-files-forms")}>{canManageFieldEvidence ? "Forms and files" : "View job files"}</button>}
             {canOpenJobSchedule && <button type="button" onClick={() => setTab("schedule")}>View schedule</button>}
             {job.tasks.some(task => task.status === "pending") && <button type="button" onClick={() => setTab("tasks")}>Tasks ({job.tasks.filter(task => task.status === "pending").length})</button>}
             {openIssues > 0 && <button type="button" onClick={() => setTab("notes")}>Open issues ({openIssues})</button>}
@@ -2041,33 +2083,38 @@ export function JobDetail({ job, customer, sites, user, busy, refreshing = false
       {complianceCases.length > 0 && <section className="crm-job-compliance"><header><div><span>Compliance intake</span><h4>{complianceCases.length} linked case{complianceCases.length === 1 ? "" : "s"}</h4></div><strong>Compliance review required</strong></header><div>{complianceCases.map((item) => <article key={item.id}><div><span>{item.caseNumber} | activity date {item.activityDate}</span><strong>{item.programCode} | {item.registryActivityCode || item.activityKey} | {item.title} | v{item.version}</strong><p>{[item.productCategory, item.scenarioCode ? `scenario ${item.scenarioCode}` : "", item.scenario].filter(Boolean).join(" | ")}</p></div><dl><div><dt>Case</dt><dd>{item.status.replaceAll("_", " ")}</dd></div><div><dt>Evidence</dt><dd>{item.evidenceStatus.replaceAll("_", " ")}</dd></div></dl>{item.officialSourceUrl && <a href={item.officialSourceUrl} target="_blank" rel="noreferrer">Open official {item.officialSourceVersion || item.officialSourceTitle || "activity"} source</a>}</article>)}</div><p>TLink has preserved the selected rule version for intake. This is not an eligibility decision, certificate calculation, evidence acceptance or rebate promise.</p></section>}
     </section>}
     {canViewFieldEvidence && <section className="crm-job-section" hidden={activeTab !== "files"} aria-label="Job files and forms">
-      {activeTab === "files" && <nav className="crm-files-shortcuts" aria-label="Job form shortcuts">
-        {rentalAttached && <button type="button" onClick={() => openFileSection("job-files-rental")}>Rental assessment</button>}
-        <button type="button" onClick={() => openFileSection("job-files-safety")}>Electrical and gas</button>
-        <button type="button" onClick={() => openFileSection("job-files-business")}>Business forms</button>
-        {canManageFieldEvidence && !["completed", "cancelled"].includes(job.stage) && <>
-          <button type="button" onClick={() => { setActivityPickerOpen(true); openFileSection("job-files-rental"); }}>Add activity</button>
-          <button type="button" onClick={() => { setFormLibraryOpen(true); openFileSection("job-files-form-library"); }}>Add form</button>
-        </>}
-      </nav>}
-      {activeTab === "files" && <><section id="job-files-electrical-assessments"><TradeVeuElectricalAssessmentPanel user={user} workOrderId={job.id} readOnly={!canManageFieldEvidence} refreshKey={filesRevision} /></section><TradeFieldWorkPanel user={user} workOrderId={job.id} isProtected={isProtected} readOnly={!canManageFieldEvidence} showProgress={false} showElectricalAssessment={false} embedded canOpenInvoice={canViewInvoices} refreshKey={job.revision + filesRevision} onNavigate={(next) => {
-        if (next === "forms" || next === "rental-assessment" || next === "activity-forms") {
-          if (next === "activity-forms") setActivityRecordsRequested(true);
-          const target = next === "rental-assessment" ? "job-files-rental" : next === "activity-forms" ? "job-files-activity-records" : "job-files-forms";
-          openFileSection(target);
-        } else if (allowedTabs.includes(next)) setTab(next);
-      }} onChanged={refreshJobFiles} /></>}
-      <details className="crm-field-secondary" id="job-files-forms" tabIndex={-1} open={formsOpen} onToggle={(event) => setFormsOpen(event.currentTarget.open)}>
-        <summary>Forms and assessments</summary>
-        <div id="job-files-rental" tabIndex={-1}><TradeRentalActivityPicker key={job.id} user={user} workOrderId={job.id} refreshKey={job.revision} active={activeTab === "files"} readOnly={!canManageFieldEvidence} initiallyAttached={job.serviceCategory === "rental-inspection"} open={activityPickerOpen} onOpenChange={setActivityPickerOpen} onChanged={refreshJobFiles} onAttachmentChanged={setRentalAttached} /></div>
-        {(complianceIntents.length > 0 || activityRecordsRequested) && <div id="job-files-activity-records" tabIndex={-1}><TradeActivityFieldRecords key={user.uid + job.id} user={user} workOrderId={job.id} canShare={canManageFieldEvidence} refreshKey={job.revision} /></div>}
-        <TradeJobFormsPanel user={user} workOrderId={job.id} readOnly={!canManageFieldEvidence || ['completed', 'cancelled'].includes(job.stage)} canManageSafetyDelivery={canManageFieldEvidence && job.stage !== 'cancelled'} libraryOpen={formLibraryOpen} onLibraryOpenChange={setFormLibraryOpen} onChanged={refreshJobFiles} />
-      </details>
-      {activeTab === "files" && <>
-        {!permissions && canManageFieldEvidence && !isProtected && customer && <details className="crm-field-secondary" open={photoRequestOpen} onToggle={(event) => setPhotoRequestOpen(event.currentTarget.open)}><summary>Request customer photos</summary><TradePhotoRequestPanel user={user} workOrderId={job.id} /></details>}
+      {activeTab === "files" && <div id="job-files-field" tabIndex={-1} hidden={!showFilePage("job-files-field")}>
+        <section id="job-files-electrical-assessments">
+          <TradeVeuElectricalAssessmentPanel user={user} workOrderId={job.id} readOnly={!canManageFieldEvidence} refreshKey={filesRevision} />
+        </section>
+        <TradeFieldWorkPanel user={user} workOrderId={job.id} isProtected={isProtected} readOnly={!canManageFieldEvidence} showProgress={false} showElectricalAssessment={false} embedded canOpenInvoice={canViewInvoices} refreshKey={job.revision + filesRevision} onNavigate={(next) => {
+          if (next === "forms") openFileSection("job-files-forms");
+          else if (next === "rental-assessment") openFileSection("job-files-rental");
+          else if (next === "activity-forms") openFileSection("job-files-activity-records");
+          else if (allowedTabs.includes(next)) setTab(next);
+        }} onChanged={refreshJobFiles} />
         {!permissions && canManageFieldEvidence && <details className="crm-field-secondary" id="field-work-plan" open={workPlanOpen} onToggle={(event) => setWorkPlanOpen(event.currentTarget.open)}><summary>Work plan and actual costs</summary><TradeJobReadinessPanel key={job.id} user={user} workOrderId={job.id} onChanged={onReload} onOpenTeam={() => { if (canOpenJobSchedule) setTab("schedule"); }} /></details>}
-        <TradeJobFilesPanel key={`${job.revision}:${filesRevision}`} user={user} workOrderId={job.id} includeRentalReports={rentalAttached} includeHandover={supportReadOnly || !permissions} includeQuotes={canViewQuotes} includeInvoices={canViewInvoices} />
-        {(supportReadOnly || !permissions) && job.handoverStatus && <TradeHandoverHistory user={user} workOrderId={job.id} />}
+      </div>}
+      <div id={selectedFilePage === "job-files-add-activity" ? "job-files-add-activity" : "job-files-rental"} tabIndex={-1}
+        hidden={!showFilePage("job-files-rental") && !showFilePage("job-files-add-activity")}>
+        <TradeRentalActivityPicker key={job.id} user={user} workOrderId={job.id} refreshKey={job.revision}
+          active={supportReadOnly || rentalOpened || selectedFilePage === "job-files-add-activity"} readOnly={!canManageFieldEvidence}
+          initiallyAttached={job.serviceCategory === "rental-inspection"} open={selectedFilePage === "job-files-add-activity"}
+          onOpenChange={open => openFileSection(open ? "job-files-add-activity" : rentalAttached ? "job-files-rental" : "job-files-archive")}
+          onChanged={refreshJobFiles} onAttachmentChanged={setRentalAttached} />
+      </div>
+      {(complianceIntents.length > 0 || activityRecordsRequested) && <div id="job-files-activity-records" tabIndex={-1} hidden={!showFilePage("job-files-activity-records")}><TradeActivityFieldRecords key={user.uid + job.id} user={user} workOrderId={job.id} canShare={canManageFieldEvidence} refreshKey={job.revision} /></div>}
+      <div id="job-files-forms" tabIndex={-1} hidden={!showFilePage("job-files-forms") && !showFilePage("job-files-form-library") && !showFilePage("job-files-safety")}>
+        <TradeJobFormsPanel user={user} workOrderId={job.id} readOnly={!canAddForms} canManageSafetyDelivery={canManageFieldEvidence && job.stage !== "cancelled"}
+          page={supportReadOnly ? undefined : selectedFilePage === "job-files-safety" ? "safety" : selectedFilePage === "job-files-form-library" ? "library" : "business"}
+          libraryOpen={selectedFilePage === "job-files-form-library"} onLibraryOpenChange={open => openFileSection(open ? "job-files-form-library" : "job-files-forms")} onChanged={refreshJobFiles} />
+      </div>
+      {activeTab === "files" && <>
+        {canRequestPhotos && <div id="job-files-request" tabIndex={-1} hidden={!showFilePage("job-files-request")}><TradePhotoRequestPanel user={user} workOrderId={job.id} /></div>}
+        <div id="job-files-archive" tabIndex={-1} hidden={!showFilePage("job-files-archive")}>
+          <TradeJobFilesPanel key={`${job.revision}:${filesRevision}`} user={user} workOrderId={job.id} includeRentalReports={rentalAttached} includeHandover={supportReadOnly || !permissions} includeQuotes={canViewQuotes} includeInvoices={canViewInvoices} />
+          {(supportReadOnly || !permissions) && job.handoverStatus && <TradeHandoverHistory user={user} workOrderId={job.id} />}
+        </div>
       </>}
     </section>}
     {activeTab === "answers" && canViewFieldEvidence && <section className="crm-job-section" aria-label="Job form answers"><TradeJobAnswersPanel key={job.id} user={user} workOrderId={job.id} /></section>}

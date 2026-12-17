@@ -99,7 +99,7 @@ test("explicit solar navigation opens the existing design tools without mounting
     return Function("exports", ...Object.keys(context), `${compile(declaration.getText(source).replace(/^export /, ""))}\nreturn ${name};`)({}, ...Object.values(context));
   };
   const context = { require: () => jsx, exports: {}, workspace: "design", hasBusinessOperations: true,
-    user: { uid: "owner" }, registerMapSave() {}, TradeBusinessHub() {}, hasTeamAccess: true,
+    user: { uid: "owner" }, registerMapSave() {}, TradeBusinessHub() {}, jobMenu: null, hasTeamAccess: true,
     commandTarget: { id: "stale-job" }, mapNavigationNonce: 1, openFinance() {},
     setWorkspace() {}, setCommandTarget() {}, setMapNavigationNonce() {}, setActiveWorkView() {} };
   const view = evaluate(mapHubElement, dashboard, context);
@@ -241,7 +241,7 @@ test("installer Map navigation is explicit, independently active and clears the 
   const installerNav = find(dashboard, node => ts.isJsxElement(node)
     && node.openingElement.tagName.getText(dashboard) === "nav"
     && node.openingElement.getText(dashboard).includes('aria-label="TLink installer account"'));
-  const navigation = evaluate(installerNav, dashboard, { ...context, menuButton: null, activeWorkView: "today", offeredCount: 0, TradeMessageUnreadBadge() {} });
+  const navigation = evaluate(installerNav, dashboard, { ...context, menuButton: null, setJobMenu() {}, hasBusinessOperations: true, activeWorkView: "today", offeredCount: 0, TradeMessageUnreadBadge() {} });
   assert.deepEqual(nodes(navigation, node => node.type === "button").slice(0, 4).map(node => text(node).trim()),
     ["Home dashboard", "Jobs", "Schedule", "Customers"]);
   assert.equal(nodes(navigation, node => node.type === "details").length, 0, "Workspaces remain discoverable without expanding a menu");
@@ -249,7 +249,10 @@ test("installer Map navigation is explicit, independently active and clears the 
   assert.equal(nodes(navigation, node => node.type === "button" && text(node).trim() === "Forms").length, 1);
   assert.equal(nodes(navigation, node => node.type === "button" && text(node).trim() === "Sales").length, 1);
   assert.equal(nodes(navigation, node => node.type === "button" && text(node).trim() === "Wattzun").length, 1);
-  assert.equal(nodes(navigation, node => node.type === "button").length, 19, "Every existing destination and the new Sales and Wattzun workspaces remain available once");
+  for (const label of ["Templates", "Import data", "Integrations"]) {
+    assert.equal(nodes(navigation, node => node.type === "button" && text(node).trim() === label).length, 1);
+  }
+  assert.equal(nodes(navigation, node => node.type === "button").length, 22, "All installer destinations are available from the main menu");
 });
 
 test("Map button retains its current record when saving fails and waits for a successful retry", async () => {
@@ -295,7 +298,7 @@ test("Jobs and Customers tabs keep the current map while its final save is pendi
 test("the Map hub resets between workspaces and keeps Jobs or Customers inside Map", () => {
   const captured = [];
   const context = {
-    require: () => jsx, exports: {}, TradeBusinessHub() {}, user: { uid: "business-owner" }, workspace: "map",
+    require: () => jsx, exports: {}, TradeBusinessHub() {}, jobMenu: null, user: { uid: "business-owner" }, workspace: "map",
     mapNavigationNonce: 1,
     registerMapSave() {},
     hasBusinessOperations: true, hasTeamAccess: true, commandTarget: { kind: "job", id: "old-job" },
