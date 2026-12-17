@@ -31,14 +31,22 @@ test("Council portal permits its microphone while public Council pages retain th
 });
 
 test("public pages, neighbouring routes and call APIs retain the microphone prohibition", () => {
-  for (const path of ["/", "/account", "/direct-trade/dashboard-elsewhere", "/direct-trade/team/invite", "/direct-trade/messages/elsewhere", "/creditex/compliance-elsewhere", "/api/creditex/audit-calls", "/api/trade-team-calls"]) {
+  for (const path of ["/", "/account", "/direct-trade/dashboard-elsewhere", "/direct-trade/dashboard/other", "/api/trade-rental-inspections", "/direct-trade/team/invite", "/direct-trade/messages/elsewhere", "/creditex/compliance-elsewhere", "/api/creditex/audit-calls", "/api/trade-team-calls"]) {
     const response = secureResponse(new Response("page"), new Request(`https://example.test${path}`));
     assert.equal(response.headers.get("Permissions-Policy"), "camera=(), geolocation=(), microphone=()");
   }
 });
 
-test("TLink communication pages allow same-origin camera and microphone, with private HTML", () => {
-  for (const path of ["/direct-trade/dashboard", "/direct-trade/team", "/direct-trade/messages", "/direct-trade/messages/"]) {
+test("TLink job pages allow same-origin location for assessment photos and keep HTML private", () => {
+  for (const path of ["/direct-trade/dashboard", "/direct-trade/dashboard/?workspace=work", "/direct-trade/team", "/direct-trade/team/?workspace=work"]) {
+    const response = secureResponse(new Response("page", { headers: { "Content-Type": "text/html" } }), new Request(`https://example.test${path}`));
+    assert.equal(response.headers.get("Permissions-Policy"), "camera=(self), geolocation=(self), microphone=(self)");
+    assert.equal(response.headers.get("Cache-Control"), "private, no-store, max-age=0");
+  }
+});
+
+test("TLink messages allow same-origin camera and microphone but block location", () => {
+  for (const path of ["/direct-trade/messages", "/direct-trade/messages/"]) {
     const response = secureResponse(new Response("page", {headers:{"Content-Type":"text/html"}}), new Request(`https://example.test${path}`));
     assert.equal(response.headers.get("Permissions-Policy"), "camera=(self), geolocation=(), microphone=(self)");
     assert.equal(response.headers.get("Cache-Control"), "private, no-store, max-age=0");

@@ -105,10 +105,11 @@ function secureResponse(response: Response, request: Request, environment?: unkn
   ) {
     headers.set("Cache-Control", PRIVATE_HTML_CACHE_CONTROL);
   }
-  const teamMediaPage = /^\/direct-trade\/(dashboard|team|messages)\/?$/.test(pathname);
+  const assessmentPage = /^\/direct-trade\/(dashboard|team)\/?$/.test(pathname);
+  const teamMediaPage = assessmentPage || /^\/direct-trade\/messages\/?$/.test(pathname);
   const microphonePolicy = teamMediaPage || pathname === "/council" || pathname === "/council/" || pathname === "/creditex/compliance"
     || pathname === "/creditex/compliance/" ? "(self)" : "()";
-  headers.set("Permissions-Policy", `camera=${teamMediaPage ? "(self)" : "()"}, geolocation=(), microphone=${microphonePolicy}`);
+  headers.set("Permissions-Policy", `camera=${teamMediaPage ? "(self)" : "()"}, geolocation=${assessmentPage ? "(self)" : "()"}, microphone=${microphonePolicy}`);
   headers.set("Referrer-Policy", safetyCustomerReport ? "no-referrer" : "strict-origin-when-cross-origin");
   if (safetyCustomerReport) headers.set("X-Robots-Tag", "noindex, nofollow, noarchive, nosnippet");
   headers.set("X-Content-Type-Options", "nosniff");
