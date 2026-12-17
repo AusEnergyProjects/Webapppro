@@ -1,3 +1,8 @@
+// A reviewed import keeps the connection open through all 11 files and
+// the final permission check. Disconnecting early cancels the server work.
+export const GEMS_REVIEW_ENDPOINT = "/api/creditex/official-products";
+export const GEMS_REVIEW_TIMEOUT_MS = 5 * 60_000;
+
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }

@@ -62,9 +62,13 @@ test("GEMS controls follow server approval access without extra login or client-
     stdin: { resolveDir: process.cwd(), loader: "tsx", contents: `
       import { createRoot } from "react-dom/client";
       import { CreditexGemsCountReview } from "./src/components/CreditexGemsCountReview";
-      const api = async (path, init) => {
+      const api = async (path, init, options) => {
         window.requests.push([path, init?.method ?? "GET"]);
-        if (init?.body) window.body = JSON.parse(init.body);
+        if (init?.body) {
+          window.body = JSON.parse(init.body);
+          window.reviewTimeout = options?.requestTimeoutMs;
+          await new Promise(done => { window.finishReview = done; });
+        }
         return {registries: [window.registry], canReviewGems: window.allowed};
       };
       createRoot(document.body.appendChild(document.createElement("div"))).render(
@@ -111,6 +115,10 @@ test("GEMS controls follow server approval access without extra login or client-
         assert.equal(await approve.isEnabled(), false);
         await page.getByRole("textbox", { name: /Reason for accepting/ }).fill("The official source files agree with this change.");
         await approve.click();
+        assert.equal(await page.evaluate(() => window.reviewTimeout), 300_000);
+        assert.equal(await approve.isEnabled(), false);
+        await page.getByText(/Keep this tab open/).waitFor();
+        await page.evaluate(() => window.finishReview());
         await page.getByText(/Publication could not be verified/).waitFor();
         assert.deepEqual(await page.evaluate(() => window.requests.map(r => r[1])), ["GET", "POST"]);
         assert.deepEqual(await page.evaluate(() => window.body), {

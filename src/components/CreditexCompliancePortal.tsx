@@ -57,6 +57,7 @@ const CreditexCustomerDirectory = dynamic(() => import("./CreditexCustomerDirect
 import { CreditexNotifications } from './CreditexNotifications';
 import { hasCreditexPermission, type CreditexPermission } from '@/lib/creditex-permissions';
 import { CreditexGemsCountReview } from './CreditexGemsCountReview';
+import { GEMS_REVIEW_ENDPOINT, GEMS_REVIEW_TIMEOUT_MS } from "@/lib/creditex-gems-count-review";
 import type { CreditexNotificationTarget } from '@/lib/creditex-notifications';
 const CreditexCustomerMap = dynamic(() => import('./CreditexCustomerMap').then(module => module.CreditexCustomerMap), { loading: () => <p role="status">Loading map...</p> });
 const CreditexAllProgramCalculator = dynamic(() => import('./CreditexAllProgramCalculator').then(module => module.CreditexAllProgramCalculator), { loading: () => <p role="status">Loading calculator...</p> });
@@ -431,7 +432,7 @@ export function CreditexCompliancePortal() {
     const activeUid = activeUser.uid;
     const requestTimeoutMs = Math.min(
       Math.max(options.requestTimeoutMs ?? 20_000, 1_000),
-      120_000,
+      path === GEMS_REVIEW_ENDPOINT && init.method === "POST" ? GEMS_REVIEW_TIMEOUT_MS : 120_000,
     );
     const headers = new Headers(init.headers);
     if (

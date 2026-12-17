@@ -1,15 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { gemsCountReview, gemsReviewWasPublished } from "@/lib/creditex-gems-count-review";
+import { GEMS_REVIEW_ENDPOINT, GEMS_REVIEW_TIMEOUT_MS, gemsCountReview, gemsReviewWasPublished } from "@/lib/creditex-gems-count-review";
 import styles from "./CreditexCompliancePortal.module.css";
 import alerts from "./ProductRegistryAlerts.module.css";
 
 type Api = (
   path: string, init?: RequestInit, options?: { requestTimeoutMs?: number },
 ) => Promise<Record<string, unknown>>;
-
-const endpoint = "/api/creditex/official-products";
 
 export function CreditexGemsCountReview({ api }: { api: Api }) {
   const [review, setReview] = useState<ReturnType<typeof gemsCountReview>>(null);
@@ -24,7 +22,7 @@ export function CreditexGemsCountReview({ api }: { api: Api }) {
     setCanReview(false);
     setNote("");
     try {
-      const result = await api(endpoint);
+      const result = await api(GEMS_REVIEW_ENDPOINT);
       setCanReview(result.canReviewGems === true);
       const next = gemsCountReview(result.registries);
       setReview(next);
@@ -40,15 +38,15 @@ export function CreditexGemsCountReview({ api }: { api: Api }) {
   async function submitReview() {
     if (!canReview || busy || !review?.sources.length || reviewNote.length < 20 || reviewNote.length > 1000) return;
     setBusy(true);
-    setNotice("Rechecking the official files and applying your review…");
+    setNotice("Updating GEMS. Keep this tab open for up to five minutes.");
     try {
-      const response = await api(endpoint, {
+      const response = await api(GEMS_REVIEW_ENDPOINT, {
         method: "POST",
         body: JSON.stringify({
           action: "refresh-reviewed-decrease", registryCode: "gems-products",
           reviewNote, sources: review.sources,
         }),
-      }, { requestTimeoutMs: 120_000 });
+      }, { requestTimeoutMs: GEMS_REVIEW_TIMEOUT_MS });
       const published = gemsReviewWasPublished(response);
       setNotice(published
         ? `GEMS review recorded. The current snapshot contains ${published.recordCount.toLocaleString("en-AU")} records.`
