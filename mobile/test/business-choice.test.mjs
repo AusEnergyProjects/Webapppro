@@ -277,13 +277,23 @@ test('interrupted legacy owner write can resume without duplicating or deleting 
   } finally { h.db.close(); }
 });
 
-function purgeHarness(deleteFailure) {
+function purgeHarness(deleteFailure, iosFiles) {
   const source = ts.createSourceFile('database.ts', read('../src/lib/database.ts'), ts.ScriptTarget.Latest, true);
   const body = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'purgeLocalData').getText(source);
   const events = [];
   const deps = {
+    Platform: { OS: iosFiles === undefined ? 'android' : 'ios' },
+    Directory: class {
+      constructor(uri) { assert.equal(uri, 'file:///Documents/SQLite'); }
+      create(options) { assert.equal(options.idempotent, true); }
+      list() {
+        if (iosFiles instanceof Error) throw iosFiles;
+        return iosFiles.map(name => ({ name }));
+      }
+    },
     DATABASE_NAME: 'aea-field.db', DATABASE_KEY_NAME: 'key', DATABASE_OWNER_KEY: 'owner',
-    SQLite: { deleteDatabaseAsync: async name => { events.push(name); if (deleteFailure) throw deleteFailure; } },
+    SQLite: { defaultDatabaseDirectory: '/Documents/SQLite',
+      deleteDatabaseAsync: async name => { events.push(name); if (deleteFailure) throw deleteFailure; } },
     SecureStore: { deleteItemAsync: async name => events.push(name) },
     purgeRentalLocalPhotos: () => {}, purgeEncryptedFiles: () => events.push('files'),
     purgeFieldWorkPackReferenceDocuments: () => {}, purgeEncryptionKey: async () => events.push('evidence key'),
@@ -305,9 +315,16 @@ test('iOS first login accepts the missing local file but preserves keys for othe
   const path = '/private/var/mobile/Containers/Data/Application/test/Documents/SQLite/aea-field.db';
   const failure = reason => Object.assign(new Error("Calling the 'deleteDatabaseAsync' function has failed\n→ Caused by: " + reason),
     { code: 'E_SQLITE_DELETE_DATABASE' });
-  const h = purgeHarness(failure(`Database ${path} not found`));
+  const h = purgeHarness(failure(`Database ${path} not found`), ['other.db']);
   await h.purge();
-  assert.deepEqual(h.events, ['aea-field.db', 'key', 'owner', 'files', 'evidence key']);
+  assert.deepEqual(h.events, ['key', 'owner', 'files', 'evidence key']);
+  const locked = new Error('Protected directory is locked');
+  const inaccessible = purgeHarness(undefined, locked);
+  await assert.rejects(inaccessible.purge(), error => error === locked);
+  assert.deepEqual(inaccessible.events, []);
+  const existing = purgeHarness(undefined, ['aea-field.db', 'other.db']);
+  await existing.purge();
+  assert.deepEqual(existing.events, ['aea-field.db', 'key', 'owner', 'files', 'evidence key']);
   for (const reason of [
     `Unable to delete database ${path} that is currently open. Close it prior to deletion`,
     `Unable to delete the database file for ${path} database`,
@@ -315,7 +332,7 @@ test('iOS first login accepts the missing local file but preserves keys for othe
     'Unknown storage error',
   ]) {
     const error = failure(reason);
-    const other = purgeHarness(error);
+    const other = purgeHarness(error, ['aea-field.db']);
     await assert.rejects(other.purge(), caught => caught === error);
     assert.deepEqual(other.events, ['aea-field.db']);
   }

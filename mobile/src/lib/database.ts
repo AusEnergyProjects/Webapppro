@@ -2,6 +2,7 @@ import * as Crypto from 'expo-crypto';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
 import * as SQLite from 'expo-sqlite';
+import { Platform } from 'react-native';
 import { normalizeTradeFormAnswers, tradeFormCompletion } from '../../../src/lib/trade-form-library.mjs';
 
 import { ADDRESS_MAX_AGE_MS } from '@/lib/config';
@@ -1492,17 +1493,22 @@ export async function purgeLocalData() {
       await db.closeAsync();
     }
     purgeRentalLocalPhotos();
-    // Expo reports a missing database on the first sign-in and after a complete sign-out.
-    // Other failures must leave the key and owner intact for recovery.
-    try {
-      await SQLite.deleteDatabaseAsync(DATABASE_NAME);
-    } catch (error) {
-      if (!(error instanceof Error) || !('code' in error)) throw error;
-      // Expo SQLite on iOS also uses this code for open files and failed deletes.
-      const missingOnIOS = error.code === 'E_SQLITE_DELETE_DATABASE'
-        && /(?:^|Caused by: )Database \/[^\r\n]+\/SQLite\/[^/\r\n]+ not found$/.test(error.message)
-        && error.message.endsWith(`/${DATABASE_NAME} not found`);
-      if (error.code !== 'ERR_DATABASE_NOT_FOUND' && !missingOnIOS) throw error;
+    if (Platform.OS === 'ios') {
+      // iOS gives missing, open and undeletable files the same error code.
+      // A failed listing or deletion must leave ownership and keys intact.
+      const path = SQLite.defaultDatabaseDirectory;
+      if (!path) throw new Error('The local database directory is unavailable.');
+      const directory = new Directory(path.startsWith('/') ? `file://${path}` : path);
+      directory.create({ idempotent: true, intermediates: true });
+      if (directory.list().some(entry => entry.name === DATABASE_NAME)) {
+        await SQLite.deleteDatabaseAsync(DATABASE_NAME);
+      }
+    } else {
+      try {
+        await SQLite.deleteDatabaseAsync(DATABASE_NAME);
+      } catch (error) {
+        if (!(error instanceof Error && 'code' in error && error.code === 'ERR_DATABASE_NOT_FOUND')) throw error;
+      }
     }
     await SecureStore.deleteItemAsync(DATABASE_KEY_NAME);
     await SecureStore.deleteItemAsync(DATABASE_OWNER_KEY);
