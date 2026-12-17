@@ -1312,7 +1312,8 @@ async function crmDetail(identity: CrmIdentity, resource: string, id: string) {
   if (!row) throw new Error("JOB_NOT_FOUND");
   const protectedCustomer = String(row.customer_source || "") === "platform_private";
   const customerId = protectedCustomer ? "" : String(row.crm_customer_id || "");
-  const [tasks, appointments, notes, customer, sites, siteContacts, complianceCases, complianceIntents, formIndex] = await Promise.all([
+  const [tasks, appointments, notes, customer, sites, siteContacts, complianceCases, complianceIntents,
+    formIndex, salesOutcomes, importedSource, scheduledDocumentAppointmentId] = await Promise.all([
     db.prepare("SELECT * FROM trade_work_order_tasks WHERE work_order_id = ? AND firebase_uid = ? ORDER BY status = 'done', due_at = '', due_at, created_at").bind(id, identity.uid).all<Record<string, unknown>>(),
     db.prepare(`SELECT * FROM trade_crm_appointments
       WHERE work_order_id = ? AND firebase_uid = ?
@@ -1352,24 +1353,22 @@ async function crmDetail(identity: CrmIdentity, resource: string, id: string) {
       .bind(id, identity.uid)
       .all<Record<string, unknown>>(),
     identity.access.canViewFieldEvidence ? (await import("@/lib/trade-job-form-index")).jobFormIndex(db, identity.access, id) : undefined,
+    loadJobSalesOutcomes(db, identity.access, [id]),
+    protectedCustomer ? null : db.prepare("SELECT raw_json, source_job_id FROM trade_dataforce_sources WHERE work_order_id = ? AND firebase_uid = ?")
+      .bind(id, identity.uid).first<{ raw_json: string; source_job_id: string }>(),
+    selectedScheduledActivityCustomerDocumentAppointment({
+      ownerUid: identity.uid,
+      workOrderId: id,
+      visibleAssigneeMemberId: identity.access.isOwner || identity.access.scheduleScope === "team"
+        ? ""
+        : identity.memberId,
+    }),
   ]);
-  const salesOutcomes = await loadJobSalesOutcomes(db, identity.access, [id]);
   row.sales_outcome = salesOutcomes[id];
   const job = indexedJob(row, identity.access);
-  const importedSource = !protectedCustomer
-    ? await db.prepare("SELECT raw_json, source_job_id FROM trade_dataforce_sources WHERE work_order_id = ? AND firebase_uid = ?")
-      .bind(id, identity.uid).first<{ raw_json: string; source_job_id: string }>()
-    : null;
   const projectedComplianceIntents =
     complianceIntents.results.map(indexedComplianceIntent).filter(Boolean);
   const scheduledDocumentActivities = scheduledCustomerDocumentActivities(complianceIntents.results);
-  const scheduledDocumentAppointmentId = await selectedScheduledActivityCustomerDocumentAppointment({
-    ownerUid: identity.uid,
-    workOrderId: id,
-    visibleAssigneeMemberId: identity.access.isOwner || identity.access.scheduleScope === "team"
-      ? ""
-      : identity.memberId,
-  });
   const customerDocuments = await currentScheduledActivityCustomerDocumentDelivery({
     ownerUid: identity.uid,
     workOrderId: id,

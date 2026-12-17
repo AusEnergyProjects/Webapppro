@@ -620,3 +620,66 @@ test("the job menu lives in the rail and a selected file survives page changes o
     }
   } finally { await browser.close(); }
 });
+
+test("job forms render from the job alone and only write on confirmed removal and restore", {
+  skip: !browserPath && "No browser installed for layout checks",
+}, async () => {
+  const { outputFiles } = await build({
+    stdin: { loader: "tsx", resolveDir: process.cwd(), contents: `
+      import {createRoot} from "react-dom/client";
+      import {TradeJobAnswersPanel} from "./src/components/TradeJobAnswersPanel";
+      const forms = ["Rental minimum standards", "Gas safety check", "Electrical visual inspection"].map((title,i) => {
+        const key = i === 0 ? "rental:1" : "safety:" + i;
+        return {title, key, removalKey:key, source:"Record " + i, status:"Draft", removed:false};
+      });
+      const user = { uid:"tester", getIdToken:async () => "fixture" };
+      createRoot(document.getElementById("fixture")).render(
+        <TradeJobAnswersPanel active user={user} workOrderId="test-job" canManage onOpen={() => {}}
+          initialIndex={{workOrderId:"test-job", forms, hasActivities:false, canManage:true}} />
+      );
+    ` }, bundle: true, write: false, outdir: "out", jsx:"automatic",
+    external: ["@/lib/trade-job-answers"], // Full answer code is intentionally unavailable on first open.
+    define: { "process.env.NODE_ENV": '"production"' },
+    plugins: [{ name: "test-business-request", setup(build) {
+      build.onResolve({filter:/^\.\/TradeBusinessProvider$/}, () => ({ path:"request", namespace:"fixture" }));
+      build.onLoad({filter:/.*/, namespace:"fixture"}, () => ({contents:`
+        window.calls = [];
+        const request = async (path, options) => {
+          window.calls.push([path, options.method, options.body && JSON.parse(options.body)]);
+          return {ok:true, json:async () => ({ok:true})};
+        };
+        export const useTradeBusinessFetch = () => request;
+      `}));
+    }}],
+  });
+  const browser = await chromium.launch({executablePath: browserPath, headless:true});
+  try {
+    for (const width of [1366, 320]) {
+      const page = await browser.newPage({viewport:{width, height:840}});
+      page.setDefaultTimeout(3000);
+      await page.setContent('<div id="fixture"></div>');
+      await page.addStyleTag({content:outputFiles.find(f => f.path.endsWith(".css")).text});
+      await page.addScriptTag({content:outputFiles.find(f => f.path.endsWith(".js")).text});
+      const gas = page.getByRole("listitem").filter({hasText:"Gas safety check"});
+      const action = name => gas.getByRole("button",{name,exact:true}).click();
+      await gas.waitFor();
+      assert.equal(await page.getByRole("listitem").count(),3);
+      await action("Remove");
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+      await action("Cancel");
+      assert.deepEqual(await page.evaluate(() => window.calls),[]);
+      await action("Remove");
+      await action("Confirm removal");
+      await page.getByText("Removed forms (1)").waitFor();
+      assert.equal(await page.getByRole("listitem").count(),2);
+      await page.getByText("Removed forms (1)").click();
+      await action("Restore");
+      await gas.getByRole("button",{name:"Edit",exact:true}).waitFor();
+      assert.equal(await page.getByRole("listitem").count(),3);
+      assert.deepEqual(await page.evaluate(() => window.calls),["remove","restore"].map(action => [
+        "/api/trade-job-forms", "PATCH", {action, workOrderId:"test-job", formKey:"safety:1"},
+      ]));
+      await page.close();
+    }
+  } finally { await browser.close(); }
+});

@@ -11,6 +11,7 @@ import { TradeCustomerEmailComposer } from "./TradeCustomerEmailComposer";
 import { type CSSProperties, FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode, type SetStateAction, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
+import { TradeJobAnswersPanel } from "./TradeJobAnswersPanel";
 import type { User } from "firebase/auth";
 import { isMfaRequiredResponse, MFA_SETUP_URL } from "@/lib/firebase-mfa";
 import { AccessibleMenu } from "./AccessibleMenu";
@@ -60,7 +61,6 @@ const TradeActivityFieldRecords = dynamic(() => import("./TradeActivityFieldReco
 const TradeComplianceIntake = dynamic(() => import("./TradeComplianceIntake").then((module) => module.TradeComplianceIntake));
 const TradeFieldWorkPanel = dynamic(() => import("./TradeFieldWorkPanel").then((module) => module.TradeFieldWorkPanel));
 const TradeVeuElectricalAssessmentPanel = dynamic(() => import("./TradeVeuElectricalAssessmentPanel").then((module) => module.TradeVeuElectricalAssessmentPanel));
-const TradeJobAnswersPanel = dynamic(() => import("./TradeJobAnswersPanel").then((module) => module.TradeJobAnswersPanel));
 const TradeJobFilesPanel = dynamic(() => import("./TradeJobFilesPanel").then((module) => module.TradeJobFilesPanel));
 const TradeJobReviewPanel = dynamic(() => import("./TradeJobReviewPanel").then((module) => module.TradeJobReviewPanel));
 const TradeRentalActivityPicker = dynamic(() => import("./TradeRentalActivityPicker").then((module) => module.TradeRentalActivityPicker));
@@ -1564,7 +1564,7 @@ function InstallerCrmWorkspaceView({ jobMenu, user, teamAccess, staffPermissions
     {view === "schedule" && <div className="crm-view crm-dispatch-view"><TradeScheduleWorkspace user={user} permissions={staffPermissions} initialWeekStart={scheduleWeekStart} onOpenJob={(id) => openFocusedJob(id)} onOpenQuote={(!staffPermissions || staffPermissions.canViewQuotes) ? (id) => openFocusedJob(id, "quote") : undefined} /></div>}
 
     {view === "customers" && creating === "customer" && <div className="crm-view crm-create-screen">
-      <div className="crm-page-heading"><div><h3>New customer</h3><p>Contact details and the full service address remain private to your installer workspace.</p></div><button type="button" className="crm-back-button" onClick={() => setCreating("")}>Back to all customers</button></div>
+      <div className="crm-page-heading"><div><h3>New direct customer</h3><p>Contact details and the full service address remain private to your installer workspace.</p></div><button type="button" className="crm-back-button" onClick={() => setCreating("")}>Back to all customers</button></div>
       <section className="crm-create-card"><div className="crm-create-guidance"><strong>Privacy check</strong><p>Do not copy a person from an Australian Energy Assessments protected lead into this list. Australian Energy Assessments jobs remain redacted automatically.</p></div><CustomerForm user={user} busy={busy} onSubmit={createCustomer} /></section>
     </div>}
 

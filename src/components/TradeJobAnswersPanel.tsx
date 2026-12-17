@@ -2,8 +2,8 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { JobAnswersHttpError, loadJobAnswers, loadJobActivities, type JobAnswersRequest, type JobAnswerForm, type JobAnswersResult } from '@/lib/trade-job-answers';
-import type { JobFormIndex } from "@/lib/trade-job-form-summary";
+import type { JobAnswersRequest, JobAnswerForm, JobAnswersResult } from '@/lib/trade-job-answers';
+import { JobAnswersHttpError, type JobFormIndex } from "@/lib/trade-job-form-summary";
 import { useTradeBusinessFetch } from './TradeBusinessProvider';
 import styles from './TradeJobAnswersPanel.module.css';
 
@@ -48,6 +48,7 @@ export function TradeJobAnswersPanel({ initialIndex, active: visiblePage, refres
       return body as T;
     };
     const embedded = initialIndex?.workOrderId === workOrderId && previousIndex.current !== initialIndex ? initialIndex : null;
+    let available: FormList | undefined;
     async function fetchList() {
       const index = embedded ?? await read<JobFormIndex>(`/api/trade-job-forms?mode=index&workOrderId=${encodeURIComponent(workOrderId)}`);
       if (!active) return;
@@ -55,9 +56,12 @@ export function TradeJobAnswersPanel({ initialIndex, active: visiblePage, refres
       previousIndex.current = initialIndex;
       const result = summary(index);
       const publish = (result: FormList) => { if (active) setLoad({ workOrderId, request, uid: user.uid, result }); };
+      available = result;
       publish(result);
       if (!supportReadOnly && !index.hasActivities && !index.forms.some(form => form.key.startsWith("swms:"))) return;
       // The older answer viewer is only needed for support, SWMS and governed activities.
+      const { loadJobAnswers, loadJobActivities } = await import('@/lib/trade-job-answers');
+      if (!active) return;
       const details = supportReadOnly || index.forms.some(form => form.key.startsWith("swms:"))
         ? await loadJobAnswers(read, workOrderId) : await loadJobActivities(read, workOrderId);
       const existing = new Map(details.forms.map(item => [item.key, item]));
@@ -67,7 +71,8 @@ export function TradeJobAnswersPanel({ initialIndex, active: visiblePage, refres
       ] });
     }
     void fetchList().catch(error => {
-      if (active) setLoad({ workOrderId, request, uid: user.uid, result: { forms: [], errors: [error instanceof Error ? error.message : 'The saved forms could not be loaded.'] } });
+      if (active) setLoad({ workOrderId, request, uid: user.uid, result: { ...available, forms: available?.forms ?? [],
+        errors: [error instanceof Error ? error.message : 'The saved forms could not be loaded.'] } });
     });
     return () => { active = false; controller.abort(); };
   }, [request, retry, user, workOrderId, refreshKey, initialIndex, supportReadOnly]);

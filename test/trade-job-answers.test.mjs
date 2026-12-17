@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { JobAnswersHttpError, activityFormAnswers, businessFormAnswers, jobAnswerValue, loadJobAnswers, workPackAnswers } from '../src/lib/trade-job-answers.ts';
+import { JobAnswersHttpError } from '../src/lib/trade-job-form-summary.ts';
+import { activityFormAnswers, businessFormAnswers, jobAnswerValue, loadJobAnswers, workPackAnswers } from '../src/lib/trade-job-answers.ts';
 import { ACTIVITY_BOOKING_DOCUMENT_RECEIPT_KEYS } from '../src/lib/trade-activity-field-policy.ts';
 
 const business = (overrides = {}) => ({ id: 'business-1', templateName: 'Site check', templateVersion: 2, status: 'complete',
@@ -190,6 +191,9 @@ test('job form list has scoped actions, optional read-only answer detail and sta
   assert.match(source, /current\.map\(item => row\(item\)\)/);
   assert.match(source, /canManage && managed/);
   assert.match(source, /await request\("\/api\/trade-job-forms", \{ method: "PATCH"/);
+  const job = readFileSync(new URL('../src/components/InstallerCrmWorkspace.tsx', import.meta.url), 'utf8');
+  assert.match(job, /import \{ TradeJobAnswersPanel \} from "\.\/TradeJobAnswersPanel"/);
+  assert.ok(source.indexOf('publish(result)') >= 0 && source.indexOf("await import('@/lib/trade-job-answers')") > source.indexOf('publish(result)'));
   assert.match(source, /mode=index/);
   assert.match(source, /embedded \?\? await read<JobFormIndex>/);
   assert.match(source, /Confirm removal/);

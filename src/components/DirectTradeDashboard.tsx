@@ -1420,12 +1420,13 @@ function DirectTradeDashboardContent() {
     /^\d{4}$/.test(profile.postcode),
   );
   const workspaceVisible = Boolean(authReady && !loading && user && !error && !profileSetupOpen && profile?.accountStatus !== "closed" && profileComplete && profile?.entitlements.verified);
-  const dashboardFooter = <SiteFooter>
-    Free TLink access does not replace trade licensing, government
-    accreditation, scheme approval, insurance, product compliance or
-    customer obligations.
-    {" "}<a href="/direct-trade/standards">Marketplace and customer standards</a>.
-  </SiteFooter>;
+  const obligations = "Free TLink access does not replace trade licensing, government accreditation, scheme approval, insurance, product compliance or customer obligations.";
+  const standards = <a href="/direct-trade/standards">Marketplace and customer standards</a>;
+  const dashboardFooter = workspaceVisible
+    ? <footer className="tlink-team-footer">{standards} · <a href="/privacy">Privacy</a>
+        <details><summary>Trade obligations</summary>{obligations}</details>
+      </footer>
+    : <SiteFooter>{obligations} {standards}.</SiteFooter>;
   const offeredCount = opportunities.filter((item) =>
     ["offered", "viewed"].includes(item.matchStatus),
   ).length;

@@ -1,3 +1,8 @@
+export class JobAnswersHttpError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) { super(message); this.status = status; }
+}
+
 export type JobFormSummary = {
   key: string;
   safetyKind?: string;

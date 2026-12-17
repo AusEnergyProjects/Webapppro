@@ -1,3 +1,4 @@
+import { JobAnswersHttpError } from './trade-job-form-summary.ts';
 import type { BusinessFormField } from './trade-business-form-design.ts';
 import type { ActivityRecord, ActivityEvidence } from './trade-activity-form-types.ts';
 import { boundActivityDeclaration, expandedActivityFields, fieldConditionMet } from './trade-activity-form-flow.ts';
@@ -23,10 +24,6 @@ export type SavedActivityAnswers = Omit<ActivityRecord, 'evidence'> & {
 };
 export type JobAnswersResult = { forms: JobAnswerForm[]; errors: string[] };
 export type JobAnswersRequest = <T>(path: string) => Promise<T>;
-export class JobAnswersHttpError extends Error {
-  readonly status: number;
-  constructor(message: string, status: number) { super(message); this.status = status; }
-}
 
 function addRow(sections: JobAnswerSection[], key: string, title: string, row: JobAnswerRow) {
   let section = sections.find(item => item.key === key);

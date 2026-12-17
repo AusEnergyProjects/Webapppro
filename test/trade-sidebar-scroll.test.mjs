@@ -28,6 +28,10 @@ const styles = ["../src/app/globals.css", "../src/app/protected-workspaces.css",
 const browserPath = [process.env.TEST_BROWSER_PATH, "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "/usr/bin/chromium", "/usr/bin/google-chrome"].find(path => path && existsSync(path));
 
 test("verified dashboard footer remains inside the shell containing the sticky header and rail", () => {
+  const footer = find(dashboard, node => ts.isVariableDeclaration(node) && node.name.getText(dashboard) === "dashboardFooter");
+  assert.match(footer.initializer.getText(dashboard), /workspaceVisible\s*\? <footer className="tlink-team-footer">/);
+  assert.match(footer.initializer.getText(dashboard), /\{standards\}.*href="\/privacy"/);
+  assert.match(footer.initializer.getText(dashboard), /<summary>Trade obligations<\/summary>\{obligations\}/);
   const shell = find(dashboard, node => ts.isJsxElement(node) && node.openingElement.getText(dashboard).includes('className={`trade-portal-shell '));
   assert.ok(shell.children.some(node => ts.isJsxExpression(node) && node.expression?.getText(dashboard) === "dashboardFooter"));
 });

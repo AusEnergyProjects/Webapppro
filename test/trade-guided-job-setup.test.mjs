@@ -65,7 +65,7 @@ test("guided setup starts trade-owned work as a customer or job and creates one 
   assert.match(workspace, /<AccessibleMenu className="crm-quick-create" label="New">/);
   assert.match(workspace, />Job<\/button>/);
   assert.match(workspace, />Customer<\/button>/);
-  assert.match(workspace, /<span>New direct customer<\/span>/);
+  assert.match(workspace, /<h3>New direct customer<\/h3><p>Contact details and the full service address remain private to your installer workspace\.<\/p>/);
   assert.doesNotMatch(workspace, /TradeEnquiryInbox/);
   assert.match(
     enquiryRoute,
