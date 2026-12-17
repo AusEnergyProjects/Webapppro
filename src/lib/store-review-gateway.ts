@@ -44,7 +44,8 @@ export async function routeStoreReview(request: Request, login?: Login): Promise
       const value = request.headers.get(name);
       if (value) headers.set(name, value);
     }
-    body = request.body;
+    // The edge can expose an empty stream even for a request with no payload.
+    body = request.method === "GET" || request.method === "HEAD" ? null : request.body;
   }
   // Revoking or replacing the authoritative Australian Energy Assessments review cuts off existing sessions.
   const approval = await getD1().prepare(`SELECT a.business_name, a.verification_review_id,
@@ -64,7 +65,7 @@ export async function routeStoreReview(request: Request, login?: Login): Promise
     headers.set("X-TLink-Review-Approver", await digest(approval.verification_reviewed_by_uid));
   }
   const response = await fetch(reviewOrigin + url.pathname + url.search, {
-    method: request.method, headers, body, redirect: "manual",
+    method: request.method, headers, ...(body ? { body } : {}), redirect: "manual",
   });
   if (response.status >= 300 && response.status < 400 && response.status !== 304) return denied();
   if (response.status >= 500) return Response.json({ ok: false, error: "The review service is temporarily unavailable." },

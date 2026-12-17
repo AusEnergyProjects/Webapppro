@@ -94,6 +94,8 @@ test('gateway requires active ABR evidence and never forwards a live login or co
     workerScript:await bundle({resolveDir:process.cwd(),contents:`
       import {routeStoreReview} from "./src/lib/store-review-gateway";
       export default {async fetch(request){
+        // Production ingress can expose a zero-byte stream on a GET.
+        if (request.method==='GET') Object.defineProperty(request,'body',{get(){return new ReadableStream({start(c){c.close()}})}});
         return routeStoreReview(request,request.method==='POST'?await request.json():undefined);
       }}`}),
     bindings:{TLINK_REVIEW_KEY:key,TLINK_REVIEW_LOGIN_SHA256:credential,TLINK_REVIEW_SERVICE_TOKEN:'private-test'},
@@ -136,6 +138,7 @@ test('gateway requires active ABR evidence and never forwards a live login or co
   assert.equal((await request(review,{'x-aea-device-id':device})).status,200);
   assert.equal(outbound[1].headers.get('authorization'),'TLinkField '+'a'.repeat(43));
   assert.equal(outbound[1].headers.get('x-aea-device-id'),device);
+  assert.equal(outbound[1].body,'');
   assert.equal((await f.dispatch(path+'field/access?redirect',{headers:{authorization:review}})).status,403);
   await db.prepare("UPDATE trade_accounts SET account_status='suspended'").run();
   assert.equal((await request(review)).status,403);
