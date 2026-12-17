@@ -473,6 +473,34 @@ test("saved attachment success survives a failed workspace refresh without offer
   assert.equal(h.requests.filter(request => request.init.method === "POST").length, 1); assert.equal(h.changes, 1);
 });
 
+test("an indexed rental draft opens without a catalogue request and keeps its editor when choices arrive", async () => {
+  const requests = [];
+  const fetch = async (url) => {
+    requests.push(url);
+    return Response.json({ ok: true, revision: 4, canAdd: true, rentalModules: [
+      { id: "minimum_standards", title: "Rental minimum standards", added: true, unavailableReason: "" },
+    ] });
+  };
+  const h = harness("TradeRentalActivityPicker.tsx", "TradeRentalActivityPicker", {
+    user, workOrderId: "mixed", refreshKey: 4, readOnly: false, active: true, initiallyAttached: false,
+    indexedRentalCount: 1, open: false, onChanged: async () => {}, onAttachmentChanged() {},
+  }, {
+    "./TradeBusinessProvider": { useTradeBusinessFetch: () => fetch },
+    "./TradeRentalInspectionPanel": { TradeRentalInspectionPanel: "rental-form" },
+  });
+  const editor = tree => nodes(tree, node => node.type === "rental-form")[0];
+  const first = editor(h.render());
+  assert.equal(first.props.workOrderId, "mixed");
+  assert.equal(editor(await h.settle()).key, first.key);
+  assert.deepEqual(requests, []);
+  h.update({ open: true });
+  assert.equal(editor(await h.settle()).key, first.key);
+  assert.deepEqual(requests, ["/api/field/job-activities?workOrderId=mixed"]);
+  h.update({ open: false, refreshKey: 5, indexedRentalCount: 0 });
+  assert.equal(editor(await h.settle()), undefined, "Removed forms stay out of the editor");
+  assert.equal(requests.length, 1);
+});
+
 test("saved-job Add activity opens the existing selector even when a rental form is already attached", async () => {
   const fetch = async () => Response.json({ ok: true, revision: 4, canAdd: true, rentalModules: [{ id: "minimum_standards", title: "Rental minimum standards", added: true, unavailableReason: "" }] });
   let h;

@@ -8,10 +8,10 @@ import { TradeRentalInspectionPanel } from "./TradeRentalInspectionPanel";
 type Choice = { id: string; title: string; added: boolean; unavailableReason: string };
 type Catalogue = { ok?: boolean; revision: number; canAdd: boolean; unavailableReason: string;
   rentalModules: Choice[]; rentalVisits?: Choice[]; message?: string; error?: string };
-export function TradeRentalActivityPicker({ moduleId, user, workOrderId, refreshKey, readOnly, active, initiallyAttached,
+export function TradeRentalActivityPicker({ moduleId, user, workOrderId, refreshKey, readOnly, active, initiallyAttached, indexedRentalCount,
   open, onOpenChange, onChanged, onAttachmentChanged }: { user: User; workOrderId: string; refreshKey: number; readOnly: boolean;
   moduleId?: string; open?: boolean; onOpenChange?: (open: boolean) => void;
-  active: boolean; initiallyAttached: boolean; onChanged: () => Promise<void>; onAttachmentChanged: (attached: boolean) => void }) {
+  active: boolean; initiallyAttached: boolean; indexedRentalCount?: number; onChanged: () => Promise<void>; onAttachmentChanged: (attached: boolean) => void }) {
   const fetch = useTradeBusinessFetch();
   const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
   const [selection, setSelection] = useState("");
@@ -30,18 +30,23 @@ export function TradeRentalActivityPicker({ moduleId, user, workOrderId, refresh
     if (!response.ok || !result.ok) throw new Error(result.error || "The assessment library could not be loaded.");
     return result;
   }, [fetch, user, workOrderId]);
+  // An indexed job already tells us which assessments are attached. Fetch choices only for the picker.
+  const needsCatalogue = open !== false || indexedRentalCount === undefined;
   useEffect(() => {
+    if (!needsCatalogue) return;
     const controller = new AbortController();
     void request(undefined, controller.signal).then((next) => {
       if (controller.signal.aborted) return;
       setCatalogue(next); onAttachmentChanged(next.rentalModules.some((item) => item.added));
     }).catch((error) => { if (!controller.signal.aborted) setMessage(error instanceof Error ? error.message : "The assessment library could not be loaded."); });
     return () => controller.abort();
-  }, [request, refreshKey, attempt, onAttachmentChanged]);
+  }, [needsCatalogue, request, refreshKey, attempt, onAttachmentChanged]);
   const choices = [...(catalogue?.rentalVisits || []).map((entry) => ({ ...entry, kind: "rental_visit" })),
     ...(catalogue?.rentalModules || []).map((entry) => ({ ...entry, kind: "rental" }))];
   const selected = choices.find((entry) => `${entry.kind}:${entry.id}` === selection);
-  const attached = initiallyAttached || Boolean(catalogue?.rentalModules.some((entry) => entry.added));
+  const moduleCount = indexedRentalCount ?? catalogue?.rentalModules.filter(entry => entry.added).length
+    ?? (initiallyAttached ? 1 : 0);
+  const attached = moduleCount > 0 || Boolean(moduleId);
   async function add() {
     if (!catalogue || !selected || readOnly || busy || selected.added || selected.unavailableReason) return;
     setBusy(true); setMessage("");
@@ -66,6 +71,6 @@ export function TradeRentalActivityPicker({ moduleId, user, workOrderId, refresh
       <button type="button" disabled={busy} onClick={() => setAttempt((value) => value + 1)}>Refresh available forms</button>
     </details>}
     {message && <p role="status">{message}</p>}
-    {active && attached && <div hidden={open === true}><TradeRentalInspectionPanel moduleId={moduleId} key={workOrderId + ":" + (catalogue?.rentalModules.filter((entry) => entry.added).length || 0)} user={user} workOrderId={workOrderId} readOnly={readOnly} onChanged={onChanged} /></div>}
+    {active && attached && <div hidden={open === true}><TradeRentalInspectionPanel moduleId={moduleId} key={workOrderId + ":" + moduleCount} user={user} workOrderId={workOrderId} readOnly={readOnly} onChanged={onChanged} /></div>}
   </section>;
 }

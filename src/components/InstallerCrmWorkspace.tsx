@@ -1822,7 +1822,12 @@ export function JobDetail({ jobMenu, backButton, job, customer, sites, user, bus
   const [customerFollowUpOpen, setCustomerFollowUpOpen] = useState(false);
   const [filesRevision, setFilesRevision] = useState(0);
   const refreshJobFiles = async () => { setFilesRevision((value) => value + 1); await onReload(); };
-  const [rentalAttached, setRentalAttached] = useState(job.serviceCategory === "rental-inspection");
+  const indexedRentalCount = job.formIndex?.workOrderId === job.id
+    ? job.formIndex.forms.filter(form => !form.removed && form.key.startsWith("rental:")).length
+    : undefined;
+  const [discoveredRental, setRentalAttached] = useState(job.serviceCategory === "rental-inspection");
+  const rentalAttached = indexedRentalCount === undefined
+    ? discoveredRental : indexedRentalCount > 0 || formTarget.startsWith("rental:");
   const [appointmentDuration, setAppointmentDuration] = useState(60);
   const [appointmentStartsAt, setAppointmentStartsAt] = useState(() => nextAppointmentSlot());
   const [bookingDraftState, setBookingDraftState] = useState(() => ({ appointmentKey: activeJobAppointmentKey, open: !hasActiveJobAppointment }));
@@ -2154,7 +2159,7 @@ export function JobDetail({ jobMenu, backButton, job, customer, sites, user, bus
         <TradeRentalActivityPicker key={job.id} user={user} workOrderId={job.id} refreshKey={job.revision}
           moduleId={formTarget.startsWith("rental:") ? formTarget.slice(7) : ""}
           active={supportReadOnly || rentalOpened || selectedFilePage === "job-files-add-activity"} readOnly={!canManageFieldEvidence}
-          initiallyAttached={job.serviceCategory === "rental-inspection"} open={selectedFilePage === "job-files-add-activity"}
+          indexedRentalCount={indexedRentalCount} initiallyAttached={rentalAttached} open={selectedFilePage === "job-files-add-activity"}
           onOpenChange={open => openFileSection(open ? "job-files-add-activity" : rentalAttached ? "job-files-rental" : "job-files-archive")}
           onChanged={refreshJobFiles} onAttachmentChanged={setRentalAttached} />
       </div>

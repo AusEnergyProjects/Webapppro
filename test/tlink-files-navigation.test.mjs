@@ -259,6 +259,23 @@ test("legacy Field entry opens Files and Forms replaces Answers in the job menu"
   for (const obsolete of ["Field work", "Field", "Assessment", "Answers", "Other forms"]) assert.ok(!labels.includes(obsolete), obsolete);
 });
 
+test("the rental editor uses only active forms from the selected job's index", () => {
+  const forms = [{ key: "rental:one" }, { key: "rental:archived", removed: true }, { key: "safety:two" }];
+  const picker = workOrderId => component(workspaceHarness({ job: {
+    serviceCategory: "electrical", formIndex: { workOrderId, forms },
+  } }).render(), "TradeRentalActivityPicker").props;
+  assert.equal(picker("job-1").indexedRentalCount, 1);
+  assert.equal(picker("job-1").initiallyAttached, true);
+  assert.equal(picker("other").indexedRentalCount, undefined);
+  assert.equal(picker("other").initiallyAttached, false);
+  const h = workspaceHarness({ job: { formIndex: { workOrderId: "job-1", forms } } });
+  assert.equal(component(h.render(), "TradeRentalActivityPicker").props.initiallyAttached, true);
+  forms[0].removed = true;
+  assert.equal(component(h.render(), "TradeRentalActivityPicker").props.initiallyAttached, false);
+  assert.equal(picker("job-1").indexedRentalCount, 0);
+  assert.equal(picker("job-1").initiallyAttached, false);
+});
+
 test("switching file pages keeps the same rental editor and supporting forms mounted", () => {
   const h = workspaceHarness();
   const pickerHooks = hookState();
