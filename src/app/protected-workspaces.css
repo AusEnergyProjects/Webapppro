@@ -1297,7 +1297,7 @@
 .trade-portal-shell {
   --trade-gradient: linear-gradient(135deg, #062d3d 0%, #0d765f 100%);
   --trade-ink: #0c3738;
-  --trade-muted: #667c76;
+  --trade-muted: #506761;
   --trade-dark: #032733;
   --trade-rail-hover: #0a3540;
   --trade-rail-active: #0d4143;
@@ -1318,7 +1318,7 @@
   --trade-surface-soft: #f5f9f7;
   --trade-field: #ffffff;
   --trade-field-ink: #163c32;
-  --trade-field-placeholder: #6e827c;
+  --trade-field-placeholder: #536863;
   --action-primary: var(--trade-accent);
   --action-primary-hover: var(--trade-accent-hover);
   --color-aea-green: var(--trade-accent);
@@ -1552,20 +1552,22 @@
 .tlink-notification-empty { display: grid; gap: 4px; min-height: 140px; place-content: center; text-align: center; }
 .tlink-notification-empty strong { color: #174c40; }
 .tlink-notification-empty span { color: #71847f; font-size: .55rem; max-width: 250px; }
+dialog.tlink-command-backdrop { box-sizing: border-box; margin: 0; border: 0; width: 100%; max-width: none; height: 100dvh; max-height: none; }
+dialog.tlink-command-backdrop::backdrop { background: transparent; }
 .tlink-command-backdrop { align-items: flex-start; background: rgba(0, 16, 25, .72); display: flex; inset: 0; justify-content: center; padding: min(12vh, 96px) 18px 30px; position: fixed; z-index: 1000; }
-.tlink-command-dialog { background: #f8fbfa; border: 1px solid #7bb6a5; border-radius: 18px; box-shadow: 0 28px 90px rgba(0, 16, 25, .38); color: #123b3b; display: flex; flex-direction: column; max-height: min(760px, calc(100vh - 80px)); max-width: 780px; overflow: hidden; width: 100%; }
+.tlink-command-dialog { background: #f8fbfa; border: 1px solid #7bb6a5; border-radius: 18px; box-shadow: 0 28px 90px rgba(0, 16, 25, .38); color: #123b3b; display: flex; flex-direction: column; max-height: min(760px, 100%); max-width: 780px; overflow: hidden; width: 100%; }
 .tlink-command-dialog > header { align-items: center; background: #fff; border-bottom: 1px solid #d6e4df; display: flex; justify-content: space-between; padding: 18px 20px 14px; }
 .tlink-command-dialog > header > div { display: grid; gap: 3px; }
 .tlink-command-dialog > header span { color: #07845b; font-size: .55rem; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; }
 .tlink-command-dialog > header strong { color: #0c3738; font-family: var(--font-aea-heading); font-size: 1.12rem; }
-.tlink-command-dialog > header button { background: transparent; border: 1px solid #c6d7d2; border-radius: 8px; color: #4e6965; cursor: pointer; font-size: .59rem; font-weight: 800; padding: 8px 10px; }
+.tlink-command-dialog > header button { min-height: 40px; background: transparent; border: 1px solid #c6d7d2; border-radius: 8px; color: #4e6965; cursor: pointer; font-size: .59rem; font-weight: 800; padding: 8px 10px; }
 .tlink-command-input { align-items: center; background: #fff; border: 1px solid #9bcbbb; border-radius: 12px; color: #0d7255; display: flex; gap: 12px; margin: 14px 18px 8px; min-height: 52px; padding: 0 14px; }
 .tlink-command-input:focus-within { border-color: #10a875; box-shadow: 0 0 0 3px rgba(16, 168, 117, .12); }
 .tlink-command-input input { background: transparent; border: 0; color: #0b3435; flex: 1; font-size: .78rem; min-width: 0; outline: 0; }
-.tlink-command-input input::placeholder { color: #78908c; opacity: 1; }
+.tlink-command-input input::placeholder { color: var(--trade-field-placeholder, #536863); opacity: 1; }
 .tlink-command-input kbd, .tlink-command-dialog > footer kbd { background: #edf4f1; border: 1px solid #d0dfda; border-radius: 5px; color: #607873; font-family: inherit; font-size: .49rem; padding: 3px 5px; }
 .tlink-command-filters { display: flex; gap: 5px; overflow-x: auto; padding: 4px 18px 10px; }
-.tlink-command-filters button { background: transparent; border: 1px solid #c9dad5; border-radius: 999px; color: #5c7470; cursor: pointer; flex: 0 0 auto; font-size: .55rem; font-weight: 800; padding: 6px 9px; }
+.tlink-command-filters button { min-height: 40px; background: transparent; border: 1px solid #c9dad5; border-radius: 999px; color: #5c7470; cursor: pointer; flex: 0 0 auto; font-size: .55rem; font-weight: 800; padding: 6px 9px; }
 .tlink-command-filters button.active { background: #0b3739; border-color: #0b3739; color: #fff; }
 .tlink-command-body { flex: 1; min-height: 220px; overflow-y: auto; padding: 4px 18px 14px; }
 .tlink-command-start > div:first-child { display: grid; gap: 3px; padding: 7px 2px 10px; }
@@ -1591,7 +1593,7 @@
 .tlink-command-empty strong { color: #173f3f; font-size: .75rem; }
 .tlink-command-empty span { font-size: .57rem; margin-top: 5px; }
 .tlink-command-status { color: #5e7772; font-size: .56rem; margin-top: 10px; }
-.tlink-command-dialog > footer { align-items: center; background: #eef5f2; border-top: 1px solid #d6e4df; color: #687f7a; display: flex; gap: 14px; padding: 8px 18px; }
+.tlink-command-dialog > footer { align-items: center; background: #eef5f2; border-top: 1px solid #d6e4df; color: #506761; display: flex; gap: 14px; padding: 8px 18px; }
 .tlink-command-dialog > footer span { align-items: center; display: flex; font-size: .49rem; gap: 4px; }
 .trade-portal-shell .dashboard-account-actions { align-items: center; display: flex; flex: 0 0 auto; flex-direction: row; flex-wrap: nowrap; gap: 10px; min-width: 0; text-align: left; }
 .trade-portal-shell .dashboard-account-actions > div { display: grid; gap: 2px; max-width: 270px; }
@@ -1858,6 +1860,7 @@
 
 @media (max-width: 780px) {
   .trade-portal-shell { display: block; min-height: 100vh; }
+  .trade-portal-shell:has(.tlink-menu-trigger) > .dashboard-hero { position: relative; top: auto; }
   .trade-portal-shell > .dashboard-hero { align-items: center; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; min-height: auto; padding: 12px 16px; }
   .trade-portal-brand { flex-basis: auto; grid-column: 1 / -1; min-height: 46px; padding-right: 145px; }
   .trade-portal-brand .tlink-brand-mark { height: 34px; width: 34px; }
@@ -1893,7 +1896,7 @@
   .trade-portal-brand .tlink-brand > span > strong { font-size: .72rem; }
   .trade-portal-brand .tlink-brand > span > small { font-size: .55rem; }
   .tlink-command-backdrop { align-items: flex-end; padding: 0; }
-  .tlink-command-dialog { border-bottom: 0; border-left: 0; border-radius: 18px 18px 0 0; border-right: 0; max-height: 88vh; }
+  .tlink-command-dialog { border-bottom: 0; border-left: 0; border-radius: 18px 18px 0 0; border-right: 0; max-height: 88dvh; }
   .tlink-command-dialog > header { padding: 15px 15px 12px; }
   .tlink-command-input { margin: 11px 12px 7px; }
   .tlink-command-filters { padding-left: 12px; padding-right: 12px; }
@@ -2674,3 +2677,95 @@ html[data-tlink-colour-mode="night"] :is(.tlink-call-dock,.tlink-call-buttons) {
 .tlink-message-alert-toast{position:fixed;z-index:1100;right:1rem;top:6rem;display:flex;align-items:center;gap:.8rem;max-width:min(420px,calc(100vw - 2rem));padding:1rem;border:1px solid var(--trade-line,#b6d3cb);border-radius:16px;background:var(--trade-surface,#fff);color:var(--trade-ink,#123c34);box-shadow:0 10px 40px #001c2433;font-family:inherit}
 .tlink-message-alert-toast>div{display:grid;gap:.2rem;min-width:0}.tlink-message-alert-toast strong{font-size:.95rem;overflow-wrap:anywhere}.tlink-message-alert-toast span{font-size:.85rem}.tlink-message-alert-toast button{flex-shrink:0;border:0;border-radius:9px;background:#087859;color:white;padding:.65rem .8rem;font-family:inherit;font-size:.85rem;font-weight:600;line-height:1.2;cursor:pointer}.tlink-message-alert-toast .tlink-message-alert-dismiss{background:transparent;color:inherit;padding:.4rem;font-size:1.4rem}.tlink-message-alert-toast button:focus-visible{outline:3px solid #63d8bc;outline-offset:3px}
 @media(max-width:600px){.tlink-message-alert-toast{top:auto;bottom:1rem;left:1rem;right:1rem;gap:.5rem}}
+
+/* Keep the selected workspace visible while the account controls scroll with the page. */
+.trade-portal-shell .dashboard-workspace-nav .tlink-menu-trigger { display: none; }
+.trade-portal-shell :is([id^="job-files-"], .crm-form-library, .crm-job-card, .crm-field-secondary) {
+  scroll-margin-block-start: calc(var(--trade-header-stack-height, 72px) + 16px);
+}
+.trade-portal-shell .crm-form-library > div:last-child {
+  max-block-size: min(62dvh, 42rem);
+  overflow-y: auto;
+  padding: 4px;
+  scroll-padding-block: 6px;
+}
+.trade-portal-shell .crm-form-library :is(article, article > div) { min-width: 0; overflow-wrap: anywhere; }
+.trade-portal-shell .crm-form-library article > button { min-height: 44px; }
+.trade-portal-shell .crm-job-card-header, .trade-portal-shell .crm-job-card-header > div { min-width: 0; overflow-wrap: anywhere; }
+.trade-portal-shell .crm-photo-proof-readiness header span { color: var(--trade-accent-readable, #116749); }
+.trade-portal-shell :is(.crm-field-form, .crm-field-records) button:not(:disabled) { background: #087452; color: white; }
+.trade-portal-shell .crm-job-card-header .crm-request-info-button { background: #087452; color: white; }
+.trade-portal-shell .crm-job-card-header .crm-request-info-button:hover { background: #075a44; }
+html:not([data-tlink-colour-mode="night"]) .trade-portal-shell :is(.crm-page-heading, .crm-card header, .crm-section-heading, .crm-job-card-header > div:first-child, .crm-customer-detail > header) > span {
+  color: #116749;
+}
+.trade-portal-shell > .site-footer { color: var(--trade-ink); background: var(--trade-surface); }
+.trade-portal-shell > .site-footer :is(p, span, small) { color: var(--trade-muted); }
+.trade-portal-shell > .site-footer a { color: var(--trade-ink); text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 780px) {
+  .trade-portal-shell > .dashboard-workspace-nav:has(.tlink-menu-trigger) {
+    top: var(--trade-business-bar-height, 0px);
+    z-index: 60;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    max-height: calc(100dvh - var(--trade-business-bar-height, 0px));
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    gap: 4px 8px;
+    padding: 6px 10px;
+    box-shadow: 0 4px 12px #031d2b24;
+  }
+  .trade-portal-shell .dashboard-workspace-nav .tlink-menu-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    min-height: 44px;
+    background: var(--trade-dark);
+    border-color: var(--trade-rail-line);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 650;
+  }
+  .trade-portal-shell .dashboard-workspace-nav:has(.tlink-menu-trigger[aria-expanded="false"]) button:not(.tlink-menu-trigger, .active) { display: none; }
+  .trade-portal-shell .dashboard-workspace-nav:has(.tlink-menu-trigger) button { min-height: 44px; min-width: 0; overflow-wrap: anywhere; padding: 7px 10px; }
+  .trade-portal-shell .dashboard-workspace-nav:has(.tlink-menu-trigger) button span { font-size: 14px; }
+  .trade-portal-shell > .dashboard-workspace-nav:has(.tlink-menu-trigger[aria-expanded="true"]) {
+    grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr));
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
+  .trade-portal-shell .tlink-menu-trigger[aria-expanded="true"],
+  .trade-portal-shell .tlink-menu-trigger[aria-expanded="true"] ~ .tlink-nav-group .tlink-nav-heading {
+    display: flex;
+    grid-column: 1 / -1;
+  }
+  .trade-portal-shell .tlink-menu-trigger[aria-expanded="true"] ~ .tlink-nav-group .tlink-nav-heading { padding-block: 10px 2px; }
+  .trade-portal-shell :is([id^="job-files-"], .crm-form-library, .crm-job-card, .crm-field-secondary) {
+    scroll-margin-block-start: calc(var(--trade-business-bar-height, 0px) + 76px);
+  }
+  .trade-portal-shell .crm-job-card-header { padding: 12px; gap: 10px; }
+  .trade-portal-shell .crm-form-library > div:first-child { flex-wrap: wrap; gap: 4px 12px; }
+  .trade-portal-shell .crm-form-library input[type="search"], .trade-portal-shell .tlink-command-input input { font-size: 16px; }
+}
+.trade-portal-shell .crm-files-shortcuts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px; border-bottom: 1px solid var(--trade-line); }
+.trade-portal-shell .crm-files-shortcuts button {
+  padding: 9px 14px; min-height: 44px; border-radius: 9px; cursor: pointer; font: inherit; font-size: 14px; font-weight: 650;
+  background: var(--trade-surface); color: var(--trade-ink); border: 1px solid var(--trade-line);
+}
+.trade-portal-shell .crm-files-shortcuts button:hover { border-color: currentColor; }
+.trade-portal-shell .crm-files-shortcuts button:focus-visible { outline: 3px solid var(--trade-ink); outline-offset: 2px; }
+@media (max-width: 580px) { .trade-portal-shell .crm-files-shortcuts button { flex: 1 1 120px; padding: 7px; } }
+@media (max-width: 780px) {
+  .trade-portal-shell .crm-job-card-header > div:last-child {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 8px; width: 100%;
+  }
+  .trade-portal-shell .crm-job-tabs {
+    grid-template-columns: repeat(auto-fit, minmax(min(102px, 100%), 1fr)); gap: 4px;
+  }
+  .trade-portal-shell .crm-job-tabs button { min-height: 44px; }
+  .trade-portal-shell .crm-job-tabs .crm-job-more { margin-left: 0; }
+  .trade-portal-shell .crm-job-tabs .crm-job-more > button { width: 100%; }
+}

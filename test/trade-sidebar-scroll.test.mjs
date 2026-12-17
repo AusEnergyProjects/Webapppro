@@ -18,7 +18,9 @@ function find(node, predicate) {
 const navigation = find(dashboard, node => ts.isJsxElement(node) && node.openingElement.tagName.getText(dashboard) === "nav"
   && node.openingElement.getText(dashboard).includes('aria-label="TLink installer account"'));
 const headerObserver = find(dashboard, node => ts.isVariableDeclaration(node) && node.name.getText(dashboard) === "observePortalHeader").initializer.arguments[0];
-const context = { require: () => jsx, exports: {}, workspace: "account", activeWorkView: "today", offeredCount: 0,
+const trigger = find(dashboard, node => ts.isVariableDeclaration(node) && node.name.getText(dashboard) === "menuButton").initializer;
+const menuButton = Function("require", "exports", "menuTrigger", "menuOpen", `${compile(`const button = (${trigger.getText(dashboard)});`)}\nreturn button;`)(() => jsx, {}, null, false);
+const context = { menuButton, require: () => jsx, exports: {}, workspace: "account", activeWorkView: "today", offeredCount: 0,
   TLinkNavigationIcon: () => jsx.jsx("svg", { className: "tlink-navigation-icon", "aria-hidden": true }), TradeMessageUnreadBadge: () => null };
 const markup = renderToStaticMarkup(Function(...Object.keys(context), `${compile(`const navigation = (${navigation.getText(dashboard)});`)}\nreturn navigation;`)(...Object.values(context)));
 const styles = ["../src/app/globals.css", "../src/app/protected-workspaces.css", "../src/components/TLinkChrome.css", "../src/app/tlink-colour-mode.css", "../src/components/TradeBusinessProvider.module.css", "../src/components/TLinkWorkspaceBar.module.css"].map(read).join("\n");
@@ -29,7 +31,7 @@ test("verified dashboard footer remains inside the shell containing the sticky h
   assert.ok(shell.children.some(node => ts.isJsxExpression(node) && node.expression?.getText(dashboard) === "dashboardFooter"));
 });
 
-test("both top bars remain visible and the independently scrolling rail fills the viewport through the footer", { skip: !browserPath && "No installed browser is available for layout checks" }, async t => {
+test("workspace navigation remains reachable through the footer at phone and desktop sizes", { skip: !browserPath && "No installed browser is available for layout checks" }, async t => {
   const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--disable-gpu'] });
   try {
     for (const scenario of [
@@ -38,7 +40,7 @@ test("both top bars remain visible and the independently scrolling rail fills th
       { name: "dashboard mounts after the document has scrolled", width: 1366, height: 600, headerHeight: 72, initialScroll: 300 },
       { name: "125 percent zoom equivalent CSS viewport", width: 1093, height: 614, headerHeight: 72 },
       { name: "wrapped narrow desktop header", width: 900, height: 600, headerHeight: 124 },
-      { name: "mobile horizontal rail", width: 390, height: 844, headerHeight: 190, mobile: true },
+      { name: "mobile workspace menu", width: 390, height: 844, headerHeight: 190, mobile: true },
       { name: "short mobile screen", width: 390, height: 600, headerHeight: 190, mobile: true },
       { name: "landscape screen", width: 844, height: 390, headerHeight: 124 },
     ]) await t.test(scenario.name, async () => {
@@ -50,13 +52,18 @@ test("both top bars remain visible and the independently scrolling rail fills th
       await page.evaluate(compile(`const observe = ${headerObserver.getText(dashboard)}; window.cleanupHeaderObserver = observe(document.querySelector('.dashboard-hero'));`));
       const rail = page.locator('.dashboard-workspace-nav');
       const business = rail.getByRole('button', { name: /^Business\b/ });
-      assert.equal(await rail.getByRole('button', { name: /^Design & Measure\b/ }).count(), 1);
+      assert.equal(await rail.getByRole('button', { includeHidden: true, name: /^Design & Measure\b/ }).count(), 1);
       await page.waitForFunction(() => document.querySelector('.trade-portal-shell').style.getPropertyValue('--trade-header-stack-height'));
       const assertStickyBars = async () => {
         const bar = await page.locator('#business-context').boundingBox();
         const header = await page.locator('.dashboard-hero').boundingBox();
         const bounds = await rail.boundingBox();
         assert.ok(Math.abs(bar.y) <= 1, `Business bar stays at viewport top, received ${bar.y}`);
+        if (scenario.mobile && await page.evaluate(() => window.scrollY > 0)) {
+          assert.ok(Math.abs(bounds.y - bar.height) <= 1, "The collapsed menu sticks below the business bar");
+          assert.ok(bounds.height <= 72, "The menu leaves room for the form");
+          return;
+        }
         assert.ok(Math.abs(header.y - bar.height) <= 1, "Dashboard header stays immediately below the business bar");
         assert.ok(Math.abs(bounds.y - header.y - header.height) <= 1, "Navigation starts directly below both bars");
         if (!scenario.mobile) assert.ok(Math.abs(bounds.y + bounds.height - scenario.height) <= 1, `Rail fills to viewport bottom, received ${bounds.y + bounds.height}`);
@@ -64,11 +71,18 @@ test("both top bars remain visible and the independently scrolling rail fills th
       await assertStickyBars();
       if (scenario.mobile) {
         assert.equal(await page.locator('[data-tlink-welcome]').isVisible(), true, "The greeting remains visible on mobile");
-        assert.equal(await rail.evaluate(node => getComputedStyle(node).flexDirection), "row");
-        assert.equal(await rail.evaluate(node => getComputedStyle(node).overflowX), "auto");
-        assert.ok(await rail.evaluate(node => node.scrollWidth > node.clientWidth));
+        const toggle = rail.getByRole("button", { name: "Menu" });
+        assert.ok(await toggle.isVisible());
+        assert.ok(await business.isVisible(), "Current workspace remains visible");
+        assert.equal(await rail.getByRole("button").count(), 2);
+        assert.ok(await rail.evaluate(node => node.scrollWidth <= node.clientWidth));
+        await toggle.evaluate(node => node.setAttribute("aria-expanded", "true"));
+        assert.ok(await rail.getByRole("button").count() >= 18);
+        assert.ok(await rail.evaluate(node => node.scrollWidth <= node.clientWidth));
         await business.focus();
-        assert.ok(await rail.evaluate(node => node.scrollLeft > 0));
+        const last = await business.boundingBox();
+        assert.ok(last.y >= 0 && last.y + last.height <= scenario.height, "The last menu item is reachable");
+        await toggle.evaluate(node => node.setAttribute("aria-expanded", "false"));
       } else {
         const railBounds = await rail.boundingBox();
         assert.ok(railBounds.y + railBounds.height <= scenario.height + 1, "The complete scroll container fits below the actual header");
@@ -86,7 +100,7 @@ test("both top bars remain visible and the independently scrolling rail fills th
         assert.equal(await page.evaluate(() => window.scrollY), initialScroll, "Wheel input at the menu boundary must not chain to the page");
         await rail.evaluate(node => { node.scrollTop = 0; });
         await rail.getByRole('button').first().focus();
-        for (let index = 1; index < await rail.locator('button, summary').count(); index++) await page.keyboard.press('Tab');
+        for (let index = 1; index < await rail.locator('button:visible, summary:visible').count(); index++) await page.keyboard.press('Tab');
         assert.equal(await business.evaluate(node => document.activeElement === node), true);
         if (overflow) assert.ok(await rail.evaluate(node => node.scrollTop > 0), "Keyboard focus reveals the bottom destination inside the menu");
         assert.equal(await page.evaluate(() => window.scrollY), initialScroll);

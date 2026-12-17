@@ -25,6 +25,11 @@ function invalidChoices(choices: string[]) {
 export function RentalFormEditor({ api, actorMode, onDirtyChange }: Props) {
   const [master, setMaster] = useState<RentalMaster>();
   const [index, setIndex] = useState(0);
+  const [search, setSearch] = useState("");
+  const term = search.trim().toLowerCase();
+  const matches = master?.questions.flatMap((question, number) =>
+    [question.section, question.label, ...question.extras.map(extra => extra.label)].some(value => value.toLowerCase().includes(term))
+      ? [number] : []) || [];
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -37,6 +42,7 @@ export function RentalFormEditor({ api, actorMode, onDirtyChange }: Props) {
       const invalid = master.questions.findIndex(q => !q.label.trim() || invalidChoices(q.options.map(o => o.label)) ||
         q.extras.some(extra => !extra.label.trim() || (extra.type === "select" && (extra.options.length < 2 || invalidChoices(extra.options)))));
       if (invalid !== -1) {
+        setSearch("");
         setIndex(invalid);
         setMessage("Enter a question and use at least two distinct, non-empty choices for each list.");
         return;
@@ -52,6 +58,7 @@ export function RentalFormEditor({ api, actorMode, onDirtyChange }: Props) {
       const next = result.master as RentalMaster;
       if (!next || next.kind !== kind || !next.questions?.length) throw new Error("Could not verify the rental form.");
       setMaster(next);
+      setSearch("");
       if (!publish) setIndex(0);
       mark(false);
       if (publish) setMessage("Published for new assessments and their reports.");
@@ -74,7 +81,7 @@ export function RentalFormEditor({ api, actorMode, onDirtyChange }: Props) {
       label: type === "notes" ? "Notes" : "", options: type === "select" ? ["Yes", "No"] : [] }] });
   }
 
-  return <section className={styles.builderSection + " " + styles.masterLibrary} aria-label="Rental form editor">
+  return <section className={styles.builderSection + " " + styles.masterLibrary + " " + styles.rentalEditor} aria-label="Rental form editor">
     <header><div><h2>Rental forms</h2><p>Publish questions for new jobs on web and mobile. Existing assessments and reports keep their saved version.</p></div></header>
     <div className={styles.masterRowActions}>
       {(Object.keys(forms) as RentalFormKind[]).map(kind => <button type="button" key={kind} disabled={busy}
@@ -82,11 +89,25 @@ export function RentalFormEditor({ api, actorMode, onDirtyChange }: Props) {
     </div>
     {master && current && <fieldset disabled={busy} className={styles.masterCreate}>
       <legend>{forms[master.kind]} · {master.version ? "Published version " + master.version : "Built-in form"}</legend>
-      <label>Choose a question<select value={index} onChange={event => setIndex(Number(event.target.value))}>
-        {[...new Set(master.questions.map(q => q.section))].map(section => <optgroup key={section} label={section}>
-          {master.questions.map((q, i) => q.section === section && <option key={q.key} value={i}>{i + 1}. {q.label}</option>)}
-        </optgroup>)}
-      </select></label>
+      <div className={styles.rentalPicker}>
+        <label>Find a question<input type="search" placeholder="Search by section or question" value={search} onChange={event => setSearch(event.target.value)} /></label>
+        <label>Choose a question<select value={matches.includes(index) ? index : ""} disabled={!matches.length}
+          onChange={event => { setIndex(Number(event.target.value)); setSearch(""); }}>
+          {!matches.includes(index) && <option value="" disabled>{matches.length ? "Select a match" : "No matches"}</option>}
+          {[...new Set(matches.map(i => master.questions[i].section))].map(section => <optgroup key={section} label={section}>
+            {matches.filter(i => master.questions[i].section === section).map(i =>
+              <option key={master.questions[i].key} value={i}>{i + 1}. {master.questions[i].label}</option>)}
+          </optgroup>)}
+        </select></label>
+      </div>
+      {term && <div role="status">{matches.length ? `${matches.length} matching questions` : "No matches. Try a different search."}
+        <button type="button" onClick={() => setSearch("")}>Clear search</button>
+      </div>}
+      <div className={styles.masterRowActions}>
+        <button type="button" disabled={index === 0} onClick={() => { setSearch(""); setIndex(index - 1); }}>Previous</button>
+        <strong>{current.section} · Question {index + 1} of {master.questions.length}</strong>
+        <button type="button" disabled={index + 1 === master.questions.length} onClick={() => { setSearch(""); setIndex(index + 1); }}>Next</button>
+      </div>
       <label>Question<textarea rows={2} maxLength={500} value={current.label} onChange={event => change({ label: event.target.value })} /></label>
       <label>Guidance<textarea rows={2} maxLength={2000} value={current.help} onChange={event => change({ help: event.target.value })} /></label>
       {current.options.length > 0 && <p>Change the wording while keeping the meaning of each result. Required checks and sign-off rules stay in place.</p>}

@@ -62,6 +62,8 @@ export function TLinkCommandCentre({ user, partnerType, features, onNavigate }: 
   const [status, setStatus] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const selectedResult = useRef<HTMLButtonElement>(null);
   const requestRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -82,11 +84,14 @@ export function TLinkCommandCentre({ user, partnerType, features, onNavigate }: 
 
   useEffect(() => {
     if (!open) return;
+    const dialog = dialogRef.current;
+    dialog?.showModal();
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const frame = window.requestAnimationFrame(() => inputRef.current?.focus());
     return () => {
       window.cancelAnimationFrame(frame);
+      dialog?.close();
       document.body.style.overflow = previousOverflow;
     };
   }, [open]);
@@ -146,8 +151,18 @@ export function TLinkCommandCentre({ user, partnerType, features, onNavigate }: 
       return businessOperations;
     }), [businessOperations, priceBook, partnerType, teamAccess]);
 
+  useEffect(() => {
+    if (document.activeElement === inputRef.current) {
+      selectedResult.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [activeIndex, resultKey]);
+
   function close() {
     setOpen(false);
+    setLoading(false);
+    setStatus("");
+    setRecords([]);
+    setResultKey("");
     setQuery("");
     setCategory("all");
     setActiveIndex(0);
@@ -190,10 +205,10 @@ export function TLinkCommandCentre({ user, partnerType, features, onNavigate }: 
       <span>Search TLink</span>
       <kbd>Ctrl K</kbd>
     </button>
-    {open && <div className="tlink-command-backdrop" role="presentation" onMouseDown={(event) => {
+    {open && <dialog ref={dialogRef} className="tlink-command-backdrop" aria-labelledby="tlink-command-title" onCancel={close} onMouseDown={(event) => {
       if (event.currentTarget === event.target) close();
     }}>
-      <section className="tlink-command-dialog" role="dialog" aria-modal="true" aria-labelledby="tlink-command-title">
+      <section className="tlink-command-dialog">
         <header>
           <div>
             <span>Command centre</span>
@@ -219,16 +234,21 @@ export function TLinkCommandCentre({ user, partnerType, features, onNavigate }: 
             onKeyDown={onInputKeyDown}
             placeholder={partnerType === "supplier" ? "Search product, model, order or installer" : "Search job, customer, product or team member"}
             aria-label="Search TLink business records"
-            aria-controls="tlink-command-results"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={results.length > 0}
+            aria-controls={results.length ? "tlink-command-results" : undefined}
+            aria-activedescendant={results[activeIndex] ? `tlink-result-${activeIndex}` : undefined}
           />
           <kbd>Esc</kbd>
         </label>
         <nav className="tlink-command-filters" aria-label="Search record type">
-          {(["all", ...availableKinds] as Array<SearchKind | "all">).map((kind) => <button key={kind} type="button" className={category === kind ? "active" : ""} onClick={() => { setCategory(kind); setActiveIndex(0); setRecords([]); setStatus(""); }}>
+          {(["all", ...availableKinds] as Array<SearchKind | "all">).map((kind) => <button key={kind} type="button" aria-pressed={category === kind} className={category === kind ? "active" : ""} onClick={() => { if (category !== kind) { setCategory(kind); setActiveIndex(0); setRecords([]); setLoading(query.trim().length >= 2); setStatus(""); }
+            inputRef.current?.focus(); }}>
             {kindLabels[kind]}
           </button>)}
         </nav>
-        <div className="tlink-command-body" id="tlink-command-results">
+        <div className="tlink-command-body">
           {!query.trim() && <div className="tlink-command-start">
             <div><span>Quick actions</span><strong>Go straight to the work</strong></div>
             <div className="tlink-command-actions">
@@ -245,14 +265,17 @@ export function TLinkCommandCentre({ user, partnerType, features, onNavigate }: 
           {query.trim().length === 1 && <div className="tlink-command-empty"><strong>Keep typing</strong><span>Enter at least two characters to search.</span></div>}
           {query.trim().length >= 2 && loading && !results.length && <div className="tlink-command-empty loading"><strong>Searching your workspace</strong><span>Checking the latest matching records...</span></div>}
           {query.trim().length >= 2 && !loading && !status && !results.length && <div className="tlink-command-empty"><strong>No matching records</strong><span>{partnerType === "supplier" ? "Try a model code, product name, order number or installer." : "Try a job ID, customer name, model code or team member."}</span></div>}
-          {results.length > 0 && <div className="tlink-command-results" role="listbox" aria-label="TLink search results">
+          {results.length > 0 && <div className="tlink-command-results" id="tlink-command-results" role="listbox" aria-label="TLink search results">
             {results.map((record, index) => <button
               key={`${record.kind}:${record.id}`}
               type="button"
               role="option"
+              tabIndex={-1}
+              ref={index === activeIndex ? selectedResult : null}
+              id={`tlink-result-${index}`}
               aria-selected={index === activeIndex}
               className={index === activeIndex ? "active" : ""}
-              onMouseEnter={() => setActiveIndex(index)}
+              onMouseMove={() => setActiveIndex(index)}
               onClick={() => navigate(record)}
             >
               <b aria-hidden="true">{record.label}</b>
@@ -264,6 +287,6 @@ export function TLinkCommandCentre({ user, partnerType, features, onNavigate }: 
         </div>
         <footer><span><kbd>Up</kbd><kbd>Down</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></footer>
       </section>
-    </div>}
+    </dialog>}
   </>;
 }

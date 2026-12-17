@@ -6,3 +6,20 @@
 .field{margin-bottom:20px}.field>label{display:block;font-weight:700;line-height:1.5;margin-bottom:8px}.field input,.field textarea,.field select{box-sizing:border-box;max-width:100%;width:100%;min-height:45px;border:1px solid var(--trade-line,#adcac4);border-radius:9px;padding:10px 12px;font:inherit;background:var(--trade-surface,#fff);color:inherit}.field p,.declaration p,.finish p{font-size:14px;line-height:1.7;color:var(--trade-muted,#53727a)}.field input:disabled,.field textarea:disabled,.field select:disabled{opacity:.7}.field button{padding:9px 12px;margin:8px 8px 0 0;border:1px solid var(--trade-line,#c6dcd8);border-radius:8px;background:var(--trade-surface,#fff);color:inherit}
 .declaration,.finish{padding:20px;border:1px solid var(--trade-line,#c6dcd8);border-radius:12px;margin-bottom:18px}.declaration label{display:flex;gap:9px;align-items:flex-start;margin:18px 0;line-height:1.6}.declaration input{margin-top:4px}.finish button{margin:8px 8px 8px 0}.error{padding:12px 24px;color:var(--trade-danger,#a62d33);line-height:1.6}
 @media(max-width:600px){.choices{grid-template-columns:1fr;padding:15px}.heading{padding:20px}.form{padding:0 15px 20px}.form>header{align-items:flex-start;flex-direction:column}.declaration,.finish{padding:15px}.navigation button{flex-grow:1}}
+
+.form h5 { scroll-margin-block-start: calc(var(--trade-header-stack-height, 72px) + 24px); }
+.panel :is(button, input, select, textarea):focus-visible { outline: 3px solid var(--trade-ink, #153d44); outline-offset: 2px; }
+.choices button { overflow-wrap: anywhere; }
+.choices button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--trade-ink, #08795d); }
+.choices button:not([aria-pressed]) { border-style: dashed; min-height: 78px; }
+.stepActions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 14px; }
+.stepActions > span { margin-right: auto; color: var(--trade-muted, #495d65); font-size: 14px; }
+.stepActions button { background: var(--trade-surface, white); color: inherit; border: 1px solid var(--trade-line, #adcac4); border-radius: 9px; padding: 10px 14px; }
+.stepActions button:last-child:not(:first-child) { background: #096948; border-color: #096948; color: white; }
+.panel :is(input, textarea, select, button) { max-width: 100%; overflow-wrap: anywhere; }
+@media (max-width: 780px) {
+  .form h5 { scroll-margin-block-start: calc(var(--trade-business-bar-height, 0px) + 80px); }
+  .form :is(input, textarea, select) { font-size: 16px; }
+  .navigation button { padding: 8px 10px; }
+  .stepActions button { flex-grow: 1; }
+}

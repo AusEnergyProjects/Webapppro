@@ -27,7 +27,7 @@ export function TradeJobFormsPanel({ user, workOrderId, readOnly = false, canMan
   const [status, setStatus] = useState("");
   const [libraryRevision, setLibraryRevision] = useState(0);
   const attachmentInFlight = useRef(false);
-  const [libraryOpen, setLibraryOpen] = useState<boolean | null>(null);
+  const [libraryOpen, setLibraryOpen] = useState(false);
 
   const request = useCallback(async (method: "GET" | "POST" | "PATCH" = "GET", body?: Record<string, unknown>) => {
     if (readOnly && method !== "GET") throw new Error("These field forms are view only.");
@@ -115,15 +115,15 @@ export function TradeJobFormsPanel({ user, workOrderId, readOnly = false, canMan
   const reloadForm = useCallback(async (formId: string) => (await request()).forms?.find(form => form.id === formId) ?? null, [request]);
 
   if (loading) return <div className="crm-empty"><strong>Opening field forms</strong><span>Loading the forms available for this work type.</span></div>;
-  const showLibrary = controlledLibraryOpen ?? libraryOpen ?? !(result.forms || []).length;
+  const showLibrary = controlledLibraryOpen ?? libraryOpen;
 
   return <div className="crm-job-forms">
     <TradeSafetyChecksPanel user={user} workOrderId={workOrderId} readOnly={readOnly} canManageDelivery={canManageSafetyDelivery} refreshKey={libraryRevision} onChanged={onChanged} />
-    <header><div><span>Forms</span><h4>{readOnly ? "Saved job forms" : "Forms for this job"}</h4></div><small>Rental assessments and Creditex records open in their own sections on this job.</small></header>
+    <header id="job-files-business" tabIndex={-1}><div><span>Business forms</span><h4>{readOnly ? "Saved job forms" : "Forms for this job"}</h4></div><small>Rental assessments and Creditex records open in their own sections on this job.</small></header>
     <section className="crm-active-forms"><header><strong>Business forms</strong><span>{(result.forms || []).filter((form) => form.status === "complete").length}/{(result.forms || []).length} complete</span></header>
       {(result.forms || []).length ? (result.forms || []).map((form) => <JobForm key={form.id} userUid={user.uid} onReload={reloadForm} form={form} workOrderId={workOrderId} disabled={readOnly || busy === `save:${form.id}`} readOnly={readOnly} onSave={save} />) : <div className="crm-empty"><strong>No business forms added yet</strong><span>{readOnly ? "There are no field forms to review." : "Search the form library to add a rental assessment, Creditex form or published business form."}</span></div>}
     </section>
-    {!readOnly && <details className="crm-field-secondary" open={showLibrary} onToggle={event => { setLibraryOpen(event.currentTarget.open); onLibraryOpenChange?.(event.currentTarget.open); }}>
+    {!readOnly && <details id="job-files-form-library" className="crm-field-secondary" open={showLibrary} onToggle={event => { setLibraryOpen(event.currentTarget.open); onLibraryOpenChange?.(event.currentTarget.open); }}>
       <summary>Add a form to this job</summary>
       {showLibrary && <TradeJobFormLibrary user={user} workOrderId={workOrderId} serviceCategory={result.serviceCategory || "other"} selectedIds={[]} disabled={Boolean(busy)} refreshKey={libraryRevision} onSelect={attach} />}
 

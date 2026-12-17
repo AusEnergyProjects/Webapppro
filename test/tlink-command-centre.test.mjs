@@ -62,7 +62,10 @@ test("command search supports keyboard and responsive field use", () => {
   assert.match(command, /event\.key === "ArrowDown"/);
   assert.match(command, /event\.key === "Enter"/);
   assert.match(command, /AbortController/);
-  assert.match(command, /role="dialog"/);
+  assert.match(command, /<dialog ref=\{dialogRef\}/);
+  assert.match(command, /dialog\?\.showModal\(\)/);
+  assert.match(command, /aria-activedescendant=/);
+  assert.match(command, /selectedResult\.current\?\.scrollIntoView/);
   assert.match(styles, /\.tlink-command-backdrop/);
   assert.match(styles, /\.tlink-command-dialog/);
   assert.match(styles, /align-items: flex-end; padding: 0/);

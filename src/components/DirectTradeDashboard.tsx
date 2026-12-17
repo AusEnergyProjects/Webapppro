@@ -779,6 +779,45 @@ function DirectTradeDashboardContent() {
     };
   }, []);
   const registerMapSave = useCallback((save: (() => Promise<unknown>) | null) => mapNavigation.register(save), [mapNavigation]);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuTrigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const nav = menuTrigger.current?.closest("nav");
+    if (nav) nav.scrollTop = 0;
+    const closeOutside = (event: Event) => {
+      if (event.target instanceof Node && !nav?.contains(event.target)) setMenuOpen(false);
+    };
+    const selectItem = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest("button:not(.tlink-menu-trigger)")) {
+        setMenuOpen(false);
+        menuTrigger.current?.focus({ preventScroll: true });
+      }
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+        menuTrigger.current?.focus({ preventScroll: true });
+      }
+    };
+    nav?.addEventListener("click", selectItem);
+    document.addEventListener("keydown", escape);
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("focusin", closeOutside);
+    return () => {
+      nav?.removeEventListener("click", selectItem);
+      document.removeEventListener("keydown", escape);
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("focusin", closeOutside);
+    };
+  }, [menuOpen]);
+  const menuButton = <button ref={menuTrigger} className="tlink-menu-trigger" type="button"
+    aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}>
+    <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d={menuOpen ? "M5 5l14 14M19 5L5 19" : "M3 5h18M3 12h18M3 19h18"} />
+    </svg>
+    {menuOpen ? "Close menu" : "Menu"}
+  </button>;
   const setWorkspace = useCallback((next: SetStateAction<DashboardWorkspace>, after?: () => void) => {
     return mapNavigation.run(() => { setWorkspaceState(next); after?.(); });
   }, [mapNavigation]);
@@ -2440,6 +2479,7 @@ function DirectTradeDashboardContent() {
           {isSupplier ? (
             <>
               <nav className="dashboard-workspace-nav" aria-label="Wholesaler workspace">
+                {menuButton}
                 <button type="button" className={workspace === "products" ? "active" : ""} onClick={() => setWorkspace("products")}><TLinkNavigationIcon name="products" /><span>Products</span><small>Catalogue and stock</small></button>
                 <button type="button" className={workspace === "work" ? "active" : ""} onClick={() => setWorkspace("work")}><TLinkNavigationIcon name="work" /><span>Work</span><small>Requests and tasks</small></button>
                 <button type="button" className={workspace === "orders" ? "active" : ""} onClick={() => setWorkspace("orders")}><TLinkNavigationIcon name="orders" /><span>Orders</span><small>Supply and warranties</small></button>
@@ -2482,6 +2522,7 @@ function DirectTradeDashboardContent() {
           ) : (
             <>
               <nav className="dashboard-workspace-nav tlink-workspace-nav" aria-label="TLink installer account">
+                {menuButton}
                 <div className="tlink-nav-group" role="group" aria-labelledby="tlink-nav-daily">
                   <h2 id="tlink-nav-daily" className="tlink-nav-heading">Daily work</h2>
                   {([['today', 'Home dashboard', 'home'], ['jobs', 'Jobs', 'jobs'], ['schedule', 'Schedule', 'schedule'], ['customers', 'Customers', 'customers']] as const).map(([view, label, icon]) => <button type="button" key={view} aria-current={workspace === "work" && activeWorkView === view ? "page" : undefined} className={workspace === "work" && activeWorkView === view ? "active" : ""} onClick={() => {

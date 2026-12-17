@@ -210,3 +210,17 @@ test('completion sends one explicit mutation and exposes saved PDF, delivery fai
   assert.ok(button(tree, 'Download completed PDF')); assert.ok(button(tree, 'Check or retry email delivery'));
   assert.equal(button(tree, 'Complete check and email PDF'), undefined);
 });
+
+test("section footer saves edited responses once and previous returns without an additional save", async () => {
+  const h = harness();
+  let tree = await opened(h);
+  const first = h.saved.form.fields[0];
+  const field = nodes(tree, node => node.type === 'input' && node.props.id.endsWith(`-${first.key}`))[0];
+  field.props.onChange({ target: { value: '2 Test Street' } });
+  tree = await click(h, h.render(), 'Save and continue');
+  assert.notDeepEqual(activeSection(tree), [first.section]);
+  assert.equal(h.saved.answers[first.key], '2 Test Street');
+  tree = await click(h, tree, 'Previous');
+  assert.deepEqual(activeSection(tree), [first.section]);
+  assert.equal(h.requests.filter(entry => entry.body?.action === 'save').length, 1);
+});

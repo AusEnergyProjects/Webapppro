@@ -160,7 +160,7 @@ export function rentalAssessorEvidenceRequirement(check, outcome, response, temp
   const labels = capture.units.filter((unit) => unit.identified).length;
   const minimumPhotos = Math.max(base.minimumPhotos + labels, capture.photos.length);
   return { minimumFiles: Math.max(base.minimumFiles, minimumPhotos), minimumPhotos,
-    reason: [base.reason, ...capture.photos].join(". ") };
+    reason: [base.reason, ...capture.photos].map(text => text.replace(/\.+$/, "")).join(". ") + "." };
 }
 
 function baseEvidenceRequirement(check, outcome, response) {

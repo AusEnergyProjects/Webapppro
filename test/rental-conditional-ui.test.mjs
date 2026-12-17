@@ -464,3 +464,29 @@ test("a rejected answer save shows the API error without marking the draft clean
   assert.match(text(nodes(h.render(), node => node.props?.role === "alert")[0]), /Reload this assessment/);
   assert.equal(dirty.at(-1), true);
 });
+
+test("failed evidence upload keeps the selected file and caption for retry, success resets the form", async () => {
+  const file = new File(["photo"], "kitchen.jpg", { type: "image/jpeg" });
+  const calls = [];
+  let resets = 0;
+  const form = { values: [["file", file], ["purpose", "Kitchen overview"]], reset() { resets++; } };
+  const h = card("cooktop_function", {}, { onUpload: async (item, selected, purpose) => {
+    calls.push([item.id, selected, purpose]);
+    return calls.length === 2;
+  } });
+  for (const resetsExpected of [0, 1]) {
+    const upload = nodes(h.render(), node => node.type === "form" && input(node, "file"))[0];
+    await upload.props.onSubmit({ currentTarget: form, preventDefault() {} });
+    assert.equal(resets, resetsExpected);
+    assert.equal(text(h.render()).includes("File not attached"), !resetsExpected);
+  }
+  assert.deepEqual(calls, [["item", file, "Kitchen overview"], ["item", file, "Kitchen overview"]]);
+});
+
+test("appliance instructions avoid repeated periods for existing and new assessments", () => {
+  const { check } = fixtures("cooktop_function");
+  const { reason } = workflow.rentalAssessorEvidenceRequirement(check, "specialist_verification_required",
+    { modelIdentified1: "Yes", applianceModel1: "QA-CT-003" }, 5);
+  assert.match(reason, /model number/);
+  assert.doesNotMatch(reason, /\.\./);
+});

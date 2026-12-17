@@ -138,6 +138,7 @@ type AssessmentEvidence = {
 
 type CompletionBlocker = { key: string; label: string };
 type AppliancePhoto = { purpose: string; file: File };
+type PendingPhotos = { revision: number; photos: AppliancePhoto[]; error: string };
 type AssessmentItemDraft = { item: LocalItem; body: Record<string, unknown>; photos: AppliancePhoto[] };
 type AssessmentItemDraftProvider = () => AssessmentItemDraft;
 type AssessmentResult = {
@@ -297,7 +298,7 @@ async function browserEvidenceEnvelope(file: File) {
   const position = await new Promise<GeolocationPosition>((resolve, reject) => navigator.geolocation.getCurrentPosition(
     resolve,
     (error) => {
-      if (error.code === 1) return reject(new Error("Location access is off. Allow location for TLink in your browser settings, then try the photo again."));
+      if (error.code === 1) return reject(new Error("Location access is off. Allow location for TLink in your browser settings and check that device location services are on. Then retry the photo."));
       if (error.code === 2) return reject(new Error("A GPS position is unavailable. Move to an area with a clearer signal and try the photo again."));
       if (error.code === 3) return reject(new Error("GPS took too long. Move to an open area and try the photo again."));
       return reject(new Error("The GPS location required for this assessment photo could not be recorded. Check location access and try again."));
@@ -462,7 +463,7 @@ function AssessmentItemCard({
   busy: string;
   readOnly: boolean;
   onSave: (body: Record<string, unknown>, photos: AppliancePhoto[]) => Promise<void>;
-  onUpload: (item: AssessmentItem, file: File, purpose: string) => Promise<void>;
+  onUpload: (item: AssessmentItem, file: File, purpose: string) => Promise<boolean>;
   onUnlink: (item: AssessmentItem, evidenceId: string) => Promise<void>;
   onDirtyChange: (itemKey: string, dirty: boolean) => void;
   onRegisterDraft: (itemKey: string, provider: AssessmentItemDraftProvider | null) => void;
@@ -513,6 +514,7 @@ function AssessmentItemCard({
   const cameraInput = useRef<HTMLInputElement>(null);
   const galleryInput = useRef<HTMLInputElement>(null);
   const photoUploadInFlight = useRef(false);
+  const [uploadError, setUploadError] = useState(false);
   const [saveError, setSaveError] = useState("");
   const errorRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
@@ -633,8 +635,9 @@ function AssessmentItemCard({
     const values = new FormData(form);
     const file = values.get("file");
     if (!(file instanceof File) || !file.name) return;
-    await onUpload(item, file, String(values.get("purpose") || check.prompt));
-    form.reset();
+    const uploaded = await onUpload(item, file, String(values.get("purpose") || check.prompt));
+    setUploadError(!uploaded);
+    if (uploaded) form.reset();
   }
 
   async function uploadPickedPhoto(input: HTMLInputElement) {
@@ -643,7 +646,7 @@ function AssessmentItemCard({
     photoUploadInFlight.current = true;
     try {
       const purpose = input.form ? String(new FormData(input.form).get("purpose") || check.prompt) : check.prompt;
-      await onUpload(item, file, purpose);
+      setUploadError(!await onUpload(item, file, purpose));
     } finally {
       input.value = "";
       photoUploadInFlight.current = false;
@@ -809,6 +812,7 @@ function AssessmentItemCard({
     </form>
 
     <section className={styles.evidenceArea}>
+      {uploadError && <p role="alert">File not attached. Check the upload message and try again.</p>}
       <header><div><span>Evidence</span><strong>{evidenceRequirement.minimumFiles === 0 ? `${evidence.length} optional file${evidence.length === 1 ? "" : "s"}` : `${evidence.length} of ${evidenceRequirement.minimumFiles} required file${evidenceRequirement.minimumFiles === 1 ? "" : "s"}`}</strong></div></header>
       {evidenceRequirement.minimumPhotos > 0 && <p>{evidence.filter((entry) => entry.contentType.startsWith("image/")).length} of {evidenceRequirement.minimumPhotos} required photo{evidenceRequirement.minimumPhotos === 1 ? "" : "s"}. {evidenceRequirement.reason}</p>}
       {(evidenceRequirement.minimumFiles > 0 || evidenceRequirement.minimumPhotos > 0) && (presentation.photoGuidance || check.photoGuidance) && <p>{presentation.photoGuidance || check.photoGuidance}</p>}
@@ -839,10 +843,19 @@ export function TradeRentalInspectionPanel({ user, workOrderId, readOnly = false
   const [data, setData] = useState<AssessmentResult>({ modules: [], items: [], findings: [], evidence: [], completion: {} });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
+  const [pendingPhotos, setPendingPhotos] = useState<Record<string, PendingPhotos>>({});
   const [deliveryCheckRequired, setDeliveryCheckRequired] = useState(false);
   const [status, setStatus] = useState("");
   const [activeModuleId, setActiveModuleId] = useState("");
   const [activeSectionKey, setActiveSectionKey] = useState("");
+  const sectionStart = useRef<HTMLDivElement>(null);
+  function showSection(key: string) {
+    setActiveSectionKey(key);
+    window.requestAnimationFrame(() => {
+      sectionStart.current?.scrollIntoView({ block: "start" });
+      sectionStart.current?.focus({ preventScroll: true });
+    });
+  }
   const [localItems, setLocalItems] = useState<Record<string, LocalItem[]>>({});
   const [observationDrafts, setObservationDrafts] = useState<Record<string, AssessmentItem>>({});
   const [dirtyItems, setDirtyItems] = useState<Set<string>>(() => new Set());
@@ -959,6 +972,9 @@ export function TradeRentalInspectionPanel({ user, workOrderId, readOnly = false
   }
 
   async function saveItem(item: LocalItem, body: Record<string, unknown>, photos: AppliancePhoto[]) {
+    if (item.id && pendingPhotos[item.id]?.revision === item.revision) {
+      throw new Error("Retry or discard the pending photos before saving another change to this answer.");
+    }
     const saved = await mutate(body, `item:${item.instanceKey}`, "Assessment answer saved.");
     if (photos.length) {
       setBusy("appliance-photos");
@@ -973,11 +989,16 @@ export function TradeRentalInspectionPanel({ user, workOrderId, readOnly = false
   }
 
   async function uploadEvidence(item: AssessmentItem, file: File, purpose: string) {
-    if (!activeModule) return;
+    if (!activeModule) return false;
     setBusy(`upload:${item.id}`);
     setStatus("Uploading private assessment evidence...");
-    try { await linkPhotoOrDocument(data, item, file, purpose); }
-    catch (error) { setStatus(error instanceof Error ? error.message : "The evidence file could not be uploaded."); }
+    try {
+      await linkPhotoOrDocument(data, item, file, purpose);
+      return true;
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "The evidence file could not be uploaded.");
+      return false;
+    }
     finally { setBusy(""); }
   }
 
@@ -985,11 +1006,36 @@ export function TradeRentalInspectionPanel({ user, workOrderId, readOnly = false
     const item = current.items?.find((entry) => entry.moduleId === draft.moduleId && entry.sectionKey === draft.sectionKey
       && entry.checkKey === draft.checkKey && entry.instanceKey === draft.instanceKey);
     if (!item) throw new Error("Answer saved. Reload this assessment to attach the appliance photos.");
-    for (const { purpose, file } of photos) {
+    for (const [index, { purpose, file }] of photos.entries()) {
       setStatus(`Uploading ${purpose}...`);
-      current = await linkPhotoOrDocument(current, item, file, purpose);
+      try {
+        current = await linkPhotoOrDocument(current, item, file, purpose);
+      } catch (failure) {
+        const error = failure instanceof Error ? failure.message : "Photo upload failed.";
+        setPendingPhotos(previous => ({ ...previous, [item.id]: {
+          revision: item.revision, photos: photos.slice(index), error,
+        } }));
+        throw failure;
+      }
     }
+    discardPendingPhotos(item.id);
     return current;
+  }
+
+  function discardPendingPhotos(id: string) {
+    setPendingPhotos(previous => {
+      const next = { ...previous };
+      delete next[id];
+      return next;
+    });
+  }
+
+  async function retryPhotos(item: LocalItem, pending: PendingPhotos) {
+    if (busy || item.revision !== pending.revision) return;
+    setBusy("appliance-photos");
+    try { await uploadAppliancePhotos(data, item, pending.photos); }
+    catch (error) { setStatus(error instanceof Error ? error.message : "Photo upload failed."); }
+    finally { setBusy(""); }
   }
 
   async function linkPhotoOrDocument(current: AssessmentResult, item: AssessmentItem, file: File, purpose: string) {
@@ -1173,16 +1219,14 @@ export function TradeRentalInspectionPanel({ user, workOrderId, readOnly = false
   function returnToSectionOverview() {
     if (dirtyItems.size > 0 && !window.confirm("Return to all sections without saving the changes still open on this screen?")) return;
     setDirtyItems(new Set());
-    setActiveSectionKey("");
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    showSection("");
   }
 
   async function saveSectionAndContinue() {
     if (!activeSection) return;
     if (!canEdit) {
       const currentIndex = workflow.groups.findIndex(section => section.key === activeSection.key);
-      setActiveSectionKey(workflow.groups[currentIndex + 1]?.key || "");
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      showSection(workflow.groups[currentIndex + 1]?.key || "");
       return;
     }
     setBusy("section-continue");
@@ -1193,7 +1237,11 @@ export function TradeRentalInspectionPanel({ user, workOrderId, readOnly = false
       const drafts = [...dirtyItems].map((itemKey) => {
         const provider = itemDraftProviders.current.get(itemKey);
         if (!provider) throw new Error("One changed answer could not be prepared. Reopen the section and try again.");
-        return { dirtyKey: itemKey, ...provider() };
+        const draft = provider();
+        if (draft.item.id && pendingPhotos[draft.item.id]?.revision === draft.item.revision) {
+          throw new Error("Retry or discard the pending photos before saving another change to this answer.");
+        }
+        return { dirtyKey: itemKey, ...draft };
       });
       if (drafts.length) {
         const token = await user.getIdToken();
@@ -1239,9 +1287,8 @@ export function TradeRentalInspectionPanel({ user, workOrderId, readOnly = false
       }
       const currentIndex = workflow.groups.findIndex((section) => section.key === activeSection.key);
       const nextSection = workflow.groups[currentIndex + 1];
-      setActiveSectionKey(nextSection?.key || "");
+      showSection(nextSection?.key || "");
       setStatus(nextSection ? `${activeSection.title} saved. Opening ${nextSection.title}.` : `${activeSection.title} saved. Back at all sections.`);
-      window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Saved progress could not be confirmed.";
       setStatus(savedCount > 0 ? `${savedCount} answer${savedCount === 1 ? " was" : "s were"} saved before this stopped. ${message}` : message);
@@ -1286,14 +1333,14 @@ export function TradeRentalInspectionPanel({ user, workOrderId, readOnly = false
 
     <MetadataForm module={activeModule} busy={busy === `metadata:${activeModule.id}` || busy === "scope"} readOnly={!canEdit || activeModule.status === "complete"} onSave={saveMetadata} onDirtyChange={markMetadataDirty} /></>}
 
-    <div className={styles.sectionLayout}>
+    <div className={styles.sectionLayout} ref={sectionStart} tabIndex={-1}>
       {!activeSection ? <section className={styles.sectionOverview}>
         <header><span>Assessment workflow</span><h4>Choose a category</h4><p>Check the whole property once. Record problems, supporting photos and total quantities for any required work.</p></header>
         <nav className={styles.sectionNav} aria-label="Assessment sections">
           {workflow.groups.map((section, index) => {
             const assessed = section.entries.filter(({ section: sourceSection, check }) => groupItems(section, sourceSection, check, activeItems).some((item) => item.outcome)).length;
             const complete = assessed === section.entries.length;
-            return <button type="button" disabled={Boolean(busy)} onClick={() => { setActiveSectionKey(section.key); window.scrollTo({ top: 0, behavior: "smooth" }); }} key={section.key}>
+            return <button type="button" disabled={Boolean(busy)} onClick={() => showSection(section.key)} key={section.key}>
               <span>{index + 1}</span><span><strong>{section.title}</strong><small>{assessed} of {section.entries.length} checks saved</small></span><b aria-label={complete ? "Section answers saved" : "Section in progress"}>{complete ? "✓" : "›"}</b>
             </button>;
           })}
@@ -1318,10 +1365,20 @@ export function TradeRentalInspectionPanel({ user, workOrderId, readOnly = false
             {workingItems.map((item, instanceIndex) => {
               const finding = data.findings?.find((candidate) => candidate.itemId === item.id);
               const evidence = (data.evidence || []).filter((entry) => entry.itemId === item.id && entry.status === "active");
-               return <AssessmentItemCard key={`${item.id || item.instanceKey}:${item.revision}`}
+              const pending = pendingPhotos[item.id];
+              return <div className={styles.answerGroup} key={item.id || item.instanceKey}>
+                {canEdit && activeModule.status !== "complete" && pending && pending.revision === item.revision && <div className={styles.retryPhotos}>
+                  <p role="alert">Answer saved. {pending.error}</p>
+                  <p>The following photos are still on this page. Retry to attach them to the saved answer before leaving.</p>
+                  <ul>{pending.photos.map(photo => <li key={photo.purpose}>{photo.file.name} · {photo.purpose}</li>)}</ul>
+                  <button type="button" disabled={Boolean(busy)} onClick={() => void retryPhotos(item, pending)}>Retry photos</button>
+                  <button type="button" disabled={Boolean(busy)} onClick={() => discardPendingPhotos(item.id)}>Discard pending photos</button>
+                </div>}
+                <AssessmentItemCard key={item.revision}
                 module={activeModule} section={section} check={check} item={{ ...item, sortOrder: (sections.findIndex((candidate) => candidate.key === section.key) + 1) * 100 + checkIndex * 10 + instanceIndex }}
                 finding={finding} evidence={evidence} observationCandidates={observationCandidates} onObservationChange={recordObservation} busy={busy} readOnly={!canEdit || activeModule.status === "complete"}
-                onSave={(body, photos) => saveItem(item, body, photos)} onUpload={uploadEvidence} onUnlink={unlinkEvidence} onDirtyChange={markItemDirty} onRegisterDraft={registerItemDraft} />;
+                onSave={(body, photos) => saveItem(item, body, photos)} onUpload={uploadEvidence} onUnlink={unlinkEvidence} onDirtyChange={markItemDirty} onRegisterDraft={registerItemDraft} />
+              </div>;
             })}
             {historicalItems.length > 0 && <details className={styles.technicalDetails}>
               <summary>Earlier observations and evidence ({historicalItems.length})</summary>
@@ -1347,7 +1404,7 @@ export function TradeRentalInspectionPanel({ user, workOrderId, readOnly = false
       {activeModule.status === "complete" ? <p>Completed {dateLabel(activeModule.completedAt)}. Reopen it only when a correction is required before issue.</p>
         : moduleCompletion?.blockers?.length ? <><p>The report cannot be issued until these items are cleared:</p><ul>{moduleCompletion.blockers.map((blocker) => {
           const sectionKey = blockerSection(blocker, workflow.groups, activeItems);
-          return <li key={blocker.key}>{blocker.label}{sectionKey && <button type="button" className={styles.secondaryButton} disabled={Boolean(busy)} onClick={() => { setActiveSectionKey(sectionKey); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Open check</button>}</li>;
+          return <li key={blocker.key}>{blocker.label}{sectionKey && <button type="button" className={styles.secondaryButton} disabled={Boolean(busy)} onClick={() => showSection(sectionKey)}>Open check</button>}</li>;
         })}</ul></>
           : <p>All required answers, evidence, findings, scope details and declarations pass the current completion rules.</p>}
       {canEdit && <button type="button" className={activeModule.status === "complete" ? styles.secondaryButton : styles.primaryButton} disabled={Boolean(busy) || (activeModule.status !== "complete" && !moduleCompletion?.complete)} onClick={() => void changeModuleStatus()}>{busy === `module:${activeModule.id}` ? "Saving..." : activeModule.status === "complete" ? "Reopen module" : "Complete and lock module"}</button>}

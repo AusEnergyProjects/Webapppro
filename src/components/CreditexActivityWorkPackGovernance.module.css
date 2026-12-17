@@ -1053,3 +1053,22 @@
     border-radius: 0;
   }
 }
+
+.rentalEditor, .rentalEditor .masterCreate, .rentalEditor label { min-width: 0; overflow-wrap: anywhere; }
+.rentalEditor .masterCreate { grid-template-columns: minmax(0, 1fr); color: var(--portal-ink, #173f43); margin: 0; }
+.rentalEditor .masterCreate > fieldset { padding: 14px; border: 1px solid var(--portal-line, #c9ded7); background: var(--portal-surface, white); }
+.rentalEditor .masterCreate legend { color: var(--portal-ink, #173f43); max-width: 100%; }
+.rentalEditor .masterRowActions > button { min-height: 44px; white-space: normal; overflow-wrap: anywhere; }
+.rentalEditor .masterRowActions > button[aria-pressed="true"] { background: #086548; border-color: #086548; color: white; }
+.rentalEditor label:has(> input[type="checkbox"]) { display: flex; align-items: center; min-height: 44px; gap: 10px; cursor: pointer; }
+.rentalEditor label > input[type="checkbox"] { width: 20px; height: 20px; min-height: 20px; margin: 0; flex: none; }
+.rentalEditor :is(input:not([type="checkbox"]), select, textarea) { box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; line-height: 1.5; }
+.rentalEditor .masterRowActions > label { flex: 1 1 180px; }
+.rentalEditor [role="status"]:not(:empty) { color: var(--portal-ink, #173f43); font-size: 14px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.rentalPicker { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 12px; }
+@media (max-width: 740px) {
+  .rentalPicker { grid-template-columns: minmax(0, 1fr); }
+  .rentalEditor .masterCreate, .rentalEditor .masterCreate > fieldset { padding: 12px; }
+  .rentalEditor :is(input, select, textarea) { font-size: 16px; }
+  .rentalEditor .masterRowActions > button { flex: 1 1 110px; }
+}

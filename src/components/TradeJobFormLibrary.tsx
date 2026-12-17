@@ -18,13 +18,23 @@ export function TradeJobFormLibrary({ user, serviceCategory, addressState = "", 
   const [library, setLibrary] = useState<{ scope: string; options: TradeJobFormLibraryOption[] | null; revision?: number; error: string }>({ scope: "", options: null, error: "" });
   const [search, setSearch] = useState(""), [retry, setRetry] = useState(0), [adding, setAdding] = useState("");
   const inFlight = useRef(false);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const [showUnavailable, setShowUnavailable] = useState(false);
+  useEffect(() => {
+    if (workOrderId) {
+      searchInput.current?.closest("details")?.scrollIntoView({ block: "start" });
+      searchInput.current?.focus({ preventScroll: true });
+    }
+  }, [workOrderId]);
   const scope = JSON.stringify([user.uid, business?.ownerUid, serviceCategory, addressState, buildingType, workOrderId, refreshKey, retry]);
   const current = library.scope === scope ? library : null;
   const options = current?.options || [], error = current?.error || "";
   const loading = !current || current.options === null && !error;
   const query = search.trim().toLocaleLowerCase("en-AU");
   const searchWords = query.split(/[\s-]+/).filter(Boolean);
+  const unavailable = options.filter(option => option.unavailableReason && !option.added).length;
   const matches = options.filter(option => {
+    if (workOrderId && !query && !showUnavailable && option.unavailableReason && !option.added) return false;
     const content = `${option.name} ${option.description} ${option.group} ${option.searchText}`.toLocaleLowerCase("en-AU");
     return searchWords.every(word => content.includes(word));
   });
@@ -56,11 +66,14 @@ export function TradeJobFormLibrary({ user, serviceCategory, addressState = "", 
 
   return <section className="crm-form-library" aria-label="Choose job forms">
     <div><strong>Form library</strong><span>{workOrderId ? "Add a form to this job." : "Selected forms will be attached when you create the job."}</span></div>
-    <label><span>Search forms</span><input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search rental, Creditex or business forms" /></label>
+    <label><span>Search forms</span><input ref={searchInput} type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search rental, Creditex or business forms" /></label>
     <div><button type="button" onClick={() => setSearch("rental minimum standards")}>Rental assessment</button><button type="button" onClick={() => setSearch("PIESA")}>Pre-insulation electrical safety</button>{search && <button type="button" onClick={() => setSearch("")}>Show all forms</button>}</div>
     {loading ? <p role="status">Loading form library...</p> : error ? <div role="alert"><p>{error}</p><button type="button" disabled={disabled || Boolean(adding)} onClick={() => setRetry(value => value + 1)}>Retry form library</button></div> : <div>
       <p role="status">{matches.length} of {options.length} forms</p>
-      {!matches.length && <p>{query ? "No forms match your search." : "No published forms are available."}</p>}
+      {workOrderId && !query && unavailable > 0 && <button type="button" aria-pressed={showUnavailable} onClick={() => setShowUnavailable(value => !value)}>
+        {showUnavailable ? "Hide" : "Show"} unavailable forms ({unavailable})
+      </button>}
+      {!matches.length && <p>{query ? "No forms match your search." : unavailable ? "No forms are available for this job. Show unavailable forms to see why." : "No published forms are available."}</p>}
       {groups.map(group => {
         const entries = matches.filter(option => option.group === group);
         return entries.length ? <section key={group} aria-label={group}><h4>{group}</h4>{entries.map(option => {
