@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import * as bounded from "../src/lib/bounded-json-request.ts";
+import { CreditexOfficialProductError } from "../src/lib/creditex-official-product-registry.ts";
+import { canReviewGemsCounts } from "../src/lib/creditex-official-product-registry-server.ts";
 import {
   CREDITEX_COMPLETE_REGISTER_TIMEOUT_MS,
   creditexProductRegistryRefreshDue,
@@ -15,7 +18,7 @@ const compiled = ts.transpileModule(source, {
 const dispatchHeader = "X-AEA-Creditex-Product-Registry-Dispatch";
 const registryCode = "veu-approved-products";
 
-function fixture({ status = "stale", failed = true, queued = true, due = true, concurrentFutureRetry = false,
+function fixture({ reviewer, status = "stale", failed = true, queued = true, due = true, concurrentFutureRetry = false,
   continuationCode = registryCode, finishDuringWait = false } = {}) {
   const calls = [];
   const now = new Date();
@@ -31,27 +34,45 @@ function fixture({ status = "stale", failed = true, queued = true, due = true, c
   const mocks = {
     "cloudflare:workers": { env: {} },
     "../../../../../db": { getD1: () => database },
-    "@/lib/bounded-json-request": { BoundedJsonRequestError: class extends Error {} },
-    "@/lib/compliance-access-server": { ComplianceAccessError: class extends Error {} },
+    "@/lib/bounded-json-request": bounded,
+    "@/lib/compliance-access-server": {
+      ComplianceAccessError: class extends Error {},
+      requireComplianceAccess: async (_, options) => {
+        assert.deepEqual(options, { requiredPermission: "governance_manage", allowedRoles: ["admin"] });
+        return { ...reviewer };
+      },
+    },
     "@/lib/creditex-calculator-access-server": {
       CreditexCalculatorAccessError: class extends Error {},
-      requireCreditexCalculatorAccess: async () => ({ accessType: "compliance" }),
+      requireCreditexCalculatorAccess: async () => ({ accessType: "compliance", identity: { ...reviewer } }),
     },
     "@/lib/creditex-calculator-route-response": {
       projectCreditexCalculatorReadResponse: (_access, value) => value,
       describeCreditexCalculatorRouteError: () => null,
     },
-    "@/lib/creditex-official-product-registry": { CreditexOfficialProductError: class extends Error {} },
-    "@/lib/creditex-official-product-registry-server": {
-      searchOfficialProducts: async () => result,
+    "@/lib/creditex-official-product-registry": {
+      CreditexOfficialProductError, CREDITEX_CALCULATOR_REQUIRED_PRODUCT_REGISTRY_CODES: [],
     },
-    "@/lib/creditex-official-product-registry-definitions": { creditexAutomaticProductRegistries: () => targets },
+    "@/lib/creditex-official-product-registry-server": {
+      canReviewGemsCounts,
+      searchOfficialProducts: async () => result,
+      loadOfficialProductRegistryStatus: async () => registry,
+      syncOfficialProductRegistry: async (_, target, options) => {
+        calls.push({ target: target.registryCode, review: options.reviewedCountDecrease });
+        return {};
+      },
+    },
+    "@/lib/creditex-official-product-registry-definitions": {
+      creditexAutomaticProductRegistries: () => targets,
+      creditexAutomaticProductRegistry: code => ({ registryCode: code }),
+    },
     "@/lib/creditex-sres-registry-server": {},
     "@/lib/creditex-product-registry-maintenance": {
       CREDITEX_PRODUCT_REGISTRY_DISPATCH_HEADER: dispatchHeader,
       CREDITEX_COMPLETE_REGISTER_TIMEOUT_MS,
       creditexProductRegistryRefreshDue,
       creditexRequiresCompleteRegisterImport,
+      withCreditexProductRegistryFleetLease: async (_, fn) => fn({ leaseId: "test-only" }),
       creditexAutomaticProductRegistryMaintenanceTargets: () => targets,
       maintainNextCreditexProductRegistry: async (options) => {
         assert.deepEqual(options, { database, preferredRegistryCode: continuationCode, queuedOnly: true,
@@ -85,8 +106,52 @@ function fixture({ status = "stale", failed = true, queued = true, due = true, c
     `https://example.test/api/creditex/official-products?continueRegistry=${continuationCode}`,
     { headers: prefer ? { Prefer: prefer } : {} },
   ));
-  return { get, continueRefresh, calls, result, registry };
+  const url = "https://example.test/api/creditex/official-products";
+  const statusRead = async () => (await loadedModule.exports.GET(new Request(url))).json();
+  const submit = (code, extra = {}) => loadedModule.exports.POST(new Request(url, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "refresh-reviewed-decrease", registryCode: code,
+      reviewNote: "Compared government CSV and JSON records.", sources: [
+        { sourceKey: "gems-chillers", previousRecordCount: 12, acceptedRecordCount: 10 },
+      ], ...extra }),
+  }));
+  return { get, continueRefresh, calls, result, registry, statusRead, submit };
 }
+
+test("GEMS uses the current signed-in administrator, rechecks access and cannot approve another registry", async () => {
+  const reviewer = { uid: "admin-user", membershipId: "member", emailVerified: true, role: "admin",
+    organisationCode: "CREDITEX-AU", organisationId: "org", governanceIdentityVerified: false };
+  const { submit, calls, statusRead } = fixture({ reviewer });
+  assert.equal((await statusRead()).canReviewGems, true);
+  assert.equal((await submit("all")).status, 403);
+  assert.equal((await submit("veu-approved-products")).status, 403);
+  assert.equal((await submit("gems-products", { reviewedByUid: "other" })).status, 400);
+  assert.equal((await submit("gems-products", { gemsAdmin: {} })).status, 400);
+  assert.equal(calls.length, 0);
+  assert.equal((await submit("gems-products")).status, 200);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].target, "gems-products");
+  const { review } = calls[0];
+  assert.equal(review.reviewedByUid, "admin-user");
+  assert.equal(review.governanceIdentityVerified, undefined);
+  assert.equal(review.gemsAdmin.membershipId, "member");
+  assert.equal(await review.gemsAdmin.recheck(), true);
+  reviewer.uid = "other-user";
+  assert.equal(await review.gemsAdmin.recheck(), false);
+  reviewer.uid = "admin-user";
+  reviewer.permissions = ["governance"];
+  assert.equal(await review.gemsAdmin.recheck(), false);
+  assert.equal((await statusRead()).canReviewGems, false);
+  assert.equal((await submit("gems-products")).status, 403);
+  reviewer.permissions = ["governance", "governance_manage"];
+  reviewer.organisationCode = "OTHER";
+  assert.equal((await submit("gems-products")).status, 403);
+  reviewer.organisationCode = "CREDITEX-AU";
+  reviewer.governanceIdentityVerified = true;
+  assert.equal((await submit("veu-approved-products")).status, 200);
+  assert.equal(calls[1].review.governanceIdentityVerified, true);
+  assert.equal(calls[1].review.gemsAdmin, undefined);
+});
 
 test("ordinary picker continuation polls stay asynchronous and only dispatch due work", async () => {
   for (const [continuationCode, preference, due] of [

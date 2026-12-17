@@ -11,6 +11,7 @@ import {
 import {
   CREDITEX_AUTOMATIC_STREAMING_REFRESH_RECORD_BUDGET,
   ensureAutomaticOfficialProductRegistryCurrent,
+  canReviewGemsCounts,
   hasPendingCreditexOfficialProductRefresh,
   loadOfficialProductRegistryStatus,
   searchOfficialProducts,
@@ -3973,6 +3974,55 @@ test("a successor takeover atomically prevents the old owner from activating", a
       .map(({ registry_code }) => registry_code),
     ["automatic-registry-fleet", definition.registryCode].sort(),
   );
+});
+
+test("GEMS management is bound to a signed-in Creditex admin with effective source permission", () => {
+  const identity = { uid: "admin", membershipId: "member", emailVerified: true, role: "admin",
+    organisationCode: "CREDITEX-AU", organisationId: "creditex", permissions: ["governance", "governance_manage"] };
+  assert.equal(canReviewGemsCounts(identity), true);
+  assert.equal(canReviewGemsCounts({ ...identity, permissions: undefined }), true);
+  for (const overrides of [
+    { role: "reviewer" }, { role: "case_manager" }, { permissions: [] }, { permissions: ["governance"] },
+    { permissions: ["governance_manage"] }, { organisationCode: "OTHER" }, { emailVerified: false },
+    { organisationId: "" }, { membershipId: "" }, { uid: "" },
+  ]) assert.equal(canReviewGemsCounts({ ...identity, ...overrides }), false);
+});
+
+test("GEMS administrator approval rechecks access before publication and keeps the exact audit out of calculator status", async t => {
+  const { database, d1, artifactStore } = fixture();
+  t.after(() => database.close());
+  const initial = await syncOfficialProductRegistry(d1, gemsDefinition, { artifactStore, fetchImpl: fetchFixture() });
+  const identity = { uid: "test-admin", membershipId: "member", organisationId: "creditex" };
+  const pairs = [{ sourceKey: "fixture-gems-ac", previousRecordCount: 3, acceptedRecordCount: 2 }];
+  let allowed = false;
+  const reviewedCountDecrease = {
+    reviewedByUid: identity.uid, reviewNote: "The two published government data formats agree.",
+    sources: pairs, gemsAdmin: { membershipId: identity.membershipId, organisationId: identity.organisationId,
+      recheck: async () => allowed },
+  };
+  const run = () => syncOfficialProductRegistry(d1, gemsDefinition, {
+    fetchImpl: fetchFixture({ "fixture-gems-ac": rows["fixture-gems-ac"].slice(0, 2) }),
+    artifactStore, reviewedCountDecrease,
+  });
+  await assert.rejects(run(), expectedError("OFFICIAL_PRODUCT_REQUEST_INVALID"));
+  assert.equal((await loadOfficialProductRegistryStatus(d1, "gems-products")).snapshotId, initial.snapshotId);
+  allowed = true;
+  pairs[0].acceptedRecordCount = 1;
+  await assert.rejects(run(), expectedError("OFFICIAL_PRODUCT_SOURCE_COUNT_REGRESSION"));
+  pairs[0].acceptedRecordCount = 2;
+  const success = await run();
+  assert.equal(success.reviewedCountDecrease, true);
+  const status = await loadOfficialProductRegistryStatus(d1, "gems-products");
+  assert.equal(status.recordCount, 2);
+  assert.equal(status.lastAttempt.message, "");
+  const audit = JSON.parse(database.prepare("SELECT message FROM compliance_official_product_sync_runs WHERE status='success' AND snapshot_id=?").get(success.snapshotId).message);
+  assert.equal(audit.reviewedByUid, identity.uid);
+  assert.equal(audit.authority, "creditex_gems_admin");
+  assert.equal(audit.membershipId, identity.membershipId);
+  assert.equal(audit.organisationId, identity.organisationId);
+  assert.deepEqual(audit.sources, pairs);
+  assert.equal(audit.reviewNote, reviewedCountDecrease.reviewNote);
+  assert.equal(Object.hasOwn(audit, "governanceIdentityVerified"), false);
 });
 
 test("count decreases require an exact verified and auditable review", async () => {

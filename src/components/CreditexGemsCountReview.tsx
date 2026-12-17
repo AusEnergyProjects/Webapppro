@@ -11,22 +11,21 @@ type Api = (
 
 const endpoint = "/api/creditex/official-products";
 
-export function CreditexGemsCountReview({ api, governanceIdentityVerified, namedOwnerConfirmed }: {
-  api: Api;
-  governanceIdentityVerified: boolean;
-  namedOwnerConfirmed?: boolean;
-}) {
+export function CreditexGemsCountReview({ api }: { api: Api }) {
   const [review, setReview] = useState<ReturnType<typeof gemsCountReview>>(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [canReview, setCanReview] = useState(false);
 
   async function loadReview() {
     setBusy(true);
     setReview(null);
+    setCanReview(false);
     setNote("");
     try {
       const result = await api(endpoint);
+      setCanReview(result.canReviewGems === true);
       const next = gemsCountReview(result.registries);
       setReview(next);
       setNotice(next ? "" : "The GEMS registry status could not be verified.");
@@ -39,7 +38,7 @@ export function CreditexGemsCountReview({ api, governanceIdentityVerified, named
 
   const reviewNote = note.trim().replace(/\s+/g, " ");
   async function submitReview() {
-    if (!governanceIdentityVerified || busy || !review?.sources.length || reviewNote.length < 20 || reviewNote.length > 1000) return;
+    if (!canReview || busy || !review?.sources.length || reviewNote.length < 20 || reviewNote.length > 1000) return;
     setBusy(true);
     setNotice("Rechecking the official files and applying your review…");
     try {
@@ -59,6 +58,7 @@ export function CreditexGemsCountReview({ api, governanceIdentityVerified, named
       setNotice(`${reason} Check the latest registry status before submitting another review.`);
     } finally {
       setReview(null);
+      setCanReview(false);
       setNote("");
       setBusy(false);
     }
@@ -68,9 +68,6 @@ export function CreditexGemsCountReview({ api, governanceIdentityVerified, named
     <details className={`${styles.supportingTools} ${alerts.review}`}>
       <summary>Review GEMS product counts</summary>
       <div>
-        {!governanceIdentityVerified && (namedOwnerConfirmed
-          ? <p>Your Creditex owner login is confirmed. A different platform owner must verify you in <a href="/operations/control-centre#access">Administration → Team</a>. Then reload Creditex.</p>
-          : <p>This account can view the counts. To approve a decrease, sign in with a Creditex administrator account that has passed independent identity verification.</p>)}
         <button className={styles.secondaryButton} type="button" disabled={busy} onClick={loadReview}>
           Check latest GEMS status
         </button>
@@ -88,7 +85,8 @@ export function CreditexGemsCountReview({ api, governanceIdentityVerified, named
                 <td>{source.acceptedRecordCount.toLocaleString("en-AU")}</td>
               </tr>)}</tbody>
             </table>
-            {governanceIdentityVerified && <>
+            {!canReview && <p>Only Creditex administrators with permission to manage sources can approve these counts.</p>}
+            {canReview && <>
               <p><label>Reason for accepting these decreases (20 to 1,000 characters)
                 <textarea className={styles.textarea} value={note} maxLength={1000} disabled={busy}
                   onChange={event => setNote(event.target.value)} />

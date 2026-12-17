@@ -58,11 +58,11 @@ export function AdminCreditexOwnerVerification({ api }: { api: Api }) {
     {!review && !error && <p role="status">Checking owner status…</p>}
     {review?.state === "verified" && <p role="status">{CREDITEX_NAMED_OWNER_NAME} is verified. Reload Creditex to use the updated access.</p>}
     {review?.state === "unavailable" && <p>Check the named administrator in Creditex → Team before verifying this account.</p>}
-    {review?.state === "self" && <p>A different platform owner must sign in to Team with their own account and verify your identity before you can approve GEMS decreases.</p>}
+    {review?.state === "self" && <p>A different platform owner must sign in to verify your identity for independent Creditex reviews. GEMS product updates use your existing administrator access.</p>}
     {review?.state === "review" && <details>
       <summary>Verify {CREDITEX_NAMED_OWNER_NAME}</summary>
       <p>{CREDITEX_NAMED_OWNER_EMAIL}</p>
-      <p>This permanent check enables Creditex approvals allowed by the existing administrator role, including GEMS decreases. Stop if anyone else uses this login.</p>
+      <p>This permanent check enables Creditex approvals allowed by the existing administrator role, including governance reviews. Stop if anyone else uses this login.</p>
       <label>How did you check their identity?
         <select value={method} disabled={busy} onChange={event => { setMethod(event.target.value); setConfirmed(false); }}>
           <option value="">Choose a method</option>

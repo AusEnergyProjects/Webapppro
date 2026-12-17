@@ -13,6 +13,8 @@ import {
   type CreditexOfficialProductRegistryStatus,
   type CreditexOfficialProductSelection,
 } from "./creditex-official-product-registry.ts";
+import type { ComplianceIdentity } from "./compliance-access-server";
+import { hasCreditexPermission } from "./creditex-permissions.ts";
 import { australianRegulatorDate } from "./creditex-australian-regulator-date.ts";
 import { ensureCreditexProductRegistrySchemaGuards } from "./creditex-product-registry-schema-guards.ts";
 
@@ -344,9 +346,24 @@ type EligibilityStartRow = {
   carried_start: string;
 };
 
-export type CreditexReviewedProductCountDecrease = Readonly<{
+// Only GEMS count corrections use the signed-in administrator's source
+// management permission. Other registries still require independent review.
+export function canReviewGemsCounts(identity: ComplianceIdentity) {
+  return identity.organisationCode === "CREDITEX-AU" && identity.role === "admin"
+    && identity.emailVerified === true && Boolean(identity.uid && identity.membershipId && identity.organisationId)
+    && hasCreditexPermission(identity, "governance_manage");
+}
+
+type ReviewAuthority =
+  | { governanceIdentityVerified: true; gemsAdmin?: never }
+  | { governanceIdentityVerified?: never; gemsAdmin: {
+      membershipId: string;
+      organisationId: string;
+      recheck: () => Promise<boolean>;
+    } };
+
+export type CreditexReviewedProductCountDecrease = Readonly<ReviewAuthority & {
   reviewedByUid: string;
-  governanceIdentityVerified: true;
   reviewNote: string;
   sources: readonly Readonly<{
     sourceKey: string;
@@ -866,6 +883,7 @@ type SourceCountDecrease = Readonly<{
 }>;
 
 function validateReviewedCountDecrease(
+  registryCode: string,
   review: CreditexReviewedProductCountDecrease | undefined,
   decreases: readonly SourceCountDecrease[],
 ) {
@@ -895,8 +913,13 @@ function validateReviewedCountDecrease(
   const reviewNote = typeof review.reviewNote === "string"
     ? review.reviewNote.trim().replace(/\s+/g, " ")
     : "";
+  const admin = review.gemsAdmin;
+  const authorised = admin
+    ? registryCode === "gems-products" && Boolean(admin.membershipId && admin.organisationId)
+      && typeof admin.recheck === "function"
+    : review.governanceIdentityVerified === true;
   if (
-    review.governanceIdentityVerified !== true
+    !authorised
     || !reviewedByUid
     || reviewedByUid.length > 200
     || reviewNote.length < 20
@@ -941,6 +964,8 @@ function validateReviewedCountDecrease(
   }
   return {
     reviewedByUid,
+    ...(admin ? { authority: "creditex_gems_admin", membershipId: admin.membershipId,
+      organisationId: admin.organisationId } : {}),
     reviewNote,
     sources: reviewedSources,
   };
@@ -3442,6 +3467,7 @@ export async function syncOfficialProductRegistry(
       }
     }
     const acceptedDecreaseReview = validateReviewedCountDecrease(
+      definition.registryCode,
       options.reviewedCountDecrease,
       decreases,
     );
@@ -3828,6 +3854,13 @@ export async function syncOfficialProductRegistry(
         `Official registry ${definition.registryCode} activation progress is invalid.`,
       );
     }
+    // A large GEMS import can take time. Re-read the signed identity and
+    // current permissions before committing the snapshot and audit together.
+    if (options.reviewedCountDecrease?.gemsAdmin
+      && !await options.reviewedCountDecrease.gemsAdmin.recheck()) {
+      return fail("OFFICIAL_PRODUCT_REQUEST_INVALID", 403,
+        "Your administrator access changed. Check your Creditex permissions before approving GEMS.");
+    }
     await activateOfficialProductStagingSnapshot(db, {
       registryCode: definition.registryCode,
       stagingSnapshotId,
@@ -4012,7 +4045,8 @@ export async function loadOfficialProductRegistryStatus(
     lastAttempt: lastAttempt ? {
       status: lastAttempt.status,
       checkedAt: lastAttempt.checked_at,
-      message: lastAttempt.message,
+      // The audit stays in the sync run. Calculator users only need the outcome.
+      message: lastAttempt.status === "success" ? "" : lastAttempt.message,
     } : null,
     ...(options.includeRefreshProgress ? { refreshProgress } : {}),
   };

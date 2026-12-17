@@ -1215,6 +1215,10 @@ export function CreditexCompliancePortal() {
     );
   }
 
+  const gemsReview = session.role === "admin" && permitted("governance_manage")
+    ? <CreditexGemsCountReview api={api} />
+    : null;
+
   return (
     <main
       className={styles.shell}
@@ -1290,9 +1294,7 @@ export function CreditexCompliancePortal() {
         )}
 
         {tab === "home" && <section id="creditex-panel-home" role="tabpanel" aria-labelledby="creditex-tab-home">
-          {session.role === 'admin' && permitted('governance_manage') && <ProductRegistryAlerts
-            gemsReview={<CreditexGemsCountReview api={api} governanceIdentityVerified={session.governanceIdentityVerified} namedOwnerConfirmed={session.namedOwnerConfirmed} />}
-          />}
+          {gemsReview && <ProductRegistryAlerts gemsReview={gemsReview} />}
           <CreditexHomeDashboard user={user} canManageTeam={permitted('team_access') || permitted('team_details')} onNavigate={selectTab} canAccess={canAccessTab} /></section>}
         {tab === "wattzun" && <section id="creditex-panel-wattzun" role="tabpanel" aria-labelledby="creditex-tab-wattzun"><WattzunToolsWorkspace user={user} portal="creditex" /></section>}
         {tab === "connect" && <section id="creditex-panel-connect" role="tabpanel" aria-labelledby="creditex-tab-connect"><PortalConnectWorkspace key={`${user.uid}:${connectTarget.nonce}`} workspace="creditex" user={user} initialIntentId={connectTarget.intentId} initialPeerId={connectTarget.peerId} canViewCustomers={permitted('customers')} canMessageTeam={permitted('messages')} onActiveChange={reportCallActive}/></section>}
@@ -1301,8 +1303,7 @@ export function CreditexCompliancePortal() {
         {tab === 'customers' && <section id="creditex-panel-customers" role="tabpanel" aria-labelledby="creditex-tab-customers"><CreditexCustomerDirectory user={user} initialCustomerId={customerTarget} onOpenJob={openJob} onContact={openContact} canOpenJobs={permitted('jobs')}/></section>}
         {tab === 'calculator' && <section className={styles.calculatorPanel} id="creditex-panel-calculator" role="tabpanel" aria-labelledby="creditex-tab-calculator">
           <h1>Calculator</h1>
-          {session.role === 'admin' && permitted('governance_manage') &&
-            <CreditexGemsCountReview api={api} governanceIdentityVerified={session.governanceIdentityVerified} namedOwnerConfirmed={session.namedOwnerConfirmed}/>}
+          {gemsReview}
           <CreditexAllProgramCalculator api={api} role={session.role}/>
         </section>}
         {tab === 'map' && <section id="creditex-panel-map" role="tabpanel" aria-labelledby="creditex-tab-map"><CreditexCustomerMap user={user} canViewCustomers={permitted('customers')} canViewJobs={permitted('jobs')} onOpenRecord={record => { if (record.kind === 'job') openJob(record.id); else if (selectTab('customers')) setCustomerTarget(record.id); }}/></section>}

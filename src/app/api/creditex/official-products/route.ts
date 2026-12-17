@@ -27,6 +27,7 @@ import {
 } from "@/lib/creditex-official-product-registry";
 import {
   creditexOfficialProductRegistryCanServeCalculator,
+  canReviewGemsCounts,
   loadOfficialProductRegistryStatus,
   searchOfficialProducts,
   syncOfficialProductRegistry,
@@ -284,6 +285,9 @@ export async function GET(request: Request) {
       );
       return json(projectCreditexCalculatorReadResponse(access.accessType, {
         ok: true,
+        ...(access.accessType === "compliance"
+          ? { canReviewGems: canReviewGemsCounts(access.identity) }
+          : {}),
         registries,
       }));
     }
@@ -385,9 +389,10 @@ export async function POST(request: Request) {
   }
   try {
     const database = getD1();
-    const access = await requireComplianceAccess(request, { requiredPermission: request.method === "GET" ? "governance" : "governance_manage",
-      allowedRoles: ["admin"],
+    const requireReviewer = () => requireComplianceAccess(request, {
+      requiredPermission: "governance_manage", allowedRoles: ["admin"],
     }, database);
+    const access = await requireReviewer();
     const body = requestRecord(await readBoundedJsonRequest(
       request,
       MAXIMUM_CREDITEX_JSON_BYTES,
@@ -408,28 +413,36 @@ export async function POST(request: Request) {
         "Choose a controlled official registry refresh.",
       );
     }
-    if (
-      reviewedDecreaseRefresh
-      && (
-        body.registryCode === "all"
-        || access.governanceIdentityVerified !== true
-      )
-    ) {
-      throw new CreditexOfficialProductError(
-        "OFFICIAL_PRODUCT_REQUEST_INVALID",
-        403,
-        "A reviewed source decrease requires one registry and a governance-verified administrator.",
-      );
+    let reviewedCountDecrease: CreditexReviewedProductCountDecrease | undefined;
+    if (reviewedDecreaseRefresh) {
+      const counts = {
+        reviewedByUid: access.uid,
+        reviewNote: String(body.reviewNote),
+        sources: reviewedDecreaseSources(body.sources),
+      };
+      if (body.registryCode === "gems-products" && canReviewGemsCounts(access)) {
+        reviewedCountDecrease = {
+          ...counts,
+          gemsAdmin: {
+            membershipId: access.membershipId,
+            organisationId: access.organisationId,
+            recheck: async () => {
+              const current = await requireReviewer();
+              return current.uid === access.uid && current.membershipId === access.membershipId
+                && current.organisationId === access.organisationId && canReviewGemsCounts(current);
+            },
+          },
+        };
+      } else if (body.registryCode !== "gems-products" && body.registryCode !== "all"
+        && access.governanceIdentityVerified === true) {
+        reviewedCountDecrease = { ...counts, governanceIdentityVerified: true };
+      } else {
+        throw new CreditexOfficialProductError(
+          "OFFICIAL_PRODUCT_REQUEST_INVALID", 403,
+          "Your administrator account cannot approve changes for this register.",
+        );
+      }
     }
-    const reviewedCountDecrease: CreditexReviewedProductCountDecrease
-      | undefined = reviewedDecreaseRefresh
-        ? {
-            reviewedByUid: access.uid,
-            governanceIdentityVerified: true,
-            reviewNote: String(body.reviewNote),
-            sources: reviewedDecreaseSources(body.sources),
-          }
-        : undefined;
     const runtimeEnvironment = env as unknown as Record<string, unknown>;
     if (standardRefresh) {
       const automaticDefinitions = creditexAutomaticProductRegistries(

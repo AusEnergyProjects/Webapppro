@@ -55,7 +55,7 @@ test("a review succeeds only when the returned reviewed snapshot is current with
 const browserPath = [process.env.FORM_QA_BROWSER, "C:/Program Files/Google/Chrome/Application/chrome.exe",
   "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "/usr/bin/chromium"].find(path => path && existsSync(path));
 
-test("unverified governance admins can inspect the same candidate counts with approval controls reserved for verified admins", {
+test("GEMS controls follow server approval access without extra login or client-supplied authority", {
   skip: !browserPath && "Native browser unavailable",
 }, async () => {
   const { outputFiles } = await build({
@@ -64,31 +64,30 @@ test("unverified governance admins can inspect the same candidate counts with ap
       import { CreditexGemsCountReview } from "./src/components/CreditexGemsCountReview";
       const api = async (path, init) => {
         window.requests.push([path, init?.method ?? "GET"]);
-        return {registries: [window.registry]};
+        if (init?.body) window.body = JSON.parse(init.body);
+        return {registries: [window.registry], canReviewGems: window.allowed};
       };
       createRoot(document.body.appendChild(document.createElement("div"))).render(
-        <CreditexGemsCountReview api={api} governanceIdentityVerified={window.verified} namedOwnerConfirmed={window.owner} />);
+        <CreditexGemsCountReview api={api} />);
     ` }, outfile: "gems-count-review.js", jsx: "automatic", format: "iife", bundle: true, write: false,
   });
   const script = outputFiles.find(file => file.path.endsWith(".js")).text;
   const browser = await chromium.launch({ executablePath: browserPath, headless: true });
   try {
-    for (const [verified, owner] of [[false, false], [false, true], [true, true]]) {
+    for (const allowed of [undefined, false, true]) {
       const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
       await page.addStyleTag({ content: outputFiles.find(file => file.path.endsWith(".css")).text });
       await page.evaluate(state => Object.assign(window, state), {
-        registry: status(failure("gems-chillers:12->10")), requests: [], verified, owner,
+        registry: status(failure("gems-chillers:12->10")), requests: [], allowed,
       });
       await page.addScriptTag({ content: script });
       await page.getByText("Review GEMS product counts", { exact: true }).click();
       await page.getByRole("button", { name: "Check latest GEMS status" }).click();
       await page.getByRole("row", { name: "chillers 12 10" }).waitFor();
-      assert.equal(await page.getByText(/sign in with a Creditex administrator account/).count(), verified || owner ? 0 : 1);
-      const teamLink = page.getByRole("link", { name: /Administration.*Team/ });
-      assert.equal(await teamLink.count(), owner && !verified ? 1 : 0);
-      if (owner && !verified) assert.equal(await teamLink.getAttribute("href"), "/operations/control-centre#access");
-      assert.equal(await page.getByRole("textbox", { name: /Reason for accepting/ }).count(), verified ? 1 : 0);
-      assert.equal(await page.getByRole("button", { name: /Approve these decreases/ }).count(), verified ? 1 : 0);
+      assert.equal(await page.getByText(/Only Creditex administrators/).count(), allowed ? 0 : 1);
+      assert.equal(await page.getByRole("textbox", { name: /Reason for accepting/ }).count(), allowed ? 1 : 0);
+      assert.equal(await page.getByRole("button", { name: /Approve these decreases/ }).count(), allowed ? 1 : 0);
+      assert.equal(await page.locator('input[type="password"]').count(), 0);
       assert.deepEqual(await page.evaluate(() => window.requests), [["/api/creditex/official-products", "GET"]]);
       for (const night of [false, true]) {
         const colors = await page.evaluate(dark => {
@@ -106,6 +105,19 @@ test("unverified governance admins can inspect the same candidate counts with ap
         assert.equal(colors.overflow, false);
         assert.equal(colors.background, night ? "rgb(32, 58, 67)" : "rgb(243, 247, 248)");
         assert.deepEqual([...new Set(colors.text)], [night ? "rgb(237, 248, 244)" : "rgb(18, 59, 60)"]);
+      }
+      if (allowed) {
+        const approve = page.getByRole("button", { name: /Approve these decreases/ });
+        assert.equal(await approve.isEnabled(), false);
+        await page.getByRole("textbox", { name: /Reason for accepting/ }).fill("The official source files agree with this change.");
+        await approve.click();
+        await page.getByText(/Publication could not be verified/).waitFor();
+        assert.deepEqual(await page.evaluate(() => window.requests.map(r => r[1])), ["GET", "POST"]);
+        assert.deepEqual(await page.evaluate(() => window.body), {
+          action: "refresh-reviewed-decrease", registryCode: "gems-products",
+          reviewNote: "The official source files agree with this change.",
+          sources: [{ sourceKey: "gems-chillers", previousRecordCount: 12, acceptedRecordCount: 10 }],
+        });
       }
       await page.close();
     }
