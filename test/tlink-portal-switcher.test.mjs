@@ -100,6 +100,19 @@ test("signed-in users can select only currently available dashboards", async t =
   assert.deepEqual(h.navigation, ["/council"]);
 });
 
+test("the dashboard picker puts available workspaces first and keeps restrictions together", async t => {
+  const h = harness(t, { user: user("reviewer"), current: "creditex" });
+  h.render(); await flush();
+  await h.respond(0, payload(["creditex", "council"]));
+  const tree = h.render();
+  assert.deepEqual(nodes(tree, n => n.type === "option").map(n => n.props.value), ["creditex", "council", "trade", "admin"]);
+  const restricted = nodes(tree, n => n.type === "optgroup" && n.props.label === "Unavailable");
+  assert.equal(restricted.length, 1);
+  const options = nodes(restricted, n => n.type === "option");
+  assert.deepEqual(options.map(n => n.props.value), ["trade", "admin"]);
+  assert.ok(options.every(n => n.props.disabled));
+});
+
 test("a different UID cannot reuse the previous user's dashboard permissions", async t => {
   const h = harness(t, { user: user("first") });
   h.render(); await flush(); await h.respond(0, payload(["trade", "admin"]));

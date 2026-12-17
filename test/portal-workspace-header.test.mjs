@@ -259,6 +259,25 @@ test("a save response from the previous member never changes the newly signed-in
   h.cleanup();
 });
 
+test("account controls are grouped behind a single disclosure and close on focus leaving the controls", () => {
+  const h = headerHarness();
+  const panel = tree => labelled(tree, "Account options");
+  let tree = h.render();
+  assert.equal(panel(tree).props.hidden, true);
+  button(tree, "Account").props.onClick();
+  tree = h.render();
+  assert.equal(panel(tree).props.hidden, false);
+  assert.ok(labelled(panel(tree), "Workspace settings"));
+  assert.ok(button(panel(tree), "Sign out"));
+  assert.ok(labelled(panel(tree), "Get the TLink app"));
+  const actions = nodes(tree, node => node.props?.className === "actions")[0];
+  actions.props.onBlur({ currentTarget: { contains: () => true }, relatedTarget: {} });
+  assert.equal(panel(h.render()).props.hidden, false);
+  actions.props.onBlur({ currentTarget: { contains: () => false }, relatedTarget: null });
+  assert.equal(panel(h.render()).props.hidden, true);
+  h.cleanup();
+});
+
 test("the phone account menu closes on Escape and after a settings or profile selection", () => {
   const h = headerHarness();
   let tree = h.render();

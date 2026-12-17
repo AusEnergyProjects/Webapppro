@@ -44,6 +44,16 @@ export function TLinkPortalSwitcher({ current = "trade", user, onBeforeSwitch }:
   }, [user, revision]);
   const access = user && result?.uid === user.uid ? result : null;
   const loading = Boolean(user && !access);
+  const options = TLINK_PORTALS.map(portal => {
+    const permission = access?.portals.find(item => item.id === portal.id);
+    const disabled = Boolean(user && portal.id !== current && !permission?.available);
+    const note = user && portal.id !== current ? loading ? "Checking access" : permission ? statusLabels[permission.status] : "Check access" : "";
+    return { portal, disabled, note };
+  });
+  const restricted = options.filter(item => item.disabled);
+  const renderOption = ({ portal, disabled, note }: typeof options[number]) =>
+    <option key={portal.id} value={portal.id} disabled={disabled}>{portal.label}{note && note !== statusLabels.no_access ? ` · ${note}` : ""}</option>;
+
   return <div className={styles.switcher} data-tlink-portal-switcher>
     <label htmlFor={id}>Dashboard</label>
     <select id={id} aria-label="TLink dashboard" value={current} aria-describedby={access?.error ? `${id}-error` : undefined} onFocus={() => { if (user) setRevision(value => value + 1); }} onChange={event => {
@@ -52,11 +62,10 @@ export function TLinkPortalSwitcher({ current = "trade", user, onBeforeSwitch }:
       if (onBeforeSwitch && !onBeforeSwitch()) return;
       window.location.assign(portal.href);
     }}>
-      {TLINK_PORTALS.map(portal => {
-        const permission = access?.portals.find(item => item.id === portal.id);
-        const note = user && portal.id !== current ? loading ? "Checking access" : permission ? statusLabels[permission.status] : "Check access" : "";
-        return <option key={portal.id} value={portal.id} disabled={Boolean(user && portal.id !== current && !permission?.available)}>{portal.label}{note ? ` · ${note}` : ""}</option>;
-      })}
+      {options.filter(item => !item.disabled).map(renderOption)}
+      {restricted.length > 0 && <optgroup label={loading ? "Checking access" : "Unavailable"}>
+        {restricted.map(renderOption)}
+      </optgroup>}
     </select>
     {access?.error && <span id={`${id}-error`} className={styles.error} role="status">Access could not be checked. <button type="button" onClick={() => setRevision(value => value + 1)}>Retry</button></span>}
   </div>;

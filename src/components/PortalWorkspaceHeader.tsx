@@ -63,13 +63,13 @@ export function PortalWorkspaceHeader({ context, organisation, displayName, pref
         </button>
         <button className={styles.accountToggle} type="button" ref={accountButton} aria-expanded={accountOpen}
           onClick={() => setAccountOpen(value => !value)}>{accountOpen ? "Close" : "Account"}</button>
-        <div className={styles.aea}><AeaProductLink placement="trade-portal" /></div>
-        <div className={styles.account}><small>{context}</small><strong>{organisation}</strong></div>
-        <span className={styles.signedIn}><i aria-hidden="true"/>Signed in</span>
-        <a className={styles.app} href="/direct-trade/field-app" aria-label="Get the TLink app"><Image src="/tlink-icon-192.png" width={24} height={24} alt=""/><span>Get the app</span></a>
-        {onProfile && <button type="button" className={styles.profile} onClick={() => { setAccountOpen(false); onProfile(); }}>{preferences.user && <PortalProfileAvatar workspace={preferences.workspace} user={preferences.user} name={displayName}/>}<span>My profile</span></button>}
-        <button type="button" className={styles.settings} aria-label="Workspace settings" onClick={() => { setAccountOpen(false); onSettings(); }}><span className={styles.settingsPrefix}>Workspace </span>settings</button>
-        <button type="button" onClick={onSignOut}>Sign out</button>
+        <div className={styles.accountPanel} role="group" aria-label="Account options" hidden={!accountOpen}>
+          {onProfile && <button type="button" className={styles.profile} onClick={() => { setAccountOpen(false); onProfile(); }}>{preferences.user && <PortalProfileAvatar workspace={preferences.workspace} user={preferences.user} name={displayName}/>}<span>My profile</span></button>}
+          <button type="button" aria-label="Workspace settings" onClick={() => { setAccountOpen(false); onSettings(); }}>Workspace settings</button>
+          <a className={styles.app} href="/direct-trade/field-app" aria-label="Get the TLink app"><Image src="/tlink-icon-192.png" width={24} height={24} alt=""/><span>Get the app</span></a>
+          <div className={styles.aea}><AeaProductLink placement="trade-portal" /></div>
+          <button type="button" onClick={onSignOut}>Sign out</button>
+        </div>
       </div>
     </div>
     {preferences.error && <p role="alert" className={styles.error}>{preferences.error} <button type="button" onClick={onSettings}>Open settings</button></p>}

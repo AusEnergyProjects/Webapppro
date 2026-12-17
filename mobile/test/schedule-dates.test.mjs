@@ -5,7 +5,20 @@ import ts from 'typescript';
 const code = ts.transpileModule(fs.readFileSync(new URL('../src/lib/schedule.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
 const exports = {};
 new Function('exports', code)(exports);
-const { effectiveJobStart, isUnscheduledJob, isVisibleScheduleJob, matchesJobSearch, localWorkDate } = exports;
+const { addDays, startOfWeek, effectiveJobStart, isUnscheduledJob, isVisibleScheduleJob, matchesJobSearch, localWorkDate } = exports;
+
+test('moving a week keeps the selected weekday and local calendar day across month and year boundaries', () => {
+  for (const date of [new Date(2026, 11, 31, 15), new Date(2026, 9, 4), new Date(2027, 3, 4)]) {
+    for (const direction of [-7, 7]) {
+      const changed = addDays(date, direction);
+      assert.equal(changed.getDay(), date.getDay());
+      assert.equal(startOfWeek(changed).getDay(), 1);
+      assert.equal(localWorkDate(addDays(startOfWeek(changed), (changed.getDay() + 6) % 7)), localWorkDate(changed));
+      assert.equal(localWorkDate(addDays(changed, -direction)), localWorkDate(date));
+    }
+  }
+  assert.equal(localWorkDate(addDays(new Date(2026, 11, 31), 7)), '2027-01-07');
+});
 
 test('schedule uses the actual appointment consistently and falls back only to a valid job date', () => {
   const job = { stage: 'scheduled', appointmentStartsAt: '2026-09-10T02:00:00Z', scheduledStart: '2026-09-09T01:00:00Z' };

@@ -10,7 +10,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import type { FieldPermissions } from '@/components/job-work-selection';
 
 import { appointmentSavedMessage, type AppointmentAction, type AppointmentActionResult } from '@/lib/appointment-actions';
-import { effectiveJobStart, isUnscheduledJob, isVisibleScheduleJob, matchesJobSearch } from '@/lib/schedule';
+import { addDays, effectiveJobStart, isUnscheduledJob, isVisibleScheduleJob, matchesJobSearch, startOfWeek } from '@/lib/schedule';
 import { colours, radius, spacing } from '@/lib/theme';
 import type { FieldJob } from '@/lib/types';
 import { useApp } from '@/providers/app-provider';
@@ -42,17 +42,6 @@ function jobStatusLabel(job: FieldJob) {
   const status = job.lifecycleStatus || job.stage;
   const outcome = job.auditOutcome ? stageLabel(job.auditOutcome) : '';
   return status === 'audited' && outcome ? `Audited | ${outcome}` : stageLabel(status);
-}
-
-function addDays(value: Date, days: number) {
-  const next = new Date(value);
-  next.setDate(next.getDate() + days);
-  return next;
-}
-
-function startOfWeek(value: Date) {
-  const day = value.getDay() || 7;
-  return addDays(new Date(value.getFullYear(), value.getMonth(), value.getDate()), 1 - day);
 }
 
 function dateKey(value: Date | string) {
@@ -100,7 +89,8 @@ export default function WorkScreen() {
     return patch && (patch.revision ?? 0) > job.revision ? { ...job, ...patch } : job;
   }).filter(isVisibleScheduleJob), [jobs, jobPatches, deletedJobs]);
   const [selectedDate, setSelectedDate] = useState(() => new Date());
-  const [weekStart, setWeekStart] = useState(() => startOfWeek(new Date()));
+  const weekStart = useMemo(() => startOfWeek(selectedDate), [selectedDate]);
+  const [showUnscheduled, setShowUnscheduled] = useState(false);
   const [search, setSearch] = useState('');
   const searching = Boolean(search.trim());
   const searchResults = useMemo(() => visibleJobs.filter((job) => matchesJobSearch(job, search)), [visibleJobs, search]);
@@ -110,6 +100,8 @@ export default function WorkScreen() {
     .filter((job) => dateKey(effectiveJobStart(job)) === selectedKey)
     .sort((left, right) => Date.parse(effectiveJobStart(left)) - Date.parse(effectiveJobStart(right))), [visibleJobs, selectedKey]);
   const unscheduledJobs = useMemo(() => visibleJobs.filter(isUnscheduledJob), [visibleJobs]);
+  const showingBacklog = showUnscheduled && unscheduledJobs.length > 0;
+  const dayJobs = showingBacklog ? unscheduledJobs : selectedJobs;
   const selectedLabel = selectedDate.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long' });
   const [quickAction, setQuickAction] = useState<QuickAction | null>(null);
   const [commercialPermissions, setCommercialPermissions] = useState<FieldPermissions | null>(null);
@@ -127,10 +119,9 @@ export default function WorkScreen() {
     void syncNow();
   }
 
-  function chooseToday() {
-    const today = new Date();
-    setSelectedDate(today);
-    setWeekStart(startOfWeek(today));
+  function selectDay(date: Date) {
+    setShowUnscheduled(false);
+    setSelectedDate(date);
   }
 
   function addJob() {
@@ -163,11 +154,13 @@ export default function WorkScreen() {
   return (
     <SafeAreaView edges={['bottom']} style={styles.safe}>
       <KeyboardAwareScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={sync.running} onRefresh={() => void syncNow()} tintColor={colours.green} />}>
-        <View style={styles.hero}>
-          <Text accessibilityRole="header" style={styles.heading}>Schedule</Text>
-          <View style={[styles.connection, !sync.online && styles.offline]}><View style={styles.dot} /><Text style={styles.connectionText}>{sync.online ? 'Connected' : 'Offline'}</Text></View>
-        </View>
-        <View style={styles.searchRow}><MaterialCommunityIcons name="magnify" size={24} color={colours.muted} /><TextInput accessibilityLabel="Search downloaded jobs" value={search} onChangeText={setSearch} placeholder="Search customer, address or job number" placeholderTextColor={colours.muted} autoCorrect={false} returnKeyType="search" style={styles.searchInput} />{search ? <Pressable accessibilityRole="button" accessibilityLabel="Clear job search" onPress={() => setSearch('')} style={styles.iconButton}><MaterialCommunityIcons name="close" size={22} color={colours.ink} /></Pressable> : null}</View>
+        <View style={styles.searchRow}><MaterialCommunityIcons name="magnify" size={24} color={colours.muted} /><TextInput accessibilityLabel="Search downloaded jobs" value={search} onChangeText={setSearch} placeholder="Name, address or job number" placeholderTextColor={colours.muted} autoCorrect={false} returnKeyType="search" style={styles.searchInput} />{search ? <Pressable accessibilityRole="button" accessibilityLabel="Clear job search" onPress={() => setSearch('')} style={styles.iconButton}><MaterialCommunityIcons name="close" size={22} color={colours.ink} /></Pressable> : null}</View>
+        {sync.message || !sync.online ? (
+          <View style={[styles.syncNote, !sync.online && styles.offline]}>
+            <MaterialCommunityIcons name={sync.online ? 'cloud-outline' : 'cloud-off-outline'} size={19} color={sync.online ? colours.muted : colours.amber} />
+            <Text style={styles.syncText}>{!sync.online ? 'Offline. ' : ''}{sync.message}</Text>
+          </View>
+        ) : null}
         {appointmentMessage ? <View style={styles.syncNote}><Text accessibilityLiveRegion="polite" style={styles.syncText}>{appointmentMessage}</Text><Pressable accessibilityRole="button" accessibilityLabel="Dismiss appointment update" onPress={() => setAppointmentMessage('')} style={styles.iconButton}><MaterialCommunityIcons name="close" size={20} color={colours.ink} /></Pressable></View> : null}
         {searching ? <>
           <View><Text style={styles.section}>Search results</Text><Text style={styles.jobCount}>{searchResults.length} {searchResults.length === 1 ? 'match' : 'matches'} across downloaded jobs</Text></View>
@@ -176,24 +169,37 @@ export default function WorkScreen() {
         </> : <>
         <View style={styles.calendarCard}>
           <View style={styles.calendarTop}>
-            <Pressable accessibilityLabel="Previous week" onPress={() => setWeekStart((value) => addDays(value, -7))} style={styles.iconButton}><MaterialCommunityIcons name="chevron-left" size={26} color={colours.ink} /></Pressable>
-            <Pressable onPress={chooseToday}><Text style={styles.month}>{weekStart.toLocaleDateString('en-AU', { month: 'long', year: 'numeric' })}</Text><Text style={styles.todayLink}>Jump to today</Text></Pressable>
-            <Pressable accessibilityLabel="Next week" onPress={() => setWeekStart((value) => addDays(value, 7))} style={styles.iconButton}><MaterialCommunityIcons name="chevron-right" size={26} color={colours.ink} /></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Previous week" onPress={() => selectDay(addDays(selectedDate, -7))} style={styles.iconButton}><MaterialCommunityIcons name="chevron-left" size={26} color={colours.ink} /></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Jump to today" onPress={() => selectDay(new Date())} style={styles.monthButton}>
+              <Text style={styles.month}>{selectedDate.toLocaleDateString('en-AU', { month: 'long', year: 'numeric' })}</Text>
+              <Text style={styles.todayLink}>Jump to today</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Next week" onPress={() => selectDay(addDays(selectedDate, 7))} style={styles.iconButton}><MaterialCommunityIcons name="chevron-right" size={26} color={colours.ink} /></Pressable>
           </View>
           <View style={styles.dayStrip}>{week.map((date) => {
-            const active = dateKey(date) === selectedKey;
-            const count = visibleJobs.filter((job) => dateKey(effectiveJobStart(job)) === dateKey(date)).length;
-            return <Pressable key={dateKey(date)} onPress={() => setSelectedDate(date)} style={[styles.day, active && styles.dayActive]}><Text style={[styles.dayName, active && styles.dayTextActive]}>{date.toLocaleDateString('en-AU', { weekday: 'narrow' })}</Text><Text style={[styles.dayNumber, active && styles.dayTextActive]}>{date.getDate()}</Text>{count ? <View style={[styles.jobDot, active && styles.jobDotActive]} /> : <View style={styles.jobDotPlaceholder} />}</Pressable>;
+            const key = dateKey(date);
+            const active = key === selectedKey && !showingBacklog;
+            const count = visibleJobs.filter((job) => dateKey(effectiveJobStart(job)) === key).length;
+            const label = date.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long' });
+            return <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected: active }}
+              accessibilityLabel={`${label}, ${count} ${count === 1 ? 'job' : 'jobs'}`}
+              onPress={() => selectDay(date)} style={[styles.day, active && styles.dayActive]}>
+              <Text style={[styles.dayName, active && styles.dayTextActive]}>{date.toLocaleDateString('en-AU', { weekday: 'narrow' })}</Text>
+              <Text style={[styles.dayNumber, active && styles.dayTextActive]}>{date.getDate()}</Text>
+              <View style={[styles.jobDot, count > 0 && (active ? styles.jobDotActive : styles.jobDotAvailable)]} />
+            </Pressable>;
           })}</View>
         </View>
-        <View style={styles.syncNote}><MaterialCommunityIcons name={sync.online ? 'cloud-check-outline' : 'cloud-off-outline'} size={21} color={colours.green} /><Text numberOfLines={2} style={styles.syncText}>{sync.message}</Text></View>
-        <View style={styles.dayHeading}><View><Text style={styles.section}>{dateKey(new Date()) === selectedKey ? 'Today' : selectedLabel}</Text><Text style={styles.jobCount}>{selectedJobs.length} {selectedJobs.length === 1 ? 'job' : 'jobs'}</Text></View><MaterialCommunityIcons name="calendar-check-outline" size={27} color={colours.green} /></View>
-        {selectedJobs.map((job) => <JobCard key={job.id} job={job} onActions={setActionJob} />)}
-        {!selectedJobs.length && !sync.running ? <View style={styles.empty}><MaterialCommunityIcons name="calendar-blank-outline" size={42} color={colours.green} /><Text style={styles.emptyTitle}>No jobs on this day</Text><Text style={styles.emptyText}>Choose another date or pull down to refresh.</Text></View> : null}
-        {unscheduledJobs.length > 0 && <>
-          <View style={styles.dayHeading}><View><Text style={styles.section}>Unscheduled</Text><Text style={styles.jobCount}>{unscheduledJobs.length} assigned {unscheduledJobs.length === 1 ? 'job' : 'jobs'} awaiting a date</Text></View></View>
-          {unscheduledJobs.map((job) => <JobCard key={job.id} job={job} onActions={setActionJob} />)}
-        </>}
+        <View style={styles.dayHeading}>
+          <Text accessibilityRole="header" style={styles.section}>{showingBacklog ? 'Unscheduled' : dateKey(new Date()) === selectedKey ? 'Today' : selectedLabel} ({dayJobs.length})</Text>
+          {unscheduledJobs.length > 0 && (
+            <Pressable accessibilityRole="button" onPress={() => setShowUnscheduled(!showingBacklog)} style={styles.scheduleToggle}>
+              <Text style={styles.toggleText}>{showingBacklog ? 'Back to day' : `Unscheduled (${unscheduledJobs.length})`}</Text>
+            </Pressable>
+          )}
+        </View>
+        {dayJobs.map((job) => <JobCard key={job.id} job={job} onActions={setActionJob} />)}
+        {!dayJobs.length && !sync.running ? <View style={styles.empty}><Text style={styles.emptyTitle}>No jobs on this day</Text><Text style={styles.emptyText}>Choose another date or pull down to refresh.</Text></View> : null}
         </>}
       </KeyboardAwareScrollView>
       {actionJob ? <JobAppointmentActions key={actionJob.id} job={actionJob} online={sync.online} onClose={() => setActionJob(null)} onSaved={appointmentSaved} /> : null}
@@ -218,33 +224,31 @@ export default function WorkScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colours.cream },
-  content: { padding: spacing.md, gap: spacing.md, paddingBottom: 112 },
+  content: { padding: spacing.md, gap: spacing.sm, paddingBottom: 112 },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colours.surface, borderRadius: radius.md, borderColor: colours.line, borderWidth: 1, paddingHorizontal: spacing.sm, minHeight: 54 },
   searchInput: { flex: 1, minWidth: 0, minHeight: 52, color: colours.ink, fontSize: 15 },
   addButtonText: { color: colours.white, fontWeight: '800', fontSize: 17 },
-  hero: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: spacing.sm },
-  heading: { color: colours.ink, fontSize: 28, lineHeight: 34, fontWeight: '800', marginTop: 3 },
-  connection: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.sm, paddingVertical: 8, borderRadius: 999, backgroundColor: colours.mint },
-  connectionText: { color: colours.ink, fontWeight: '700' },
   offline: { backgroundColor: colours.amberSoft },
-  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colours.green },
-  syncNote: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colours.mint, padding: spacing.md, borderRadius: radius.md },
-  syncText: { flex: 1, color: colours.ink, lineHeight: 20 },
+  syncNote: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.sm },
+  syncText: { flex: 1, color: colours.muted, fontSize: 13, lineHeight: 18 },
   calendarCard: { backgroundColor: colours.surface, borderWidth: 1, borderColor: colours.line, borderRadius: radius.lg, padding: spacing.sm, gap: spacing.sm },
   calendarTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   iconButton: { width: 42, height: 42, borderRadius: 14, backgroundColor: colours.mint, alignItems: 'center', justifyContent: 'center' },
+  monthButton: { flex: 1, minHeight: 44, justifyContent: 'center' },
   month: { color: colours.ink, fontWeight: '800', fontSize: 17, textAlign: 'center' },
   todayLink: { color: colours.green, fontWeight: '700', fontSize: 12, textAlign: 'center', marginTop: 2 },
   dayStrip: { flexDirection: 'row', justifyContent: 'space-between', gap: 4 },
-  day: { flex: 1, minHeight: 70, alignItems: 'center', justifyContent: 'center', borderRadius: 14, gap: 3 },
-  dayActive: { backgroundColor: colours.forest },
+  day: { flex: 1, minHeight: 60, alignItems: 'center', justifyContent: 'center', borderRadius: 14, gap: 3 },
+  dayActive: { backgroundColor: colours.green },
   dayName: { color: colours.muted, fontSize: 12, fontWeight: '800' },
   dayNumber: { color: colours.ink, fontSize: 18, fontWeight: '800' },
-  dayTextActive: { color: colours.white },
-  jobDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colours.green },
-  jobDotActive: { backgroundColor: '#7ff0c3' },
-  jobDotPlaceholder: { width: 6, height: 6 },
-  dayHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.xs },
+  dayTextActive: { color: colours.forest },
+  jobDot: { width: 6, height: 6, borderRadius: 3 },
+  jobDotActive: { backgroundColor: colours.forest },
+  jobDotAvailable: { backgroundColor: colours.green },
+  dayHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xs },
+  scheduleToggle: { minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.sm, backgroundColor: colours.mint, borderRadius: radius.sm },
+  toggleText: { color: colours.green, fontWeight: '700' },
   section: { color: colours.ink, fontWeight: '800', fontSize: 20 },
   jobCount: { color: colours.muted, marginTop: 2 },
   card: { backgroundColor: colours.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colours.line, padding: spacing.md, gap: spacing.sm },

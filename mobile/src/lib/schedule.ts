@@ -13,6 +13,17 @@ export function matchesJobSearch(job: SearchableJob, query: string): boolean {
   return terms.every((term) => text.includes(term));
 }
 
+export function addDays(value: Date, days: number) {
+  const next = new Date(value);
+  next.setDate(next.getDate() + days);
+  return next;
+}
+
+export function startOfWeek(value: Date) {
+  const day = value.getDay() || 7;
+  return addDays(new Date(value.getFullYear(), value.getMonth(), value.getDate()), 1 - day);
+}
+
 export function localWorkDate(date = new Date()): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }

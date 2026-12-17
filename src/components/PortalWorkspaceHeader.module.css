@@ -1,5 +1,5 @@
 .header { flex: 0 0 auto; position: relative; z-index: 30; color: #fff; }
-.bar { display: flex; align-items: center; gap: 16px; min-height: 78px; padding: 12px 22px; background: var(--portal-gradient); border-bottom: 1px solid #ffffff24; }
+.bar { display: flex; align-items: center; gap: 14px; min-height: 60px; padding: 8px 20px; background: var(--portal-gradient); border-bottom: 1px solid #ffffff24; }
 .brand { width: 192px; flex: 0 0 auto; }
 .brand :global(.tlink-brand) { display: flex; align-items: center; gap: 12px; color: #fff; }
 .brand :global(.tlink-brand) > span { display: grid; gap: 2px; }
@@ -17,7 +17,7 @@
 .header button:disabled { cursor: wait; opacity: .6; }
 .header :is(button,a):focus-visible { outline: 3px solid #a3f4d9; outline-offset: 3px; }
 .header button:hover, .app:hover { background: #ffffff22; }
-.actions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+.actions { position: relative; display: flex; align-items: center; gap: 10px; margin-left: auto; }
 .bell { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 42px; padding: 8px !important; }
 .bell svg { width: 22px; height: 22px; }
 .bell strong { background: #f6d776; color: #243d3f; position: absolute; top: -5px; right: -5px; font-size: .68rem; border-radius: 15px; min-width: 18px; padding: 2px 4px; }
@@ -26,34 +26,48 @@
 .mode svg { width: 18px; height: 18px; }
 .mode span:first-child[data-selected=true] { color: #7f5b08; background: #fff1b2; }
 .mode span:last-child[data-selected=true] { color: #344164; background: #e0e8ff; }
-.aea a { display: flex; align-items: center; gap: 8px; color: #fff; border: 1px solid #ffffff44; border-radius: 9px; text-decoration: none; padding: 6px 8px; }
-.aea img { width: 28px; height: 28px; }
-.aea span { max-width: 106px; font-size: .6rem; line-height: 1.2; font-weight: 700; }
-.account { max-width: 200px; min-width: 90px; display: grid; gap: 3px; }
-.account small { color: #e1e6f0; font-weight: 700; text-transform: uppercase; font-size: .65rem; }
-.account strong { color: #fff; font-size: .73rem; line-height: 1.25; overflow-wrap: anywhere; }
-.signedIn { display: inline-flex; gap: 7px; align-items: center; font-size: .72rem; font-weight: 650; white-space: nowrap; }
-.signedIn i { width: 7px; height: 7px; border-radius: 50%; background: #67e4b5; }
-.app { display: inline-flex; align-items: center; gap: 7px; background: #092d3a; font-size: .72rem; }
+.accountPanel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 5;
+  width: min(252px, calc(100vw - 24px));
+  max-height: 65dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  border: 1px solid #ffffff36;
+  border-radius: 14px;
+  background: #122b47;
+  box-shadow: 0 12px 30px #05183238;
+}
+.accountPanel:not([hidden]) { display: grid; gap: 2px; }
+.header .accountPanel :is(button,a) {
+  display: flex; align-items: center; justify-content: flex-start; gap: 10px;
+  width: 100%; min-height: 44px; padding: 9px 12px; border: 0;
+  background: transparent; color: white; text-align: left; white-space: normal;
+  overflow-wrap: anywhere; font: inherit; font-weight: 600; font-size: .875rem; text-decoration: none;
+}
+.header .accountPanel :is(button,a):hover { background: #ffffff1c; }
+.header .accountPanel :is(button,a):focus-visible { outline-offset: -3px; }
+.header .accountPanel > button:last-child { border-top: 1px solid #ffffff35; margin-top: 3px; }
+.aea img, .app img { width: 24px; height: 24px; }
+.profile :global(img) { object-fit: cover; }
 .error { margin: 0; padding: 10px 22px; background: var(--portal-error-bg); color: var(--portal-error-ink); font-size: .82rem; }
 .error button { color: inherit; border-color: currentColor; background: transparent; margin-left: 8px; }
-@media(max-width:1600px) { .bar { flex-wrap: wrap; gap: 10px 16px; } .search { max-width: none; } .actions { flex: 1 1 auto; justify-content: flex-end; } .account { max-width: 180px; } }
-@media(max-width:850px) { .brand { width: auto; } .bar { padding: 10px 14px; } .actions { flex-wrap: wrap; justify-content: flex-start; width: 100%; margin: 0; gap: 8px; } .aea,.account,.signedIn { display: none; } .search { min-width: 170px; } .search kbd { display: none; } }
-@media(max-width:480px) { .brand :global(.tlink-brand) small { max-width: 118px; font-size: .7rem; } .search { order: 3; flex: 1 1 100%; } .actions { gap: 6px; } .header button,.app { font-size: .7rem; padding: 7px 9px; min-height: 38px; } .app span { display: none; } }
-.settings { text-transform: capitalize; } @media(max-width:480px) { .settingsPrefix { display:none; } }
-.profile { display:inline-flex; align-items:center; gap:7px; }
-.profile :global(img) { object-fit:cover; }
-
-.header .accountToggle { display: none; }
+.header .accountToggle { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.accountToggle::after { content: ""; width: 6px; height: 6px; border-bottom: 2px solid currentColor; border-right: 2px solid currentColor; transform: rotate(45deg) translate(-1px,-1px); }
+.accountToggle[aria-expanded="true"]::after { transform: rotate(225deg) translate(-1px,-1px); }
+@media (max-width: 1100px) {
+  .brand { width: auto; }
+  .bar { flex-wrap: wrap; padding: 8px 12px; gap: 8px; }
+  .search kbd { display: none; }
+}
 @media (max-width: 850px) {
-  .header .bar { gap: 8px; padding: 8px 12px; }
-  .header .actions { display: contents; }
-  .header .brand { margin-right: auto; }
-  .header .accountToggle { display: inline-flex; align-items: center; justify-content: center; }
-  .header .accountToggle[aria-expanded="false"] ~ * { display: none; }
-  .header .search { order: 3; flex: 1 1 100%; min-width: 0; }
+  .header .actions { gap: 6px; }
+  .header .search { order: 3; flex: 1 1 100%; max-width: none; min-width: 0; }
   .header .search input { font-size: 16px; }
-  .header .settings, .header .profile, .header .app, .header .accountToggle ~ button { min-height: 42px; }
+  .header .accountToggle { padding-inline: 9px; }
 }
 @media (max-width: 560px) {
   .header .brand :global(.tlink-brand) { gap: 6px; }
