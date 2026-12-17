@@ -10,7 +10,7 @@ type Result = { records: Check[]; canManage: boolean };
 export type FieldSafetyCheckState = { workOrderId: string; state: 'loading' | 'attached' | 'empty' | 'unavailable' };
 const endpoint = '/api/trade-safety-checks';
 const kinds: SafetyCheckKind[] = ['electrical_visual', 'electrical', 'gas'];
-const title = (kind: SafetyCheckKind) => kind === 'electrical_visual' ? 'Electrical visual inspection' : kind === 'electrical' ? 'Electrical testing' : 'Gas safety check';
+const title = (kind: SafetyCheckKind) => kind === 'electrical_visual' ? 'Electrical visual inspection only' : kind === 'electrical' ? 'Electrical safety check (inspection and testing)' : 'Gas safety check';
 const verified = (record: Check, workOrderId: string) => Boolean(record && typeof record.id === 'string' && record.id
   && record.workOrderId === workOrderId && kinds.includes(record.kind) && ['draft', 'complete'].includes(record.status)
   && typeof record.recordNumber === 'string');
@@ -79,7 +79,7 @@ export function FieldSafetyCheckPicker({ workOrderId, online, onChanged, onOpen,
   if (mode !== 'library' && !visible.length && !loading && !error && online) return null;
   return <View style={styles.section}>
     {mode !== "attached" && <Text style={styles.title}>Official safety checks</Text>}
-    {mode === 'library' ? <Text style={styles.help}>Choose a visual inspection, electrical testing or a gas safety check. A visual inspection alone cannot certify the two-yearly electrical check.</Text> : null}
+    {mode === 'library' ? <Text style={styles.help}>For the two-yearly electrical check, choose inspection and testing.</Text> : null}
     {loading ? <Text style={styles.help}>Loading this job&apos;s safety checks...</Text> : null}
     {visible.map(record => mode === "attached" ? <FieldButton key={record.id} variant="secondary" disabled={!online || Boolean(busy)} onPress={() => onOpen(record.id)}>{`${title(record.kind)} · ${record.status === "complete" ? "Complete" : "Draft"}\n${record.recordNumber}`}</FieldButton> : <View key={record.id} style={styles.section}>
       <Text style={styles.title}>{title(record.kind)}</Text><Text style={styles.help}>{record.recordNumber} · {record.status === 'complete' ? 'Completed safety check PDF' : 'Saved draft'}</Text>

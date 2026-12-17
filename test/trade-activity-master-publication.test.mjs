@@ -346,6 +346,8 @@ test("rental masters require the publishing role, freeze labels and enforce vali
   const publish = (master, actorMode) => route.POST(new Request(endpoint, { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action: "publish_rental_master", actorMode, kind: master.kind, expectedVersion: master.version, questions: master.questions }) }));
   assert.equal((await get("gas", "trade")).status, 403);
+  assert.equal((await route.POST(new Request(endpoint, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "preview_rental_master", actorMode: "trade", kind: "gas" }) }))).status, 403);
   for (const kind of ["minimum_standards", "gas", "electrical", "electrical_visual"]) {
     const { master } = await (await get(kind, "admin")).json();
     assert.equal(master.version, 0);

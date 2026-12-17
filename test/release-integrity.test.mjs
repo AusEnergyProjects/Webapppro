@@ -90,7 +90,8 @@ test("the dated audit is immutable evidence and current truth has one documented
   assert.match(roadmap, /## Previous released milestone: TLINK-FIELD-APP-71/);
   assert.match(roadmap, /## Previous released milestone: TLINK-FIELD-APP-70/);
   assert.match(roadmap, /## Previous released milestone: AEA-SURGE-CONTEXT-CONTINUITY-79/);
-  assert.match(handover, /^# Next task handover\r?\n\r?\nStatus: official safety records and phone completion; matching GitHub\/Sites\/iOS publication authorised\.\r?\nPrepared: 13 October 2026/);
+  assert.match(currentHandover, /^# Next task handover\r?\n\r?\n## Rental assessments, 17 December 2026\r?\n\r?\nDeploy migration 0264 with the matching API\./);
+  assert.match(currentHandover, /## Official safety phone flow, 13 October 2026[\s\S]*official Victorian electrical\/gas form directly from a job/);
   assert.match(currentHandover, /## Official safety phone flow, 13 October 2026/);
   assert.match(currentHandover, /Do not sign, complete or email a real customer's safety paperwork merely as QA/);
   assert.match(releaseTruth, /Migration 0262 stores business-scoped official safety records, versions, delivery\/mutation receipts and private customer report capabilities/);

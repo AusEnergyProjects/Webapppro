@@ -1,4 +1,6 @@
-export const CREDITEX_NSW_PROGRAM_CATALOGUE_REVIEWED_ON = "2026-09-07";
+export const CREDITEX_NSW_PROGRAM_CATALOGUE_REVIEWED_ON = "2026-12-17";
+export const PDRS_OCTOBER_RULE_DATE = "2026-10-12";
+const PDRS_OCTOBER_RULE_URL = "https://www.energysustainabilityschemes.nsw.gov.au/sites/default/files/documents/2026-10/Peak-Demand-Reduction-Scheme-Rule-of-2022-12-October-2026.pdf";
 export const CREDITEX_NSW_SEPTEMBER_RULE_DATE = "2026-09-07";
 export const CREDITEX_NSW_SEPTEMBER_RULE_URLS = {
   "NSW-ESS-2026": "https://www.energysustainabilityschemes.nsw.gov.au/sites/default/files/cm9_documents/Energy-Savings-Scheme-(Amendment-No.-2)-Rule-2026.PDF",
@@ -1157,8 +1159,28 @@ function septemberProgram(program: CreditexNswProgramDefinition): CreditexNswPro
   };
 }
 
+export const CREDITEX_NSW_SEPTEMBER_PROGRAM_DEFINITIONS = CREDITEX_NSW_JULY_PROGRAM_DEFINITIONS.map(septemberProgram);
+
 export const CREDITEX_NSW_PROGRAM_DEFINITIONS: readonly CreditexNswProgramDefinition[] =
-  CREDITEX_NSW_JULY_PROGRAM_DEFINITIONS.map(septemberProgram);
+  CREDITEX_NSW_SEPTEMBER_PROGRAM_DEFINITIONS.map(program => {
+    if (program.programCode !== "NSW-PDRS-2026") return program;
+    const title = "Peak Demand Reduction Scheme Rule of 2022 effective 12 October 2026";
+    return {
+      ...program, effectiveFrom: PDRS_OCTOBER_RULE_DATE,
+      officialSourceUrl: PDRS_OCTOBER_RULE_URL, officialSourceTitle: title, sourceVersion: title,
+      activities: program.activities.map(activity => ({
+        ...activity, effectiveFrom: PDRS_OCTOBER_RULE_DATE,
+        supportedScenario: activity.activityCode === "BESS2"
+          ? "Use the approved battery model on the onboarding date and its nominal capacity. Sites with registered life support equipment are ineligible. A demand response contract is required. There is no minimum contract term."
+          : activity.supportedScenario,
+        sourceReferences: activity.sourceReferences.map(source =>
+          source.url === CREDITEX_NSW_SEPTEMBER_RULE_URLS["NSW-PDRS-2026"]
+            ? { ...source, url: PDRS_OCTOBER_RULE_URL, title: source.title.replace("September 2026 Rule", "October 2026 Rule"),
+                pages: source.title.includes("BESS2") ? "16, 42" : "See cited clauses in the October 2026 Rule" }
+            : source),
+      })),
+    };
+  });
 
 export const CREDITEX_NSW_BLOCKED_ACTIVITIES: readonly CreditexNswBlockedActivity[] = [
   {
@@ -1220,12 +1242,14 @@ export const CREDITEX_NSW_BLOCKED_ACTIVITIES: readonly CreditexNswBlockedActivit
 ] as const;
 
 export function creditexNswProgramDefinition(programCode: string, effectiveDate = CREDITEX_NSW_PROGRAM_CATALOGUE_REVIEWED_ON) {
-  const definitions = effectiveDate < CREDITEX_NSW_SEPTEMBER_RULE_DATE
-    ? CREDITEX_NSW_JULY_PROGRAM_DEFINITIONS : CREDITEX_NSW_PROGRAM_DEFINITIONS;
-  const program = definitions.find((item) => item.programCode === programCode);
-  return program && effectiveDate < CREDITEX_NSW_SEPTEMBER_RULE_DATE
-    ? { ...program, effectiveTo: "2026-09-06", activities: program.activities.map((activity) => ({ ...activity, effectiveTo: "2026-09-06" })) }
-    : program;
+  const july = effectiveDate < CREDITEX_NSW_SEPTEMBER_RULE_DATE;
+  const september = programCode === "NSW-PDRS-2026" && effectiveDate < PDRS_OCTOBER_RULE_DATE;
+  const definitions = july ? CREDITEX_NSW_JULY_PROGRAM_DEFINITIONS
+    : september ? CREDITEX_NSW_SEPTEMBER_PROGRAM_DEFINITIONS : CREDITEX_NSW_PROGRAM_DEFINITIONS;
+  const program = definitions.find(item => item.programCode === programCode);
+  if (!program || (!july && !september)) return program;
+  const effectiveTo = july ? "2026-09-06" : "2026-10-11";
+  return { ...program, effectiveTo, activities: program.activities.map(activity => ({ ...activity, effectiveTo })) };
 }
 
 export function creditexNswActivityDefinition(

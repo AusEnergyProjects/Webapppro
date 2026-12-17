@@ -932,13 +932,12 @@ export function CreditexSresCalculator({
     >
       <header>
         <div>
-          <span>FEDERAL CERTIFICATE CALCULATOR</span>
           <h4 id="stc-estimator-title">Calculate STCs</h4>
-          <small>
-            Exact, source-verified arithmetic for the selected inputs. Final
-            eligibility, certificate creation, provider submission and provider
-            acceptance are separate governed workflows.
-          </small>
+          <details>
+            <summary>How federal certificates work</summary>
+            <small>FEDERAL CERTIFICATE CALCULATOR</small>
+            <p>Exact, source-verified arithmetic for the selected inputs. Final eligibility, certificate creation, provider submission and provider acceptance are separate governed workflows.</p>
+          </details>
         </div>
       </header>
 

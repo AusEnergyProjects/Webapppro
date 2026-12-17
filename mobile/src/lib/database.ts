@@ -354,7 +354,21 @@ export async function listJobs() {
         AND COALESCE(json_extract(payload, '$.lifecycleStatus'), '') <> 'cancelled'
       ORDER BY scheduled_start = '', scheduled_start, work_number`,
   );
-  return Promise.all(rows.map((row) => withCachedRentalResult(JSON.parse(row.payload) as FieldJob)));
+  const jobs = rows.map(row => JSON.parse(row.payload) as FieldJob);
+  const rentals = jobs.filter(job => job.rentalInspection && job.fieldLane !== 'creditex_manual');
+  if (!rentals.length) return jobs;
+  const owner = await getLocalDataOwner();
+  const keys = rentals.map(job => rentalResultSettingKey(owner, job.id));
+  const saved = await db.getAllAsync<{ key: string; value: string }>(
+    'SELECT key, value FROM settings WHERE key IN (SELECT value FROM json_each(?))', JSON.stringify(keys),
+  );
+  assertLocalDataOwner(owner);
+  const byKey = new Map(saved.map(row => [row.key, row.value]));
+  return jobs.map(job => {
+    if (!job.rentalInspection || job.fieldLane === 'creditex_manual') return job;
+    const raw = byKey.get(rentalResultSettingKey(owner, job.id));
+    return rentalJobWithResult(job, raw ? JSON.parse(raw) : null);
+  });
 }
 
 async function withCachedRentalResult(job: FieldJob) {

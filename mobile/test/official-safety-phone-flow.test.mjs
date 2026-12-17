@@ -127,7 +127,7 @@ for (const kind of ['electrical', 'electrical_visual', 'gas']) test(`${kind} off
   assert.equal(reopened.state.requests.some(item => item.body), false);
   const files = pickerHarness({ entry: 'FieldSafetyCheckPicker', response: { records: [h.state.record], canManage: false } });
   t.after(() => files.cleanup()); files.state.props.mode = 'files'; await loaded(files);
-  await pressPicker(files, `View completed ${kind === 'gas' ? 'Gas safety check' : kind === 'electrical' ? 'Electrical testing' : 'Electrical visual inspection'}`); assert.deepEqual(files.state.opened, [value.id]);
+  await pressPicker(files, `View completed ${kind === 'gas' ? 'Gas safety check' : kind === 'electrical' ? 'Electrical safety check (inspection and testing)' : 'Electrical visual inspection only'}`); assert.deepEqual(files.state.opened, [value.id]);
   assert.equal(files.state.requests.some(item => item.init.method === 'POST'), false, 'Files reopens the retained record without creating or resending it');
 });
 
@@ -136,11 +136,11 @@ test('official safety forms remain direct entries when unrelated activity catalo
   t.after(() => outer.cleanup()); outer.state.loadError = new Error('Unrelated catalogue unavailable'); await loaded(outer);
   const entry = outer.nodes().find(node => node.type === 'FieldSafetyCheckPicker'); assert.ok(entry);
   const h = pickerHarness({ entry: 'FieldSafetyCheckPicker' }); t.after(() => h.cleanup()); Object.assign(h.state.props, entry.props); await loaded(h);
-  const button = h.button('Add Electrical testing to this job'); button.props.onPress(); button.props.onPress(); await flush(); h.render();
+  const button = h.button('Add Electrical safety check (inspection and testing) to this job'); button.props.onPress(); button.props.onPress(); await flush(); h.render();
   assert.equal(h.state.requests.filter(item => item.init.method === 'POST').length, 1);
   assert.deepEqual(outer.state.opened, ['check-electrical']); assert.equal(outer.state.changes, 1);
   assert.deepEqual(JSON.parse(h.state.requests.find(item => item.init.method === 'POST').init.body), { action: 'start', workOrderId: 'job / one', kind: 'electrical', instance: 1 });
-  assert.equal(h.button('Add Electrical testing to this job'), undefined); assert.ok(h.button('Add Gas safety check to this job'));
+  assert.equal(h.button('Add Electrical safety check (inspection and testing) to this job'), undefined); assert.ok(h.button('Add Gas safety check to this job'));
 });
 
 test('missing photos or full gas consumer records cannot be bypassed by sign-off or finish shortcuts', async t => {

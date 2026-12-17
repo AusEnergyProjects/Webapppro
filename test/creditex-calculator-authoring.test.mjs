@@ -112,6 +112,13 @@ function schemaGuardD1(database) {
       ) {
         return {
           sql,
+          bind(names) {
+            const requested = new Set(JSON.parse(names));
+            return { all: async () => {
+              const response = await this.all();
+              return { ...response, results: response.results.filter(row => requested.has(row.name)) };
+            } };
+          },
           async all() {
             const installed = database.prepare(
               "SELECT name, sql FROM sqlite_schema WHERE type = 'trigger'",

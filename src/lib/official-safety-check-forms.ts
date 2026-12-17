@@ -421,7 +421,52 @@ function gasRentalFields(): ActivityField[] {
   });
 }
 
-export function createOfficialSafetyCheckForm(kind: SafetyCheckKind, version: 1 | 2 = 2): ActivityForm {
+// Verify saved drafts and signed records against their original, hashed form.
+export type SafetyEdition = 'original' | 'vic-2026-12';
+
+function currentElectricalFields(): ActivityField[] {
+  return electricalRentalFields().flatMap((item): ActivityField[] => {
+    // ESV-RTR-ESC 01.1 sections B, C and D belong to the same check.
+    if (item.key === 'electrical.visual_record') return [];
+    if (item.key.startsWith('electrical.visual.')) return [{
+      ...item, optionLabels: { ...item.optionLabels, verified: 'No visible defect', defect: 'Defect found', not_included: 'Not included' },
+      help: 'Record what you inspected. Describe any defect or exclusion in the findings.',
+    }];
+    if (item.options.includes('not_included')) item.optionLabels = { ...item.optionLabels, not_included: 'Not included' };
+    if (item.key.endsWith('_second_row')) return [{
+      ...item, label: item.label + ' (second row on the ESV form)',
+      help: 'The ESV form has a second row for this item. Mark it not applicable if it does not apply.',
+    }];
+    if (item.repeatGroup === 'circuits') return [{
+      ...item, condition: { any: ['verified', 'defect'].map(equals => ({ fieldKey: 'electrical.visual.rcds', equals })) },
+    }];
+    if (item.key === 'electrical.verification_certificate') return [{
+      ...item, label: 'Signed inspection report, such as Form 1 (PDF)',
+      help: 'Attach your signed AS/NZS 3019 Section 2 report for the rental provider. Form 1 is one option. A repair certificate does not replace the inspection report.',
+    }];
+    if (item.key === 'electrical.inspection_standard') return [{
+      ...item, help: 'Confirm the standard you used. The original ESV template still prints the older 2007 reference in sections C and D.',
+    }];
+    return [item];
+  });
+}
+
+function currentGasFields(): ActivityField[] {
+  return gasRentalFields().flatMap((item): ActivityField[] => {
+    if (item.key === 'gas.issuer_name') return [item,
+      field('gas.business_details', 'Gasfitting business name and contact details', item.section)];
+    if (item.key === 'gas.type_a_authority') return [{ ...item,
+      help: 'Type A servicing endorsement is required. A registered gasfitter must work under the supervision of a licensed gasfitter with the same endorsement.' }];
+    if (item.key === 'gas.consumer_record_provided') return [{ ...item,
+      help: 'Give the consumer the full record including Appendix E and lodge the required information with the BPC within five days of completion. Keep the full record for ten years. TLink does not lodge it.' }];
+    if (item.key === 'gas.appliance.negative_pressure' || item.key === 'gas.appliance.spillage') return [{ ...item,
+      help: 'Use the service record for this appliance. Record results only where applicable and explain any exclusions in the appliance findings.' }];
+    return [item];
+  });
+}
+
+export function createOfficialSafetyCheckForm(kind: SafetyCheckKind, version: 1 | 2 = 2, edition: SafetyEdition = 'vic-2026-12'): ActivityForm {
+  const current = version === 2 && edition === 'vic-2026-12';
   if (kind === 'electrical_visual') {
     const boundary = 'Visual observations only. This report does not certify electrical testing or fulfil the two-yearly Victorian rental safety check.';
     const fields = electricalRentalFields().filter(item => item.key.startsWith('electrical.visual.')
@@ -458,13 +503,15 @@ export function createOfficialSafetyCheckForm(kind: SafetyCheckKind, version: 1 
     role: 'technician', phase: 'after', required: true, sourceUrl: source.url, sourceTextSha256: source.sha256,
   };
   return {
-    id: `official-vic-${kind}-safety-check`, title: electrical ? version === 1 ? 'Electrical Safety Check Report' : 'Electrical Safety Check - testing and verification' : 'Gas Safety Check',
+    ...(current ? { safetyEdition: edition } : {}),
+    id: `official-vic-${kind}-safety-check`, title: current && electrical ? 'Electrical Safety Check - inspection and testing' : electrical ? version === 1 ? 'Electrical Safety Check Report' : 'Electrical Safety Check - testing and verification' : 'Gas Safety Check',
     version, activityTemplateId: `official-vic-${kind}-safety-check`, programCode: 'VIC_RENTAL_SAFETY',
     variantId: kind, variantOptions: [{ id: kind, label: electrical ? 'Electrical safety check' : 'Gas safety check' }],
-    fields: version === 1 ? (electrical ? electricalFields() : gasFields()) : (electrical ? electricalRentalFields().filter(item => !item.key.startsWith('electrical.visual.')) : gasRentalFields()),
+    fields: current ? (electrical ? currentElectricalFields() : currentGasFields()) : version === 1 ? (electrical ? electricalFields() : gasFields()) : (electrical ? electricalRentalFields().filter(item => !item.key.startsWith('electrical.visual.')) : gasRentalFields()),
     declarations: [declaration], sources: [{ ...source }],
     reviewNotes: version === 2 ? [
-      electrical ? 'Licensed testing and verification. Attach the signed Form 1 covering the required inspection and testing. The separate visual report cannot replace verification.'
+      current && electrical ? 'Complete visual inspection and testing under AS/NZS 3019:2022 Section 4. Attach the signed Section 2 report. The visual-only form cannot replace this check.'
+        : electrical ? 'Licensed testing and verification. Attach the signed Form 1 covering the required inspection and testing. The separate visual report cannot replace verification.'
         : 'Record each appliance, its checks, photo and actions. Attach the complete service record. Regulatory lodgement remains with the gasfitter.',
       'Provide the latest record within seven days of a written renter request. Keep it until replaced and disclose outstanding recommendations.',
     ] : electrical ? [

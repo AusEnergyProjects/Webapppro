@@ -13,7 +13,8 @@ import {
 } from "./creditex-local-program-catalogue.ts";
 import {
   CREDITEX_NSW_PROGRAM_DEFINITIONS,
-  CREDITEX_NSW_SEPTEMBER_RULE_URLS,
+  CREDITEX_NSW_SEPTEMBER_PROGRAM_DEFINITIONS,
+  CREDITEX_NSW_PROGRAM_CATALOGUE_REVIEWED_ON,
 } from "./creditex-nsw-program-catalogue.ts";
 import {
   CREDITEX_VEU_ACTIVITY_DEFINITIONS,
@@ -174,13 +175,22 @@ readonly GovernmentCalculationSourceWindow[] = [
       "https://www.energysustainabilityschemes.nsw.gov.au/sites/default/files/cm9_documents/Peak-Demand-Reduction-Scheme-Rule-of-2022-1-July-2026.PDF",
     independentApprovalRequired: true,
   },
-  ...CREDITEX_NSW_PROGRAM_DEFINITIONS.map((program) => ({
+  ...CREDITEX_NSW_SEPTEMBER_PROGRAM_DEFINITIONS.map((program) => ({
     programCode: program.programCode === "NSW-ESS-2026" ? "NSW-ESS" : "NSW-PDRS",
     sourceKey: `${program.programCode === "NSW-ESS-2026" ? "nsw-ess" : "nsw-pdrs"}-rule-2026-09-07`,
     version: program.sourceVersion,
-    effectiveFrom: "2026-09-07", effectiveTo: "",
+    effectiveFrom: "2026-09-07", effectiveTo: program.programCode === "NSW-PDRS-2026" ? "2026-10-11" : "",
     scope: "September 2026 amended methods and activity requirements; product and accreditation checks remain separately required",
-    officialSourceUrl: CREDITEX_NSW_SEPTEMBER_RULE_URLS[program.programCode],
+    officialSourceUrl: program.officialSourceUrl,
+    independentApprovalRequired: true,
+  })),
+  ...CREDITEX_NSW_PROGRAM_DEFINITIONS.filter(program => program.programCode === "NSW-PDRS-2026").map(program => ({
+    programCode: "NSW-PDRS",
+    sourceKey: "nsw-pdrs-rule-" + program.effectiveFrom,
+    version: program.sourceVersion,
+    effectiveFrom: program.effectiveFrom, effectiveTo: "",
+    scope: "October 2026 amendment to the BESS2 contract requirements",
+    officialSourceUrl: program.officialSourceUrl,
     independentApprovalRequired: true,
   })),
   ...CREDITEX_LOCAL_PROGRAM_DEFINITIONS.map((program) => ({
@@ -372,8 +382,8 @@ function sourceWindow(
   if (program.programCode === "VEU") {
     return windows.find((window) => window.sourceKey.endsWith("v25"));
   }
-  return windows.filter((window) => window.effectiveFrom <= CERTIFICATE_CALCULATION_CATALOGUE_REVIEWED_ON
-    && (!window.effectiveTo || window.effectiveTo >= CERTIFICATE_CALCULATION_CATALOGUE_REVIEWED_ON))
+  const reviewed = program.programCode === "NSW-PDRS" ? CREDITEX_NSW_PROGRAM_CATALOGUE_REVIEWED_ON : CERTIFICATE_CALCULATION_CATALOGUE_REVIEWED_ON;
+  return windows.filter(window => window.effectiveFrom <= reviewed && (!window.effectiveTo || window.effectiveTo >= reviewed))
     .sort((left, right) => right.effectiveFrom.localeCompare(left.effectiveFrom))[0];
 }
 

@@ -649,11 +649,11 @@ export function canonicalCreditexSchemaGuardSql(sql: string) {
   return canonical.trim();
 }
 
-async function installedGuards(database: D1Database) {
+async function installedGuards(database: D1Database, definitions: readonly SchemaGuardDefinition[]) {
   const installed = new Map<string, string>();
   const result = await database.prepare(
-    `SELECT name, sql FROM sqlite_schema WHERE type = 'trigger'`,
-  ).all<{ name: string; sql: string | null }>();
+    `SELECT name, sql FROM sqlite_schema WHERE type = 'trigger' AND name IN (SELECT value FROM json_each(?))`,
+  ).bind(JSON.stringify(definitions.map(definition => definition.name))).all<{ name: string; sql: string | null }>();
   for (const row of result.results) {
     installed.set(String(row.name), String(row.sql || ""));
   }
@@ -726,7 +726,7 @@ async function installCreditexSchemaGuards(
     requireCreditexSchemaMigrations,
 ) {
   await requireMigrations(database);
-  let installed = await installedGuards(database);
+  let installed = await installedGuards(database, definitions);
   const replacements = [...JOB_DELETION_SCHEMA_GUARDS, ...draftComplianceDeletionGuardDefinitions]
     .filter((replacement) => definitions.some((definition) => definition.name === replacement.name));
   if (replacements.some((replacement) =>
@@ -734,7 +734,7 @@ async function installCreditexSchemaGuards(
       !== canonicalCreditexSchemaGuardSql(replacement.sql)
   )) {
     await upgradeJobDeletionGuards(database, replacements, canonicalCreditexSchemaGuardSql);
-    installed = await installedGuards(database);
+    installed = await installedGuards(database, definitions);
   }
   const mismatched = definitions.filter(
     (definition) =>
@@ -780,7 +780,7 @@ async function installCreditexSchemaGuards(
       batch.map((definition) => database.prepare(definition.sql)),
     );
   }
-  const verified = await installedGuards(database);
+  const verified = await installedGuards(database, definitions);
   const unavailable = batch.filter(
     (definition) =>
       canonicalCreditexSchemaGuardSql(verified.get(definition.name) || "")

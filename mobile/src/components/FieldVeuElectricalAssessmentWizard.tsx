@@ -284,9 +284,11 @@ export function FieldOfficialAssessmentWizard({ workOrderId, recordId, online, o
     setNotice(`Saved ${file.name} in the folder you selected.`);
   }
 
-  const sections = record ? [...new Set(record.form.fields.map(field => field.section))] : [];
-  const pages = [...sections, 'signatures', 'review'];
   const fields = record ? expandedActivityFields(record.form, answers) : [];
+  const sections = record ? [...new Set((service === 'safety' ? fields : record.form.fields).map(field => field.section))] : [];
+  const pages = [...sections, 'signatures', 'review'];
+  const sectionFields = fields.filter(field => field.section === page);
+  const [guidance, setGuidance] = useState(false);
   const declarations = record?.form.declarations.filter(item => fieldConditionMet(item.condition, answers, record.form)) || [];
   const disabled = !writable || Boolean(busy), fieldsDisabled = !answersWritable || Boolean(busy);
   const signatureReady = !dirty && !pending && !record?.missing.some(item => item.kind !== 'signature');
@@ -294,11 +296,11 @@ export function FieldOfficialAssessmentWizard({ workOrderId, recordId, online, o
     const label = `${field.label}${field.required ? ' *' : ''}${field.repeatGroup ? ` · ${activityRepeatItemLabel(field.repeatGroup)} ${field.repeatIndex + 1}` : ''}`;
     const evidence = record?.evidence.filter(item => item.fieldKey === field.key) || [];
     return <View key={field.key} style={styles.question}>
-      {!['boolean', 'select', 'date'].includes(field.type) || service === 'piesa' && field.key === 'initial_correct' ? <Text style={styles.label}>{label}</Text> : null}{field.help ? <Text style={styles.help}>{field.help}</Text> : null}
+      {!['boolean', 'select', 'date'].includes(field.type) || service === 'piesa' && field.key === 'initial_correct' ? <Text style={styles.label}>{label}</Text> : null}{field.help && (service === 'piesa' || guidance || field.type !== 'select' || field.requiredValue !== undefined) ? <Text style={styles.help}>{field.help}</Text> : null}
       {service === 'piesa' && field.key === 'initial_correct' ? <>
         <Text style={styles.help}>{answers.initial_correct === true && !dirty ? 'Initial assessment declaration confirmed.' : 'Review the initial assessment, then confirm this declaration. Your answers save automatically.'}</Text>
         <FieldButton disabled={disabled || Boolean(pending) || answers.initial_correct === true && !dirty} onPress={() => void perform('attest', confirmInitial)}>Confirm initial assessment declaration</FieldButton>
-      </> : field.type === 'boolean' || field.type === 'select' ? <FieldSelect label={label} value={field.type === 'boolean' ? answers[field.key] === true ? 'yes' : answers[field.key] === false ? 'no' : '' : String(answers[field.key] ?? '')} disabled={fieldsDisabled}
+      </> : field.type === 'boolean' || field.type === 'select' ? <FieldSelect label={label} inline={service === 'safety'} value={field.type === 'boolean' ? answers[field.key] === true ? 'yes' : answers[field.key] === false ? 'no' : '' : String(answers[field.key] ?? '')} disabled={fieldsDisabled}
         options={field.type === 'boolean' ? [{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }] : field.options.map(option => ({ value: option, label: activityOptionLabel(option, field.optionLabels?.[option]) }))}
         onChange={value => edit(field.key, field.type === 'boolean' ? value === 'yes' : value)} />
         : field.type === 'date' ? <FieldDatePicker label={label} value={String(answers[field.key] || '')} disabled={fieldsDisabled} onChange={value => edit(field.key, value)} />
@@ -365,7 +367,11 @@ export function FieldOfficialAssessmentWizard({ workOrderId, recordId, online, o
       <Text style={styles.help}>{service === 'piesa' ? 'Sign the declarations, then review and complete the PIESA to prepare and email its PDF. Any missing answers are shown before you can finish.' : 'Complete the checks, attach evidence and sign the declarations. Finish to save the official PDF and request email delivery. Provider status is shown after completion.'}</Text>
       {service === 'safety' && record.signatures.length && record.status === 'draft' ? <Text style={styles.help}>Signed answers and evidence are locked. Save the remaining signatures and finish this check.</Text> : null}
       <FieldSelect label="Assessment section" value={page} disabled={Boolean(busy)} options={pages.map(section => ({ value: section, label: section === 'signatures' ? 'Sign off' : section === 'review' ? 'Review & finish' : section }))} onChange={next => void perform('section', () => moveTo(next))} />
-      {sections.includes(page) ? <><Text style={styles.title}>{page}</Text>
+      {sections.includes(page) ? <>{service === 'piesa' ? <Text style={styles.title}>{page}</Text> : <>
+        <Text style={styles.help}>Step {pages.indexOf(page) + 1} of {pages.length}</Text>
+        {sectionFields.some(field => field.help && field.type === 'select' && field.requiredValue === undefined)
+          ? <FieldButton variant="quiet" onPress={() => setGuidance(value => !value)}>{guidance ? 'Hide guidance' : 'Show guidance'}</FieldButton> : null}
+      </>}
         {!('kind' in record) && record.businessContactSuggestion && fields.some(field => field.section === page && field.key === 'initial_rec_name') ? <>
           <Text style={styles.help}>Your business contact is {record.businessContactSuggestion.name}{record.businessContactSuggestion.phone ? ` · ${record.businessContactSuggestion.phone}` : ''}. Use these details only if they are the Registered Electrical Contractor for this assessment. Check and enter the REC registration number yourself.</Text>
           <FieldButton variant="secondary" disabled={disabled || Boolean(answers.initial_rec_name && (answers.initial_rec_phone || !record.businessContactSuggestion.phone))} onPress={() => {
@@ -374,7 +380,7 @@ export function FieldOfficialAssessmentWizard({ workOrderId, recordId, online, o
             if (!current.current.answers.initial_rec_phone && suggestion.phone) edit('initial_rec_phone', suggestion.phone);
           }}>Use business contact details</FieldButton>
         </> : null}
-        {fields.filter(field => field.section === page).map(renderField)}{!fields.some(field => field.section === page) ? <Text style={styles.help}>This section does not apply to the saved assessment choices.</Text> : null}</> : page === 'signatures' ? declarations.map(renderDeclaration) : <>
+        {sectionFields.map(renderField)}{!sectionFields.length ? <Text style={styles.help}>This section does not apply to the saved assessment choices.</Text> : null}</> : page === 'signatures' ? declarations.map(renderDeclaration) : <>
         <Text style={styles.title}>{record.status === 'complete' ? 'Completed assessment' : record.ready && !dirty ? 'Ready to complete' : 'Still required'}</Text>
         {record.missing.map(item => <FieldButton key={`${item.kind}:${item.key}`} variant="quiet" disabled={Boolean(busy)} onPress={() => void perform('section', () => moveTo(fields.find(field => field.key === item.key)?.section || 'signatures'))}>{item.label}</FieldButton>)}
         {record.status === 'draft' ? <FieldButton disabled={disabled || dirty || Boolean(pending) || !record.ready} onPress={() => void perform('complete', async () => {

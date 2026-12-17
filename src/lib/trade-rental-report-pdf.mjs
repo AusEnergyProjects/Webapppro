@@ -94,7 +94,8 @@ function metadataValue(moduleKey, key, value) {
   return field?.options?.find((option) => option.value === value)?.label || (key === "rentalRegime" ? label(value) : value);
 }
 
-export async function createRentalAssessmentPdfBytes(snapshot, evidenceAssets = {}, fontBytes = {}, brandBytes) {
+/** @param {string[][]} [previewPages] */
+export async function createRentalAssessmentPdfBytes(snapshot, evidenceAssets = {}, fontBytes = {}, brandBytes, previewPages) {
   if (!snapshot || snapshot.schemaVersion !== "tlink-rental-report-v1" || !snapshot.report?.number || !snapshot.property?.address) {
     throw new TypeError("A valid rental assessment report snapshot is required.");
   }
@@ -120,6 +121,7 @@ export async function createRentalAssessmentPdfBytes(snapshot, evidenceAssets = 
   const aeaBrand = branding.homestar && brandBytes?.aea instanceof Uint8Array ? await pdf.embedPng(brandBytes.aea) : null;
   const homestarBrand = branding.homestar && brandBytes?.homestar instanceof Uint8Array ? await pdf.embedPng(brandBytes.homestar) : null;
   const pages = [];
+  const sectionLinks = [];
   const evidenceReferences = new Map((snapshot.evidence || []).map((entry, index) => [entry.id, `E${String(index + 1).padStart(3, "0")}`]));
   const renderedEvidence = new Map();
   const allItems = (snapshot.modules || []).flatMap((module) => (module.sections || []).flatMap((section) => (section.items || []).map((item) => ({ ...item, sectionTitle: section.title, readiness: rentalCheckIsReadiness(item, module.assessmentScope) }))));
@@ -444,6 +446,7 @@ export async function createRentalAssessmentPdfBytes(snapshot, evidenceAssets = 
   const limitation = snapshot.inspection?.applicabilityLimitation;
   if (limitation) { badge("Applicable minimum standards not assessed", "warning"); text(limitation, { size: 8.5, lineHeight: 12, after: 5 }); }
   addPage();
+  sectionLinks.push(["Summary", page]);
   heading("01 / Simple compliance summary", "Current assessment at a glance", "Each result applies to the recorded checks and accessible areas. A positive result is not a whole-property compliance certificate. Missing checks, unknown ratings and access limits still need follow-up.");
   const currentGroups = summaryModules.flatMap(({ module, groups }) => groups.current.map((section) => ({ module, section })));
   if (!currentGroups.length) text("Current minimum standards were outside this assessment. See the energy-readiness summary and any separately completed safety modules.", { size: 9, after: 10 });
@@ -455,6 +458,7 @@ export async function createRentalAssessmentPdfBytes(snapshot, evidenceAssets = 
   text("This report records the assessed conditions at the inspection date. It is not a blanket compliance certificate. Separate electrical, gas and smoke-alarm records apply only where included and authenticated. Contractors remain responsible for defining the work, compliant design and installation.", { size: 8, lineHeight: 11, color: palette.muted });
 
   addPage();
+  sectionLinks.push(["2027 standards", page]);
   heading("02 / Minimum energy efficiency standards (MEES)", "2027 energy standards", "The first changes begin on 1 March 2027. Draughtproofing begins on 1 July 2027. Each requirement has its own trigger. Future upgrade planning does not by itself mean the property fails today's rules.");
   const futureGroups = summaryModules.flatMap(({ module, groups }) => groups.future.map((section) => ({ module, section })));
   if (!futureGroups.length) text("Energy readiness was not assessed in this report. These dates are provided for planning and do not add results to the recorded assessment.", { size: 9, lineHeight: 13 });
@@ -469,6 +473,7 @@ export async function createRentalAssessmentPdfBytes(snapshot, evidenceAssets = 
   text("Cooling has a further deadline of 1 July 2030. Applicable exceptions need supporting evidence. Review the detailed checks for the requirement, recorded result and any unresolved questions.", { size: 8.5, lineHeight: 12, color: palette.muted, after: 8 });
 
   addPage();
+  sectionLinks.push(["Quoting", page]);
   heading("03 / Technical details", "Observations for quoting", "Recorded measurements, observations and geotagged photos help owners, agents and contractors plan the work and prepare remote quotes. Missing information remains marked as not recorded. Contractors must confirm the final design and scope.");
   if (!reportFindings.length) {
     badge("No current work scopes recorded");
@@ -534,6 +539,7 @@ export async function createRentalAssessmentPdfBytes(snapshot, evidenceAssets = 
   }
 
   addPage();
+  sectionLinks.push(["Checks", page]);
   heading("04 / Complete issued record", "Detailed assessment", "The following sections record the standard, the assessor's answer, comments and measurements. Photo evidence and its capture location remain linked to the check they support.");
   for (const { module: assessmentModule, groups } of summaryModules) {
     ensure(280);
@@ -558,6 +564,7 @@ export async function createRentalAssessmentPdfBytes(snapshot, evidenceAssets = 
       if (section.summary) text(section.summary, { size: 8.7, lineHeight: 12, color: palette.muted, after: 7 });
       for (const item of section.items || []) {
         ensure(72);
+        if (snapshot.preview && previewPages) (previewPages[pages.length - 1] ??= []).push(item.checkKey);
         const tone = item.outcome === "meets" || item.outcome === "not_applicable" ? "primary"
           : item.outcome === "does_not_meet" && !rentalCheckIsReadiness(item, assessmentModule.assessmentScope) ? "danger" : "warning";
         const answer = rentalReportAnswerPresentation(item, { moduleKey: assessmentModule.key, assessmentScope: assessmentModule.assessmentScope,
@@ -570,6 +577,7 @@ export async function createRentalAssessmentPdfBytes(snapshot, evidenceAssets = 
         if (item.publicNotes) keyValue("Assessor comments", item.publicNotes);
         for (const [key, value] of rentalReportObservationEntries(item)) {
           keyValue(rentalObservationResponseLabel(key, item.checkKey, item.responseLabels), typeof value === "boolean" ? (value ? "Yes" : "No") : value);
+          if (snapshot.preview && previewPages && item.responseLabels?.[key]) (previewPages[pages.length - 1] ??= []).push(key);
         }
         const retained = rentalReportRetainedObservationEntries(item);
         if (retained.length) {
@@ -582,8 +590,11 @@ export async function createRentalAssessmentPdfBytes(snapshot, evidenceAssets = 
     }
   }
 
+  const galleryPage = pages.length;
   await evidenceGallery();
+  if (pages[galleryPage]) sectionLinks.push(["Photos", pages[galleryPage]]);
   addPage();
+  sectionLinks.push(["Sign-off", page]);
   heading("Issuer declaration", "Assessment authentication");
   keyValue("Business", snapshot.business?.name);
   keyValue("ABN", snapshot.business?.abn);
@@ -607,7 +618,18 @@ export async function createRentalAssessmentPdfBytes(snapshot, evidenceAssets = 
   }
 
   for (let index = 0; index < pages.length; index += 1) {
+    if (snapshot.preview && previewPages) previewPages[index] ??= [];
     const footer = pages[index];
+    let left = MARGIN;
+    for (const [label, target] of sectionLinks) {
+      const linkText = label + "  " + (pages.indexOf(target) + 1);
+      const width = bold.widthOfTextAtSize(linkText, 8);
+      footer.drawText(linkText, { x: left, y: 44, font: bold, size: 8, color: target === footer ? palette.ink : palette.primary });
+      const link = pdf.context.obj({ Type: "Annot", Subtype: "Link", Rect: [left - 3, 40, left + width + 3, 54],
+        Border: [0, 0, 0], Dest: [target.ref, "Fit"] });
+      footer.node.addAnnot(pdf.context.register(link));
+      left += width + 19;
+    }
     footer.drawLine({ start: { x: MARGIN, y: 38 }, end: { x: PAGE_WIDTH - MARGIN, y: 38 }, thickness: 0.6, color: palette.line });
     footer.drawText(brief(`${snapshot.report.number} | ${snapshot.property.address}`, 100), { x: MARGIN, y: 24, font: regular, size: 6.8, color: palette.muted });
     footer.drawText(`Page ${index + 1} of ${pages.length}`, { x: PAGE_WIDTH - MARGIN - 72, y: 24, font: regular, size: 6.8, color: palette.muted });

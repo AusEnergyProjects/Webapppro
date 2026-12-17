@@ -23,3 +23,15 @@
   .navigation button { padding: 8px 10px; }
   .stepActions button { flex-grow: 1; }
 }
+
+.sectionPicker { margin-block: 12px; border: 1px solid var(--trade-line,#b5cdc4); border-radius: 10px; }
+.sectionPicker summary { padding: 14px; font-weight: 700; cursor: pointer; }
+.sectionPicker .navigation { padding: 0 12px 12px; }
+.guide { min-height: 44px; background: transparent; color: inherit; border: 0; text-decoration: underline; }
+.quickAnswers { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.quickAnswers button { min-height: 44px; margin: 0; font: inherit; cursor: pointer; }
+.quickAnswers button[aria-pressed="true"] { background: #086548; color: white; border-color: #086548; }
+.quickAnswers button[aria-pressed="true"]::before { content: "✓ "; }
+@media (max-width: 620px) {
+  .quickAnswers button { flex: 1 1 42%; font-size: 15px; }
+}

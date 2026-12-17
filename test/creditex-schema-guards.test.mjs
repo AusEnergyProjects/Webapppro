@@ -38,6 +38,16 @@ function installedSchemaD1(firstRead = () => {}, options = {}) {
     prepare(sql) {
       return {
         sql,
+        bind(names) {
+          assert.match(sql, /type = 'trigger' AND name IN \(SELECT value FROM json_each\(\?\)\)/);
+          const requested = new Set(JSON.parse(names));
+          assert.ok(requested.size > 0);
+          return { async all() {
+            roundTrips++;
+            const { results } = await read(sql);
+            return { results: results.filter(row => requested.has(row.name)) };
+          } };
+        },
         async all() { roundTrips++; return read(sql); },
         async first() {
           roundTrips++;

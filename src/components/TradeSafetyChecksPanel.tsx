@@ -58,6 +58,8 @@ function SafetyChecks({ target, user, workOrderId, readOnly, canManageDelivery, 
   const fields = record ? expandedActivityFields(record.form, answers).filter(field => fieldConditionMet(field.condition, answers, record.form, field.repeatGroup, field.repeatIndex)) : [];
   const sections = [...new Set(fields.map(field => field.section))];
   const steps = [...sections, "Sign off", "Finish"];
+  const sectionFields = fields.filter(field => field.section === section);
+  const [guidance, setGuidance] = useState(false);
   const step = steps.indexOf(section);
   const formHeading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -150,7 +152,7 @@ function SafetyChecks({ target, user, workOrderId, readOnly, canManageDelivery, 
       </button>)}
       {!readOnly && canManage && safetyKinds.map(kind =>
         <button key={kind} type="button" disabled={Boolean(busy)} onClick={() => void run(kind, () => start(kind))}>
-          <strong>{kind === 'electrical_visual' ? 'Electrical visual inspection' : kind === 'electrical' ? 'Electrical testing' : 'Gas safety check'}</strong>
+          <strong>{kind === 'electrical_visual' ? 'Electrical visual inspection only' : kind === 'electrical' ? 'Electrical safety check (inspection and testing)' : 'Gas safety check'}</strong>
           <span>{records.some(item => item.kind === kind) ? 'Add another form' : 'Add form to this job'}</span>
         </button>)}
     </div>
@@ -161,19 +163,33 @@ function SafetyChecks({ target, user, workOrderId, readOnly, canManageDelivery, 
       {record.kind === "electrical_visual" && <p>A visual inspection alone cannot certify the two-yearly electrical check.</p>}
       {record.status === "complete" && canManage && (!readOnly || canManageDelivery) && !records.some(item => item.amendment?.sourceId === record.id) &&
         <button type="button" disabled={Boolean(busy)} onClick={() => void run("revise", revise)}>Edit completed check</button>}
-      <nav className={styles.navigation} aria-label="Safety check sections">{steps.map(name => <button key={name} type="button" aria-current={section === name ? 'step' : undefined} disabled={Boolean(busy)} onClick={() => void run('section', () => go(name))}>{name}</button>)}</nav>
+      <details className={styles.sectionPicker} key={section}>
+        <summary>Step {step + 1} of {steps.length} · {section}</summary>
+        <nav className={styles.navigation} aria-label="Safety check sections">{steps.map(name => <button key={name} type="button" aria-current={section === name ? 'step' : undefined} disabled={Boolean(busy)} onClick={() => void run('section', () => go(name))}>{name}</button>)}</nav>
+      </details>
+      {sectionFields.some(field => field.help && field.type === 'select' && field.requiredValue === undefined) &&
+        <button type="button" className={styles.guide} aria-pressed={guidance} onClick={() => setGuidance(value => !value)}>{guidance ? "Hide guidance" : "Show guidance"}</button>}
       {[...new Set(fields.filter(field => field.section === section && field.repeatGroup).map(field => field.repeatGroup!))].map(group => <div className={styles.navigation} key={group}><span>{activityRepeatCount(record.form, answers, group)} {group.replaceAll('_', ' ')} recorded</span><button type="button" disabled={!writable || Boolean(busy) || activityRepeatCount(record.form, answers, group) >= 20} onClick={() => setAnswers(previous => ({ ...previous, [`$repeat.${group}`]: activityRepeatCount(record.form, previous, group) + 1 }))}>Add another {activityRepeatItemLabel(group)}</button><button type="button" disabled={!writable || Boolean(busy) || activityRepeatCount(record.form, answers, group) <= 1
         || fields.some(field => field.repeatGroup === group && field.repeatIndex === activityRepeatCount(record.form, answers, group) - 1
           && record.evidence.some(file => file.fieldKey === field.key))} onClick={() => setAnswers(previous => removeLastActivityRepeat(record.form, previous, group))}>Remove last</button></div>)}
-      {fields.filter(field => field.section === section).map(field => <div className={styles.field} key={field.key}>
-        <label htmlFor={`safety-${record.id}-${field.key}`}>{field.repeatGroup && activityRepeatItemLabel(field.repeatGroup) + ' ' + (field.repeatIndex + 1) + ' · '}{field.label}{field.required ? ' *' : ''}</label>
-        {field.type === 'photo' || field.type === 'document' ? <><input id={`safety-${record.id}-${field.key}`} type="file" accept={field.type === 'photo' ? 'image/jpeg,image/png' : 'application/pdf'} disabled={!writable || Boolean(busy)} onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void run('upload', () => upload(field.key, file)); }} />{record.evidence.filter(item => item.fieldKey === field.key).map(item => <button key={item.id} type="button" disabled={Boolean(busy)} onClick={() => void run('download', () => download('evidence', item.id))}>{item.fileName}</button>)}</>
+      {sectionFields.map(field => {
+        const quick = field.type === 'select' && field.options.length <= 4 && field.options.every(value => activityOptionLabel(value, field.optionLabels?.[value]).length <= 26);
+        return <div className={styles.field} key={field.key}>
+        <label id={'question-' + field.key} htmlFor={quick ? undefined : `safety-${record.id}-${field.key}`}>{field.repeatGroup && activityRepeatItemLabel(field.repeatGroup) + ' ' + (field.repeatIndex + 1) + ' · '}{field.label}{field.required ? ' *' : ''}</label>
+        {quick ? <div className={styles.quickAnswers} role="group" aria-labelledby={'question-' + field.key}>
+          {field.options.map(value => <button key={value} type="button" disabled={!writable || Boolean(busy)}
+            aria-pressed={answers[field.key] === value}
+            onClick={() => setAnswers(previous => ({ ...previous, [field.key]: value }))}>
+            {activityOptionLabel(value, field.optionLabels?.[value])}
+          </button>)}
+        </div> : field.type === 'photo' || field.type === 'document' ? <><input id={`safety-${record.id}-${field.key}`} type="file" accept={field.type === 'photo' ? 'image/jpeg,image/png' : 'application/pdf'} disabled={!writable || Boolean(busy)} onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void run('upload', () => upload(field.key, file)); }} />{record.evidence.filter(item => item.fieldKey === field.key).map(item => <button key={item.id} type="button" disabled={Boolean(busy)} onClick={() => void run('download', () => download('evidence', item.id))}>{item.fileName}</button>)}</>
           : field.type === 'boolean' || field.type === 'select' ? <select id={`safety-${record.id}-${field.key}`} disabled={!writable || Boolean(busy)} value={String(answers[field.key] ?? '')} onChange={event => setAnswers(previous => ({ ...previous, [field.key]: field.type === 'boolean' && event.target.value !== '' ? event.target.value === 'true' : event.target.value }))}><option value="">Choose an answer</option>{(field.type === 'boolean' ? ['true', 'false'] : field.options).map(value => <option key={value} value={value}>{field.type === 'boolean' ? value === 'true' ? 'Yes' : 'No' : activityOptionLabel(value, field.optionLabels?.[value])}</option>)}</select>
             : field.multiline ? <textarea id={'safety-' + record.id + '-' + field.key} rows={4} disabled={!writable || Boolean(busy)}
                 value={String(answers[field.key] ?? '')} onChange={event => setAnswers(previous => ({ ...previous, [field.key]: event.target.value }))} />
             : <input id={`safety-${record.id}-${field.key}`} type={field.type === 'date' ? 'date' : field.type === 'number' ? 'number' : 'text'} disabled={!writable || Boolean(busy)} value={String(answers[field.key] ?? '')} onChange={event => setAnswers(previous => ({ ...previous, [field.key]: field.type === 'number' ? event.target.value === '' ? '' : Number(event.target.value) : event.target.value }))} />}
-        {field.help && <p>{field.help}</p>}
-      </div>)}
+        {field.help && (field.type !== 'select' || guidance || field.requiredValue !== undefined) && <p>{field.help}</p>}
+      </div>;
+      })}
       {section === 'Sign off' && record.form.declarations.filter(declaration => !declaration.condition || fieldConditionMet(declaration.condition, answers, record.form)).map(declaration => {
         const signature = record.signatures.find(item => item.declarationKey === declaration.key), name = String(answers[record.signerFields[declaration.key]] || '');
         return <div className={styles.declaration} key={declaration.key}><h5>{declaration.title}</h5><p>{boundActivityDeclaration(declaration, answers)}</p>{signature ? <p>Signed by {signature.signerName} · {signature.signedAt}</p> : <><label><input type="checkbox" checked={Boolean(accepted[declaration.key])} disabled={!signable || Boolean(busy) || dirty} onChange={event => setAccepted(previous => ({ ...previous, [declaration.key]: event.target.checked }))} /> I am the named signer and agree to this declaration.</label><TradeWorkPackSignaturePad label="Draw your signature" signerName={name} signerCapacity={declaration.title} value={ink[declaration.key] || []} disabled={!signable || Boolean(busy) || dirty || !accepted[declaration.key] || !name} onChange={value => setInk(previous => ({ ...previous, [declaration.key]: value }))} /><button type="button" disabled={!canEdit || Boolean(busy) || dirty || !accepted[declaration.key] || !(ink[declaration.key]?.length) || record.missing.some(item => item.kind !== 'signature')} onClick={() => void run('sign', async () => { await mutate('sign', { declarationKey: declaration.key, signerName: name, accepted: true, scopeSha256: record.signingScopes[declaration.phase], strokes: ink[declaration.key].map(stroke => ({ points: stroke.points.map(point => ({ x: point.x, y: point.y })) })) }); setInk(previous => ({ ...previous, [declaration.key]: [] })); })}>Save signature</button></>}</div>;

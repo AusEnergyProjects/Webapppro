@@ -20,7 +20,7 @@ test("council demo embeds the real public calculator with a ready Victorian calc
   assert.match(html,/<option value="VEU" selected="">/);
   assert.match(html,/<option value="46" selected="">/);
   assert.match(html,/Induction cooking product/);
-  assert.match(html,/<button type="submit">Calculate source-verified result<\/button>/);
+  assert.match(html,/<button type="submit">Calculate estimate<\/button>/);
   assert.match(html,/Real calculator in a demonstration workspace/);
   assert.match(html,/3805, 3806/);
   assert.match(html,/href="\/calculator"/);

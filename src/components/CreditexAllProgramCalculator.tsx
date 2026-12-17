@@ -738,12 +738,8 @@ function CreditexLocalProgramCalculator({
     >
       <header>
         <div>
-          <span>{program.jurisdiction} QUOTE CALCULATION</span>
           <h4 id="local-program-estimator-title">{program.name}</h4>
-          <small>
-            Source-pinned calculation for quote planning. Final eligibility and
-            any claim or provider acceptance are checked separately.
-          </small>
+          <small>Quote estimate only. Check eligibility before claiming.</small>
         </div>
       </header>
 
@@ -817,7 +813,7 @@ function CreditexLocalProgramCalculator({
         )}
 
         <button type="submit" disabled={busy}>
-          {busy ? "Calculating..." : "Calculate source-verified result"}
+          {busy ? "Calculating..." : "Calculate estimate"}
         </button>
       </form>
 
@@ -1084,14 +1080,6 @@ export function CreditexAllProgramCalculator({
   return (
     <section className={styles.allProgramCalculator}>
       <header>
-        <div>
-          <span>REBATE CALCULATOR</span>
-          <h4>Choose a program</h4>
-          <small>
-            Quote planning with official scheme data. Successful governed results
-            show their exact calculation and product provenance.
-          </small>
-        </div>
         <label>
           Program
           <select
@@ -1105,18 +1093,26 @@ export function CreditexAllProgramCalculator({
               setRegistryRefreshError("");
             }}
           >
-            <option value="SRES">AU | SRES | Small-scale Renewable Energy Scheme</option>
-            <option value="VEU">VIC | VEU | Victorian Energy Upgrades</option>
-            <option value="NSW-PDRS-2026">NSW | PDRS | Peak Demand Reduction Scheme</option>
-            <option value="NSW-ESS-2026">NSW | ESS | Energy Savings Scheme</option>
+            <optgroup label="Australia">
+              <option value="SRES">Solar, batteries and hot water (SRES)</option>
+            </optgroup>
+            <optgroup label="Victoria">
+              <option value="VEU">Victorian Energy Upgrades (VEU)</option>
+            </optgroup>
+            <optgroup label="New South Wales">
+              <option value="NSW-PDRS-2026">Peak Demand Reduction Scheme (PDRS)</option>
+              <option value="NSW-ESS-2026">Energy Savings Scheme (ESS)</option>
+            </optgroup>
+            <optgroup label="Other programs">
             {CREDITEX_LOCAL_PROGRAM_DEFINITIONS.map((candidate) => (
               <option
                 key={candidate.programCode}
                 value={candidate.programCode}
               >
-                {candidate.jurisdiction} | {candidate.programCode} | {candidate.name}
+                {candidate.jurisdiction} · {candidate.name}
               </option>
             ))}
+            </optgroup>
           </select>
         </label>
       </header>

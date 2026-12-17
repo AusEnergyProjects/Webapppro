@@ -1,6 +1,6 @@
 import { activityCanonical, activityHash } from './trade-activity-forms.ts';
 import { activityOptionLabel } from './trade-activity-form-flow.ts';
-import { createOfficialSafetyCheckForm } from './official-safety-check-forms.ts';
+import { createOfficialSafetyCheckForm, type SafetyEdition } from './official-safety-check-forms.ts';
 import { rentalAssessmentTemplateSnapshot } from './trade-rental-assessment.mjs';
 import { rentalAssessorCheckPresentation, rentalAssessorHelp } from './rental-assessor-workflow.mjs';
 import type { ActivityField, ActivityForm } from './trade-activity-form-types';
@@ -10,11 +10,11 @@ import type { RentalFormKind, RentalQuestion, ExtraQuestion, RentalMaster } from
 
 const invalid = (): never => { throw new Error('INVALID_ACTIVITY_MASTER'); };
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
-function kindOf(raw: unknown): RentalFormKind {
+export function kindOf(raw: unknown): RentalFormKind {
   if (raw === 'minimum_standards' || raw === 'electrical_visual' || raw === 'electrical' || raw === 'gas') return raw;
   return invalid();
 }
-function baseQuestions(kind: RentalFormKind): RentalQuestion[] {
+function baseQuestions(kind: RentalFormKind, edition: SafetyEdition = 'vic-2026-12'): RentalQuestion[] {
   if (kind === 'minimum_standards') {
     const sections = rentalAssessmentTemplateSnapshot([kind]).modules.minimum_standards.sections;
     return sections.flatMap((section: { title: string; checks: { key: string }[] }) => section.checks
@@ -25,7 +25,7 @@ function baseQuestions(kind: RentalFormKind): RentalQuestion[] {
           options: check.key === 'showerhead_rating' ? [] : view.outcomeOptions, extras: [] };
       }));
   }
-  return createOfficialSafetyCheckForm(kind).fields.map(field => ({
+  return createOfficialSafetyCheckForm(kind, 2, edition).fields.map(field => ({
     key: field.key, label: field.label, section: field.section, help: field.help,
     options: field.options.map(value => ({ value, label: activityOptionLabel(value, field.optionLabels?.[value]) })),
     ...(field.key === 'gas.additional_comments' ? { notes: true } : {}), extras: [],
@@ -86,7 +86,22 @@ export async function rentalMaster(db: D1Database, rawKind: unknown, version?: n
     ...question, help: rentalAssessorHelp(question.help),
     options: question.options.filter(choice => choice.value !== 'specialist_verification_required'),
   })) };
-  return saved;
+  if (version || kind === 'electrical_visual') return saved;
+  // Merge only unchanged default wording from an older edition. Preserve
+  // authored text and additions, including extras on the old visual reference.
+  const old = new Map(baseQuestions(kind, 'original').map(q => [q.key, q]));
+  const previous = new Map(saved.questions.map(q => [q.key, q]));
+  const questions = baseQuestions(kind).map(q => {
+    const authored = previous.get(q.key);
+    if (!authored) return q;
+    const original = old.get(q.key);
+    return { ...authored, section: q.section,
+      label: authored.label === original?.label ? q.label : authored.label,
+      help: authored.help === original?.help ? q.help : authored.help,
+      extras: q.key === 'electrical.observations'
+        ? [...(previous.get('electrical.visual_record')?.extras || []), ...authored.extras] : authored.extras };
+  });
+  return { ...saved, questions };
 }
 
 export async function publishRentalMaster(db: D1Database, actor: { uid: string; organisationId: string }, body: Record<string, unknown>) {
@@ -103,10 +118,14 @@ export async function publishRentalMaster(db: D1Database, actor: { uid: string; 
   return master;
 }
 
-export async function publishedSafetyForm(db: D1Database, kind: SafetyCheckKind, version?: number): Promise<ActivityForm> {
-  if (version === 1 || version === 2) return createOfficialSafetyCheckForm(kind, version);
+export async function publishedSafetyForm(db: D1Database, kind: SafetyCheckKind, version?: number, edition: SafetyEdition = 'vic-2026-12'): Promise<ActivityForm> {
+  if (version === 1 || version === 2) return createOfficialSafetyCheckForm(kind, version, edition);
   const master = await rentalMaster(db, kind, version ? version - 2 : undefined);
-  const form = createOfficialSafetyCheckForm(kind);
+  return safetyFormForMaster(kind, master, edition);
+}
+
+export function safetyFormForMaster(kind: SafetyCheckKind, master: RentalMaster, edition: SafetyEdition = 'vic-2026-12'): ActivityForm {
+  const form = createOfficialSafetyCheckForm(kind, 2, edition);
   if (!master.version) return form;
   const questions = new Map(master.questions.map(question => [question.key, question]));
   const fields = form.fields.flatMap((field): ActivityField[] => {
@@ -118,6 +137,7 @@ export async function publishedSafetyForm(db: D1Database, kind: SafetyCheckKind,
       ...extra, phase: 'after', section: field.section, type: extra.type === 'select' ? 'select' : 'text',
       help: '', ...(extra.type === 'notes' ? { multiline: true } : {}),
       ...(field.repeatGroup ? { repeatGroup: field.repeatGroup } : {}),
+      ...(field.condition ? { condition: field.condition } : {}),
       ...(extra.options.length ? { optionLabels: Object.fromEntries(extra.options.map(value => [value, value])) } : {}),
     }));
     return [...(q.notes === false ? [] : [modified]), ...extras];

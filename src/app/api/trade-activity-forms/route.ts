@@ -468,6 +468,11 @@ export async function POST(request: Request) {
     const parsed = await readBoundedJsonRequest(request, 1024 * 1024);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("INVALID_ACTIVITY_REQUEST");
     const body = parsed as Row; const action = str(body.action);
+    if (action === "preview_rental_master") {
+      await masterActor(request, str(body.actorMode), false, true);
+      const { previewRentalMaster } = await import("@/lib/rental-form-preview");
+      return adminJson({ ok: true, preview: await previewRentalMaster(body) });
+    }
     if (action === "publish_rental_master") {
       const actor = await masterActor(request, str(body.actorMode), false, true);
       const { publishRentalMaster } = await import("@/lib/rental-form-masters");

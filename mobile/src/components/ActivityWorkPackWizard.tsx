@@ -608,10 +608,10 @@ export function ActivityWorkPackWizard({
               {calculatorOutput ? <>
                 <Text style={styles.verifiedCalculation}>Verified {calculatorOutput.claimOutputLabel}: {calculatorOutput.quantity} {calculatorOutput.unit}</Text>
                 <Text style={styles.meta}>{calculatorOutput.calculatorKey} v{calculatorOutput.calculatorVersion} | Receipt {calculatorOutput.executionReceiptSha256.slice(0, 19)}</Text>
-                <Text style={styles.meta}>This is the exact governed result for this job. The correct {calculatorOutput.claimOutputCode} action remains separate until evidence and submission checks pass.</Text>
+                <Text style={styles.meta}>Verified result for this job. Complete the evidence and submission checks before claiming {calculatorOutput.claimOutputCode}.</Text>
               </> : pendingCalculator ? <>
                 <Text style={styles.calculationReview}>Calculated securely</Text>
-                <Text style={styles.meta}>Creditex is independently checking the exact run. The result will appear here only after that review passes.</Text>
+                <Text style={styles.meta}>Creditex is checking this calculation. The result will appear here after approval.</Text>
               </> : <Text style={styles.meta}>{readable(dependency.kind)} | {status.ready ? 'Verified' : 'Action required'}</Text>}
               {!calculatorOutput ? <DependencyControl
                 dependency={dependency}
@@ -965,7 +965,7 @@ function DependencyControl({
         onPress={() => void perform('calculator', async () => {
           await onRunCalculator(dependency.dependencyKey);
         })}
-      >Run governed calculation</FieldButton>
+      >Calculate for this job</FieldButton>
     </>}
     {error ? <Text style={styles.warning}>{error}</Text> : null}
   </View>;

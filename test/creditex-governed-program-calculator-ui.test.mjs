@@ -636,7 +636,7 @@ test("shared admin and trade VEU rendering leads with a short quote flow", () =>
       ">Postcode<",
       ">Premises type<",
       ">Eligibility and evidence<",
-      ">Calculate source-verified result<",
+      ">Calculate estimate<",
     ];
     let previous = -1;
     for (const marker of visibleOrder) {
@@ -656,7 +656,7 @@ test("shared admin and trade VEU rendering leads with a short quote flow", () =>
     assert.match(html, /Quote planning assumes no earlier VEU-funded water-heater upgrades/);
     assert.doesNotMatch(html, /Previous VEU water-heating products at this property/);
     assert.doesNotMatch(html, /type="date"[^>]*max=/);
-    assert.match(html, /<button type="submit" disabled="">Calculate source-verified result<\/button>/);
+    assert.match(html, /<button type="submit" disabled="">Calculate estimate<\/button>/);
     assert.doesNotMatch(html, /AS\/NZS 4234 system size|Bs2021/);
     assert.doesNotMatch(
       html,

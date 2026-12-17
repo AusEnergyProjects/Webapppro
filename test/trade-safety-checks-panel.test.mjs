@@ -26,7 +26,7 @@ function presentation(record) {
 }
 
 function fixtureRecord({ complete = false, missingField = '', ...extra } = {}) {
-  const form = formModel.createOfficialSafetyCheckForm('electrical'), answers = {}, evidence = [];
+  const form = formModel.createOfficialSafetyCheckForm('electrical'), answers = { 'electrical.visual.rcds': 'verified' }, evidence = [];
   for (const field of flow.expandedActivityFields(form, answers)) {
     if (field.type === 'photo' || field.type === 'document') {
       if (field.required) evidence.push({ id: `evidence-${evidence.length}`, fieldKey: field.key, fileName: 'Example evidence.png',

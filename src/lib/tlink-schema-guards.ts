@@ -157,10 +157,14 @@ export function canonicalTlinkSchemaGuardSql(sql: string) {
 
 async function requireTlinkSchemaMigrations(database: D1Database) {
   const tables = Object.entries(REQUIRED_COLUMNS);
-  // Check the same migration prerequisites in one D1 round trip. A cold voice
-  // request must not pay one network round trip for every table in the portal.
-  const results = await database.batch<{ name: string }>(tables.map(([table]) =>
-    database.prepare(`PRAGMA table_xinfo(\`${table}\`)`)));
+  // Read the existing triggers with the migration metadata. Never install
+  // or upgrade anything until every prerequisite in the batch is verified.
+  const results = await database.batch<{ name: string; sql?: string | null }>([
+    ...tables.map(([table]) => database.prepare(`PRAGMA table_xinfo(\`${table}\`)`)),
+    tlinkGuardQuery(database),
+  ]);
+  const guards = results.pop();
+  if (!guards?.success || !Array.isArray(guards.results)) throw new Error("TLINK_SCHEMA_VERIFICATION_UNAVAILABLE");
   if (results.length !== tables.length || results.some((result) =>
     !result.success || !Array.isArray(result.results))) {
     throw new Error("TLINK_SCHEMA_VERIFICATION_UNAVAILABLE");
@@ -177,20 +181,22 @@ async function requireTlinkSchemaMigrations(database: D1Database) {
     }
   }
   if (missing.length) throw new Error(`TLINK_SCHEMA_MIGRATIONS_REQUIRED:${missing.join(",")}`);
+  return new Map(guards.results.map(row => [row.name, row.sql || ""]));
+}
+
+function tlinkGuardQuery(database: D1Database) {
+  return database.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'trigger' AND name IN (SELECT value FROM json_each(?))")
+    .bind(JSON.stringify(TLINK_SCHEMA_GUARD_DEFINITIONS.map(definition => definition.name)));
 }
 
 async function readTlinkGuards(database: D1Database) {
-  const rows = await database.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'trigger' AND name IN (SELECT value FROM json_each(?))")
-    .bind(JSON.stringify(TLINK_SCHEMA_GUARD_DEFINITIONS.map(definition => definition.name)))
-    .all<{ name: string; sql: string | null }>();
+  const rows = await tlinkGuardQuery(database).all<{ name: string; sql: string | null }>();
   if (!rows.success || !Array.isArray(rows.results)) throw new Error("TLINK_SCHEMA_VERIFICATION_UNAVAILABLE");
   return new Map(rows.results.map(row => [row.name, row.sql || ""]));
 }
 
 async function installTlinkSchemaGuards(database: D1Database) {
-  await requireTlinkSchemaMigrations(database);
-  // A current installation needs one read. Re-read after any upgrade or install.
-  let installed = await readTlinkGuards(database);
+  let installed = await requireTlinkSchemaMigrations(database);
   const upgrades = JOB_DELETION_SCHEMA_GUARDS.filter(definition =>
     definition.name === "trade_crm_job_media_accepted_lead_delete_guard" &&
     canonicalTlinkSchemaGuardSql(installed.get(definition.name) || "") !== canonicalTlinkSchemaGuardSql(definition.sql));

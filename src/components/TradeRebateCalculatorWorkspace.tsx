@@ -126,15 +126,12 @@ export function TradeRebateCalculatorWorkspace({ user }: { user: User }) {
   return (
     <section className="dashboard-panel trade-rebate-calculator" aria-labelledby="trade-rebate-calculator-title">
       <header className="dashboard-panel-heading">
-        <span>REBATE AND CERTIFICATE CALCULATIONS</span>
         <h2 id="trade-rebate-calculator-title">Calculate before you quote</h2>
-        <p>
-          Use the same source-pinned calculator as Creditex while preparing a
-          customer quote or invoice. Successful governed results are exact for
-          their selected inputs, date, approved product snapshot and formula/source
-          version. They do not create or trade certificates and do not record
-          provider acceptance.
-        </p>
+        <details>
+          <summary>What the result covers</summary>
+          <p>Successful governed results are exact for the selected inputs, approved product snapshot and formula/source version.
+            They do not create or trade certificates and do not record provider acceptance.</p>
+        </details>
       </header>
       {preparingMessage && (
         <p className="trade-rebate-calculator-status" role="status">

@@ -83,7 +83,8 @@ async function parse(row:Row):Promise<SafetyCheckRecord> {
   let value:unknown;try{value=JSON.parse(row.payload);}catch{fail("SAFETY_CHECK_INTEGRITY","The saved assessment could not pass its integrity check.");}
   const version=object(value)&&object(value.form)?value.form.version:undefined;
   if(typeof version!=="number"||!Number.isSafeInteger(version)||version<1||(row.kind==="electrical_visual"&&version===1))fail("SAFETY_CHECK_INTEGRITY","The saved safety form version is invalid.");
-  const form=await (await import("./rental-form-masters")).publishedSafetyForm(getD1(),row.kind,version);
+  const edition = object(value) && object(value.form) && value.form.safetyEdition === "vic-2026-12" ? "vic-2026-12" : "original";
+  const form=await (await import("./rental-form-masters")).publishedSafetyForm(getD1(),row.kind,version,edition);
   if (!object(value) || activityHash(row.payload)!==row.payload_sha256 || value.id!==row.id || value.workOrderId!==row.work_order_id
     || value.kind!==row.kind || value.ownerUid!==row.owner_uid || value.revision!==Number(row.revision) || value.status!==row.status
     || value.completedAt!==row.completed_at || !text(value.recordNumber) || !text(value.createdAt) || !text(value.updatedAt)
@@ -267,7 +268,11 @@ export function safetyCheckCompletion(record:SafetyCheckRecord) {
       const visualDefect=entries.some(([key,value])=>key.startsWith("electrical.visual.")&&value==="defect");
       if((visualDefect||defect||excluded)&&record.answers["electrical.outcome"]==="no_defects")
         policy("electrical.outcome","Record action or urgent follow-up for defects, failed tests or excluded areas.");
-      if(record.kind==="electrical_visual"&&!entries.some(([key,value])=>key.startsWith("electrical.visual.")&&["verified","defect"].includes(String(value))))
+      if(record.kind==="electrical" && record.form.safetyEdition && ["not_applicable", "not_included"].includes(String(record.answers["electrical.visual.rcds"]))) {
+        if(record.answers["electrical.outcome"]==="no_defects" || !answered("electrical.observations"))
+          policy("electrical.outcome","Explain why RCD testing was not completed and record the required follow-up.");
+      }
+      if((record.kind==="electrical_visual" || record.form.safetyEdition)&&!entries.some(([key,value])=>key.startsWith("electrical.visual.")&&["verified","defect"].includes(String(value))))
         policy("electrical.visual.switchboards","Record the visual inspection before signing.");
       if(record.kind==="electrical")for(const group of ["polarity","earth"]) {
         if(!entries.some(([key,value])=>key.startsWith(`electrical.${group}.`)&&value==="tested"))
@@ -485,7 +490,8 @@ export async function completeSafetyCheckRecordWithProgress(access:TeamAccess,id
   const officialAssets=await officialSafetyCheckAssets();
   for(const item of previous.evidence)officialAssets.set(item.id,{bytes:assets.get(item.id)!,contentType:item.contentType});
   const bytes=await renderOfficialSafetyCheckPdf(next,officialAssets,await loadCustomerPlanPdfFonts());
-  if(bytes.length<5||bytes.length>12*1024*1024||new TextDecoder().decode(bytes.slice(0,5))!=="%PDF-")fail("SAFETY_CHECK_PDF_INVALID","The completed PDF could not be prepared.");
+  // Allow the signed source and page content in addition to the 12 MiB evidence budget.
+  if(bytes.length<5||bytes.length>16*1024*1024||new TextDecoder().decode(bytes.slice(0,5))!=="%PDF-")fail("SAFETY_CHECK_PDF_INVALID","The completed PDF could not be prepared.");
   const pdfHash=activityHash(bytes),pdfKey=`safety-checks/${access.ownerUid}/${id}/completed/${next.revision}/${pdfHash}.pdf`;
   await bucket().put(pdfKey,bytes,{httpMetadata:{contentType:"application/pdf"},customMetadata:{sha256:pdfHash,assessmentId:id,revision:String(next.revision),retention:"immutable-completed-assessment"}});
   let saved:SafetyCheckRecord;

@@ -11,6 +11,7 @@ import {
 import { todayIso } from "@/lib/date-picker";
 import {
   CREDITEX_NSW_PROGRAM_DEFINITIONS,
+  creditexNswProgramDefinition,
   type CreditexNswActivityDefinition,
   type CreditexNswProgramDefinition,
 } from "@/lib/creditex-nsw-program-catalogue";
@@ -529,10 +530,9 @@ function CreditexNswCalculator({
   const requestRef = useRef(0);
 
   const activity = useMemo(
-    () => program.activities.find((candidate) => (
-      candidate.activityCode === activityCode
-    )) || firstActivity,
-    [activityCode, firstActivity, program.activities],
+    () => creditexNswProgramDefinition(program.programCode, date)?.activities.find(candidate =>
+      candidate.activityCode === activityCode) || firstActivity,
+    [activityCode, date, firstActivity, program.programCode],
   );
   const requiredKinds = useMemo(
     () => officialProductKindsForNswProductKinds(activity.productKinds),
@@ -678,12 +678,8 @@ function CreditexNswCalculator({
     <section className={styles.stcEstimator} aria-labelledby="nsw-estimator-title">
       <header>
         <div>
-          <span>NSW GOVERNED CALCULATION</span>
           <h4 id="nsw-estimator-title">{program.name}</h4>
-          <small>
-            Source-pinned calculation for quote planning. Eligibility, certificate
-            creation and provider acceptance are checked separately.
-          </small>
+          <small>Quote estimate only. Check eligibility before claiming.</small>
         </div>
       </header>
       <form className={styles.estimatorForm} onSubmit={calculate}>
@@ -701,8 +697,8 @@ function CreditexNswCalculator({
           {creditexNswEffectiveDateLabel(activity)}
           <input
             type="date"
-            min={activity.effectiveFrom}
-            max={activity.effectiveTo}
+            min={creditexNswProgramDefinition(program.programCode, "2026-07-01")?.activities.find(item => item.activityCode === activityCode)?.effectiveFrom}
+            max={program.effectiveTo}
             required
             value={date}
             onChange={(event) => {
@@ -779,7 +775,7 @@ function CreditexNswCalculator({
           type="submit"
           disabled={busy}
         >
-          {busy ? "Calculating..." : "Calculate source-verified result"}
+          {busy ? "Calculating..." : "Calculate estimate"}
         </button>
       </form>
       {error && <p className={styles.error} role="alert">{error}</p>}
@@ -1605,12 +1601,8 @@ function CreditexVeuCalculator({
     <section className={styles.stcEstimator} aria-labelledby="veu-estimator-title">
       <header>
         <div>
-          <span>VICTORIAN GOVERNED CALCULATION</span>
           <h4 id="veu-estimator-title">Victorian Energy Upgrades</h4>
-          <small>
-            Source-pinned calculation for quote planning. Eligibility, certificate
-            creation and provider acceptance are checked separately.
-          </small>
+          <small>Quote estimate only. Check eligibility before claiming.</small>
         </div>
       </header>
       <form className={styles.estimatorForm} onSubmit={calculate}>
@@ -2092,7 +2084,7 @@ function CreditexVeuCalculator({
           type="submit"
           disabled={busy || part6CapacityIncomplete || (waterHeaterActivity && !waterHeaterUnitTotal.complete)}
         >
-          {busy ? "Calculating..." : "Calculate source-verified result"}
+          {busy ? "Calculating..." : "Calculate estimate"}
         </button>
       </form>
       {error && <p className={styles.error} role="alert">{error}</p>}

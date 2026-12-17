@@ -26,14 +26,20 @@ function fixture() {
   return { job, result };
 }
 
-function readers(job, result) {
+function readers(job, result, jobs = [job]) {
+  const calls = { owner: 0, batch: 0 };
   const owner = { key: 'firebase:alice', epoch: 1 };
   const store = new Map(result ? [[`rental-result:${encodeURIComponent(owner.key)}:${job.id}`, JSON.stringify(result)]] : []);
   const dependencies = { rentalJobWithResult: rental.rentalJobWithResult, purgeExpiredAddresses: async () => {},
-    getLocalDataOwner: async () => owner, assertLocalDataOwner: (value) => assert.equal(value, owner),
+    getLocalDataOwner: async () => { calls.owner++; return owner; }, assertLocalDataOwner: (value) => assert.equal(value, owner),
     readRentalSetting: async (value, key) => { assert.equal(value, owner); return store.get(key) || ''; },
-    getDatabase: async () => ({ getAllAsync: async () => [{ payload: JSON.stringify(job) }], getFirstAsync: async () => ({ payload: JSON.stringify(job) }) }) };
-  return { ...new Function(...Object.keys(dependencies), databaseCode + '; return { getJob, listJobs };')(...Object.values(dependencies)), store };
+    getDatabase: async () => ({ getAllAsync: async (sql, values) => {
+      if (sql.includes('FROM jobs')) return jobs.map(item => ({ payload: JSON.stringify(item) }));
+      assert.match(sql, /FROM settings WHERE key IN \(SELECT value FROM json_each\(\?\)\)/);
+      calls.batch++;
+      return JSON.parse(values).filter(key => store.has(key)).map(key => ({ key, value: store.get(key) }));
+    }, getFirstAsync: async () => ({ payload: JSON.stringify(job) }) }) };
+  return { ...new Function(...Object.keys(dependencies), databaseCode + '; return { getJob, listJobs };')(...Object.values(dependencies)), store, calls };
 }
 
 test('job details and schedule read the newer authenticated issued rental result while general sync is offline', async () => {
@@ -84,4 +90,16 @@ test('issued rental progress never invents job or appointment completion', () =>
       assert.equal(rental.rentalJobWithResult({ ...draft, stage }, result).stage, stage);
     }
   }
+});
+
+test('schedule batches only rental results for the active account and skips manual jobs', async () => {
+  const { job, result } = fixture();
+  const local = readers(job, result, [job, { ...job, id: 'job-2' }, { ...job, fieldLane: 'creditex_manual' }]);
+  local.store.set('rental-result:firebase%3Abob:job-2', JSON.stringify(result));
+  const jobs = await local.listJobs();
+  assert.deepEqual(local.calls, { owner: 1, batch: 1 });
+  assert.deepEqual(jobs.map(item => item.rentalInspection.status), ['issued', 'draft', 'draft']);
+  const manual = readers(job, result, [{ ...job, fieldLane: 'creditex_manual' }]);
+  await manual.listJobs();
+  assert.deepEqual(manual.calls, { owner: 0, batch: 0 });
 });

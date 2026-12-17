@@ -335,8 +335,9 @@ test("cold TLink schema checks use one read batch and completed warm checks do n
     await ensureTlinkSchemaGuards(d1);
     const schemaBatches = batches.filter(statements => statements.some(sql => /^PRAGMA\b/.test(sql)));
     assert.equal(schemaBatches.length, 1);
-    assert.equal(schemaBatches[0].length, 29);
-    assert.equal(schemaBatches[0].every(sql => /^PRAGMA table_xinfo/.test(sql)), true);
+    assert.equal(schemaBatches[0].length, 30);
+    assert.equal(schemaBatches[0].slice(0, 29).every(sql => /^PRAGMA table_xinfo/.test(sql)), true);
+    assert.match(schemaBatches[0][29], /type = 'trigger' AND name IN .*json_each/);
     const completedOperations = operations;
     await ensureTlinkSchemaGuards(d1);
     assert.equal(operations, completedOperations);

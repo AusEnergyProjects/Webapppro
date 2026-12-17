@@ -1611,12 +1611,7 @@
   --pilot-gold: var(--portal-warning-ink, #d6b46d);
   min-width: 0;
   border-radius: 0.9rem;
-  background:
-    radial-gradient(circle at 8% 0%, rgba(18, 126, 167, 0.2), transparent 30rem),
-    radial-gradient(circle at 92% 20%, rgba(18, 166, 106, 0.11), transparent 26rem),
-    var(--pilot-canvas);
   color: var(--pilot-text);
-  padding: 1rem;
 }
 
 .allProgramCalculator {
@@ -1626,36 +1621,7 @@
   gap: 0.75rem;
 }
 
-.allProgramCalculator > header {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(15rem, 0.8fr);
-  gap: 0.8rem;
-  align-items: end;
-  border: 1px solid var(--pilot-line);
-  border-radius: 0.8rem;
-  background: var(--pilot-surface-raised);
-  padding: 0.9rem;
-}
-
-.allProgramCalculator > header span {
-  color: var(--pilot-teal);
-  font-size: 0.65rem;
-  font-weight: 850;
-  letter-spacing: 0.08em;
-}
-
-.allProgramCalculator > header h4 {
-  margin: 0.15rem 0 0;
-  color: var(--pilot-ink);
-  font-size: 1rem;
-}
-
-.allProgramCalculator > header p {
-  margin: 0.25rem 0 0;
-  color: var(--pilot-muted);
-  font-size: 0.7rem;
-  line-height: 1.45;
-}
+.allProgramCalculator > header { min-width: 0; }
 
 .allProgramCalculator > header label {
   display: grid;
@@ -2636,4 +2602,35 @@
   .registerSearch input {
     min-width: 3rem;
   }
+}
+
+.allProgramCalculator { overflow-wrap: anywhere; }
+.allProgramCalculator > header label,
+.allProgramCalculator .estimatorForm label {
+  min-width: 0;
+  color: var(--pilot-text);
+  font-size: .875rem;
+  font-weight: 600;
+  gap: .4rem;
+}
+.allProgramCalculator > header select,
+.allProgramCalculator .estimatorForm :is(select, input:not([type="checkbox"]):not([type="radio"])) {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  color-scheme: inherit;
+  font-size: 1rem;
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+.allProgramCalculator .estimatorForm { gap: 1rem; align-items: start; }
+.allProgramCalculator .estimatorForm > * { min-width: 0; }
+.allProgramCalculator .estimatorForm > :is(p, fieldset, button, details, [role="alert"]) { grid-column: 1 / -1; }
+.allProgramCalculator .estimatorForm > p { margin: 0; font-size: .875rem; line-height: 1.5; }
+.allProgramCalculator .estimatorForm > button { min-height: 46px; font-size: .95rem; }
+.allProgramCalculator .estimatorForm label small,
+.allProgramCalculator .stcEstimator > header small { font-size: .82rem; line-height: 1.45; }
+@media (max-width: 760px) {
+  .allProgramCalculator .estimatorForm { grid-template-columns: minmax(0, 1fr); }
 }

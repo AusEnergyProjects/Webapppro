@@ -28,6 +28,7 @@ export type ActivityDeclaration = {
   sourceUrl: string; sourceTextSha256: string;
 };
 export type ActivityForm = {
+  safetyEdition?: "vic-2026-12";
   id: string; title: string; version: number; activityTemplateId: string; programCode: string;
   variantId: string; variantOptions: { id: string; label: string }[];
   fields: ActivityField[]; declarations: ActivityDeclaration[];

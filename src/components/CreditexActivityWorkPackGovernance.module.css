@@ -1065,9 +1065,24 @@
 .rentalEditor :is(input:not([type="checkbox"]), select, textarea) { box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; line-height: 1.5; }
 .rentalEditor .masterRowActions > label { flex: 1 1 180px; }
 .rentalEditor [role="status"]:not(:empty) { color: var(--portal-ink, #173f43); font-size: 14px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
-.rentalPicker { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 12px; }
+.rentalLayout { display: grid; grid-template-columns: minmax(240px, 35%) minmax(0, 1fr); gap: 20px; align-items: start; }
+.rentalLayout iframe { width: 100%; height: 72dvh; border: 1px solid var(--portal-line, #c9ded7); border-radius: 8px; }
+.rentalOutline { min-width: 0; display: grid; gap: 10px; }
+.rentalBranches { overflow-y: auto; max-height: 62dvh; padding: 2px 8px 2px 2px; }
+.rentalBranches > div { display: grid; grid-template-columns: minmax(0, 1fr); margin-bottom: 16px; gap: 6px; }
+.rentalBranches strong, .rentalBranches button:first-child { font-size: 15px; font-weight: 700; }
+.rentalEditor .rentalBranches button { display: block; text-align: left; font-size: 14px; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; min-height: 44px; padding: 9px 12px; }
+.rentalEditor .rentalBranches button:not(:first-child) { position: relative; margin-left: 20px; font-weight: 500; }
+.rentalBranches button:not(:first-child)::before { content: ""; position: absolute; right: 100%; bottom: 50%; height: calc(100% + 8px); width: 13px; border-left: 2px solid var(--portal-line, #b7d5ce); border-bottom: 2px solid var(--portal-line, #b7d5ce); }
+.rentalBranches button:nth-child(2)::before { height: calc(50% + 6px); }
+.rentalEditor .rentalBranches button[aria-current="true"] { color: white; background: #086548; border-color: #086548; }
+.rentalBranches button small { display: block; margin-top: 4px; color: inherit; }
+.rentalLayout .masterCreate { display: grid; gap: 12px; align-content: start; }
+.rentalLayout .masterRowActions strong { flex: 1 1 120px; text-align: center; }
 @media (max-width: 740px) {
-  .rentalPicker { grid-template-columns: minmax(0, 1fr); }
+  .rentalLayout { grid-template-columns: minmax(0, 1fr); }
+  .rentalBranches { max-height: 32dvh; }
+  .rentalLayout iframe { height: 58dvh; }
   .rentalEditor .masterCreate, .rentalEditor .masterCreate > fieldset { padding: 12px; }
   .rentalEditor :is(input, select, textarea) { font-size: 16px; }
   .rentalEditor .masterRowActions > button { flex: 1 1 110px; }

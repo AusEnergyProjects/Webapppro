@@ -158,3 +158,20 @@ test("BESS3-5 remain unavailable before their original September1 commencement",
     );
   }
 });
+
+test("NSW BESS2 uses the dated contract rule without changing capacity or certificate calculations", () => {
+  const before = creditexNswActivityDefinition("NSW-PDRS-2026", "BESS2", "2026-10-11");
+  const after = creditexNswActivityDefinition("NSW-PDRS-2026", "BESS2", "2026-10-12");
+  assert.match(before.supportedScenario, /12-month/);
+  assert.equal(before.effectiveTo, "2026-10-11");
+  assert.match(after.supportedScenario, /contract is required.*no minimum contract term/);
+  assert.equal(after.effectiveFrom, "2026-10-12");
+  assert.match(after.supportedScenario, /registered life support equipment are ineligible/);
+  assert.ok(after.sourceReferences.some(ref => ref.pages === "16, 42"));
+  assert.equal(after.formulaKey, before.formulaKey);
+  assert.ok(after.sourceReferences.some(ref => ref.url.endsWith("12-October-2026.pdf")));
+  const windows = GOVERNMENT_CALCULATION_SOURCE_WINDOWS.filter(item => item.programCode === "NSW-PDRS");
+  assert.equal(windows.find(item => item.effectiveFrom === CURRENT).effectiveTo, "2026-10-11");
+  assert.ok(windows.some(item => item.effectiveFrom === "2026-10-12"));
+  assert.match(estimate("NSW-PDRS-2026", "BESS2", "2026-10-12").sourceVersion, /12 October/);
+});

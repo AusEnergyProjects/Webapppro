@@ -245,6 +245,7 @@ test('admin support reads the same saved safety answers while job scope and writ
 
 function answerFixture(form, kind, repeats = 1) {
   const answers = kind === 'electrical_visual' ? {} : { [`$repeat.${kind === 'gas' ? 'appliances' : 'circuits'}`]: repeats };
+  if (kind === 'electrical') answers['electrical.visual.rcds'] = 'verified';
   for (const field of flow.expandedActivityFields(form, answers)) {
     if (['photo', 'document'].includes(field.type)) continue;
     answers[field.key] = field.type === 'date' ? field.key.includes('next') ? field.key.includes('smoke') ? '2027-10-13' : '2028-10-13' : '2026-10-13'
@@ -566,6 +567,8 @@ test('source inspection limitations, defects and recurring check dates are requi
   const h = fixture(t), unsigned = await h.answersAndEvidence('electrical');
   const cases = [
     [{ 'electrical.scope.kitchen': 'not_included', 'electrical.scope.limitations': '' }, 'electrical.scope.limitations'],
+    [{ 'electrical.visual.switchboards': 'defect', 'electrical.outcome': 'no_defects' }, 'electrical.outcome'],
+    [{ 'electrical.visual.rcds': 'not_applicable', 'electrical.outcome': 'no_defects' }, 'electrical.outcome'],
     [{ 'electrical.rcd.time_test': 'fail', 'electrical.observations': '' }, 'electrical.observations'],
     [{ 'electrical.smoke_alarms': 'no', 'electrical.observations': '' }, 'electrical.observations'],
     [{ next_safety_check_due: '2028-10-14' }, 'next_safety_check_due'],
