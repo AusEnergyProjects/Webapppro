@@ -3,13 +3,22 @@ import { createServer } from 'node:http';
 import test from 'node:test';
 import { coolingRevisionFixture, hash } from '../../../test/helpers/rental-revision-fixture.mjs';
 
-test('iPhone resubmits a corrected answer with the original photo and emails V2 once', { timeout: 240_000 }, async t => {
+test('iPhone resubmits a corrected answer with the original photo and emails V2 once', async t => {
   const fixture = await coolingRevisionFixture(t);
   const actions = [];
   const { promise, resolve, reject } = Promise.withResolvers();
+  let started = false;
+  let deadline = setTimeout(() => reject(new Error('Simulator did not load the fixture')), 360_000);
+  t.after(() => clearTimeout(deadline));
   const server = createServer(async (req, res) => {
     try {
       if (req.url === '/ready') return res.writeHead(204).end();
+      if (!started) {
+        started = true;
+        clearTimeout(deadline);
+        console.log('Simulator connected. Starting revision checks.');
+        deadline = setTimeout(() => reject(new Error('Revision timed out after ' + actions.join(', '))), 240_000);
+      }
       let body = '';
       for await (const chunk of req) {
         body += chunk;

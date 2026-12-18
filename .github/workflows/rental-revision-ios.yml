@@ -13,7 +13,7 @@ permissions:
 jobs:
   resubmit:
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 30
     env:
       EXPO_NO_TELEMETRY: '1'
       MAESTRO_CLI_NO_ANALYTICS: '1'
@@ -24,25 +24,29 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Boot iPhone with SDK 57 Expo Go and install the simulator test driver
+      - name: Boot iPhone and install Expo Go, Maestro and locked dependencies
         working-directory: ${{ runner.temp }}
         run: |
           device=$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
           echo "DEVICE=$device" >> "$GITHUB_ENV"
+          (cd "$GITHUB_WORKSPACE" && npm ci --no-audit --no-fund) &
+          web=$!
+          (cd "$GITHUB_WORKSPACE/mobile" && npm ci --no-audit --no-fund) &
+          mobile=$!
           xcrun simctl boot "$device"
-          curl -fsSL https://github.com/expo/expo-go-releases/releases/download/Expo-Go-57.0.9/Expo-Go-57.0.9.tar.gz -o go.tar.gz
+          curl -fsSL --max-time 600 https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.14.0/maestro.zip -o maestro.zip &
+          driver=$!
+          curl -fsSL --max-time 600 https://github.com/expo/expo-go-releases/releases/download/Expo-Go-57.0.9/Expo-Go-57.0.9.tar.gz -o go.tar.gz
           echo "faff18034c9f3504ea4786f07350efab604610c61cfcabd0f2191fc4416a7614  go.tar.gz" | shasum -a 256 -c -
           mkdir ExpoGo.app && tar xzf go.tar.gz -C ExpoGo.app
           xcrun simctl bootstatus "$device" -b
           xcrun simctl install "$device" ExpoGo.app
-          curl -fsSL https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.14.0/maestro.zip -o maestro.zip
+          wait "$driver"
           echo "8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500  maestro.zip" | shasum -a 256 -c -
           unzip -q maestro.zip
           chmod +x maestro/bin/maestro
-      - name: Install locked dependencies
-        run: |
-          npm ci --no-audit --no-fund
-          npm --prefix mobile ci --no-audit --no-fund
+          wait "$web"
+          wait "$mobile"
       - name: Edit, resubmit and verify the captured PDF delivery
         working-directory: mobile/qa/rental-revision
         env:
@@ -51,9 +55,15 @@ jobs:
           EXPO_NO_TYPESCRIPT_SETUP: '1'
         run: |
           node --dns-result-order=ipv4first ../../node_modules/expo/bin/cli start --go --localhost --port 8196 &
+          metro=$!
+          trap 'kill "$metro" 2>/dev/null || true' EXIT
+          curl --retry 60 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8196/status
+          echo "Warming the iOS Hermes bundle from the Expo Go manifest"
+          bundle=$(curl -fsS --max-time 120 -H "Expo-Platform: ios" -H "Accept: application/expo+json" http://127.0.0.1:8196/ | jq -er .launchAsset.url)
+          [[ "$bundle" == http://127.0.0.1:8196/* ]]
+          curl -fsS --max-time 360 "$bundle" -o /dev/null -w "Warmed %{size_download} bytes in %{time_total}s\n"
           node --experimental-strip-types server.mjs &
           server=$!
           curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8197/ready
-          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8196/status
           "$RUNNER_TEMP/maestro/bin/maestro" --device "$DEVICE" test open.yaml
           wait "$server"
