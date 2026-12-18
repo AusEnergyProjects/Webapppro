@@ -99,10 +99,9 @@ type Revision = { form: FieldForm; version: number };
 type RevisionResponse = { ok: boolean; delivery?: { status: 'accepted' | 'failed' | 'reconciliation_required'; message: string } };
 
 function confirmDelivery(version: number, recipient: string, emailOnly: boolean) {
-  return new Promise<'save' | 'email' | 'cancel'>(resolve => {
+  return new Promise<'email' | 'cancel'>(resolve => {
     Alert.alert(emailOnly ? `Email V${version}?` : `Resubmit V${version}?`, `Send the V${version} PDF to ${recipient}?`, [
       { text: 'Cancel', style: 'cancel', onPress: () => resolve('cancel') },
-      ...emailOnly ? [] : [{ text: 'Save only', onPress: () => resolve('save') }],
       { text: emailOnly ? 'Email PDF' : 'Save and email', onPress: () => resolve('email') },
     ], { cancelable: false });
   });
@@ -156,17 +155,17 @@ export function CompletedJobForm({ form, workOrderId, entry, online, canManage, 
     if (!online || !entry || !canManage || entry.removed) throw new Error('Reconnect and reopen this form.');
     if (answers && base !== version) throw new Error('A newer version is available. Reopen the form to edit it.');
     const next = answers ? base + 1 : base;
-    if (!answers && !recipient) throw new Error('Reopen the form to check the recipient.');
+    if (!recipient) throw new Error('Check your report access and the customer email, then reopen the form.');
     if (!begin()) return;
     try {
-      const choice = recipient ? await confirmDelivery(next + 1, recipient, !answers) : 'save';
+      const choice = await confirmDelivery(next + 1, recipient, !answers);
       if (choice === 'cancel') return;
       const result = await request<RevisionResponse>(endpoint, {method:'PATCH',body:JSON.stringify({
         action: answers ? 'revise' : 'email_revision', workOrderId, formKey: entry.key, version: base, answers,
-        expectedRecipientEmail: choice === 'email' ? recipient : undefined,
+        expectedRecipientEmail: recipient,
       })}, undefined, {operation: 'report'});
       if (!result.ok) throw new Error(answers ? 'The revision was not saved.' : 'The email was not sent.');
-      if (choice === 'email' && result.delivery?.status !== 'accepted') {
+      if (result.delivery?.status !== 'accepted') {
         setUnsent({ version: next, message: result.delivery?.message || 'Check email status before trying again.',
           canRetry: result.delivery?.status === 'failed' });
         return;
@@ -204,7 +203,8 @@ export function CompletedJobForm({ form, workOrderId, entry, online, canManage, 
   if (!current) return <><Text style={styles.detail}>{!online ? 'Connect to view this version.' : error || `Opening V${version+1}…`}</Text><FieldButton onPress={onBack}>Back to job</FieldButton></>;
   return <>
     {!editing && entry && <View style={styles.row}>
-      {canManage && <FieldButton disabled={busy || !online} onPress={() => setEditing(current)}>Edit V{version+1}</FieldButton>}
+      {canManage && <FieldButton disabled={busy || !online || !recipient} onPress={() => setEditing(current)}>Edit V{version+1}</FieldButton>}
+      {canManage && !recipient && <Text style={styles.detail}>Check your report access and the customer email before editing this form.</Text>}
       <FieldButton variant="secondary" disabled={busy || !online} onPress={() => void download(version)}>Save V{version+1} PDF</FieldButton>
       {canManage && recipient && version > 0 && <FieldButton variant="secondary" disabled={busy || !online} onPress={() => email(version)}>Email V{version+1}</FieldButton>}
       {version > 0 && <FieldButton variant="quiet" onPress={() => setHistory(open => !open)}>{history ? 'Hide previous reports' : 'Previous reports'}</FieldButton>}

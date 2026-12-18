@@ -90,12 +90,12 @@ test('a completed business revision edits the retained version and submits a new
   const edits=[];
   const form={id:'a',answers:{model:'original'}};
   const h=screen(async (path,init)=>{
-    if(init.method==='PATCH'){edits.push(JSON.parse(init.body));return {ok:true};}
+    if(init.method==='PATCH'){edits.push(JSON.parse(init.body));return {ok:true, delivery:{status:'accepted'}};}
     assert.match(path,/mode=revision.*formId=a&version=1/);
     return {form:{id:'a',amendmentNumber:1,answers:{model:'first'}}};
   });
   let returned=0;
-  const props={form,workOrderId:job.id,online:true,canManage:true,entry:{key:'business:a',amendmentNumber:1},
+  const props={form,workOrderId:job.id,online:true,canManage:true,recipient:'client@example.test',entry:{key:'business:a',amendmentNumber:1},
     onBack:()=>returned++,children:(current,revising,save)=>({current,revising,save})};
   h.render('CompletedJobForm',props);await flush();
   const tree=h.render('CompletedJobForm',props);
@@ -105,10 +105,20 @@ test('a completed business revision edits the retained version and submits a new
   const editor=h.render('CompletedJobForm',props).props.children[1];
   assert.equal(editor.current.answers.model,'first');
   assert.equal(editor.revising,true);
-  await editor.save({model:'second'});
-  assert.deepEqual(edits,[{action:'revise',workOrderId:job.id,formKey:'business:a',version:1,answers:{model:'second'}}]);
+  const submission = editor.save({model:'second'});
+  assert.equal(h.alerts.at(-1)[0],'Resubmit V3?');
+  h.alerts.at(-1)[2].find(action=>action.text==='Save and email').onPress();
+  await submission;
+  assert.deepEqual(edits,[{action:'revise',workOrderId:job.id,formKey:'business:a',version:1,answers:{model:'second'},expectedRecipientEmail:'client@example.test'}]);
   assert.equal(returned,1);
   assert.equal(form.answers.model,'original');
+});
+
+test('a missing business recipient blocks editing until access and customer details are checked', () => {
+  const h=screen(async ()=>assert.fail('No write without a confirmed recipient'));
+  const panel=h.render('CompletedJobForm',{form:{id:'a',answers:{}},workOrderId:job.id,online:true,canManage:true,
+    entry:{key:'business:a',amendmentNumber:0},children:()=>null});
+  assert.equal(panel.props.children[0].props.children[0].props.disabled,true);
 });
 
 test('business email lookup is requested only while a completed report is open and never leaks into a different job', async () => {
@@ -149,6 +159,7 @@ test('saving with email confirms the recipient and retries only V2 delivery with
   await editor.save({model:'duplicate'});
   assert.equal(h.alerts.length,1);
   assert.equal(h.alerts[0][0],'Resubmit V2?');
+  assert.deepEqual(h.alerts[0][2].map(action => action.text), ['Cancel', 'Save and email']);
   assert.match(h.alerts[0][1],/client@example.test/);
   assert.equal(calls.length,0);
   choose('Save and email');await save;

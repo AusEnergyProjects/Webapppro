@@ -1120,18 +1120,24 @@ export function TradeRentalInspectionPanel({ moduleId, user, workOrderId, readOn
   }
 
   async function issueReport() {
-    await mutate({ action: "issue_report", ...(revising ? { expectedInspectionRevision: data.inspection?.revision } : {}) }, "issue-report", "Report issued. The secure link is ready to share for 60 days.");
-    timing.markCompleted();
+    try {
+      await mutate({ action: "issue_report", ...(revising ? { expectedInspectionRevision: data.inspection?.revision,
+        correctionId: data.correction?.id, expectedRecipientEmail: data.deliveryReview?.status === "held" ? undefined : data.deliveryRecipient?.email } : {}) },
+        "issue-report", "Report issued. The secure link is ready to share for 60 days.");
+      timing.markCompleted();
+    } catch { /* The form and server error stay on screen. */ }
   }
 
   async function changeDeliveryReview(hold: boolean) {
-    await mutate({ action: "set_report_delivery_review", hold, expectedInspectionRevision: data.inspection?.revision }, "delivery-review",
-      hold ? "Report email paused. The assessor can finish and save the PDF for your review."
-        : "Report email approved. The assessor's saved Finish request can now send it.");
+    try {
+      await mutate({ action: "set_report_delivery_review", hold, expectedInspectionRevision: data.inspection?.revision,
+        ...(!hold ? { reportId: latestReport?.id, expectedRecipientEmail: data.deliveryRecipient?.email } : {}) }, "delivery-review",
+        hold ? "Report email paused for owner review." : "Report email approved.");
+    } catch { /* The form and server error stay on screen. */ }
   }
 
   async function emailReport() {
-    if (!latestReport || !data.deliveryRecipient || !data.permissions?.canManageDeliveryReview
+    if (!latestReport || !data.deliveryRecipient || !data.permissions?.canRevokeLink
       || busy || deliveryCheckRequired || latestReport.link?.status !== "active"
       || data.deliveryReview?.status === "held" || data.formattingRevisionPending
       || (data.reportDelivery?.reportId === latestReport.id && ["accepted", "sending", "reconciliation_required"].includes(data.reportDelivery.status))) return;
@@ -1454,10 +1460,10 @@ export function TradeRentalInspectionPanel({ moduleId, user, workOrderId, readOn
       {supportReadOnly && <><p>{data.reportDelivery?.message || "No report email delivery is recorded."}</p>{data.deliveryRecipient && <p>Customer email: {data.deliveryRecipient.email}</p>}</>}
       {!readOnly && data.permissions?.canManageDeliveryReview && <div className={styles.reportActions}>
         {data.deliveryReview?.status === "held"
-          ? <button type="button" disabled={Boolean(busy) || !latestReport || data.formattingRevisionPending} onClick={() => void changeDeliveryReview(false)}>{busy === "delivery-review" ? "Saving..." : "Approve report email"}</button>
+          ? <button type="button" disabled={Boolean(busy) || !latestReport || !data.deliveryRecipient || data.formattingRevisionPending} onClick={() => void changeDeliveryReview(false)}>{busy === "delivery-review" ? "Sending..." : "Approve and email report"}</button>
           : <button type="button" disabled={Boolean(busy)} onClick={() => void changeDeliveryReview(true)}>{busy === "delivery-review" ? "Saving..." : "Pause email for my review"}</button>}
       </div>}
-      {!readOnly && data.permissions?.canManageDeliveryReview && latestReport && <div className={styles.reportActions}>
+      {!readOnly && data.permissions?.canRevokeLink && latestReport && <div className={styles.reportActions}>
         {data.reportDelivery?.reportId === latestReport.id && <p role="status">{data.reportDelivery.message}{data.reportDelivery.at && ` ${dateLabel(data.reportDelivery.at)}`}</p>}
         {data.deliveryRecipient ? <small>Customer email: {data.deliveryRecipient.email}</small> : <small>Add the customer&apos;s email to the job before sending this report.</small>}
         <button type="button" className={styles.primaryButton} disabled={Boolean(busy) || deliveryCheckRequired || !data.deliveryRecipient
@@ -1487,7 +1493,16 @@ export function TradeRentalInspectionPanel({ moduleId, user, workOrderId, readOn
             ? "The assigned assessor can now create the immutable PDF and the no-account 60-day quick-view link."
             : "Complete and lock every selected module before issuing. The server will recheck every answer, evidence requirement, finding, trade scope and credential declaration."}</p>
         {!supportReadOnly && !data.permissions?.isAssignedAssessor && <small>Only the assigned assessor can issue the final report.</small>}
-        {!readOnly && !latestReport && data.permissions?.canIssue && <button type="button" className={styles.primaryButton} disabled={Boolean(busy) || !allModulesComplete} onClick={() => void issueReport()}>{busy === "issue-report" ? "Creating and verifying report..." : revising ? "Issue revised PDF" : "Issue report and create 60-day link"}</button>}
+        {!readOnly && !latestReport && data.permissions?.canIssue && <>
+          {revising && data.deliveryReview?.status !== "held" && <small>{data.deliveryRecipient
+            ? `The revised PDF will be emailed to ${data.deliveryRecipient.email}.` : "Add a customer email to the job before resubmitting."}</small>}
+          <button type="button" className={styles.primaryButton} disabled={Boolean(busy) || !allModulesComplete
+            || (revising && data.deliveryReview?.status !== "held" && !data.deliveryRecipient)} onClick={() => void issueReport()}>
+            {busy === "issue-report" ? "Creating report..." : revising
+              ? data.deliveryReview?.status === "held" ? "Save revised PDF for review" : "Issue and email revised PDF"
+              : "Issue report and create 60-day link"}
+          </button>
+        </>}
         {latestReport?.internalPdfUrl && <button type="button" className={styles.secondaryButton} disabled={Boolean(busy)} onClick={() => void downloadIssuedReport()}>{busy === "download-report" ? "Downloading..." : "Download issued PDF"}</button>}
         {!readOnly && latestReport && data.permissions?.canRevokeLink && latestReport.link?.status !== "active" && <button type="button" className={styles.primaryButton} disabled={Boolean(busy)} onClick={() => void renewReportLink()}>{busy === "renew-report-link" ? "Creating link..." : "Create a new 60-day link"}</button>}
       </>}

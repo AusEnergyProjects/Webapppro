@@ -363,9 +363,10 @@
 }
 
 .reviewList small {
-  color: #8c5b0a;
+  color: var(--portal-warning-ink, #8c5b0a);
   display: block;
-  font-size: .66rem;
+  font-size: .8125rem;
+  line-height: 1.45;
   margin-top: 6px;
 }
 
@@ -377,10 +378,10 @@
 }
 
 .requestStatus strong {
-  background: #fff7df;
+  background: var(--portal-warning-bg, #fff7df);
   border-radius: 999px;
-  color: #7b5207;
-  font-size: .66rem;
+  color: var(--portal-warning-ink, #7b5207);
+  font-size: .75rem;
   padding: 4px 7px;
 }
 

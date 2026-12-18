@@ -66,7 +66,7 @@ function hooksHarness() {
 function headerHarness() {
   const h = hooksHarness(), listeners = new Map(), properties = new Map(), observers = [], searches = [], saved = [];
   const calls = { notifications: 0, settings: 0, profile: 0, signOut: 0, focus: 0, select: 0 };
-  const input = { focus() { calls.focus++; }, select() { calls.select++; } };
+  const input = { blur() {}, focus() { calls.focus++; }, select() { calls.select++; } };
   const shell = { style: { setProperty: (key, value) => properties.set(key, value), removeProperty: key => properties.delete(key) } };
   const header = { offsetHeight: 96, closest(selector) { assert.equal(selector, "[data-portal-theme]"); return shell; } };
   class ResizeObserver {
@@ -298,4 +298,23 @@ test("the phone account menu closes on Escape and after a settings or profile se
   assert.equal(h.calls.profile, 1);
   assert.equal(button(h.render(), "Account").props["aria-expanded"], false);
   h.cleanup();
+});
+
+test("workspace search opens permitted sections, keeps job searches distinct and works with no job access", () => {
+  const h=headerHarness(), opened=[];
+  h.props.destinations=[{id:"calculator",label:"Calculator"},{id:"tasks",label:"Tasks"}];
+  h.props.onDestination=id=>{opened.push(id);return true;};
+  const input=()=>nodes(h.render(),n=>n.props?.role==="combobox")[0].props;
+  const change=value=>input().onChange({target:{value}});
+  const submit=()=>labelled(h.render(),"Find in workspace").props.onSubmit({preventDefault(){}});
+  change("calc");
+  assert.equal(button(h.render(),"Jobs"),undefined);
+  input().onKeyDown({key:"ArrowDown",preventDefault(){},currentTarget:{}});
+  assert.equal(input()["aria-activedescendant"],"workspace-result-calculator");
+  submit();assert.deepEqual(opened,["calculator"]);
+  change("Laura");submit();assert.deepEqual(h.searches,["Laura"]);
+  h.props.canSearchJobs=false;
+  change("Laura");submit();assert.deepEqual(h.searches,["Laura"]);
+  assert.match(text(h.render()),/No matching section/);
+  change("tasks");submit();assert.deepEqual(opened,["calculator","tasks"]);h.cleanup();
 });

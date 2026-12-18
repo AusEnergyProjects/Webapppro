@@ -9,7 +9,8 @@ import {
   type WattzunReply,
   type WattzunScope, type WattzunTurnInput,
 } from "./wattzun-portal";
-import { WATTZUN_PORTAL_GUIDE as GUIDE, WATTZUN_TASK_GUIDANCE, wattzunOffTopicReply, type WattzunGuideLink } from "./wattzun-portal-guide";
+import { WATTZUN_PORTAL_GUIDE as GUIDE, WATTZUN_TASK_GUIDANCE, creditexDestinations, wattzunOffTopicReply, type WattzunGuideLink } from "./wattzun-portal-guide";
+import type { WattzunAccess } from "./wattzun-portal-access-server";
 import { readWattzunWorkContextInfo, type WattzunWorkContext } from "./wattzun-work-context";
 import { isWattzunWorkflowProposal, WATTZUN_WORKFLOW_PROPOSAL_SCHEMAS, type WattzunWorkflowResult } from "./wattzun-workflow";
 import { isWattzunNavigationAction } from "./wattzun-navigation";
@@ -17,7 +18,7 @@ import { isWattzunFormCompletionApproval, isWattzunFormStepApproval } from "./wa
 import { WATTZUN_FORM_GUIDE_CONTROL_SCHEMA, readWattzunFormGuideControl, readWattzunFormGuideProgress, wattzunFormGuideNarration, type WattzunFormGuideProgress } from "./wattzun-form-guide";
 import { WATTZUN_FORM_STEP_SCHEMAS, WATTZUN_FORM_PRODUCT_SEARCH_SCHEMA, readWattzunFormProductSearchAction, type WattzunFormGuideStep } from "./wattzun-form-step";
 
-export type PortalRequest = { db: D1Database; actorUid: string; scope: WattzunScope; input: WattzunTurnInput; signal?: AbortSignal; workContext?: WattzunWorkContext; workflowContext?: WattzunWorkflowResult; formGuideProgress?: WattzunFormGuideProgress };
+export type PortalRequest = WattzunAccess & { input: WattzunTurnInput; signal?: AbortSignal; workContext?: WattzunWorkContext; workflowContext?: WattzunWorkflowResult; formGuideProgress?: WattzunFormGuideProgress };
 type GuideLink = WattzunGuideLink;
 const MAX_SPOKEN_CHARACTERS = 2_100;
 const REPLY_KEYS = ["message", "questions", "linkIds", "action", "lookup"];
@@ -296,7 +297,7 @@ function replySchema(guide: GuideLink[], portal: WattzunScope["portal"], context
       message: { type: "string", minLength: 1, maxLength: 1_800 },
       questions: { type: "array", maxItems: 3, items: { type: "string", minLength: 1, maxLength: 300 } },
       linkIds: { type: "array", maxItems: 3, items: { type: "string", enum: guide.map(item => item.id) } },
-      action: { anyOf: [{ type: "null" }, { type: "object", additionalProperties: false, required: ["kind", "destinationId"], properties: { kind: { type: "string", enum: ["open_workspace"] }, destinationId: { type: "string", enum: GUIDE[portal].map(link => link.id) } } }, ...(portal === "trade" ? [actions, ...workflows, ...(formGuide && formGuide.state !== "complete" ? [{ ...WATTZUN_FORM_GUIDE_CONTROL_SCHEMA,
+      action: { anyOf: [{ type: "null" }, { type: "object", additionalProperties: false, required: ["kind", "destinationId"], properties: { kind: { type: "string", enum: ["open_workspace"] }, destinationId: { type: "string", enum: GUIDE[portal].filter(link => guide.some(candidate => link.id === candidate.id)).map(link => link.id) } } }, ...(portal === "trade" ? [actions, ...workflows, ...(formGuide && formGuide.state !== "complete" ? [{ ...WATTZUN_FORM_GUIDE_CONTROL_SCHEMA,
         properties: { ...WATTZUN_FORM_GUIDE_CONTROL_SCHEMA.properties,
           command: { type: "string", enum: formGuide.state === "paused" ? ["resume"] : [...(formGuide.next ? ["skip", "repeat"] : []), "pause", ...(formGuide.state === "ready_to_complete" ? ["complete"] : [])] },
           fieldKey: { type: "string", enum: [formGuide.next?.fieldKey ?? ""] } } }] : []), ...(productStep ? [{ ...WATTZUN_FORM_PRODUCT_SEARCH_SCHEMA,
@@ -399,6 +400,7 @@ function validateReply(raw: unknown, guide: GuideLink[], portal: WattzunScope["p
       }
       reply.action = control;
     } else if (isWattzunNavigationAction(suppliedAction, portal)) {
+      if (!guide.some(link => link.id === suppliedAction.destinationId)) throw new WattzunReplyValidationError("links");
       reply.action = suppliedAction;
     } else {
     if (portal !== "trade") throw new WattzunReplyValidationError("shape");
@@ -502,7 +504,10 @@ export function createWattzunPortalReplyContract(options: PortalRequest) {
     || !formGuide && JSON.stringify(context.reference) !== JSON.stringify(options.input.workReference)
     || new TextEncoder().encode(JSON.stringify(context)).byteLength > 24_000)) throw new Error("WORKFLOW_AI_INCOMPLETE");
   if (options.input.workReference && !context) throw new Error("WORKFLOW_AI_INCOMPLETE");
-  const guide = [...GUIDE[options.scope.portal], ...(context?.sources || [])];
+  const destinations = options.scope.portal === "creditex"
+    ? creditexDestinations.filter(link => link.tab === "wattzun" || options.creditexTabs?.includes(link.tab))
+    : GUIDE[options.scope.portal];
+  const guide = [...destinations, ...(context?.sources || [])];
   parseWattzunPreferences(options.input.preferences);
   const instructions = [
     ...PORTAL_ROLE_INSTRUCTIONS[options.scope.portal],
@@ -569,7 +574,7 @@ export function createWattzunPortalReplyContract(options: PortalRequest) {
 
 export async function prepareWattzunPortalReply(options: PortalRequest): Promise<WattzunReply> {
   const contract = createWattzunPortalReplyContract(options);
-  const offTopic=wattzunOffTopicReply(options.input.message,options.input.history,options.scope.portal);
+  const offTopic=wattzunOffTopicReply(options.input.message,options.input.history,options.scope.portal,contract.input.navigationGuide[0]);
   if(offTopic) return offTopic;
   const raw = await requestWorkflowAi({
     db: options.db, actorUid: options.actorUid, scopeUid: `${options.scope.portal}:${options.scope.scopeId}`,

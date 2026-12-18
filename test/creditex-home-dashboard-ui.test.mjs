@@ -145,3 +145,14 @@ test("Home hides unavailable tools and does not request job counts without jobs 
   h.props.canAccess = () => false; tree = h.render(); assert.equal(button(tree, 'Awaiting audit'), undefined); assert.equal(nodes(tree, node => node.props?.role === 'meter').length, 0);
   h.cleanup();
 });
+
+test("Home counts open their exact job worklist without duplicate status labels",()=>{
+  const h=harness(),stages=[]; h.props.onAudit=stage=>stages.push(stage);
+  const tree=h.render();
+  for(const label of ["Awaiting audit","Audits completed"]) {
+    button(tree,label).props.onClick();
+    assert.equal(text(tree).split(label).length,2);
+  }
+  assert.deepEqual(stages,["awaiting","completed"]);
+  h.cleanup();
+});

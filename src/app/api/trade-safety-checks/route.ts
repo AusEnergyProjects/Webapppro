@@ -1,3 +1,4 @@
+import { waitUntil } from "cloudflare:workers";
 import { adminJson, mfaErrorResponse, sameOrigin } from "@/lib/admin-server";
 import { requireAdminJobReadAccess, adminJobReadError, rejectAdminJobMutation } from "@/lib/admin-job-read-access";
 import { requireInstallerTeamAccess } from "@/lib/trade-team-server";
@@ -81,9 +82,12 @@ async function mutate(request: Request, patch: boolean) {
       else if (body.action === "revise") record = await reviseSafetyCheck(access, string(body.recordId), revision(body.baseRevision));
       else if (body.action === "start") record = await startSafetyCheckRecord(access, string(body.workOrderId), kind(body.kind), body.instance);
       else if (body.action === "complete" || body.action === "recover_progress") {
-        const completed = body.action === "complete"
-          ? await completeSafetyCheckRecordWithProgress(access, string(body.recordId), revision(body.baseRevision), key)
-          : await recoverSafetyCheckJobProgress(access, string(body.recordId), revision(body.baseRevision));
+        const operation = body.action === "complete"
+          ? completeSafetyCheckRecordWithProgress(access, string(body.recordId), revision(body.baseRevision), key)
+          : recoverSafetyCheckJobProgress(access, string(body.recordId), revision(body.baseRevision));
+        // Keep post-commit email delivery alive if the app closes while the PDF is being written.
+        if (body.action === "complete") waitUntil(operation);
+        const completed = await operation;
         return adminJson({ ok: true, record: await safetyCheckPresentation(access, completed.record, completed.jobProgress) });
       }
       else if (body.action === "retry_delivery") return adminJson({ ok: true, record: await retrySafetyCheckDelivery(access, string(body.recordId), revision(body.baseRevision)) });

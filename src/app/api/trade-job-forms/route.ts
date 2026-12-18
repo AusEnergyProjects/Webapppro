@@ -1,7 +1,7 @@
 import { getD1 } from "../../../../db";
 import { requireAdminJobReadAccess } from "@/lib/admin-job-read-access";
 import { mfaErrorResponse, adminJson, cleanAdminText, sameOrigin } from "@/lib/admin-server";
-import { assignedJob, requireInstallerTeamAccess } from "@/lib/trade-team-server";
+import { assignedJob, requireInstallerTeamAccess, type TeamAccess } from "@/lib/trade-team-server";
 import {
   guardedOnlineChildMutationBatch,
   jobSyncChangeStatements,
@@ -33,7 +33,7 @@ function formError(error: unknown) {
   return adminJson({ ok: false, error: "The field form request could not be completed." }, 500);
 }
 
-async function formPayload(ownerUid: string, workOrderId: string) {
+async function formPayload(ownerUid: string, workOrderId: string, deliveryAccess?: TeamAccess) {
   const db = getD1();
   const payload = await db.batch<Record<string, unknown>>([
     db.prepare(`SELECT w.id, w.service_category, w.source_type, d.customer_source FROM trade_work_orders w
@@ -54,7 +54,10 @@ async function formPayload(ownerUid: string, workOrderId: string) {
   if (!work) throw new Error("JOB_NOT_FOUND");
   const rows = payload[1];
   if (!rows?.success || !Array.isArray(rows.results)) throw new Error("FORM_PAYLOAD_UNAVAILABLE");
+  const businessReportRecipient = deliveryAccess && rows.results.some(row => row.status === "complete")
+    ? await (await import("@/lib/trade-business-report-email")).businessReportRecipient(deliveryAccess, workOrderId) : undefined;
   return {
+    businessReportRecipient,
     serviceCategory: String(work.service_category),
     protectedJob: work.source_type === "opportunity" || work.customer_source === "platform_private",
     templates: (await publishedTradeFormTemplatesFor(String(work.service_category), undefined, ownerUid, { allCategories: true })).map(tradeFormTemplateMetadata),
@@ -111,7 +114,7 @@ export async function GET(request: Request) {
       const { businessReport } = await import("@/lib/trade-job-form-history");
       return businessReport(getD1(), access.ownerUid, workOrderId, parameters).catch(formError);
     }
-    return adminJson({ ok: true, ...(await formPayload(access.ownerUid, workOrderId)) });
+    return adminJson({ ok: true, ...(await formPayload(access.ownerUid, workOrderId, parameters.get("includeReportRecipient") === "1" ? access : undefined)) });
   } catch (error) { return formError(error); }
 }
 
@@ -216,32 +219,37 @@ export async function PATCH(request: Request) {
       if (access.supportWorkOrderId || !access.canManageFieldEvidence) throw new Error("FIELD_EVIDENCE_MANAGEMENT_REQUIRED");
       await assertTradeFormAttachmentAccess(access, getD1());
       const { changeJobForm } = await import("@/lib/trade-job-form-history");
+      if (body.action === "remove" || body.action === "restore") {
+        await changeJobForm(getD1(), access, job, body);
+        return adminJson({ ok: true });
+      }
       const retry = body.action === "email_revision";
-      const send = retry || (body.action === "revise" && body.expectedRecipientEmail !== undefined);
       const recipient = cleanAdminText(body.expectedRecipientEmail, 254).toLowerCase();
       const formId = typeof body.formKey === "string" && /^business:([A-Za-z0-9_:-]{1,180})$/.exec(body.formKey)?.[1];
       const version = typeof body.version === "number" && Number.isSafeInteger(body.version)
         ? body.version + (retry ? 0 : 1) : 0;
-      if (send && (!formId || !recipient || !access.canRunReports || version < 1 || !access.canViewFieldEvidence))
-        throw new TradeJobFormError(403, "Confirm your report access, version and client email.");
-      if (!retry) await changeJobForm(getD1(), access, job, body);
-      if (!retry && body.action !== "revise") return adminJson({ ok: true });
-      if (send && formId) {
-        const { emailBusinessRevision } = await import("@/lib/trade-business-report-email");
-        const { waitUntil } = await import("cloudflare:workers");
-        const delivery = emailBusinessRevision(getD1(), access, workOrderId, formId, version, recipient)
+      if (!access.canRunReports || !access.canViewFieldEvidence)
+        throw new TradeJobFormError(403, "You need report access to issue a revised PDF.");
+      if (!formId || version < 1 || !Number.isSafeInteger(version))
+        throw new TradeJobFormError(400, "Select the latest version of the form.");
+      const { businessReportRecipient, emailBusinessRevision } = await import("@/lib/trade-business-report-email");
+      if (!recipient || recipient !== await businessReportRecipient(access, workOrderId))
+        throw new TradeJobFormError(409, "Reopen Forms and check the customer email before submitting the revision.");
+      const { waitUntil } = await import("cloudflare:workers");
+      const delivery = (async () => {
+        if (!retry) await changeJobForm(getD1(), access, job, body);
+        return emailBusinessRevision(getD1(), access, workOrderId, formId, version, recipient)
           .catch((error: unknown) => ({
             status: "failed", message: error instanceof TradeJobFormError ? error.message
               : "Email failed. Check the latest version and client details before retrying.",
           }));
-        waitUntil(delivery);
-        return adminJson({ ok: true, delivery: await delivery, ...(await formPayload(access.ownerUid, workOrderId)) });
-      }
-      return adminJson({ ok: true, ...(await formPayload(access.ownerUid, workOrderId)) });
+      })();
+      waitUntil(delivery);
+      return adminJson({ ok: true, delivery: await delivery, ...(await formPayload(access.ownerUid, workOrderId, access)) });
     }
     const result = await saveTradeJobForm(access, job, { workOrderId, formId: cleanAdminText(body.formId, 180),
       baseRevision: body.baseRevision, answers: body.answers, complete: body.complete }, request.signal);
-    return adminJson({ ok: true, ...result, ...(await formPayload(access.ownerUid, workOrderId)) });
+    return adminJson({ ok: true, ...result, ...(await formPayload(access.ownerUid, workOrderId, body.includeReportRecipient === true ? access : undefined)) });
   } catch (error) {
     if (error instanceof SyntaxError) return adminJson({ ok: false, error: "Invalid field form request." }, 400);
     return formError(error);

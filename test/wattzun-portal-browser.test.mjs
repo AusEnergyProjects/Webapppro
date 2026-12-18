@@ -1490,7 +1490,8 @@ test('structured spoken workspace navigation opens the destination and docks the
     for(const [portal,destinationId,expectedPath,expectedWorkspace] of [
       ['trade','trade_schedule','/direct-trade/team','schedule'],
       ['council','council_connect','/council','connect'],
-      ['creditex','creditex_audits','/creditex/compliance',null],
+      ['creditex','creditex_audits','/creditex/compliance','cases'],
+      ['creditex','creditex_findings','/creditex/compliance','operations'],
     ])await t.test(portal,async()=>{
       const page=await contextPage(browser,390,portal),errors=[];page.on('pageerror',error=>errors.push(error.message));
       const dialog=page.getByRole('dialog',{name:'Wattzun',exact:true});

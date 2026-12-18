@@ -9,7 +9,7 @@ import { isCreditexCertificateType } from "@/lib/creditex-certificate-types";
 import { creditexJobSubmissionSummary, deriveCreditexJobLifecycle, type CreditexJobSubmissionPacket } from "@/lib/creditex-job-lifecycle";
 import { creditexIntentOpenCorrectionSql } from "@/lib/creditex-job-lifecycle-sql";
 import { SUBMISSION_PACKETS_SQL, FIELD_PROGRESS_SQL, WORK_PACK_PROGRESS_SQL, CREDITEX_AUDIT_SQL, TRADE_REVIEW_SQL, CREDITEX_PAYOUT_SQL, CREDITEX_CASE_CORRECTION_SQL } from "@/lib/creditex-job-lifecycle-projection";
-import { loadCreditexAuditSummaries } from "@/lib/creditex-job-audit-server";
+import { loadCreditexAuditSummaries, loadCreditexAuditWorklist, type CreditexJobAuditActor } from "@/lib/creditex-job-audit-server";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -163,7 +163,17 @@ export async function GET(request: Request) {
     const search = String(url.searchParams.get("search") || "").trim().slice(0, 120);
     const searchLike = creditexQueueLike(search);
     const { filterSql, filterBindings, sortSql, sort, sortDirection, certificateType, mode } = creditexJobIntentFilters(url.searchParams);
-    const accessSql = mode === "corrections" ? CORRECTIONS_ACCESS_SQL : "";
+    const stage = url.searchParams.get("audit");
+    if (stage !== null && (url.searchParams.getAll("audit").length !== 1 || (stage !== "awaiting" && stage !== "completed") || mode === "corrections" || view === "bin")) {
+      return json({ ok: false, error: "Choose a valid audit filter." }, 400);
+    }
+    const actor: CreditexJobAuditActor = {
+      kind: "compliance", uid: access.uid, memberId: access.membershipId, name: access.displayName,
+      role: access.role, organisationId: access.organisationId,
+    };
+    // Filter the same authorised activities counted on Home before sorting or paginating.
+    const workload = stage ? await loadCreditexAuditWorklist(database, actor, stage) : null;
+    const accessSql = workload ? "AND intent.id IN (SELECT value FROM json_each(?))" : mode === "corrections" ? CORRECTIONS_ACCESS_SQL : "";
     const requestedPage = Math.max(
       1,
       Math.min(10_000, Number.parseInt(url.searchParams.get("page") || "1", 10) || 1),
@@ -173,7 +183,7 @@ export async function GET(request: Request) {
       status,
       search,
       searchLike,
-    ), ...filterBindings, ...(mode === "corrections" ? [CREDITEX_PARTNER_ORGANISATION_CODE, access.membershipId, access.uid] : [])];
+    ), ...filterBindings, ...(workload ? [JSON.stringify(workload.map(item => item.intentId))] : mode === "corrections" ? [CREDITEX_PARTNER_ORGANISATION_CODE, access.membershipId, access.uid] : [])];
     const count = await database.prepare(`SELECT count(*) total
       ${QUEUE_JOINS}
       ${QUEUE_WHERE}
@@ -265,10 +275,8 @@ export async function GET(request: Request) {
         (page - 1) * PAGE_SIZE,
       )
       .all<Record<string, unknown>>();
-    const auditSummaries = new Map((await loadCreditexAuditSummaries(database, {
-      kind: 'compliance', uid: access.uid, memberId: access.membershipId, name: access.displayName,
-      role: access.role, organisationId: access.organisationId,
-    }, rows.results.map(row => String(row.id)))).map(summary => [summary.intentId, summary]));
+    const summaries = workload ?? await loadCreditexAuditSummaries(database, actor, rows.results.map(row => String(row.id)));
+    const auditSummaries = new Map(summaries.map(summary => [summary.intentId, summary]));
     return json({
       ok: true,
       status,

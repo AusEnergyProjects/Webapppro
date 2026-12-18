@@ -80,3 +80,22 @@
 @media (max-width: 350px) {
   .header .brand :global(.tlink-brand) > span { display: none; }
 }
+
+.search { position:relative; }
+.search input { min-width:0; }
+.results {
+  position:absolute; z-index:2; left:0; right:0; top:calc(100% + 6px); max-height:min(50dvh, 360px);
+  overflow:auto; overscroll-behavior:contain; padding:5px; border-radius:10px;
+  background:var(--portal-soft); color:var(--portal-ink); border:1px solid var(--portal-line-strong);
+  box-shadow:0 10px 24px #061b3340;
+}
+.header .results button, .header .results p {
+  width:100%; display:flex; justify-content:space-between; align-items:center; min-height:42px; padding:9px 12px; margin:0;
+  background:transparent; color:var(--portal-ink); font-size:14px; white-space:normal; overflow-wrap:anywhere; text-align:left;
+}
+.header .results > button { color:var(--portal-green-dark); border-top:1px solid var(--portal-line); }
+.header .results button:is(:hover, :focus-visible, [aria-selected="true"]) {
+  background:var(--portal-raised); color:var(--portal-ink); outline:2px solid var(--portal-green-dark); outline-offset:-2px;
+}
+
+.identity { display:grid; gap:4px; padding:8px; color:#fff; font-size:13px; overflow-wrap:anywhere; }

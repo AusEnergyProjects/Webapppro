@@ -1597,21 +1597,19 @@
 }
 
 .tradeCalculatorSurface {
-  --pilot-canvas: var(--portal-background, #020b18);
-  --pilot-surface: var(--portal-surface, #071b2a);
-  --pilot-surface-raised: var(--portal-raised, #0b2635);
-  --pilot-surface-soft: var(--portal-soft, #0d3140);
-  --pilot-line: var(--portal-line, rgba(108, 207, 192, 0.2));
-  --pilot-line-strong: var(--portal-line-strong, rgba(108, 220, 199, 0.36));
-  --pilot-ink: var(--portal-ink, #f4fbff);
-  --pilot-text: var(--portal-text, #d7e7eb);
-  --pilot-muted: var(--portal-muted, #94acb5);
-  --pilot-teal: var(--portal-green-dark, #20cbb8);
-  --pilot-green: var(--portal-green, #18b889);
-  --pilot-gold: var(--portal-warning-ink, #d6b46d);
+  --pilot-surface: var(--trade-surface, #071b2a);
+  --pilot-surface-raised: var(--trade-surface-soft, #0b2635);
+  --pilot-line: var(--trade-line, #36575c);
+  --pilot-line-strong: var(--trade-line, #507779);
+  --pilot-ink: var(--trade-ink, #f4fbff);
+  --pilot-text: var(--trade-ink, #d7e7eb);
+  --pilot-muted: var(--trade-muted, #b2c7cf);
+  --pilot-teal: var(--trade-accent-readable, #20cbb8);
   min-width: 0;
   border-radius: 0.9rem;
   color: var(--pilot-text);
+  background: var(--pilot-surface);
+  padding: 0.875rem;
 }
 
 .allProgramCalculator {
@@ -1637,7 +1635,7 @@
   height: 34px;
   border: 1px solid var(--pilot-line-strong);
   border-radius: 0.45rem;
-  background: var(--portal-input, #061724);
+  background: var(--portal-input, var(--trade-field, #061724));
   color: var(--pilot-ink);
   padding: 0.32rem 0.5rem;
   font: inherit;
@@ -1658,6 +1656,7 @@
 .methodBrowser > header,
 .estimateResult > header {
   display: flex;
+  flex-wrap: wrap;
   align-items: start;
   justify-content: space-between;
   gap: 0.8rem;
@@ -1689,30 +1688,31 @@
 
 .stcEstimator > header > strong {
   flex: 0 0 auto;
-  border: 1px solid rgba(214, 180, 109, 0.35);
+  max-width: 100%;
+  border: 1px solid var(--portal-warning-line, #857043);
   border-radius: 999px;
-  background: rgba(140, 91, 10, 0.24);
-  color: #f0cf82;
+  background: var(--portal-warning-bg, #fff8e5);
+  color: var(--portal-warning-ink, #795818);
   padding: 0.3rem 0.52rem;
-  font-size: 0.65rem;
+  font-size: 0.8rem;
 }
 
 .registryStatus {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.7rem;
   margin-top: 0.75rem;
-  border: 1px solid rgba(32, 203, 184, 0.28);
+  border: 1px solid var(--pilot-line);
   border-radius: 0.6rem;
-  background: rgba(5, 37, 49, 0.76);
+  background: var(--pilot-surface);
   padding: 0.58rem 0.65rem;
 }
 
 .registryStatus[data-status="stale"],
 .registryStatus[data-status="unavailable"] {
-  border-color: rgba(235, 164, 76, 0.42);
-  background: rgba(78, 48, 12, 0.3);
+  border-inline-start: 4px solid #d99529;
 }
 
 .registryStatus > div {
@@ -1723,24 +1723,23 @@
 .registryStatus span,
 .registryStatus small {
   color: var(--pilot-muted);
-  font-size: 0.64rem;
+  font-size: 0.8125rem;
 }
 
 .registryStatus strong {
   color: var(--pilot-ink);
-  font-size: 0.76rem;
-  text-transform: capitalize;
+  font-size: 0.875rem;
 }
 
 .registryStatus button {
   flex: 0 0 auto;
   border: 1px solid var(--pilot-line-strong);
   border-radius: 0.45rem;
-  background: #0a2634;
+  background: var(--pilot-surface-raised);
   color: var(--pilot-ink);
   padding: 0.38rem 0.55rem;
   font: inherit;
-  font-size: 0.66rem;
+  font-size: 0.8125rem;
   font-weight: 800;
   cursor: pointer;
 }
@@ -1774,7 +1773,7 @@
   height: 34px;
   border: 1px solid var(--pilot-line-strong);
   border-radius: 0.45rem;
-  background: var(--portal-input, #061724);
+  background: var(--portal-input, var(--trade-field, #061724));
   color: var(--pilot-ink);
   padding: 0.32rem 0.5rem;
   font: inherit;
@@ -1800,16 +1799,16 @@
   gap: 0.45rem 0.55rem;
   min-width: 0;
   margin: 0;
-  border: 1px solid rgba(32, 203, 184, 0.26);
+  border: 1px solid var(--pilot-line);
   border-radius: 0.58rem;
-  background: rgba(5, 37, 49, 0.54);
-  padding: 0.55rem;
+  background: var(--pilot-surface);
+  padding: 0.75rem;
 }
 
 .officialProductPicker legend {
   color: var(--pilot-teal);
   padding: 0 0.25rem;
-  font-size: 0.67rem;
+  font-size: 0.875rem;
   font-weight: 850;
 }
 
@@ -1841,54 +1840,73 @@
 .officialProductPicker > small {
   grid-column: 1 / -1;
   color: var(--pilot-muted);
-  font-size: 0.62rem;
-  line-height: 1.35;
+  font-size: 0.8125rem;
+  line-height: 1.45;
 }
 
-.officialProductPicker > .productRegistryError {
-  color: #ffd0d0;
+.officialProductPicker > div:has(.productRegistryError) {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  align-items: center;
+}
+
+.officialProductPicker .productRegistryError {
+  color: var(--portal-error-ink, #983b35);
+  background: var(--portal-error-bg, #fff1f0);
+  padding: .45rem .55rem;
+  border-radius: .45rem;
+  font-size: .8125rem;
+  line-height: 1.45;
 }
 
 .officialProductPicker > .productRegistryNotice {
-  border: 1px solid rgba(244, 192, 87, 0.42);
+  border: 1px solid var(--portal-warning-line, #e2d09d);
   border-radius: 0.45rem;
-  background: rgba(98, 70, 9, 0.28);
-  color: #ffe5a6;
+  background: var(--portal-warning-bg, #fff8e5);
+  color: var(--portal-warning-ink, #795818);
   padding: 0.45rem 0.55rem;
 }
 
+.allProgramCalculator > details button,
 .estimatorForm button {
-  min-height: 34px;
+  min-height: 44px;
   align-self: end;
-  border: 1px solid rgba(126, 231, 210, 0.36);
+  border: 1px solid transparent;
   border-radius: 0.45rem;
-  background: linear-gradient(135deg, #0e9f68, #18bd78);
-  color: #fff;
+  background: var(--portal-green-dark, var(--trade-accent, #06724f));
+  color: var(--portal-button-ink, #fff);
   padding: 0.42rem 0.7rem;
   font: inherit;
-  font-size: 0.72rem;
-  font-weight: 850;
+  font-size: 0.875rem;
+  font-weight: 700;
   cursor: pointer;
 }
 
+.allProgramCalculator > details button:disabled,
 .estimatorForm button:disabled {
   cursor: wait;
-  opacity: 0.55;
+  background: var(--pilot-surface);
+  color: var(--pilot-muted);
+  border-color: var(--pilot-line);
 }
 
+.estimatorForm > .error,
 .stcEstimator > .error {
   margin-top: 0.7rem;
-  border-color: rgba(235, 119, 119, 0.38);
-  background: rgba(105, 25, 33, 0.38);
-  color: #ffd9d9;
-  font-size: 0.72rem;
+  border-color: var(--portal-error-line, #e7b5b0);
+  background: var(--portal-error-bg, #fff1f0);
+  color: var(--portal-error-ink, #983b35);
+  font-size: .875rem;
 }
 
 .estimateResult {
   margin-top: 0.8rem;
-  border: 1px solid rgba(32, 203, 184, 0.32);
+  border: 1px solid var(--pilot-line-strong);
   border-radius: 0.7rem;
-  background: #061d2b;
+  background: var(--pilot-surface);
+  color: var(--pilot-text);
   padding: 0.75rem;
 }
 
@@ -1901,10 +1919,10 @@
 
 .estimateResult > header b {
   border-radius: 999px;
-  background: rgba(214, 180, 109, 0.18);
-  color: #f0cf82;
+  background: var(--portal-selected-bg, #e6f3ef);
+  color: var(--portal-selected-ink, #145744);
   padding: 0.26rem 0.48rem;
-  font-size: 0.64rem;
+  font-size: 0.8125rem;
 }
 
 .estimateResolution {
@@ -1914,7 +1932,7 @@
   border-top: 1px solid var(--pilot-line);
   padding-top: 0.55rem;
   color: var(--pilot-muted);
-  font-size: 0.68rem;
+  font-size: 0.8125rem;
 }
 
 .estimateResolution strong {
@@ -1929,7 +1947,7 @@
   padding: 1rem;
   border: 1px solid var(--pilot-line-strong, #20cbb852);
   border-radius: 0.6rem;
-  background: color-mix(in srgb, var(--pilot-teal, #20cbb8) 8%, transparent);
+  background: var(--pilot-surface-raised);
 }
 
 .certificateQuoteAmount { display: grid; align-content: start; gap: 0.3rem; }
@@ -1966,7 +1984,7 @@
   align-items: center;
   border-top: 1px solid var(--pilot-line);
   padding: 0.42rem 0;
-  font-size: 0.68rem;
+  font-size: 0.8125rem;
 }
 
 .estimateResult li strong,
@@ -1987,11 +2005,12 @@
 
 .estimateResult > p {
   margin: 0.55rem 0 0;
-  font-size: 0.68rem;
+  font-size: 0.8125rem;
 }
 
 .estimateResult > footer {
   display: flex;
+  flex-wrap: wrap;
   min-width: 0;
   align-items: center;
   justify-content: space-between;
@@ -2001,17 +2020,16 @@
 
 .estimateResult a,
 .sourceWindows a {
-  color: var(--portal-green-dark, #8af0d8);
-  font-size: 0.68rem;
+  color: var(--pilot-teal);
+  font-size: 0.8125rem;
   font-weight: 800;
 }
 
 .estimateResult code {
-  overflow: hidden;
+  min-width: 0;
   color: var(--pilot-muted);
-  font-size: 0.62rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
 }
 
 .methodBrowser > header {

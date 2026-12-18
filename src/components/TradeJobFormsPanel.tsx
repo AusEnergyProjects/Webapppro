@@ -17,7 +17,7 @@ type Field = BusinessFormField;
 const sameAnswers = (left: Record<string, string | boolean>, right: Record<string, string | boolean>) => Object.keys(left).length === Object.keys(right).length && Object.entries(left).every(([key, value]) => right[key] === value);
 type Template = { key: string; version: number; name: string; jurisdiction: string; description: string; guidance: string; fieldCount: number };
 type FormRecord = { id: string; templateKey: string; templateVersion: number; templateName: string; jurisdiction: string; template: { guidance: string; fields: Field[] }; answers: Record<string, string | boolean>; status: string; revision: number; ready: boolean; missing: string[]; completedAt: string; amendmentNumber?: number; amendedAt?: string };
-type Result = { ok?: boolean; jobProgress?: { pending?: boolean }; protectedJob?: boolean; serviceCategory?: string; templates?: Template[]; forms?: FormRecord[]; error?: string };
+type Result = { businessReportRecipient?: string; delivery?: { status: string; message: string }; ok?: boolean; jobProgress?: { pending?: boolean }; protectedJob?: boolean; serviceCategory?: string; templates?: Template[]; forms?: FormRecord[]; error?: string };
 
 export function TradeJobFormsPanel({ loadBusiness = true, loadSafety = true, target, onCloseLibrary, page, user, workOrderId, readOnly = false, canManageSafetyDelivery = false, libraryOpen: controlledLibraryOpen, onLibraryOpenChange, onChanged }: { loadBusiness?: boolean; loadSafety?: boolean; target?: string; onCloseLibrary?: () => void; page?: "safety" | "business" | "library"; user: User; workOrderId: string; readOnly?: boolean; canManageSafetyDelivery?: boolean; libraryOpen?: boolean; onLibraryOpenChange?: (open: boolean) => void; onChanged?: () => Promise<void> }) {
   const fetch = useTradeBusinessFetch();
@@ -29,10 +29,11 @@ export function TradeJobFormsPanel({ loadBusiness = true, loadSafety = true, tar
   const attachmentInFlight = useRef(false);
   const [libraryOpen, setLibraryOpen] = useState<boolean>();
 
+  const includeReportRecipient = canManageSafetyDelivery && page === "business";
   const request = useCallback(async (method: "GET" | "POST" | "PATCH" = "GET", body?: Record<string, unknown>) => {
-    if (readOnly && method !== "GET" && !(canManageSafetyDelivery && body?.action === "revise")) throw new Error("These field forms are view only.");
+    if (readOnly && method !== "GET" && !(canManageSafetyDelivery && (body?.action === "revise" || body?.action === "email_revision"))) throw new Error("These field forms are view only.");
     const token = await user.getIdToken();
-    const response = await fetch(method === "GET" ? `/api/trade-job-forms?workOrderId=${encodeURIComponent(workOrderId)}` : "/api/trade-job-forms", {
+    const response = await fetch(method === "GET" ? `/api/trade-job-forms?workOrderId=${encodeURIComponent(workOrderId)}${includeReportRecipient ? "&includeReportRecipient=1" : ""}` : "/api/trade-job-forms", {
       method,
       headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
       body: body ? JSON.stringify({ ...body, workOrderId }) : undefined,
@@ -42,7 +43,7 @@ export function TradeJobFormsPanel({ loadBusiness = true, loadSafety = true, tar
     if (!response.ok) throw new Error(next.error || "The field forms could not be loaded.");
     setResult(next);
     return next;
-  }, [canManageSafetyDelivery, fetch, readOnly, user, workOrderId]);
+  }, [canManageSafetyDelivery, includeReportRecipient, fetch, readOnly, user, workOrderId]);
 
   useEffect(() => {
     if (!loadBusiness) return;
@@ -129,13 +130,25 @@ export function TradeJobFormsPanel({ loadBusiness = true, loadSafety = true, tar
     finally { setBusy(""); }
   }
 
+  async function retryEmail(form: FormRecord) {
+    if (!result.businessReportRecipient || !form.amendmentNumber || busy) return;
+    if (!window.confirm(`Send V${form.amendmentNumber + 1} to ${result.businessReportRecipient}? A previously accepted email will not be sent again.`)) return;
+    setBusy("email"); setStatus("Checking delivery...");
+    try {
+      const next = await request("PATCH", { action: "email_revision", formKey: "business:" + form.id,
+        version: form.amendmentNumber, expectedRecipientEmail: result.businessReportRecipient });
+      setStatus(next.delivery?.message || "Delivery is unconfirmed. Check sent mail.");
+    } catch (error) { setStatus(error instanceof Error ? error.message : "Check sent mail before trying again."); }
+    finally { setBusy(""); }
+  }
+
   async function save(formId: string, baseRevision: number, answers: Record<string, string | boolean>, complete: boolean, version?: number) {
     if (readOnly && !(canManageSafetyDelivery && version !== undefined)) return null;
     setBusy(`save:${formId}`); setStatus(complete ? "Checking and completing the field form..." : "Saving the field form...");
     try { const next = await request("PATCH", version !== undefined
-      ? { action: "revise", formKey: "business:" + formId, version, answers }
-      : { formId, baseRevision, answers, complete });
-      await acknowledgeSave(next, version !== undefined ? "Revision saved. The new PDF is available." : complete ? "Field form completed." : "Field form saved."); return next.forms?.find(form => form.id === formId) ?? null; }
+      ? { action: "revise", formKey: "business:" + formId, version, answers, expectedRecipientEmail: result.businessReportRecipient }
+      : { formId, baseRevision, answers, complete, ...(includeReportRecipient ? { includeReportRecipient: true } : {}) });
+      await acknowledgeSave(next, version !== undefined ? `V${version + 2} saved. ${next.delivery?.message || "Check sent mail to confirm delivery."}` : complete ? "Field form completed." : "Field form saved."); return next.forms?.find(form => form.id === formId) ?? null; }
     catch (error) { setStatus(error instanceof Error ? error.message : "The field form could not be saved."); return null; }
     finally { setBusy(""); }
   }
@@ -153,7 +166,7 @@ export function TradeJobFormsPanel({ loadBusiness = true, loadSafety = true, tar
         {result.forms?.map(form => <div key={form.id} hidden={Boolean(target && target !== "business:" + form.id)}>
           <JobForm userUid={user.uid} onReload={reloadForm} form={form} workOrderId={workOrderId}
             focused={target === "business:" + form.id} disabled={Boolean(busy)} readOnly={readOnly}
-            canRevise={canManageSafetyDelivery} onDownload={version => void download(form, version)} onSave={save} />
+            canRevise={canManageSafetyDelivery} recipient={result.businessReportRecipient} onEmail={() => void retryEmail(form)} onDownload={version => void download(form, version)} onSave={save} />
         </div>)}
       </section>
     </div>
@@ -170,7 +183,7 @@ export function TradeJobFormsPanel({ loadBusiness = true, loadSafety = true, tar
   </div>;
 }
 
-function JobForm({ canRevise, onDownload, focused, form, userUid, workOrderId, disabled, readOnly, onSave, onReload }: { canRevise: boolean; focused: boolean; onDownload: (version: number) => void; form: FormRecord; userUid: string; workOrderId: string; disabled: boolean; readOnly: boolean; onSave: (id: string, revision: number, answers: Record<string, string | boolean>, complete: boolean, version?: number) => Promise<FormRecord | null>; onReload: (formId: string) => Promise<FormRecord | null> }) {
+function JobForm({ canRevise, recipient, onEmail, onDownload, focused, form, userUid, workOrderId, disabled, readOnly, onSave, onReload }: { canRevise: boolean; recipient?: string; onEmail: () => void; focused: boolean; onDownload: (version: number) => void; form: FormRecord; userUid: string; workOrderId: string; disabled: boolean; readOnly: boolean; onSave: (id: string, revision: number, answers: Record<string, string | boolean>, complete: boolean, version?: number) => Promise<FormRecord | null>; onReload: (formId: string) => Promise<FormRecord | null> }) {
   const [answers, setAnswers] = useState<Record<string, string | boolean>>(form.answers || {});
   const business = useTradeBusiness();
   const scopeId = business?.ownerUid;
@@ -238,13 +251,18 @@ function JobForm({ canRevise, onDownload, focused, form, userUid, workOrderId, d
         {Array.from({ length: form.amendmentNumber || 0 }, (_, index) => <button type="button" key={index}
           disabled={disabled} onClick={() => onDownload(index)}>V{index + 1}</button>)}
       </details>}
-      {canRevise && !revising && <button type="button" disabled={disabled} onClick={() => setRevising(true)}>Edit completed form</button>}
+      {canRevise && !recipient && <small>Check your report access and the customer email before issuing a revision.</small>}
+      {canRevise && !revising && <button type="button" disabled={disabled || !recipient} onClick={() => setRevising(true)}>Edit completed form</button>}
+      {canRevise && !revising && recipient && Boolean(form.amendmentNumber) && <button type="button" disabled={disabled} onClick={onEmail}>Retry email</button>}
       {revising && <button type="button" disabled={disabled} onClick={() => {
         answerRef.current = saved.current.answers; setAnswers(saved.current.answers); setRevising(false);
       }}>Cancel changes</button>}
     </div>}<p>{form.template.guidance}</p>{assistantUpdate && <p role="status">{assistantUpdate} <button type="button" disabled={disabled} onClick={() => { void loadAssistantAnswers(); }}>Load saved answers</button></p>}{pages.length > 1 && <nav aria-label="Form pages">{pages.map((item, index) => <button type="button" key={item.key} aria-current={page === item ? 'step' : undefined} onClick={() => setPageIndex(index)}>{index + 1}. {item.title}</button>)}</nav>}<h5>{page?.title}</h5><form onSubmit={(event) => submit(event, false)}>{(page?.fields || []).map((field) => <label className={field.type === "textarea" ? "wide" : ""} key={field.key}>{field.type === "checkbox" ? <><input type="checkbox" required={field.required} checked={answers[field.key] === true} disabled={locked} onChange={(event) => change(field.key, event.target.checked)} /><span>{field.label}{field.required ? " *" : ""}</span></> : <><span>{field.label}{field.required ? " *" : ""}</span>{field.type === "textarea" ? <textarea rows={3} required={field.required} maxLength={field.maxLength || 1200} value={String(answers[field.key] || "")} disabled={locked} onChange={(event) => change(field.key, event.target.value)} /> : field.type === "select" ? <select required={field.required} value={String(answers[field.key] || "")} disabled={locked} onChange={(event) => change(field.key, event.target.value)}><option value="">Choose one</option>{(field.options || []).map((option) => <option key={option}>{option}</option>)}</select> : <input type={field.type === "date" ? "date" : "text"} required={field.required} maxLength={field.maxLength || 240} value={String(answers[field.key] || "")} disabled={locked} onChange={(event) => change(field.key, event.target.value)} />}</>}</label>)}
-      {revising && canRevise && <button type="button" disabled={disabled || sameAnswers(answers, form.answers)}
-        onClick={() => void revise()}>Save revision and create PDF</button>}
+      {revising && canRevise && <div className="crm-job-form-actions">
+        {recipient && <small>Send the revised PDF to {recipient}</small>}
+        <button type="button" disabled={disabled || !recipient || sameAnswers(answers, form.answers)}
+          onClick={() => void revise()}>Save V{(form.amendmentNumber || 0) + 2} and email PDF</button>
+      </div>}
       {!readOnly && form.status !== "complete" && <div className="crm-job-form-actions"><WattzunFormAssistButton userUid={userUid} formKind="job_form" jobId={workOrderId} disabled={disabled} beforeOpen={async () => sameAnswers(answerRef.current, saved.current.answers) || await saveAnswers(false) ? form.id : null} /><button disabled={disabled} formNoValidate>Save draft</button><button className="complete" type="button" disabled={disabled} onClick={(event) => { const parent = event.currentTarget.closest("form"); if (parent?.reportValidity()) void completeForm(); }}>Check and complete</button></div>}
     </form>{open && <WorkTimeStatus />}</div>
   </details>;

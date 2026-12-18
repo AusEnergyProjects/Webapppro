@@ -91,6 +91,7 @@ test('all production costumes retain original face/feet anchors without warping 
       const hero = tools.locator('header span[aria-hidden="true"]');
       const launcher = page.getByRole('button', {name:'Open Wattzun AI chat',exact:true}).locator('span[aria-hidden="true"]');
       await hero.waitFor();
+      await tools.getByText('Pick his hat or costume', { exact: true }).click();
       const baseline = await Promise.all([geometry(page, hero, 'none'), geometry(page, launcher, 'none')]);
       for (const id of hats) {
         const preview = id === 'none' ? tools.getByRole('button', {name:'None',exact:true}) : tools.locator('button').filter({has:page.locator(`[data-wattzun-hat="${id}"]`)});

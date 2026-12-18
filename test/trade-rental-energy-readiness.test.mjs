@@ -183,7 +183,7 @@ function loadRoute(fixture, permissions = {}, reportApi = {}, runtime = {}) {
     "@/lib/trade-rental-evidence.mjs": evidence,
     "@/lib/trade-rental-credentials": credentials,
     "@/lib/trade-rental-schema-guards": { ensureTradeRentalSchemaGuards: async () => {} },
-    "@/lib/trade-rental-correction-drafts": { latestRentalCorrection: async () => null,
+    "@/lib/trade-rental-correction-drafts": { latestRentalCorrection: async () => runtime.correction || null,
       rentalAssessmentTables: () => ({ inspections: 'trade_rental_inspections', modules: 'trade_rental_inspection_modules',
         items: 'trade_rental_inspection_items', findings: 'trade_rental_findings', evidence: 'trade_rental_evidence_links', events: 'trade_rental_inspection_events' }) },
     "@/lib/bounded-json-request": { BoundedJsonRequestError: class extends Error {}, readBoundedJsonRequest: (request) => request.json() },
@@ -1462,6 +1462,74 @@ test('delivery review permission is limited to the owner with report permission 
       assert.deepEqual(payload.deliveryReview, permissions.canRunReports === false ? null : review);
     } finally { f.sql.close(); }
   }
+});
+
+test('rental V2 and V3 send the issued report during finalisation, with the source inspection and confirmed customer', async t => {
+  for (const version of [2,3]) {
+    const f = databaseFixture(); t.after(() => f.sql.close());
+    const correction = { ...f.sql.prepare("SELECT * FROM trade_rental_inspections").get(),
+      id:'correction-'+version, source_inspection_id:'inspection', source_report_id:'report-'+(version-1), revision:5, status:'in_progress' };
+    const recipient = 'client@example.test', reportId = 'report-'+version;
+    const calls = [], lifetime = [];
+    const route = loadRoute(f, {}, {
+      issueRentalAssessmentCorrection: async ({ correctionId, expectedRevision }) => {
+        calls.push(['issue', correctionId, expectedRevision]);
+        correction.status='issued'; correction.issued_report_id=reportId; correction.revision++;
+        return { reportId };
+      },
+    }, {
+      correction, waitUntil: promise => { lifetime.push(promise); promise.catch(()=>{}); },
+      reconcileTradeFormJobProgress: async () => assert.fail('A revision must not complete the job twice'),
+      emailApi: {
+        rentalReportDeliveryRecipient: async () => ({email:recipient}),
+        emailRentalAssessmentReport: async input => {
+          calls.push(['send', input.inspectionId, input.reportId, input.expectedRecipientEmail]);
+          return {status:version === 2 ? 'accepted' : 'failed', reportId, message:'Provider result'};
+        },
+      },
+    });
+    const issue = { action:'issue_report', expectedInspectionRevision:5, correctionId:correction.id, expectedRecipientEmail:recipient };
+    for (const stale of [{expectedRecipientEmail:''}, {expectedRecipientEmail:'changed@example.test'}, {correctionId:'older'}])
+      assert.equal((await post(route, {...issue, ...stale})).status,409);
+    assert.deepEqual(calls,[]);
+    const result = await post(route,issue);
+    assert.equal(result.status,200);
+    assert.equal(await lifetime.at(-1),result);
+    const payload = await result.json();
+    assert.equal(payload.issuedReport.reportId,reportId);
+    assert.equal(payload.reportDelivery.status,version === 2 ? 'accepted' : 'failed');
+    assert.deepEqual(calls,[['issue',correction.id,5],['send','inspection',reportId,recipient]]);
+  }
+});
+
+test('a held rental correction emails only its latest PDF when the owner approves', async t => {
+  const f = databaseFixture(); t.after(() => f.sql.close());
+  const correction = { ...f.sql.prepare("SELECT * FROM trade_rental_inspections").get(),
+    id:'correction', source_inspection_id:'inspection', source_report_id:'source-report', revision:5, status:'in_progress' };
+  const recipient = 'client@example.test', reportId = 'new-report', calls = [];
+  let held = true;
+  const route = loadRoute(f, {isOwner:true,actorUid:'owner'}, {
+    issueRentalAssessmentCorrection: async () => {
+      correction.status='issued'; correction.issued_report_id=reportId; correction.revision++;
+      return { reportId };
+    },
+  }, {
+    correction, emailApi: {
+      rentalReportDeliveryRecipient: async () => ({email:recipient}),
+      rentalReportDeliveryReview: async () => ({ status:held?'held':'released' }),
+      setRentalReportDeliveryReview: async input => { calls.push(['release',input.inspectionId,input.expectedInspectionRevision]);held = input.hold; },
+      emailRentalAssessmentReport: async input => {
+        calls.push(['send', input.inspectionId, input.reportId, input.expectedRecipientEmail]);
+        return {status:'accepted', reportId};
+      },
+    },
+  });
+  assert.equal((await post(route,{action:'issue_report',expectedInspectionRevision:5,correctionId:correction.id})).status,200);
+  const approve = {action:'set_report_delivery_review',expectedInspectionRevision:6,hold:false,reportId,expectedRecipientEmail:recipient};
+  assert.equal((await post(route,{...approve,reportId:'source-report'})).status,409);
+  assert.deepEqual(calls,[]);
+  assert.equal((await post(route,approve)).status,200);
+  assert.deepEqual(calls,[['release','inspection',1],['send','inspection',reportId,recipient]]);
 });
 
 test('delivery review hold and release use the owner identity and current inspection without changing assessment answers', async () => {

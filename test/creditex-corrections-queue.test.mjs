@@ -16,7 +16,7 @@ const schema = migratedDataforceSqlite().sqlite;
 const NOW = '2026-10-02T01:00:00.000Z';
 const SHA = 'a'.repeat(64);
 
-function loadRoute(sqlite, access = {}) {
+function loadRoute(sqlite, access = {}, worklist) {
   const queries = [];
   const database = { prepare(sql) { return { bind(...values) {
     queries.push({ sql, values });
@@ -32,13 +32,13 @@ function loadRoute(sqlite, access = {}) {
     '@/lib/creditex-job-lifecycle': lifecycle,
     '@/lib/creditex-job-lifecycle-sql': lifecycleSql,
     '@/lib/creditex-job-lifecycle-projection': projection,
-    '@/lib/creditex-job-audit-server': { loadCreditexAuditSummaries: async () => [] },
+    '@/lib/creditex-job-audit-server': { loadCreditexAuditSummaries: async () => [], loadCreditexAuditWorklist: worklist },
   };
   const exported = {};
   new Function('require', 'exports', routeCode)(key => { assert.ok(key in dependencies, key); return dependencies[key]; }, exported);
-  return { queries, async get(params = {}) {
+  return { queries, async get(params = {}, status = 200) {
     const response = await exported.GET(new Request(`https://example.test/api/creditex/job-intents?${new URLSearchParams(params)}`));
-    const body = await response.json(); assert.equal(response.status, 200, JSON.stringify(body)); return body;
+    const body = await response.json(); assert.equal(response.status, status, JSON.stringify(body)); return body;
   } };
 }
 
@@ -143,3 +143,22 @@ test('unknown queue modes fail closed', () => {
 });
 
 test.after(() => schema.close());
+
+test("Home worklist filters run before pagination and cannot be combined with deleted or correction records", async t => {
+  const f = fixture(t);
+  const worklist=[];
+  for(let i=0;i<70;i++) {
+    f.job('audit-'+i);
+    if(i>=15)worklist.push({intentId:'intent-audit-'+i, auditCompleted:true, correctionRequired:false});
+  }
+  const route=loadRoute(f.sqlite,{},async (_db,member,stage)=>{
+    assert.equal(member.memberId,"member");
+    return stage==="completed" ? worklist : [];
+  });
+  const result=await route.get({audit:"completed",page:"2"});
+  assert.equal(result.total,55);
+  assert.equal(result.items.length,5);
+  assert.ok(result.items.every(item=>item.auditCompleted));
+  assert.equal((await route.get({audit:"awaiting"})).total,0);
+  for(const request of [{audit:"completed",view:"bin"},{audit:"completed",mode:"corrections"},{audit:"other"}])await route.get(request,400);
+});

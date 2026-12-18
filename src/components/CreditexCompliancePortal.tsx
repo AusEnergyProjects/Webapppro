@@ -55,7 +55,7 @@ import { TLinkPortalSwitcher } from "./TLinkPortalSwitcher";
 import { CreditexHomeDashboard } from "./CreditexHomeDashboard";
 const CreditexCustomerDirectory = dynamic(() => import("./CreditexCustomerDirectory").then((module) => module.CreditexCustomerDirectory), { loading: (props) => <PortalWorkspaceLoading {...props} message="Opening customers..." /> });
 import { CreditexNotifications } from './CreditexNotifications';
-import { hasCreditexPermission, type CreditexPermission } from '@/lib/creditex-permissions';
+import { hasCreditexPermission, resolveCreditexPermissions, type CreditexPermission } from '@/lib/creditex-permissions';
 import { CreditexGemsCountReview } from './CreditexGemsCountReview';
 import { GEMS_CONTINUATION_TIMEOUT_MS } from "@/lib/creditex-official-product-registry";
 import { GEMS_REVIEW_ENDPOINT, GEMS_REVIEW_TIMEOUT_MS } from "@/lib/creditex-gems-count-review";
@@ -65,10 +65,17 @@ const CreditexAllProgramCalculator = dynamic(() => import('./CreditexAllProgramC
 const CreditexJobAuditDesk = dynamic(() => import('./CreditexJobAuditDesk').then(module => module.CreditexJobAuditDesk));
 import styles from "./CreditexCompliancePortal.module.css";
 const WattzunToolsWorkspace = dynamic(() => import("./WattzunToolsWorkspace").then((module) => module.WattzunToolsWorkspace), { loading: (props) => <PortalWorkspaceLoading {...props} message="Opening Wattzun tools..." /> });
-import { creditexAuditFromSearch } from "@/lib/creditex-workspace-navigation";
+import { canOpenCreditexWorkspace, creditexWorkspaceFromSearch, creditexAuditFromSearch, type CreditexWorkspaceTab as WorkspaceTab } from "@/lib/creditex-workspace-navigation";
 
 type ComplianceRole = "admin" | "case_manager" | "reviewer" | "auditor";
-type WorkspaceTab = "home" | "connect" | "wattzun" | "tasks" | "settings" | "cases" | "operations" | "submissions" | "sources" | "forms" | "onboarding" | "compliance-questions" | "governance" | "team" | 'customers' | 'map' | 'calculator' | 'profile';
+function writeWorkspaceLocation(next: WorkspaceTab, intentId: string | null = null, replace = false) {
+  const params = new URLSearchParams({ workspace: next });
+  if (next === "cases" && intentId) params.set("intentId", intentId);
+  if (window.location.search === "?" + params && !window.location.hash) return;
+  const href = window.location.pathname + "?" + params;
+  if (replace) window.history.replaceState(window.history.state, "", href);
+  else window.history.pushState(window.history.state, "", href);
+}
 
 function WorkspaceIcon({ tab }: { tab: WorkspaceTab }) {
   const paths: Record<WorkspaceTab, string> = {
@@ -322,7 +329,7 @@ export function CreditexCompliancePortal() {
   const [tab, setTab] = useState<WorkspaceTab>("home");
   const rulesRequest = useRef<AbortController | null>(null);
   const [rulesState, setRulesState] = useState<"loading" | "ready" | "error">("loading");
-  const [jobSearch, setJobSearch] = useState({ query: "", nonce: 0 });
+  const [jobSearch, setJobSearch] = useState<{ query: string; nonce: number; audit?: "awaiting" | "completed" }>({ query: "", nonce: 0 });
   const [jobTarget, setJobTarget] = useState<string | null>(null);
   const [customerTarget, setCustomerTarget] = useState('');
   const [connectTarget, setConnectTarget] = useState({ peerId: '', intentId: '', nonce: 0 });
@@ -336,21 +343,19 @@ export function CreditexCompliancePortal() {
   const fieldFormDirty = useRef(false);
   const reportQuestionnaireDirty = useCallback((dirty: boolean) => { questionnaireDirty.current = dirty; }, []);
   const reportFieldFormDirty = useCallback((dirty: boolean) => { fieldFormDirty.current = dirty; }, []);
-  function permitted(permission: CreditexPermission) { return Boolean(session && hasCreditexPermission(session, permission)); }
+  const content = useRef<HTMLDivElement>(null);
+  const grants = new Set(session ? resolveCreditexPermissions(session.role, session.permissions) : []);
+  function permitted(permission: CreditexPermission) { return grants.has(permission); }
   function canAccessTab(next: WorkspaceTab) {
-    if (['home', 'profile', 'settings', 'wattzun'].includes(next)) return true;
-    if (next === 'connect') return permitted('customers') || permitted('messages');
-    if (next === 'map') return permitted('customers') || permitted('jobs');
-    if (next === 'calculator') return true;
-    if (next === "governance") return session?.role === "admin" && permitted("governance");
-    if (next === 'team') return permitted('team_details') || permitted('team_access');
-    if (next === 'forms') return permitted('jobs') || permitted('forms');
-    const permissions: Partial<Record<WorkspaceTab, CreditexPermission>> = { cases: 'jobs', operations: 'jobs', customers: 'customers', tasks: 'tasks', calculator: 'calculator', forms: 'forms', submissions: 'submissions', sources: 'governance', governance: 'governance', onboarding: 'governance', 'compliance-questions': 'forms', team: 'team_access' };
-    return Boolean(permissions[next] && permitted(permissions[next]));
+    return Boolean(session && canOpenCreditexWorkspace(next, session, permitted));
   }
-  function selectTab(next: typeof tab) {
+  function navigateVisibleTab(id: string) {
+    const match = visibleTabs.find(item => item.id === id);
+    return Boolean(match && selectTab(match.id));
+  }
+  function selectTab(next: WorkspaceTab, intentId: string | null = null, fromHistory = false) {
     if (!canAccessTab(next)) return false;
-    if (next === tab) return true;
+    if (next === tab && (next !== "cases" || jobTarget === intentId)) return true;
     if (callActive.current && !window.confirm("End the active customer call and leave Connect?")) return false;
     if (auditDirty.current && !window.confirm("Discard the unsaved audit answers?")) return false;
     if (questionnaireDirty.current && !window.confirm("Discard the unsaved changes to this questionnaire?")) return false;
@@ -360,13 +365,25 @@ export function CreditexCompliancePortal() {
     questionnaireDirty.current = false;
     fieldFormDirty.current = false;
     if (tab === "governance") rulesRequest.current?.abort();
+    if (!fromHistory) writeWorkspaceLocation(next, intentId);
+    if (next === "cases" && tab !== "cases") setJobSearch(current => ({ query: "", nonce: current.nonce + 1 }));
+    setJobTarget(next === "cases" ? intentId : null);
+    if (next !== "connect") setConnectTarget(current => ({ peerId: "", intentId: "", nonce: current.nonce }));
+    if (next !== "tasks") setTaskTarget("");
+    if (next !== "customers") setCustomerTarget("");
+    if (content.current) content.current.scrollTop = 0;
     setTab(next);
     return true;
   }
   function openJob(intentId: string) {
-    if (tab === 'cases' && auditDirty.current && !window.confirm('Discard the unsaved audit answers?')) return false;
-    if (!selectTab('cases')) return false;
-    auditDirty.current = false; setJobTarget(intentId); return true;
+    return selectTab("cases", intentId);
+  }
+  function searchJobs(query: string, audit?: 'awaiting' | 'completed') {
+    if (tab === "cases" && !jobTarget && auditDirty.current && !window.confirm("Discard the unsaved audit answers?")) return false;
+    if (!selectTab("cases")) return false;
+    auditDirty.current = false;
+    setJobSearch(current => ({ query, audit, nonce: current.nonce + 1 }));
+    return true;
   }
   function openContact(intentId: string) {
     if (tab === 'connect' && callActive.current && !window.confirm('End the active customer call and change customer?')) return false;
@@ -380,19 +397,6 @@ export function CreditexCompliancePortal() {
     if (!selectTab('connect')) return false;
     setConnectTarget(current => ({ peerId: target.peerId, intentId: '', nonce: current.nonce + 1 })); return true;
   }
-  const openLinkedAudit = useEffectEvent(() => {
-    if (!user || !session) return;
-    const linked = creditexAuditFromSearch(window.location.search);
-    if (linked && (tab !== 'cases' || jobTarget !== linked)) openJob(linked);
-  });
-  const auditNavigationReady = Boolean(user && session);
-  useEffect(() => {
-    if (!auditNavigationReady) return;
-    const sync = () => openLinkedAudit();
-    const frame = window.requestAnimationFrame(sync);
-    window.addEventListener('popstate', sync);
-    return () => { window.cancelAnimationFrame(frame); window.removeEventListener('popstate', sync); };
-  }, [auditNavigationReady, user?.uid]);
   useEffect(() => {
     if (!notice || noticeKind !== "success") return;
     const timer = window.setTimeout(() => setNotice(""), 3000);
@@ -540,6 +544,46 @@ export function CreditexCompliancePortal() {
     return result as Record<string, unknown>;
   }, []);
 
+  // Start the authorised list request alongside the lazy panel. Only its first page
+  // is shared and only for this visit. Filters, refresh and retry always fetch again.
+  const queueEnabled = Boolean(session && user && !loading && !mfaRequired && !resolver && !jobTarget
+    && (tab === "cases" || tab === "operations") && permitted("jobs"));
+  const initialQueue = useMemo(() => {
+    if (!queueEnabled) return null;
+    const query = new URLSearchParams({ status: "all", search: tab === "operations" ? "" : jobSearch.query,
+      certificateType: "all", page: "1", sort: "plannedStart", sortDirection: "asc" });
+    if (tab === "operations") query.set("mode", "corrections");
+    else if (jobSearch.audit) query.set("audit", jobSearch.audit);
+    const path = "/api/creditex/job-intents?" + query;
+    let request: ReturnType<typeof api> | undefined;
+    let controller: AbortController;
+    function start() {
+      if (!request) {
+        controller = new AbortController();
+        request = api(path, { signal: controller.signal });
+      }
+      return request;
+    }
+    function cancel() {
+      if (request) controller.abort();
+      request = undefined;
+    }
+    return {
+      start, cancel,
+      read(url: string, signal: AbortSignal) {
+        if (url !== path) return api(url, { signal });
+        signal.addEventListener("abort", cancel, { once: true });
+        return start();
+      },
+    };
+  }, [api, jobSearch, queueEnabled, tab]);
+  useEffect(() => {
+    if (!initialQueue) return;
+    // The queue displays the same rejection when its chunk finishes loading.
+    void initialQueue.start().catch(() => undefined);
+    return initialQueue.cancel;
+  }, [initialQueue]);
+
   const downloadOfficialSource = useCallback(async (
     artifactId: string,
     originalFileName: string,
@@ -603,7 +647,10 @@ export function CreditexCompliancePortal() {
   useEffect(() => () => rulesRequest.current?.abort(), [session]);
 
   async function openRules() {
-    if (!selectTab("governance")) return;
+    if (selectTab("governance")) await fetchRules();
+  }
+
+  async function fetchRules() {
     rulesRequest.current?.abort();
     const controller = new AbortController();
     rulesRequest.current = controller;
@@ -618,6 +665,31 @@ export function CreditexCompliancePortal() {
       setNoticeKind("error");
     }
   }
+
+  const syncWorkspaceLocation = useEffectEvent(() => {
+    if (!user || !session) return;
+    const next = creditexWorkspaceFromSearch(window.location.search);
+    if (!next || !canAccessTab(next)) {
+      writeWorkspaceLocation(tab, jobTarget, true);
+      setNoticeKind("error");
+      setNotice("This link is invalid or you don’t have access to this section.");
+      return;
+    }
+    if (next === "governance" && tab !== next) {
+      if (selectTab(next, null, true)) void fetchRules();
+      else writeWorkspaceLocation(tab, jobTarget, true);
+      return;
+    }
+    if (!selectTab(next, creditexAuditFromSearch(window.location.search), true)) writeWorkspaceLocation(tab, jobTarget, true);
+  });
+  const navigationReady = Boolean(user && session);
+  useEffect(() => {
+    if (!navigationReady) return;
+    const sync = () => syncWorkspaceLocation();
+    const frame = window.requestAnimationFrame(sync);
+    window.addEventListener('popstate', sync);
+    return () => { window.cancelAnimationFrame(frame); window.removeEventListener('popstate', sync); };
+  }, [navigationReady, user?.uid]);
 
   const loadWorkspace = useCallback(() => {
     const activeUser = firebaseAuth.currentUser;
@@ -637,8 +709,11 @@ export function CreditexCompliancePortal() {
         setSession(nextSession);
         setPrograms([]);
         setActivities([]);
-        const keepTeam = hasCreditexPermission(nextSession, "team_access") || hasCreditexPermission(nextSession, "team_details");
-        setTab(current => current === "team" && keepTeam ? "team" : "home");
+        const requested = creditexWorkspaceFromSearch(window.location.search);
+        const initial = requested && requested !== "governance" && canOpenCreditexWorkspace(requested, nextSession,
+          key => hasCreditexPermission(nextSession, key)) ? requested : "home";
+        setTab(initial);
+        setJobTarget(initial === "cases" ? creditexAuditFromSearch(window.location.search) : null);
       } catch (error) {
         if (firebaseAuth.currentUser?.uid !== activeUid) return;
         setSession(null);
@@ -686,6 +761,12 @@ export function CreditexCompliancePortal() {
           setProgramForm(emptyProgramForm());
           setActivityForm(emptyActivityForm());
           setTab("home");
+          setJobTarget(null);
+          setJobSearch({ query: "", nonce: 0 });
+          setCustomerTarget("");
+          setTaskTarget("");
+          setConnectTarget({ peerId: "", intentId: "", nonce: 0 });
+          auditDirty.current = fieldFormDirty.current = questionnaireDirty.current = callActive.current = false;
           setNotice("");
         }
         setUser(nextUser);
@@ -1229,9 +1310,9 @@ export function CreditexCompliancePortal() {
       id="site-content"
       {...preferences.rootProps}
     >
-      <PortalWorkspaceHeader onPortalSwitch={() => (!callActive.current || window.confirm("End the active call and switch dashboard?")) && (!fieldFormDirty.current || window.confirm("Discard unsaved form or compliance questions?")) && (!auditDirty.current || window.confirm("Discard the unsaved audit answers?"))} context="Compliance workspace" organisation={session.organisation.tradingName || session.organisation.legalName} displayName={preferences.profile.displayName || session.displayName || session.email} preferences={preferences}
-        onSearch={query => { if (tab === "cases" && auditDirty.current && !window.confirm("Discard the unsaved audit answers?")) return false; if (!selectTab("cases")) return false; auditDirty.current = false; setJobTarget(null); setJobSearch(current => ({ query, nonce: current.nonce + 1 })); return true; }}
-        notificationControl={<CreditexNotifications key={user.uid} user={user} onOpen={openNotification}/>} onProfile={() => selectTab('profile')} onSettings={() => selectTab("settings")} onSignOut={() => { if (callActive.current && !window.confirm("End the active customer call and sign out?")) return; if ((fieldFormDirty.current || auditDirty.current) && !window.confirm("Discard unsaved form or compliance review changes and sign out?")) return; void signOut(firebaseAuth); }} />
+      <PortalWorkspaceHeader onPortalSwitch={() => (!callActive.current || window.confirm("End the active call and switch dashboard?")) && (!(fieldFormDirty.current || questionnaireDirty.current) || window.confirm("Discard unsaved form or compliance questions?")) && (!auditDirty.current || window.confirm("Discard the unsaved audit answers?"))} context="Compliance workspace" organisation={session.organisation.tradingName || session.organisation.legalName} displayName={preferences.profile.displayName || session.displayName || session.email} preferences={preferences}
+        onSearch={searchJobs} destinations={visibleTabs} onDestination={navigateVisibleTab} canSearchJobs={permitted("jobs")}
+        notificationControl={<CreditexNotifications key={user.uid} user={user} onOpen={openNotification}/>} onProfile={() => selectTab('profile')} onSettings={() => selectTab("settings")} onSignOut={() => { if (callActive.current && !window.confirm("End the active customer call and sign out?")) return; if ((fieldFormDirty.current || questionnaireDirty.current || auditDirty.current) && !window.confirm("Discard unsaved form or compliance review changes and sign out?")) return; void signOut(firebaseAuth); }} />
       <div className={styles.frame}>
         <aside className={styles.sidebar} aria-label="Creditex navigation">
           <label className={styles.mobileNavigation}>
@@ -1263,7 +1344,7 @@ export function CreditexCompliancePortal() {
           </div>
         </aside>
         <div className={styles.workspace}>
-        <div className={styles.content}>
+        <div ref={content} className={styles.content}>
         {['sources', 'governance', 'onboarding'].includes(tab) && (
           <section className={styles.hero}>
             <div className={styles.heroCopy}>
@@ -1299,8 +1380,8 @@ export function CreditexCompliancePortal() {
 
         {tab === "home" && <section id="creditex-panel-home" role="tabpanel" aria-labelledby="creditex-tab-home">
           {gemsReview && <ProductRegistryAlerts gemsReview={gemsReview} />}
-          <CreditexHomeDashboard user={user} canManageTeam={permitted('team_access') || permitted('team_details')} onNavigate={selectTab} canAccess={canAccessTab} /></section>}
-        {tab === "wattzun" && <section id="creditex-panel-wattzun" role="tabpanel" aria-labelledby="creditex-tab-wattzun"><WattzunToolsWorkspace user={user} portal="creditex" /></section>}
+          <CreditexHomeDashboard user={user} canManageTeam={permitted('team_access') || permitted('team_details')} onNavigate={selectTab} onAudit={stage => searchJobs("", stage)} canAccess={canAccessTab} /></section>}
+        {tab === "wattzun" && <section id="creditex-panel-wattzun" role="tabpanel" aria-labelledby="creditex-tab-wattzun"><WattzunToolsWorkspace user={user} portal="creditex" creditexTabs={visibleTabs.map(item => item.id)} onCreditexNavigate={navigateVisibleTab} /></section>}
         {tab === "connect" && <section id="creditex-panel-connect" role="tabpanel" aria-labelledby="creditex-tab-connect"><PortalConnectWorkspace key={`${user.uid}:${connectTarget.nonce}`} workspace="creditex" user={user} initialIntentId={connectTarget.intentId} initialPeerId={connectTarget.peerId} canViewCustomers={permitted('customers')} canMessageTeam={permitted('messages')} onActiveChange={reportCallActive}/></section>}
         {tab === "tasks" && <section id="creditex-panel-tasks" role="tabpanel" aria-labelledby="creditex-tab-tasks"><PortalTeamWorkspace key={`${user.uid}:${taskTarget}`} workspace="creditex" user={user} view="tasks" initialTaskId={taskTarget}/></section>}
         {tab === 'profile' && <section id="creditex-panel-profile" role="tabpanel" aria-labelledby="creditex-tab-profile"><PortalWorkspacePreferences controller={preferences}/></section>}
@@ -1319,13 +1400,13 @@ export function CreditexCompliancePortal() {
             role="tabpanel"
             aria-labelledby="creditex-tab-cases"
           >
-            {jobTarget ? <CreditexJobAuditDesk key={jobTarget} user={user} intentId={jobTarget} onClose={() => { if (!auditDirty.current || window.confirm('Discard the unsaved audit answers?')) { auditDirty.current = false; setJobTarget(null); } }} onChanged={() => setJobSearch(current => ({ ...current, nonce: current.nonce + 1 }))} onDirtyChange={reportAuditDirty}/> : <CreditexPlannedIntakeQueue key={`${user.uid}:${jobSearch.nonce}`} initialSearch={jobSearch.query} api={api} onDirtyChange={reportAuditDirty} />}
+            {jobTarget ? <CreditexJobAuditDesk key={jobTarget} user={user} intentId={jobTarget} onClose={() => selectTab("cases")} onChanged={() => setJobSearch(current => ({ ...current, nonce: current.nonce + 1 }))} onDirtyChange={reportAuditDirty}/> : <CreditexPlannedIntakeQueue key={`${user.uid}:${jobSearch.nonce}`} initialSearch={jobSearch.query} initialAudit={jobSearch.audit} initialLoad={initialQueue?.read} api={api} onDirtyChange={reportAuditDirty} />}
           </div>
         )}
 
         {tab === "operations" && (
           <div id="creditex-panel-operations" role="tabpanel" aria-labelledby="creditex-tab-operations">
-            <CreditexPlannedIntakeQueue key={`${user.uid}:corrections`} mode="corrections" api={api} onDirtyChange={reportAuditDirty} />
+            <CreditexPlannedIntakeQueue key={`${user.uid}:corrections`} mode="corrections" initialLoad={initialQueue?.read} api={api} onDirtyChange={reportAuditDirty} />
           </div>
         )}
 

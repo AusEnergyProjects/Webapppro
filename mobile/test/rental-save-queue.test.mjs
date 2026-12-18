@@ -223,8 +223,9 @@ function prepareModuleFinishes(h) {
   };
 }
 
-test('finishing a correction issues a fresh revision despite retained issued history and never emails it automatically', async () => {
+test('a correction held for owner review can prepare a new version without sending the old report', async () => {
   const h = harness(); prepareFinish(h);
+  h.state.result.deliveryReview = { status: 'held' };
   h.state.result.correction = { id: 'correction', sourceReportId: 'original-report', status: 'in_progress' };
   h.state.result.inspection = { id: 'correction', revision: 7, status: 'in_progress', issuedReportId: '' };
   h.state.result.reports = [{ id: 'original-report', status: 'issued' }];
@@ -236,6 +237,28 @@ test('finishing a correction issues a fresh revision despite retained issued his
   assert.equal(issue.length, 1); assert.equal(issue[0].body.expectedInspectionRevision, 9, 'Issuance receives the revision after fresh declarations and module completion');
   assert.equal(h.state.calls.filter(call => call.body?.action === 'email_report').length, 0);
   assert.equal(h.state.result.inspection.issuedReportId, 'report-1');
+});
+
+test('a correction binds the recipient at issue and skips a second email when the server confirms that version', async () => {
+  const h = harness(), input = prepareFinish(h);
+  h.state.result.correction = { id: 'correction', sourceReportId: 'original', status: 'in_progress' };
+  h.state.result.inspection = { id: 'correction', revision: 7, status: 'in_progress', issuedReportId: '' };
+  h.state.result.reports = [{ id: 'original', status: 'issued' }];
+  input.reviewed = clone(h.state.result);
+  h.state.handler = async (...args) => {
+    const result = await h.defaultRequest(...args);
+    const body = args[1]?.body && JSON.parse(args[1].body);
+    if (body?.action === 'issue_report') {
+      assert.equal(body.correctionId, 'correction');
+      assert.equal(body.expectedRecipientEmail, input.recipientEmail);
+      result.reportDelivery = {status:'accepted',reportId:'report-1',recipientSha256:createHash('sha256').update(input.recipientEmail).digest('hex')};
+    }
+    return result;
+  };
+  await h.queue.enqueueRentalFinish(input); await h.queue.processRentalSaveQueue('job-1');
+  assert.equal((await h.queue.getRentalSaveState('job-1')).pending, 0);
+  assert.equal(h.state.calls.filter(call=>call.body?.action==='issue_report').length,1);
+  assert.equal(h.state.calls.filter(call=>call.body?.action==='email_report').length,0);
 });
 
 test('a confirmed correction emails only its newly issued version, never a retained report', async () => {

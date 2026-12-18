@@ -158,10 +158,15 @@ test('dashboard counts the whole assigned workload and source edits invalidate a
   f.sqlite.exec("INSERT INTO compliance_case_assignments VALUES('org','case-two','member','assigned','primary_reviewer')");
   assert.equal((await f.service.loadCreditexAuditDashboard(f.db,actor)).total,2);
   await f.service.saveCreditexJobAudit(f.db,actor,await f.input('audited'));
+  const worklist = async stage => (await f.service.loadCreditexAuditWorklist(f.db,actor,stage)).map(row => row.intentId).sort();
+  assert.deepEqual(await worklist('completed'),['intent']);
+  assert.deepEqual(await worklist('awaiting'),['intent-two']);
   let counts=await f.service.loadCreditexAuditDashboard(f.db,actor);assert.equal(counts.auditCompleted,1);assert.equal(counts.awaitingAudit,1);
   assert.deepEqual(await f.service.loadCreditexAuditSummaries(f.db,actor,['intent']),[{intentId:'intent',auditCompleted:true,correctionRequired:false}]);
   f.sqlite.prepare("UPDATE trade_activity_field_records SET payload=? WHERE id='field'").run(JSON.stringify({...f.payload,answers:{result:'New answer'}}));
   counts=await f.service.loadCreditexAuditDashboard(f.db,actor);assert.equal(counts.auditCompleted,0);assert.equal(counts.awaitingAudit,2);
+  assert.deepEqual(await worklist('completed'),[]);
+  assert.deepEqual(await worklist('awaiting'),['intent','intent-two']);
   f.sqlite.exec("UPDATE compliance_cases SET status='changes_requested' WHERE id='case-two'");
   counts=await f.service.loadCreditexAuditDashboard(f.db,actor);assert.equal(counts.correctionsRequired,1);assert.equal(counts.awaitingAudit,1);
   f.sqlite.exec("UPDATE trade_work_orders SET record_status='archived' WHERE id='job-two'");assert.equal((await f.service.loadCreditexAuditDashboard(f.db,actor)).total,1);

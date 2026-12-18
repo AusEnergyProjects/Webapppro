@@ -23,8 +23,10 @@ function load(name, dependencies = {}) {
 }
 
 const jobForms = load('trade-job-forms-server', { './trade-form-library.mjs': forms });
-const history = load('trade-job-form-history', { './trade-job-forms-server': jobForms });
 const attachments = load('trade-job-form-attachment-server', { './trade-message-media-access': actorGuard });
+const history = load('trade-job-form-history', { './trade-job-forms-server': jobForms,
+  './trade-job-form-attachment-server': attachments, './trade-form-library.mjs': forms,
+  './trade-job-collaboration': load('trade-job-collaboration') });
 const renderer = load('trade-business-report-pdf', {
   'pdf-lib': pdfLib, '@pdf-lib/fontkit': fontkit, './trade-form-library.mjs': forms,
   './customer-plan-pdf-fonts': { loadCustomerPlanPdfFonts: () => ({
@@ -67,7 +69,9 @@ function fixture(t) {
   insert('trade_job_form_revisions', { form_id: 'form-1', owner_uid: 'owner', work_order_id: 'job', revision: 1,
     completed_at: amended, actor_uid: 'actor', answers: '{"notes":"Corrected"}' });
 
-  const db = { prepare: sql => ({ bind: (...args) => ({
+  const db = { batch: async statements => statements.map(statement => statement.all()),
+    prepare: sql => ({ bind: (...args) => ({
+    all: () => ({ success: true, results: sqlite.prepare(sql).all(...args) }),
     first: () => sqlite.prepare(sql).get(...args) ?? null,
     run: () => ({ success: true, meta: { changes: sqlite.prepare(sql).run(...args).changes } }),
   }) }) };
@@ -93,12 +97,50 @@ function fixture(t) {
         await options.beforeSend();
       } }) },
   });
+  const lifetime = [];
+  const route = load('../app/api/trade-job-forms/route', {
+    '@/lib/admin-job-read-access': { requireAdminJobReadAccess: async () => null },
+    '@/lib/admin-server': { sameOrigin: () => true, mfaErrorResponse: () => null, cleanAdminText: value => String(value || '').trim(),
+      adminJson: (body, status = 200) => Response.json(body, {status}) },
+    '@/lib/trade-team-server': { requireInstallerTeamAccess: async () => access, assignedJob: async (_,id) => sqlite.prepare('SELECT * FROM trade_work_orders WHERE id=?').get(id) },
+    '@/lib/trade-job-form-attachment-server': attachments, '@/lib/trade-job-form-history': history,
+    '@/lib/trade-job-forms-server': jobForms, '@/lib/trade-business-report-email': service,
+    '@/lib/trade-form-templates-server': { publishedTradeFormTemplatesFor: async () => [] },
+    'cloudflare:workers': { waitUntil: operation => { lifetime.push(operation); operation.catch(()=>{}); } },
+    '../../../../db': { getD1: () => db },
+  });
   return Object.assign(state, {
+    lifetime, access,
+    revise: async body => route.PATCH(new Request('https://test.example/api/trade-job-forms', { method: 'PATCH',
+      body: JSON.stringify({ workOrderId: 'job', action:'revise', formKey:'business:form-1', version:1, answers:{notes:'Fixed on site'}, ...body }) })),
     send: (version = 1, email = recipient) => service.emailBusinessRevision(db, access, 'job', 'form-1', version, email),
     recipient: patch => service.businessReportRecipient({ ...access, ...patch }, 'job'),
     journal: () => sqlite.prepare('SELECT request_key, status FROM trade_email_submissions').all(),
   });
 }
+
+test('finalising a business revision requires the current recipient and sends V3 once in the same request', async t => {
+  const f = fixture(t);
+  for (const email of [undefined, '', 'wrong@example.test']) {
+    assert.equal((await f.revise({ expectedRecipientEmail: email })).status, 409);
+  }
+  const body = { expectedRecipientEmail: recipient };
+  f.access.canRunReports = false;
+  assert.equal((await f.revise(body)).status, 403);
+  f.access.canRunReports = true;
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM trade_job_form_revisions').get().n,1);
+  assert.equal(f.messages.length,0);
+  const first = await f.revise(body);
+  assert.equal(first.status,200);
+  const result = await first.json();
+  assert.equal(result.delivery.status, 'accepted');
+  assert.equal(result.forms[0].amendmentNumber,2);
+  assert.equal(result.businessReportRecipient,recipient);
+  assert.equal((await f.lifetime[0]).status, 'accepted');
+  assert.equal((await f.revise(body)).status,409);
+  assert.equal((await f.revise({ ...body, action:'email_revision', version:2 })).status,200);
+  assert.deepEqual(f.messages.map(mail=>mail.idempotencyKey),['business-report:form-1:v3']);
+});
 
 test('a completed job sends the dated V2 PDF once and journals later versions independently', async t => {
   const f = fixture(t);

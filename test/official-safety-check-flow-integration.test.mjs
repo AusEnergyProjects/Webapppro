@@ -692,7 +692,9 @@ test('failed gas tests and unsafe findings require actual comments and matched f
 });
 test('HTTP boundary uses the real authoritative flow, strict input, private binary headers and explicit progress without GET side effects', async t => {
   const h = fixture(t), bounded = load('../src/lib/bounded-json-request.ts'); let actor = worker, acceptedOrigin = true;
+  const completions = [];
   const route = load('../src/app/api/trade-safety-checks/route.ts', {
+    'cloudflare:workers': { waitUntil: operation => completions.push(operation) },
     '@/lib/admin-job-read-access': adminJobRead,
     '@/lib/admin-server': { adminJson: (value, status = 200) => Response.json(value, { status, headers: { 'Cache-Control': 'private, no-store' } }),
       sameOrigin: () => acceptedOrigin, mfaErrorResponse: () => null },
@@ -725,6 +727,8 @@ test('HTTP boundary uses the real authoritative flow, strict input, private bina
   assert.deepEqual(new Uint8Array(await final.arrayBuffer()), (await h.service.readSafetyCheckPdf(worker, signed.id)).bytes);
   const recovered = await route.POST(json({ action: 'recover_progress', recordId: signed.id, baseRevision: data.record.revision }));
   assert.equal((await recovered.json()).record.jobProgress.stage, 'completed'); assert.equal(h.providerRequests.length, 2);
+  assert.equal(completions.length, 1);
+  assert.equal((await completions[0]).record.id, signed.id);
   actor = { ...worker, ownerUid: 'foreign-business' };
   assert.equal((await route.GET(new Request(`https://test.example/api?recordId=${signed.id}&view=pdf`))).status, 404);
   actor = null; assert.equal((await route.GET(new Request('https://test.example/api?view=catalogue'))).status, 403);

@@ -84,7 +84,7 @@ const bundle = await build({
       const [user,setUser]=useState(window.fixtureUser),[portal,setPortal]=useState(window.fixtureConfig.portal);
       window.fixtureSwitchActor=uid=>{window.fixtureUser=makeUser(uid);window.fixtureAuthListeners.forEach(callback=>callback(window.fixtureUser));setUser(window.fixtureUser);};
       window.fixtureSwitchPortal=setPortal;
-      return <><WattzunToolsWorkspace user={user} portal={portal}/><WattzunPortalAssistant key={portal} portal={portal}/></>;
+      return <><WattzunToolsWorkspace user={user} portal={portal} creditexTabs={window.fixtureConfig.creditexTabs} onCreditexNavigate={tab => { window.fixtureDestination = tab; return true; }}/><WattzunPortalAssistant key={portal} portal={portal}/></>;
     }
     createRoot(document.getElementById('root')).render(<Fixture/>);
   ` },
@@ -100,7 +100,7 @@ const css = bundle.outputFiles.find(file => file.path.endsWith('.css')).text;
 const modes = fs.readFileSync(path.join(root, 'src/app/tlink-colour-mode.css'), 'utf8');
 
 async function fixturePage(browser, config = {}) {
-  const { portal = 'trade', width = 1366, mode = 'day', multiple = false, usageModes = {}, storage = {}, scopeFailure = false, blockedStorage = false, submitOnCall = false } = config;
+  const { portal = 'trade', width = 1366, mode = 'day', creditexTabs, multiple = false, usageModes = {}, storage = {}, scopeFailure = false, blockedStorage = false, submitOnCall = false } = config;
   const page = await browser.newPage({ viewport: { width, height: width < 500 ? 844 : 900 }, hasTouch: width < 500 });
   const errors = []; page.on('pageerror', error => errors.push(error.message));
   await page.route('https://fixture.invalid/**', route => {
@@ -112,12 +112,12 @@ async function fixturePage(browser, config = {}) {
   });
   await page.goto('https://fixture.invalid/');
   await page.setContent(`<html data-tlink-colour-mode="${mode}"><head><style>html,body{margin:0;font-family:Arial,sans-serif}body{padding:16px;background:${mode === 'night' ? '#0c1c1b' : '#e9f0ee'}}*{box-sizing:border-box}${modes}${css}</style></head><body><main class="trade-portal-shell" style="max-width:1180px;margin:auto"><div id="root"></div></main></body></html>`);
-  await page.evaluate(({ portal, multiple, usageModes, storage, scopeFailure, blockedStorage, submitOnCall }) => {
+  await page.evaluate(({ portal, creditexTabs, multiple, usageModes, storage, scopeFailure, blockedStorage, submitOnCall }) => {
     const scopes = Object.fromEntries(['trade', 'council', 'creditex'].map(value => [value, [{ portal: value, scopeId: `synthetic-${value}-one`, label: `Synthetic ${value} one` }, ...(multiple ? [{ portal: value, scopeId: `synthetic-${value}-two`, label: `Synthetic ${value} two` }] : [])]]));
-    window.fixtureConfig = { portal, scopes, usageModes, scopeFailure, submitOnCall };
+    window.fixtureConfig = { portal, creditexTabs, scopes, usageModes, scopeFailure, submitOnCall };
     for (const [key, value] of Object.entries(storage)) localStorage.setItem(key, JSON.stringify(value));
     if (blockedStorage) Object.defineProperty(window, 'localStorage', { configurable: true, get() { throw new DOMException('Fixture storage is blocked', 'SecurityError'); } });
-  }, { portal, multiple, usageModes, storage, scopeFailure, blockedStorage, submitOnCall });
+  }, { portal, creditexTabs, multiple, usageModes, storage, scopeFailure, blockedStorage, submitOnCall });
   await page.addScriptTag({ content: script });
   const tools = page.getByRole('region', { name: 'Wattzun tools', exact: true });
   await tools.waitFor();
@@ -144,6 +144,21 @@ async function rendered(page) {
 async function touchControls(location, label) {
   const controls = await location.locator('button,select,textarea,summary').evaluateAll(elements => elements.filter(element => element.getClientRects().length).map(element => ({ label: element.getAttribute('aria-label') || element.textContent.trim(), width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height })));
   for (const control of controls) assert.ok(control.width >= 44 && control.height >= 44, `${label}: ${control.label} has a 44px touch target (${control.width}x${control.height})`);
+}
+async function checkTaskContrast(tools) {
+  const unreadable = await tools.getByRole('region', { name: 'Ways Wattzun can help' }).locator('button').evaluateAll(buttons => {
+    const luminance = colour => {
+      const [r,g,b] = colour.match(/\d+/g).map(value => Number(value) / 255)
+        .map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    return buttons.filter(button => {
+      const style = getComputedStyle(button);
+      const paper = luminance(style.backgroundColor), ink = luminance(style.color);
+      return (Math.max(paper, ink) + 0.05) / (Math.min(paper, ink) + 0.05) < 4.5;
+    }).map(button => button.textContent);
+  });
+  assert.deepEqual(unreadable, [], 'Task buttons must maintain 4.5:1 text contrast');
 }
 async function screen(page, name) {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${name}: no document overflow`);
@@ -181,11 +196,14 @@ test('actual Tools, floating launcher and assistant share all 12 appearance choi
       const { page, tools, errors } = await fixturePage(browser, scenario);
       await numbers(tools, [7, 3]);
       await tools.getByText('Speed changes apply to his next reply.', { exact: true }).waitFor();
+      await checkTaskContrast(tools);
       assert.equal(await tools.getByText('Warm and conversational, with a little humour.', { exact: false }).count(), 0);
       const launcher = page.getByRole('button', { name: 'Open Wattzun AI chat', exact: true });
       await launcher.waitFor();
       const heroSize = await tools.locator('header span[aria-hidden="true"]').evaluate(element => ({ width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height }));
       assert.deepEqual(heroSize, scenario.width < 500 ? {width:75,height:90} : {width:150,height:176}, 'Late mascot defaults preserve hero size');
+      assert.equal(await tools.getByRole('button', { name: 'None', exact: true }).count(), 0, 'Appearance gallery starts collapsed');
+      await tools.getByText('Pick his hat or costume', { exact: true }).click();
       const previewSize = await tools.getByRole('button', { name: 'None', exact: true }).locator('span[aria-hidden="true"]').evaluate(element => ({ width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height }));
       assert.deepEqual(previewSize, {width:58,height:78}, 'Late mascot defaults preserve high-resolution gallery size');
       assert.equal(await tools.getByRole('button', { name: 'None', exact: true }).getAttribute('aria-pressed'), 'true');
@@ -239,12 +257,34 @@ test('actual Tools, floating launcher and assistant share all 12 appearance choi
       await page.evaluate(() => { window.fixtureConfig = { portal: 'trade', usageModes: {}, scopes: { trade: [{ portal: 'trade', scopeId: 'synthetic-trade-one', label: 'Synthetic trade one' }] } }; });
       await page.addScriptTag({ content: script });
       const restoredTools = page.getByRole('region', { name: 'Wattzun tools', exact: true });
+      await restoredTools.getByText('Pick his hat or costume', { exact: true }).click();
       await restoredTools.getByRole('button', { name: 'Pirate hat', exact: true }).waitFor();
       await rendered(page);
       assert.equal(await restoredTools.getByRole('button', { name: 'Pirate hat', exact: true }).getAttribute('aria-pressed'), 'true');
       assert.equal(await restoredTools.getByRole('combobox', { name: 'Speaking speed', exact: true }).inputValue(), '0.85');
       await page.close();
     });
+  } finally { await browser.close(); }
+});
+
+test('Creditex shortcuts open only permitted tabs without an AI call, send or fresh page request', { skip: !browserPath && 'No installed browser for interaction checks' }, async () => {
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--disable-gpu'] });
+  try {
+    const { page, tools, errors } = await fixturePage(browser, { portal: 'creditex', creditexTabs: ['forms', 'calculator'], width: 390, mode: 'night' });
+    await numbers(tools, [7, 3]);
+    for (const name of ['Open a job', 'Review corrections', 'Track submissions']) assert.equal(await tools.getByRole('button', {name,exact:true}).count(), 0);
+    assert.equal(await tools.getByText('Ask Wattzun about this audit').count(), 0);
+    const requests = await page.evaluate(() => window.fixtureRequests.length);
+    for (const [name, tab] of [['Find a form', 'forms'], ['Check a product', 'calculator']]) {
+      await tools.getByRole('button', { name, exact: true }).click();
+      assert.equal(await page.evaluate(() => window.fixtureDestination), tab);
+    }
+    assert.equal(await page.evaluate(() => window.fixtureRequests.length), requests);
+    assert.equal(await page.getByRole('dialog').count(), 0);
+    assert.deepEqual(errors, []);
+    await touchControls(tools, 'Creditex shortcuts');
+    await checkTaskContrast(tools);
+    await screen(page, 'creditex-mobile-night');
   } finally { await browser.close(); }
 });
 
@@ -300,6 +340,7 @@ test('loading/errors show no invented zero and deferred old workspace or actor u
     await page.evaluate(() => window.fixtureResolveUsage('user-one:trade:synthetic-trade-one', { portal: 'trade', scopeId: 'synthetic-trade-one', month: '2026-10', monthBasis: 'UTC', audience: 'personal', textMessages: 999, voiceExchanges: 999 }));
     await rendered(page);
     await numbers(tools, [19, 4]);
+    await tools.getByText('Pick his hat or costume', { exact: true }).click();
     await tools.getByRole('button', { name: 'Pirate hat', exact: true }).click();
     await tools.getByRole('combobox', { name: 'Speaking speed', exact: true }).selectOption('0.85');
     await tools.getByRole('button', { name: 'Call Wattzun', exact: true }).click();
@@ -315,6 +356,7 @@ test('loading/errors show no invented zero and deferred old workspace or actor u
     await page.waitForFunction(() => window.fixtureDeferred['user-one:trade:synthetic-trade-two']?.length === 1);
     await page.evaluate(() => window.fixtureSwitchActor('user-two'));
     await numbers(tools, [41, 11]);
+    await tools.getByText('Pick his hat or costume', { exact: true }).click();
     assert.equal(await tools.getByRole('button', { name: 'None', exact: true }).getAttribute('aria-pressed'), 'true');
     assert.equal(await tools.getByRole('combobox', { name: 'Speaking speed', exact: true }).inputValue(), '1', 'New actor receives their own preferences');
     await page.evaluate(() => window.fixtureResolveUsage('user-one:trade:synthetic-trade-two', { portal: 'trade', scopeId: 'synthetic-trade-two', month: '2026-10', monthBasis: 'UTC', audience: 'personal', textMessages: 999, voiceExchanges: 999 }));
@@ -385,6 +427,7 @@ test('blocked device storage preserves live Tools choices for late Message and f
     assert.equal(await page.evaluate(() => { try { localStorage.getItem('anything'); return false; } catch (error) { return error.name === 'SecurityError'; } }), true, 'The browser storage boundary actually rejects reads');
     await tools.getByRole('combobox', { name: 'Wattzun workspace', exact: true }).selectOption('synthetic-trade-two');
     await numbers(tools, [19, 4]); await rendered(page);
+    await tools.getByText('Pick his hat or costume', { exact: true }).click();
     await tools.getByRole('button', { name: 'Pirate hat', exact: true }).click();
     await tools.getByRole('combobox', { name: 'Speaking speed', exact: true }).selectOption('0.85');
     await tools.locator('header [data-wattzun-hat="pirate"]').waitFor();
@@ -409,6 +452,7 @@ test('blocked device storage preserves live Tools choices for late Message and f
     await dialog.getByRole('button', { name: 'Minimise Wattzun', exact: true }).click(); await dialog.waitFor({ state: 'detached' });
     await tools.getByRole('combobox', { name: 'Wattzun workspace', exact: true }).selectOption('synthetic-trade-one');
     await numbers(tools, [7, 3]); await rendered(page);
+    await tools.getByText('Pick his hat or costume', { exact: true }).click();
     assert.equal(await tools.getByRole('button', { name: 'None', exact: true }).getAttribute('aria-pressed'), 'true');
     assert.equal(await tools.getByRole('combobox', { name: 'Speaking speed', exact: true }).inputValue(), '1');
     await tools.getByRole('button', { name: 'Message Wattzun', exact: true }).click();
@@ -420,6 +464,7 @@ test('blocked device storage preserves live Tools choices for late Message and f
     await numbers(tools, [41, 11]);
     await tools.getByRole('combobox', { name: 'Wattzun workspace', exact: true }).selectOption('synthetic-trade-two');
     await rendered(page);
+    await tools.getByText('Pick his hat or costume', { exact: true }).click();
     assert.equal(await tools.getByRole('button', { name: 'None', exact: true }).getAttribute('aria-pressed'), 'true');
     assert.equal(await tools.getByRole('combobox', { name: 'Speaking speed', exact: true }).inputValue(), '1', 'A different actor in the same workspace starts with their own defaults');
     await tools.getByRole('button', { name: 'Call Wattzun', exact: true }).click();

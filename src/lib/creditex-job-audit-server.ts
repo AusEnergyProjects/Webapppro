@@ -50,6 +50,7 @@ const jsonRows = (query: string) => `json((SELECT COALESCE(json_group_array(json
 
 /** One SQL snapshot is both the read identity and the compare-and-swap write guard. */
 type SourceScope = 'single' | 'all' | 'selection';
+const activeWork = "work.record_status='active' AND work.stage NOT IN ('cancelled','imported') AND intent.status IN ('planned','case_linked')";
 function sourceQuery(actor: CreditexJobAuditActor, scope: SourceScope = 'single') {
   const fields = jsonRows(`SELECT json_object('id',f.id,'revision',f.revision,'status',f.status,'pdfKey',f.pdf_object_key,
     'pdfHash',f.pdf_sha256,'updatedAt',f.updated_at,'payload',json(f.payload)) item FROM trade_activity_field_records f
@@ -90,7 +91,7 @@ function sourceQuery(actor: CreditexJobAuditActor, scope: SourceScope = 'single'
   return `WITH actor AS (${actorSql(actor)}) SELECT actor.role, actor.can_audit, actor.can_call, actor.can_correct,
     COALESCE(linked_case.status<>'closed',0) case_open,
     EXISTS(SELECT 1 FROM compliance_case_findings finding WHERE finding.case_id=linked_case.id AND finding.organisation_id=linked_case.organisation_id AND finding.status='open') open_findings,
-    CASE WHEN work.record_status='active' AND work.stage NOT IN ('cancelled','imported') AND intent.status IN ('planned','case_linked') THEN 1 ELSE 0 END active,
+    CASE WHEN ${activeWork} THEN 1 ELSE 0 END active,
     ${actor.kind === 'admin' ? '1' : `actor.role='admin' OR NOT EXISTS(SELECT 1 FROM trade_work_order_compliance_intents affected
       WHERE affected.work_order_id=work.id AND affected.installer_uid=work.firebase_uid AND affected.compliance_organisation_id=intent.compliance_organisation_id
         AND affected.status IN ('planned','case_linked') AND affected.compliance_case_id<>''
@@ -118,6 +119,7 @@ function sourceQuery(actor: CreditexJobAuditActor, scope: SourceScope = 'single'
     JOIN trade_crm_customers customer ON customer.id=details.crm_customer_id AND customer.firebase_uid=work.firebase_uid
     JOIN trade_crm_service_sites site ON site.id=details.service_site_id AND site.firebase_uid=work.firebase_uid AND site.customer_id=customer.id
     WHERE ${scope === 'single' ? 'intent.id=? AND' : scope === 'selection' ? 'intent.id IN (SELECT value FROM json_each(?)) AND' : ''} intent.compliance_organisation_id=?
+      ${scope === 'single' ? '' : 'AND ' + activeWork}
       AND (COALESCE(intent.compliance_case_id,'')='' OR (linked_case.id IS NOT NULL AND (${actor.kind === 'admin' ? '1=1' : `actor.role='admin' OR EXISTS(SELECT 1 FROM compliance_case_assignments assignment WHERE assignment.organisation_id=linked_case.organisation_id AND assignment.case_id=linked_case.id AND assignment.compliance_user_id=? AND assignment.status='assigned')`})))`;
 }
 function sourceBindings(actor: CreditexJobAuditActor, intentId: string, scope: SourceScope = 'single') {
@@ -133,12 +135,24 @@ function auditProjection(actor: CreditexJobAuditActor, scope: 'all' | 'selection
       (json_array_length(source.source_snapshot,'$.fieldRecords')+json_array_length(source.source_snapshot,'$.workPacks')>0
         AND NOT EXISTS(SELECT 1 FROM json_each(source.source_snapshot,'$.fieldRecords') field WHERE json_extract(field.value,'$.status')<>'submitted_for_creditex_review' OR length(json_extract(field.value,'$.pdfHash'))<>64 OR json_extract(field.value,'$.pdfKey')='')
         AND NOT EXISTS(SELECT 1 FROM json_each(source.source_snapshot,'$.workPacks') pack WHERE json_extract(pack.value,'$.status')<>'completed' OR json_array_length(pack.value,'$.finals')=0)) records_complete
-    FROM sources source WHERE source.active=1)
+    FROM sources source)
   `;
 }
+function auditSummary(row: { intent_id: string; audit_completed: number; correction_required: number }) {
+  return { intentId: row.intent_id, auditCompleted: Boolean(row.audit_completed), correctionRequired: Boolean(row.correction_required) };
+}
+const awaitingAudit = 'records_complete AND NOT audit_completed AND NOT correction_required AND NOT submitted';
+export async function loadCreditexAuditWorklist(db: D1Database, actor: CreditexJobAuditActor, stage: "awaiting" | "completed") {
+  const result = await db.prepare(`${auditProjection(actor, 'all')} SELECT intent_id, audit_completed, correction_required
+    FROM projected WHERE ${stage === 'awaiting' ? awaitingAudit : 'audit_completed'}`)
+    .bind(...sourceBindings(actor, '', 'all'), actor.organisationId)
+    .all<{ intent_id: string; audit_completed: number; correction_required: number }>();
+  return result.results.map(auditSummary);
+}
+
 export async function loadCreditexAuditDashboard(db: D1Database, actor: CreditexJobAuditActor) {
   const result = await db.prepare(`${auditProjection(actor, 'all')} SELECT COUNT(*) total,
-    COALESCE(SUM(records_complete AND NOT audit_completed AND NOT correction_required AND NOT submitted),0) awaitingAudit,
+    COALESCE(SUM(${awaitingAudit}),0) awaitingAudit,
     COALESCE(SUM(correction_required),0) correctionsRequired, COALESCE(SUM(audit_completed),0) auditCompleted,
     COALESCE(SUM(submission_ready AND NOT correction_required AND NOT submitted),0) readyForSubmission,
     COALESCE(SUM(NOT records_complete AND NOT correction_required AND NOT submitted),0) inProgress FROM projected`)
@@ -153,7 +167,7 @@ export async function loadCreditexAuditSummaries(db: D1Database, actor: Creditex
   const result = await db.prepare(`${auditProjection(actor, 'selection')} SELECT intent_id, audit_completed, correction_required FROM projected`)
     .bind(...sourceBindings(actor, JSON.stringify(intentIds.map(identifier)), 'selection'), actor.organisationId)
     .all<{ intent_id: string; audit_completed: number; correction_required: number }>();
-  return result.results.map(row => ({ intentId: row.intent_id, auditCompleted: Boolean(row.audit_completed), correctionRequired: Boolean(row.correction_required) }));
+  return result.results.map(auditSummary);
 }
 async function context(db: D1Database, actor: CreditexJobAuditActor, intentId: string): Promise<Context> {
   const row = await db.prepare(sourceQuery(actor)).bind(...sourceBindings(actor, identifier(intentId))).first<Omit<Context, 'source'>>();

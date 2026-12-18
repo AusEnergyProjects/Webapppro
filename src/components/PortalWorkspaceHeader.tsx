@@ -8,14 +8,31 @@ import styles from "./PortalWorkspaceHeader.module.css";
 import { PortalProfileAvatar } from './PortalProfileAvatar';
 import { TLinkWorkspaceBar } from "./TLinkWorkspaceBar";
 
-export function PortalWorkspaceHeader({ context, organisation, displayName, preferences, onSearch, onNotifications, notificationCount, notificationControl, onSettings, onProfile, onSignOut, onPortalSwitch }: {
+export function PortalWorkspaceHeader({ context, organisation, displayName, preferences, onSearch, onNotifications, notificationCount, notificationControl, onSettings, onProfile, onSignOut, onPortalSwitch, destinations, onDestination, canSearchJobs = true }: {
   context: string; organisation: string; displayName: string;
   preferences: PortalWorkspacePreferencesController;
   onSearch: (query: string) => boolean; onNotifications?: () => void; notificationCount?: number; notificationControl?: ReactNode;
   onSettings: () => void; onProfile?: () => void; onSignOut: () => void;
+  destinations?: readonly { id: string; label: string }[];
+  onDestination?: (id: string) => boolean;
+  canSearchJobs?: boolean;
   onPortalSwitch?: () => boolean;
 }) {
   const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [highlight, setHighlight] = useState(-1);
+  const term = query.trim().toLowerCase();
+  const matches = destinations?.filter(item => item.label.toLowerCase().includes(term)) ?? [];
+  const showMatches = Boolean(searchOpen && destinations && onDestination && (term || !canSearchJobs));
+  const searchLabel = destinations ? (canSearchJobs ? "Search jobs or open a section" : "Find a section") : "Search jobs and customers";
+  function choose(id: string) {
+    if (onDestination?.(id)) {
+      setQuery("");
+      setSearchOpen(false);
+      setHighlight(-1);
+      input.current?.blur();
+    }
+  }
   const [accountOpen, setAccountOpen] = useState(false);
   const accountButton = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -41,10 +58,43 @@ export function PortalWorkspaceHeader({ context, organisation, displayName, pref
     <TLinkWorkspaceBar current={preferences.workspace} user={preferences.user} organisation={organisation} displayName={displayName} onBeforeSwitch={onPortalSwitch} />
     <div className={styles.bar}>
       <div className={styles.brand}><TLinkBrand context={context} /></div>
-      <form className={styles.search} role="search" aria-label="Search workspace jobs" onSubmit={event => { event.preventDefault(); onSearch(query.trim()); }}>
+      <form className={styles.search} role="search" aria-label={destinations ? "Find in workspace" : "Search workspace jobs"}
+        onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setSearchOpen(false); }}
+        onKeyDown={event => {
+          if (event.key === "Escape" && showMatches) { event.preventDefault(); setSearchOpen(false); setHighlight(-1); input.current?.focus(); }
+        }}
+        onSubmit={event => {
+          event.preventDefault();
+          const selected = showMatches && (matches[highlight] || matches.find(item => item.label.toLowerCase() === term) || (!canSearchJobs && matches[0]));
+          if (selected) choose(selected.id);
+          else if (canSearchJobs && onSearch(query.trim())) { setSearchOpen(false); setHighlight(-1); }
+        }}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
-        <input ref={input} type="search" aria-label="Search jobs and customers" placeholder="Search jobs and customers" value={query} maxLength={160} onChange={event => setQuery(event.target.value)} />
-        <button type="submit" aria-label="Search workspace">Search</button><kbd>Ctrl K</kbd>
+        <input ref={input} type="search" aria-label={searchLabel} placeholder={destinations && canSearchJobs ? "Jobs or sections" : searchLabel} value={query} maxLength={120}
+          onFocus={() => setSearchOpen(true)}
+          onChange={event => { setQuery(event.target.value); setSearchOpen(true); setHighlight(-1); }}
+          role={destinations ? "combobox" : undefined} aria-autocomplete={destinations ? "list" : undefined}
+          aria-controls={showMatches ? "workspace-results" : undefined} aria-expanded={destinations ? showMatches : undefined}
+          aria-activedescendant={showMatches && matches[highlight] ? "workspace-result-" + matches[highlight].id : undefined}
+          onKeyDown={event => {
+            if (!showMatches || !matches.length || !["ArrowDown", "ArrowUp"].includes(event.key)) return;
+            event.preventDefault();
+            const index = event.key === "ArrowDown" ? (highlight + 1) % matches.length : (highlight <= 0 ? matches.length : highlight) - 1;
+            setHighlight(index);
+            event.currentTarget.form?.querySelector("#workspace-result-" + matches[index].id)?.scrollIntoView({ block: "nearest" });
+          }} />
+        <button type="submit" aria-label="Search workspace" disabled={!canSearchJobs && !matches.length}>{canSearchJobs ? "Search" : "Open"}</button><kbd>Ctrl K</kbd>
+        {showMatches && <div className={styles.results}>
+          <div role="listbox" id="workspace-results" aria-label="Workspace sections">
+            {matches.map((item, index) => <button key={item.id} type="button" role="option" tabIndex={-1}
+              aria-selected={highlight === index} id={"workspace-result-" + item.id}
+              onMouseDown={event => event.preventDefault()} onClick={() => choose(item.id)}>{item.label}<span aria-hidden="true">→</span></button>)}
+          </div>
+          {!matches.length && !canSearchJobs && <p role="status">No matching section</p>}
+          {canSearchJobs && <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => {
+            if (onSearch(query.trim())) { setSearchOpen(false); setHighlight(-1); }
+          }}>Search jobs for “{query.trim()}”</button>}
+        </div>}
       </form>
       <div className={styles.actions}
         onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setAccountOpen(false); }}
@@ -64,6 +114,7 @@ export function PortalWorkspaceHeader({ context, organisation, displayName, pref
         <button className={styles.accountToggle} type="button" ref={accountButton} aria-expanded={accountOpen}
           onClick={() => setAccountOpen(value => !value)}>{accountOpen ? "Close" : "Account"}</button>
         <div className={styles.accountPanel} role="group" aria-label="Account options" hidden={!accountOpen}>
+          {destinations && <div className={styles.identity}><strong>{displayName}</strong><span>{organisation}</span></div>}
           {onProfile && <button type="button" className={styles.profile} onClick={() => { setAccountOpen(false); onProfile(); }}>{preferences.user && <PortalProfileAvatar workspace={preferences.workspace} user={preferences.user} name={displayName}/>}<span>My profile</span></button>}
           <button type="button" aria-label="Workspace settings" onClick={() => { setAccountOpen(false); onSettings(); }}>Workspace settings</button>
           <a className={styles.app} href="/direct-trade/field-app" aria-label="Get the TLink app"><Image src="/tlink-icon-192.png" width={24} height={24} alt=""/><span>Get the app</span></a>

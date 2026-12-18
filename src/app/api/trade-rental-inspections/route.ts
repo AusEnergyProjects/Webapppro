@@ -65,6 +65,7 @@ type InspectionContext = {
   job: Awaited<ReturnType<typeof assignedJob>>;
   workOrderId: string;
   correction?: boolean;
+  reportInspectionRevision: number;
 };
 
 const OUTCOMES = new Set<string>(RENTAL_ASSESSMENT_OUTCOMES);
@@ -219,6 +220,8 @@ function inspectionError(error: unknown) {
   if (code === "ASSESSOR_REQUIRED") return adminJson({ ok: false, error: "Only the assigned assessor can issue this report." }, 403);
   if (code === "RENTAL_MODULE_CREDENTIAL_REQUIRED") return adminJson({ ok: false, code, error: "The assigned assessor needs a current matching credential and supporting team document before this module can be completed." }, 409);
   if (code === "RENTAL_MODULE_CREDENTIAL_CHANGED") return adminJson({ ok: false, error: "The saved credential changed or expired. Reopen and complete the module again before issuing." }, 409);
+  if (code === "REPORT_RECIPIENT_CHANGED") return adminJson({ ok: false, code,
+    error: "Check the customer email and reopen this assessment before issuing the revised report." }, 409);
   if (code === "REPORT_PERMISSION_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow issued reports." }, 403);
   if (code === "REPORT_DELIVERY_OWNER_REQUIRED") return adminJson({ ok: false, error: "Only the business owner can pause or approve the report email." }, 403);
   if (code === "REPORT_DELIVERY_ALREADY_SENDING") return adminJson({ ok: false, error: "The report email has already started or was sent. It cannot be paused now." }, 409);
@@ -266,7 +269,8 @@ async function contextFor(access: TeamAccess, workOrderId: string): Promise<Insp
     .bind(workOrderId, access.ownerUid).first<Row>();
   if (!inspection) throw new Error("RENTAL_INSPECTION_NOT_FOUND");
   const correction = await latestRentalCorrection(getD1(), access.ownerUid, workOrderId);
-  return { access, inspection: correction || inspection, job, workOrderId, correction: Boolean(correction) };
+  return { access, inspection: correction || inspection, job, workOrderId, correction: Boolean(correction),
+    reportInspectionRevision: integer(inspection.revision) };
 }
 
 function canManageAssessment(context: InspectionContext) {
@@ -400,7 +404,7 @@ function presentEvidence(row: Row) {
 async function assessmentPayload(context: InspectionContext, origin = "") {
   const db = getD1();
   const inspectionId = String(context.inspection.id);
-  const reportInspectionId = context.correction ? String(context.inspection.source_inspection_id) : inspectionId;
+  const reportInspectionId = deliveryInspectionId(context);
   const canReadDelivery = context.access.canRunReports || context.access.supportWorkOrderId;
   const [moduleRows, itemRows, findingRows, evidenceRows, reports, deliveryRecipient, reportDelivery, deliveryReview] = await Promise.all([
     db.prepare(`SELECT * FROM ${rentalAssessmentTables(context.correction).modules}
@@ -1196,6 +1200,32 @@ export async function GET(request: Request) {
   }
 }
 
+// A correction is a separate assessment. Its email and owner review still belong to the original inspection.
+function deliveryInspectionId(context: InspectionContext) {
+  return String(context.correction ? context.inspection.source_inspection_id : context.inspection.id);
+}
+
+async function confirmedRecipient(context: InspectionContext, body: Row) {
+  if (!context.access.canRunReports) throw new Error("REPORT_PERMISSION_REQUIRED");
+  const expected = cleanAdminText(body.expectedRecipientEmail, 254).toLowerCase();
+  if (!expected || expected !== (await rentalReportDeliveryRecipient(context.access.ownerUid, context.workOrderId))?.email)
+    throw new Error("REPORT_RECIPIENT_CHANGED");
+  return expected;
+}
+
+async function emailIssuedReport(context: InspectionContext, origin: string, reportId: string, expectedRecipientEmail: string) {
+  const { access, workOrderId } = context;
+  try {
+    return await emailRentalAssessmentReport({ access, workOrderId, inspectionId: deliveryInspectionId(context),
+      reportId, expectedRecipientEmail, origin });
+  } catch (error) {
+    // The PDF is already issued. Never present a failed email as a failed assessment or create a duplicate report.
+    return { reportId, status: "failed", message: error instanceof Error && error.message === "REPORT_RECIPIENT_CHANGED"
+      ? "Report saved. The customer email changed. Check the address before retrying."
+      : "Report saved. Email is unconfirmed. Refresh delivery status before retrying." };
+  }
+}
+
 export async function POST(request: Request) {
   if (!sameOrigin(request)) return adminJson({ ok: false, error: "Request origin was not accepted." }, 403);
   try {
@@ -1243,9 +1273,20 @@ export async function POST(request: Request) {
       if (!access.isOwner || !access.canRunReports) throw new Error("REPORT_DELIVERY_OWNER_REQUIRED");
       if (typeof body.hold !== "boolean") return adminJson({ ok: false, error: "Choose whether to pause or approve the report email." }, 400);
       if (body.expectedInspectionRevision !== integer(context.inspection.revision)) throw new Error("RENTAL_MUTATION_CONFLICT");
-      await setRentalReportDeliveryReview({ access, workOrderId, inspectionId: String(context.inspection.id),
-        expectedInspectionRevision: integer(context.inspection.revision), hold: body.hold });
-      return adminJson({ ok: true, ...(await assessmentPayload(context, new URL(request.url).origin)) });
+      const hold = body.hold;
+      const reportId = !hold && context.inspection.status === "issued" ? String(context.inspection.issued_report_id || "") : "";
+      if (reportId && reportId !== body.reportId) throw new Error("REPORT_DELIVERY_REVIEW_CHANGED");
+      const origin = new URL(request.url).origin;
+      const review = (async () => {
+        const recipient = reportId ? await confirmedRecipient(context, body) : "";
+        await setRentalReportDeliveryReview({ access, workOrderId, inspectionId: deliveryInspectionId(context),
+          expectedInspectionRevision: context.reportInspectionRevision, hold });
+        const delivery = reportId ? await emailIssuedReport(context, origin, reportId, recipient) : null;
+        const payload = await assessmentPayload(context, origin);
+        return adminJson({ ok: true, ...payload, reportDelivery: payload.reportDelivery || delivery });
+      })();
+      waitUntil(review);
+      return await review;
     }
     if (action === "revoke_report_link") {
       const revokedLink = await revokeRentalReportLink({ access, workOrderId,
@@ -1266,8 +1307,8 @@ export async function POST(request: Request) {
     if (action === "email_report") {
       try {
         const delivery = emailRentalAssessmentReport({ access, workOrderId,
-          inspectionId: String(context.correction ? context.inspection.source_inspection_id : context.inspection.id), reportId: cleanAdminText(body.reportId, 180),
-          expectedRecipientEmail: cleanAdminText(body.expectedRecipientEmail, 180), origin: new URL(request.url).origin });
+          inspectionId: deliveryInspectionId(context), reportId: cleanAdminText(body.reportId, 180),
+          expectedRecipientEmail: cleanAdminText(body.expectedRecipientEmail, 254), origin: new URL(request.url).origin });
         // Keep the provider submission and its receipt alive if the phone disconnects.
         waitUntil(delivery);
         const reportDelivery = await delivery;
@@ -1282,13 +1323,22 @@ export async function POST(request: Request) {
     }
     if (action === "issue_report") {
       const issuance = (async () => {
+        const origin = new URL(request.url).origin;
+        let recipient = "";
+        if (context.correction || body.correctionId !== undefined) {
+          if (!context.correction || body.correctionId !== context.inspection.id) throw new Error("RENTAL_MUTATION_CONFLICT");
+          const review = await rentalReportDeliveryReview(access.ownerUid, deliveryInspectionId(context));
+          if (review?.status !== "held") recipient = await confirmedRecipient(context, body);
+        }
         const issuedReport = context.correction
           ? await issueRentalAssessmentCorrection({ access, workOrderId, correctionId: String(context.inspection.id),
-            expectedRevision: integer(body.expectedInspectionRevision), origin: new URL(request.url).origin })
-          : await issueRentalAssessmentReport({ access, workOrderId, origin: new URL(request.url).origin });
+            expectedRevision: integer(body.expectedInspectionRevision), origin })
+          : await issueRentalAssessmentReport({ access, workOrderId, origin });
+        const delivery = recipient ? await emailIssuedReport(context, origin, issuedReport.reportId, recipient) : null;
         const jobProgress = context.correction ? null : await reconcileTradeFormJobProgress(access, workOrderId, { afterSave: true });
         const issuedContext = await contextFor(access, workOrderId);
-        return adminJson({ ok: true, jobProgress, issuedReport, ...(await assessmentPayload(issuedContext, new URL(request.url).origin)) });
+        const payload = await assessmentPayload(issuedContext, origin);
+        return adminJson({ ok: true, jobProgress, issuedReport, ...payload, reportDelivery: payload.reportDelivery || delivery });
       })();
       // A phone timeout must not cancel PDF storage or the final job transition.
       waitUntil(issuance);

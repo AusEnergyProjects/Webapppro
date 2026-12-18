@@ -47,11 +47,15 @@ function runtime(name, props={}, options={}) {
   Function('require','exports',compile('JobRowActions'))(require,rowActions);
   const api=async(path,init)=>{requests.push(path);requestOptions.push(init);if(options.api)return options.api(path,init);return path.includes('?')?{ok:true,items:jobs,total:150,totalPages:3,page:Number(new URL(path,'https://test.invalid').searchParams.get('page'))}:audit(jobs.find(item=>path.endsWith(item.id)));};
   const filterLauncher={isConnected:true,focus(){focusEvents.push('Filters');}};
-  const window={location:{search:options.search||''},setTimeout(callback){const id=++timerId;timers.set(id,callback);return id;},clearTimeout(id){timers.delete(id);},requestAnimationFrame(callback){callback();},confirm:()=>options.confirm!==false};
+  const locations = [];
+  const record = (action, url) => {
+    locations.push([action, url]); window.location.search = new URL(url, 'https://example.test').search;
+  };
+  const window={location:{search:options.search||'',pathname:'/creditex/compliance'},history:{pushState:(_s,_t,url)=>record('push',url),replaceState:(_s,_t,url)=>record('replace',url)},setTimeout(callback){const id=++timerId;timers.set(id,callback);return id;},clearTimeout(id){timers.delete(id);},requestAnimationFrame(callback){callback();},confirm:()=>options.confirm!==false};
   const exports={}; Function('require','exports','window','document',compile(name))(require,exports,window,{getElementById:()=>({focus(){}})});
   const render=()=>{cursor=0;stateOrdinal=0;const tree=exports[name]({...props,...(name==='CreditexPlannedIntakeQueue'?{api}:{})});for(const node of nodes(tree,n=>n.props?.ref))if(!node.props.ref.current)node.props.ref.current=node.props.className==='filterToggle'?filterLauncher:{focus(){focusEvents.push(node.props['aria-label']||normalize(text(node)));},scrollIntoView(){},scrollTop:0,scrollLeft:0};for(const effect of queued.splice(0))effect();return tree;};
   const settle=async()=>{render();for(const [id,callback] of [...timers]){timers.delete(id);callback();}await flush();return render();};
-  return {render,settle,requests,requestOptions,stubs,filterLauncher,focusEvents,effectEvents,search(value){window.location.search=value;},get lateStateWrites(){return lateStateWrites;},async mount(){return settle();},cleanup(){mounted=false;for(const effect of effects)effect?.cleanup?.();}};
+  return {render,settle,requests,requestOptions,locations,stubs,filterLauncher,focusEvents,effectEvents,search(value){window.location.search=value;},get lateStateWrites(){return lateStateWrites;},async mount(){return settle();},cleanup(){mounted=false;for(const effect of effects)effect?.cleanup?.();}};
 }
 
 test('advanced filters batch changes until Search, request the full dataset and reset pagination',async()=>{
@@ -254,7 +258,8 @@ test('linked audit navigation selects the exact audit through existing job acces
   assert.equal(desk.props.intentId, 'synthetic-first'); assert.equal(desk.props.user.uid, user.uid);
   desk.props.onDirtyChange(true); h.search('?workspace=cases&intentId=synthetic-second'); h.effectEvents[0](); tree = h.render();
   desk = nodes(tree, node => node.type?.displayName === 'CreditexJobAuditDesk')[0]; assert.equal(desk.props.intentId, 'synthetic-first');
-  desk.props.onDirtyChange(false); h.effectEvents[0](); tree = h.render();
+  assert.deepEqual(h.locations.at(-1),['replace','/creditex/compliance?workspace=cases&intentId=synthetic-first']);
+  desk.props.onDirtyChange(false); h.search('?workspace=cases&intentId=synthetic-second'); h.effectEvents[0](); tree = h.render();
   assert.equal(nodes(tree, node => node.type?.displayName === 'CreditexJobAuditDesk')[0].props.intentId, 'synthetic-second'); h.cleanup();
   const denied = portal('reviewer', { search: '?workspace=cases&intentId=synthetic-first', session: { permissions: [] } });
   denied.render(); denied.effectEvents[0](); tree = denied.render();
@@ -438,4 +443,49 @@ test('notification control leaves the current page and keyboard navigation selec
   assert.equal(button(tree,'Home dashboard').props['aria-selected'],true);
   button(tree,'Home dashboard').props.onKeyDown({key:'Home',preventDefault(){}});
   assert.equal(button(h.render(),'Home dashboard').props['aria-selected'],true);h.cleanup();
+});
+
+test('Creditex direct links, in-place Wattzun actions and browser navigation respect member access', () => {
+  const h = portal('reviewer', {search:'?workspace=tasks',session:{permissions:['tasks']}});
+  h.render(); h.effectEvents[0](); let tree=h.render();
+  assert.equal(button(tree,'Tasks').props['aria-selected'],true);
+  const header=nodes(tree,n=>n.type?.displayName==='PortalWorkspaceHeader')[0];
+  assert.equal(header.props.canSearchJobs,false);
+  assert.equal(header.props.destinations.some(item=>item.id==='cases'),false);
+  assert.equal(header.props.onDestination('cases'),false);
+  assert.equal(header.props.onDestination('wattzun'),true);
+  const tool=nodes(h.render(),n=>n.type?.displayName==='WattzunToolsWorkspace')[0];
+  assert.equal(tool.props.creditexTabs.includes('cases'),false);
+  assert.equal(tool.props.onCreditexNavigate('calculator'),true);
+  assert.deepEqual(h.locations.at(-1),['push','/creditex/compliance?workspace=calculator']);
+  h.search('?workspace=team'); h.effectEvents[0]();tree=h.render();
+  assert.equal(button(tree,'Calculator').props['aria-selected'],true);
+  assert.match(text(tree),/access to this section/);
+  h.search(''); h.effectEvents[0](); tree=h.render();
+  assert.equal(button(tree,'Home dashboard').props['aria-selected'],true);
+  h.cleanup();
+});
+test('activated job deep links return to the job list and do not capture private search text in history',()=>{
+  const h=portal('reviewer',{confirm:false}); let tree=h.render();
+  const head=nodes(tree,n=>n.type?.displayName==='PortalWorkspaceHeader')[0];
+  assert.equal(head.props.notificationControl.props.onOpen({kind:'job',intentId:'audit:012'}),true);
+  assert.deepEqual(h.locations.at(-1),['push','/creditex/compliance?workspace=cases&intentId=audit%3A012']);
+  const desk=nodes(h.render(),n=>n.type?.displayName==='CreditexJobAuditDesk')[0];
+  desk.props.onDirtyChange(true);h.search('?workspace=tasks');h.effectEvents[0]();
+  assert.deepEqual(h.locations.at(-1),['replace','/creditex/compliance?workspace=cases&intentId=audit%3A012']);
+  desk.props.onDirtyChange(false);desk.props.onClose();tree=h.render();
+  assert.deepEqual(h.locations.at(-1),['push','/creditex/compliance?workspace=cases']);
+  assert.ok(nodes(tree,n=>n.type?.displayName==='CreditexPlannedIntakeQueue').length);
+  nodes(tree,n=>n.type?.displayName==='PortalWorkspaceHeader')[0].props.onSearch('Private name');
+  assert.equal(JSON.stringify(h.locations).includes('Private'),false);h.cleanup();
+});
+
+test('opening a workload starts with the correct server filter immediately and clearing it restores all jobs',async()=>{
+  const h=runtime('CreditexPlannedIntakeQueue',{initialAudit:'awaiting'});
+  h.render();
+  assert.equal(h.requests.length,1);
+  assert.equal(new URL(h.requests[0],'https://example.test').searchParams.get('audit'),'awaiting');
+  let tree=await h.settle();button(tree,'Awaiting audit · Clear filter').props.onClick();tree=await h.settle();
+  assert.equal(new URL(h.requests.at(-1),'https://example.test').searchParams.has('audit'),false);
+  assert.equal(button(tree,'Awaiting audit · Clear filter'),undefined);h.cleanup();
 });

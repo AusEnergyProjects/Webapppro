@@ -433,7 +433,8 @@ async function processFinish(owner: LocalDataOwner, record: RentalSaveRecord, in
       throw new ApiError('Your report is still being prepared. Finishing will retry automatically.', 503, 'RENTAL_REPORT_ISSUING');
     }
     if (finish.issueReport !== false && !reportId && result.permissions?.canIssue && result.modules?.every((entry) => entry.status === 'complete')) {
-      result = await request(owner, record.workOrderId, { action: 'issue_report', expectedInspectionRevision: result.inspection?.revision });
+      result = await request(owner, record.workOrderId, { action: 'issue_report', expectedInspectionRevision: result.inspection?.revision,
+        ...(finish.reviewed.correction ? { correctionId: finish.reviewed.correction.id, expectedRecipientEmail: finish.email ? finish.recipientEmail : undefined } : {}) });
       reportId = result.issuedReport?.reportId || result.reports?.find((entry) => entry.status === 'issued'
         && (!result.correction || entry.id === result.inspection?.issuedReportId))?.id;
       if (!reportId) throw new Error('The report is still being prepared. Delivery will retry.');
@@ -448,7 +449,10 @@ async function processFinish(owner: LocalDataOwner, record: RentalSaveRecord, in
       // Issuance closes canIssue. Existing report-sharing access remains current;
       // the email endpoint independently checks the report, assessor and recipient.
       if (!result.permissions?.canRevokeLink) throw new ApiError('Your current Team access does not allow report delivery.', 403, 'REPORT_PERMISSION_REQUIRED');
-      result = await request(owner, record.workOrderId, { action: 'email_report', reportId, expectedRecipientEmail: finish.recipientEmail });
+      // Current servers submit the revision during issuance. Older servers and interrupted sends still need this step.
+      if (!correction || !await finishAlreadyConfirmed(record, result)) {
+        result = await request(owner, record.workOrderId, { action: 'email_report', reportId, expectedRecipientEmail: finish.recipientEmail });
+      }
     }
     await cacheResult(owner, record.workOrderId, result);
   } finally { finalizing.delete(gate); }

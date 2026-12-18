@@ -8,6 +8,7 @@ import { ensureTlinkSchemaGuards } from "./tlink-schema-guards";
 import { FirebaseMfaRequiredError, MFA_REQUIRED_MESSAGE } from "./firebase-mfa";
 import { councilMemberships, requireCouncilAccess } from "./council-access-server";
 import { ComplianceAccessError, requireComplianceAccess } from "./compliance-access-server";
+import { canOpenCreditexWorkspace, CREDITEX_WORKSPACE_TABS, type CreditexWorkspaceTab } from "./creditex-workspace-navigation";
 import { CREDITEX_PARTNER_ORGANISATION_CODE } from "./trade-compliance-intent";
 import type { WattzunPortal, WattzunScope } from "./wattzun-portal";
 import { wattzunPersonalGreetingName } from "./wattzun-greeting";
@@ -15,7 +16,7 @@ import { wattzunPersonalGreetingName } from "./wattzun-greeting";
 export class WattzunAccessError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
-export type WattzunAccess = { db: D1Database; actorUid: string; scope: WattzunScope };
+export type WattzunAccess = { db: D1Database; actorUid: string; scope: WattzunScope; creditexTabs?: readonly CreditexWorkspaceTab[] };
 
 export async function authenticateWattzun(request: Request): Promise<void> {
   const identity = await requireFirebaseIdentity(request);
@@ -49,7 +50,9 @@ export async function requireWattzunAccess(request: Request, portal: WattzunPort
       throw new WattzunAccessError(403, "Current Creditex workspace access is required.");
     }
     const personalName = wattzunPersonalGreetingName(access.displayName);
-    return { db, actorUid: access.uid, scope: { portal, scopeId: access.organisationId,
+    // Only the server gets this list. Use the same resolved grants and tab checks as the portal.
+    const creditexTabs = CREDITEX_WORKSPACE_TABS.filter(tab => canOpenCreditexWorkspace(tab, access, key => access.permissions?.includes(key) === true));
+    return { db, actorUid: access.uid, creditexTabs, scope: { portal, scopeId: access.organisationId,
       label: access.organisationTradingName || access.organisationLegalName, ...(personalName ? { personalName } : {}) } };
   }
   const access = await requireCouncilAccess(request, scopeId);

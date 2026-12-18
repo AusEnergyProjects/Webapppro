@@ -876,6 +876,10 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
     if (blockers.length) { setError('Finish needs this answer: ' + blockers[0].label + ' Tap the answer above to complete it.'); return; }
     if (activeHasDraft) { setError('An answer has unsaved changes. Open the saved-answer button below and press Next to save it.'); return; }
     if (unfinishedMetadata(active, cache, saves).length) { setError('Save the property details before finishing. Use Review property details below.'); return; }
+    if (data.correction && issueReport && !report && data.deliveryReview?.status !== 'held' && !canEmailReport) {
+      setError('Check the customer email and your report access before resubmitting. Your changes are saved.');
+      return;
+    }
     const email = canEmailReport;
     Alert.alert(data.correction && issueReport && !data.inspection?.issuedReportId ? `${revisionLabel}?`
       : email ? 'Finish and email report?' : issueReport ? 'Finish assessment?' : `Finish ${active.title}?`,

@@ -43,10 +43,10 @@
 .question input { accent-color:var(--portal-green-dark,#087f78); margin:0; }
 .actions { justify-content:flex-start; }
 .actions .primary { color:var(--portal-button-ink,#fff); border-color:var(--portal-green-dark,#087f78); background:var(--portal-green-dark,#087f78); }
-.actions .correction { color:#9a451a; border-color:#c48656; }
+.actions .correction { background:var(--portal-warning-bg,#fff8e5); color:var(--portal-warning-ink,#795818); border-color:var(--portal-warning-line,#c48656); }
 .error,.success { padding:13px 16px; border-radius:10px; font-size:13px; display:flex; align-items:center; justify-content:space-between; gap:12px; }
-.error { background:#fff2ec; color:#812e16; border:1px solid #e5b9a4; }
-.success { background:#e5f7ef; color:#155d40; }
+.error { background:var(--portal-error-bg,#fff2ec); color:var(--portal-error-ink,#812e16); border:1px solid var(--portal-error-line,#e5b9a4); }
+.success { background:var(--portal-success-bg,#e5f7ef); color:var(--portal-success-ink,#155d40); }
 .warning { color:var(--portal-warn,#8c5b0a)!important; font-size:12px; }
 .history,.management { border-top:1px solid var(--portal-line,#dce5e8); padding-top:14px; min-width:0; }
 .history summary,.management summary { cursor:pointer; font-weight:700; font-size:13px; }

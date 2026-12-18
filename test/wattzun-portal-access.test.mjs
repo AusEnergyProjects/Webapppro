@@ -7,6 +7,7 @@ import * as adminJobRead from "./helpers/admin-job-read-fixture.mjs";
 import * as tradeAbn from "../src/lib/trade-abn.ts";
 import * as accountPredicates from "../src/lib/trade-account-predicates.ts";
 import * as greeting from "../src/lib/wattzun-greeting.ts";
+import * as navigation from "../src/lib/creditex-workspace-navigation.ts";
 
 const source = ts.transpileModule(readFileSync(new URL("../src/lib/wattzun-portal-access-server.ts", import.meta.url), "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -46,7 +47,9 @@ function fixture(options = {}) {
     "./compliance-access-server": { ComplianceAccessError: Denied,
       requireComplianceAccess: async (_, selection, suppliedDb) => { assert.equal(selection.claimPendingInvitation, false); assert.equal(suppliedDb, db);
         return { uid: identity.uid, organisationId: selection.organisationId, organisationCode: options.foreign ? "other" : "creditex",
-          organisationTradingName: "Creditex", organisationLegalName: "Creditex Pty Ltd", displayName: options.complianceName }; } },
+          organisationTradingName: "Creditex", organisationLegalName: "Creditex Pty Ltd", displayName: options.complianceName,
+          role: "reviewer", permissions: options.compliancePermissions ?? [] }; } },
+    "./creditex-workspace-navigation": navigation,
     "./trade-compliance-intent": { CREDITEX_PARTNER_ORGANISATION_CODE: "creditex" },
     "./wattzun-greeting": greeting,
   };
@@ -61,6 +64,19 @@ test("trade access uses existing authority and selected business after the reque
   assert.equal(access.db, f.db); assert.equal(access.actorUid, "staff-one");
   assert.deepEqual(access.scope, { portal: "trade", scopeId: "business-one", label: "Trade One" });
   assert.deepEqual(f.events, ["identity", "trade"]);
+});
+
+test("only current Creditex grants determine internal destinations, and no grants enter public scopes", async () => {
+  for (const [permissions, expected] of [
+    [[], ["calculator", "wattzun"]],
+    [["jobs"], ["calculator", "cases", "forms", "map", "operations", "wattzun"]],
+    [["tasks", "messages", "submissions"], ["calculator", "connect", "submissions", "tasks", "wattzun"]],
+  ]) {
+    const f = fixture({ compliancePermissions: permissions });
+    const access = await f.exports.requireWattzunAccess(request(), "creditex", "org-one");
+    assert.deepEqual(access.creditexTabs.filter(tab => !["home", "settings", "profile"].includes(tab)).sort(), expected);
+    assert.deepEqual(await f.exports.listWattzunScopes(request(), "creditex"), [{ portal: "creditex", scopeId: "org-one", label: "Creditex" }]);
+  }
 });
 
 test("foreign trade and non-Creditex compliance scopes are denied", async () => {

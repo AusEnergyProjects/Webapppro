@@ -65,12 +65,14 @@ function humanField(field: string) {
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-export function CreditexPlannedIntakeQueue({ api, onDirtyChange, mode = "jobs", initialSearch = "" }: { api: Api; onDirtyChange?: (dirty: boolean) => void; mode?: "jobs" | "corrections"; initialSearch?: string }) {
+export function CreditexPlannedIntakeQueue({ api, onDirtyChange, mode = "jobs", initialSearch = "", initialAudit, initialLoad }: { api: Api; onDirtyChange?: (dirty: boolean) => void; mode?: "jobs" | "corrections"; initialSearch?: string; initialAudit?: "awaiting" | "completed"; initialLoad?: (path: string, signal: AbortSignal) => ReturnType<Api> }) {
   const corrections = mode === "corrections";
   const [items, setItems] = useState<PlannedIntake[]>([]);
   const [search, setSearch] = useState(initialSearch);
+  const [audit, setAudit] = useState(initialAudit);
   const [status, setStatus] = useState<QueueStatus>("all");
   const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [showOptions, setShowOptions] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [sort, setSort] = useState<QueueSort>("plannedStart");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
@@ -97,6 +99,7 @@ export function CreditexPlannedIntakeQueue({ api, onDirtyChange, mode = "jobs", 
   const tableScroll = useRef({ top: 0, left: 0 });
 
   const query = new URLSearchParams({ status: corrections ? "all" : status, search, certificateType, page: String(page), sort, sortDirection });
+  if (audit && !corrections && queueView === "active") query.set("audit", audit);
   if (corrections) query.set("mode", "corrections");
   if (!corrections && queueView === "bin") query.set("view", "bin");
   for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value);
@@ -118,7 +121,10 @@ export function CreditexPlannedIntakeQueue({ api, onDirtyChange, mode = "jobs", 
     setLoading(true);
     setQueueError(null);
     try {
-      const result = await api(`/api/creditex/job-intents?${queryKey}`, { signal: controller.signal });
+      const path = "/api/creditex/job-intents?" + queryKey;
+      const result = requestId === 1 && initialLoad
+        ? await initialLoad(path, controller.signal)
+        : await api(path, { signal: controller.signal });
       if (result.ok !== true) {
         throw new Error(
           String(result.error || "The planned work queue could not be loaded."),
@@ -145,10 +151,11 @@ export function CreditexPlannedIntakeQueue({ api, onDirtyChange, mode = "jobs", 
         setLoading(false);
       }
     }
-  }, [api, page, queryKey, closeMenu]);
+  }, [api, page, queryKey, closeMenu, initialLoad]);
 
   useEffect(() => {
-    loadTimer.current = window.setTimeout(() => void load(), 180);
+    if (!requestSequence.current) void load();
+    else loadTimer.current = window.setTimeout(() => void load(), 180);
     return () => {
       if (loadTimer.current !== null) window.clearTimeout(loadTimer.current);
       loadTimer.current = null;
@@ -216,7 +223,7 @@ export function CreditexPlannedIntakeQueue({ api, onDirtyChange, mode = "jobs", 
   }
 
   function resetFilters() {
-    setSearch(""); setStatus("all"); setCertificateType("all"); setFilters(EMPTY_FILTERS); setDraftFilters(EMPTY_FILTERS); setPage(1); setSort("plannedStart"); setSortDirection("asc");
+    setAudit(undefined); setSearch(""); setStatus("all"); setCertificateType("all"); setFilters(EMPTY_FILTERS); setDraftFilters(EMPTY_FILTERS); setPage(1); setSort("plannedStart"); setSortDirection("asc");
   }
 
   function sortableHeading(label: string, key: QueueSort) {
@@ -237,17 +244,15 @@ export function CreditexPlannedIntakeQueue({ api, onDirtyChange, mode = "jobs", 
   const activeFilters = Object.values(filters).filter(Boolean).length + (status !== "all" ? 1 : 0) + (certificateType !== "all" ? 1 : 0);
 
   return <section
-    className={styles.queue}
+    className={styles.queue} data-options={showOptions || undefined}
     aria-labelledby={auditItem ? "creditex-full-audit-title" : "creditex-planned-intake-title"}
   >
     {!auditItem && <>
     <header>
-      <div>
-        <span>Creditex work register</span>
-        <h2 id="creditex-planned-intake-title">{corrections ? "Corrections required" : "Jobs"}</h2>
-        <p>{corrections ? "Jobs awaiting changes. Open a job to review the correction and its evidence." : "Find a job, review its records and call the customer from their audit workspace."}</p>
-      </div>
-      <strong>{updating ? "Loading" : !hasLoaded ? "Unavailable" : stale ? "Last loaded results" : `${total} ${total === 1 ? "record" : "records"}`}</strong>
+      <h2 id="creditex-planned-intake-title">{corrections ? "Corrections required" : queueView === "bin" ? "Deleted jobs" : "Jobs"}</h2>
+      {audit && queueView === "active" && <button type="button" className={styles.detailButton} onClick={() => { setAudit(undefined); setPage(1); }}>
+        {audit === "awaiting" ? "Awaiting audit" : "Audits completed"} · Clear filter
+      </button>}
     </header>
     <div className={styles.controls} data-corrections={corrections || undefined}>
       <label><span>Search jobs</span><input
@@ -257,8 +262,9 @@ export function CreditexPlannedIntakeQueue({ api, onDirtyChange, mode = "jobs", 
           setSearch(event.target.value);
           setPage(1);
         }}
-        placeholder="Job, customer, installer, site, type or activity"
+        placeholder="Job, customer, site or installer"
       /></label>
+      <button type="button" className={styles.optionsToggle} aria-expanded={showOptions} onClick={() => setShowOptions(value => !value)}>{showOptions ? "Less" : "Sort & more"}</button>
       <label><span>Certificate type</span><select value={certificateType} onChange={(event) => {
         setCertificateType(event.target.value); setPage(1);
       }}>
@@ -279,13 +285,12 @@ export function CreditexPlannedIntakeQueue({ api, onDirtyChange, mode = "jobs", 
         <option value="superseded">Superseded history</option>
       </select></label>}
       <button ref={filterLauncherRef} type="button" className={styles.filterToggle} aria-expanded={showFilters} aria-controls="creditex-job-filters" onClick={toggleFilters}>Filters{activeFilters ? ` (${activeFilters})` : ""}</button>
-      <button type="button" onClick={() => void load()} disabled={updating}>Refresh</button>
-      {!corrections && <button type="button" aria-pressed={queueView === "bin"} onClick={() => {
+      <button className={styles.refresh} type="button" onClick={() => void load()} disabled={updating}>Refresh</button>
+      {!corrections && <button type="button" className={styles.bin} aria-pressed={queueView === "bin"} onClick={() => {
         closeAudit(); setQueueView(queueView === "bin" ? "active" : "bin"); setPage(1);
       }}>{queueView === "bin" ? "Back to active jobs" : "Bin"}</button>}
     </div>
     <div className={styles.resultBar} aria-live="polite"><span>{updating ? "Updating jobs..." : message ? hasLoaded ? `${items.length} previously loaded ${items.length === 1 ? "record" : "records"} shown` : "Job count unavailable" : `${total} matching ${total === 1 ? "record" : "records"}${totalPages > 1 ? ` · Page ${page} of ${totalPages}` : ""}`}{!updating && !message && activeFilters ? ` · ${activeFilters} filters applied` : ""}</span>{(search || activeFilters || sort !== "plannedStart" || sortDirection !== "asc") && <button type="button" className={styles.detailButton} onClick={resetFilters}>Reset filters & sort</button>}</div>
-    <p className={styles.tableHint}>{corrections ? "Only open corrections appear here. Corrected and resubmitted work returns to Jobs for review." : "Each row is a job activity. Click a row and choose Audit to review its answers, files and verification call."}</p>
     {actionMessage && <p className={styles.tableHint} role="status">{actionMessage}</p>}
     {message && <div className={`${styles.message} ${styles.loadError}`} role="alert"><div><strong>{hasLoaded ? "Jobs could not be updated" : "Jobs could not be loaded"}</strong><p>{message}</p>{hasLoaded && <p>Showing the last loaded results. They may not match the current filters.</p>}</div><button type="button" onClick={() => void load()} disabled={updating}>Retry</button></div>}
       <div ref={tableRef} className={styles.tableWrap} aria-busy={updating} data-stale={stale || undefined} tabIndex={0} role="region" aria-label={corrections ? "Jobs requiring corrections" : "Assigned jobs"}><table>
@@ -301,16 +306,17 @@ export function CreditexPlannedIntakeQueue({ api, onDirtyChange, mode = "jobs", 
             <button type="button" id={`creditex-job-${item.id}`} className={styles.jobButton} onClick={(event) => openAudit(item, event.currentTarget)} aria-label={`Open job ${item.jobNumber || item.jobId}`} aria-controls="creditex-full-audit-workspace">{item.jobNumber || item.jobId}</button>
             <JobActionsButton label={item.jobNumber || item.jobId} menuId={`creditex-job-menu-${item.id}`} expanded={menu?.id === `creditex-job-menu-${item.id}`} onClick={event => openMenu(event, `creditex-job-menu-${item.id}`, item.jobNumber || item.jobId, launcher => rowActions(item, launcher))} />
           </div></td>
-          <td>{jobCreationDate(item.createdAt)}</td>
-          <td className={styles.longCell}><strong>{item.customerBusinessName || [item.customerFirstName, item.customerLastName].filter(Boolean).join(" ") || item.customerName || "Not recorded"}</strong><small>{item.serviceAddress || "Address not recorded"}</small></td>
-          <td className={styles.longCell}><strong>{item.activityTitle || item.jobTitle}</strong><small>{item.certificateType || item.programCode} · {item.registryActivityCode || item.activityKey}</small></td>
-          <td>{item.installerBusiness || "Not recorded"}</td>
-          <td>{dateTime(item.plannedStart)}</td>
-          <td>{item.assigneeLabel || "Unassigned"}</td>
-          <td><span className={styles.status}>{statusLabel}</span>{auditDetail && <small>{auditDetail}</small>}{item.lifecycle?.detail && <small>{item.lifecycle.detail}</small>}</td>
+          <td data-label="Created">{jobCreationDate(item.createdAt)}</td>
+          <td data-label="Customer" className={styles.longCell}><strong>{item.customerBusinessName || [item.customerFirstName, item.customerLastName].filter(Boolean).join(" ") || item.customerName || "Not recorded"}</strong><small>{item.serviceAddress || "Address not recorded"}</small></td>
+          <td data-label="Activity" className={styles.longCell}><strong>{item.activityTitle || item.jobTitle}</strong><small>{item.certificateType || item.programCode} · {item.registryActivityCode || item.activityKey}</small></td>
+          <td data-label="Installer">{item.installerBusiness || "Not recorded"}</td>
+          <td data-label="Planned">{dateTime(item.plannedStart)}</td>
+          <td data-label="Assigned to">{item.assigneeLabel || "Unassigned"}</td>
+          <td data-label="Status"><span className={styles.status}>{statusLabel}</span>{auditDetail && <small>{auditDetail}</small>}{item.lifecycle?.detail && <small>{item.lifecycle.detail}</small>}</td>
         </tr>; })}{!items.length && <tr><td colSpan={8}><div className={styles.empty}><strong>{updating ? "Loading jobs..." : message ? "Results unavailable for these filters" : corrections && !search && !activeFilters ? "No corrections required" : "No matching jobs"}</strong><span>{message ? "Retry or adjust the filters." : corrections && !search && !activeFilters ? "Jobs appear here when a correction is requested." : "Change the filters or reset your search."}</span></div></td></tr>}</tbody>
       </table></div>
-    {!updating && !message && <nav className={styles.pagination} aria-label="Certificate-work register pages">
+    {!updating && !message && totalPages === 1 && <small className={styles.singlePage}>{PAGE_SIZE} records per page</small>}
+    {!updating && !message && totalPages > 1 && <nav className={styles.pagination} aria-label="Certificate-work register pages">
       <span className={styles.pageSize}>{PAGE_SIZE} records per page</span>
       <span>{total ? `${(page - 1) * PAGE_SIZE + 1} to ${Math.min(page * PAGE_SIZE, total)} of ${total}` : "0 records"}</span>
       <button type="button" disabled={page <= 1} onClick={() => setPage((current) => Math.max(1, current - 1))}>Previous</button>

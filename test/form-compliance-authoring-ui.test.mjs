@@ -88,9 +88,9 @@ test('portal sign out preserves unsaved compliance questions and reviews unless 
     function visit(node) { if (ts.isJsxAttribute(node) && node.name.getText(ast) === 'onSignOut') handler = node.initializer.expression; ts.forEachChild(node, visit); }
     visit(ast); assert.ok(handler);
     const output = ts.transpileModule(`const leave=${handler.getText(ast)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
-    for (const dirtyName of file === 'AdminOperationsPortal' ? ['fieldFormDirty', 'supportingFormComplianceDirty', 'auditDirty'] : ['fieldFormDirty', 'auditDirty']) {
+    for (const dirtyName of file === 'AdminOperationsPortal' ? ['fieldFormDirty', 'supportingFormComplianceDirty', 'auditDirty'] : ['fieldFormDirty', 'questionnaireDirty', 'auditDirty']) {
       let signOuts = 0;
-      const context = { callActive: { current: false }, fieldFormDirty: { current: false }, supportingFormComplianceDirty: { current: false }, auditDirty: { current: false }, firebaseAuth: {}, signOut: () => signOuts++, window: { confirm: () => false } };
+      const context = { callActive: { current: false }, questionnaireDirty: { current: false }, fieldFormDirty: { current: false }, supportingFormComplianceDirty: { current: false }, auditDirty: { current: false }, firebaseAuth: {}, signOut: () => signOuts++, window: { confirm: () => false } };
       context[dirtyName].current = true;
       const leave = new Function(...Object.keys(context), `${output};return leave`)(...Object.values(context));
       leave(); assert.equal(signOuts, 0, `${file} keeps ${dirtyName}`);

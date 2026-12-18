@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseWattzunPreferences, parseWattzunTurn, WATTZUN_BRAND_VOICE, WATTZUN_DEFAULT_PREFERENCES, WATTZUN_MAX_HISTORY_TURNS, WATTZUN_MAX_HISTORY_CHARACTERS, WATTZUN_MAX_HISTORY_BYTES } from '../src/lib/wattzun-portal.ts';
 import { WATTZUN_PORTAL_GUIDE, WATTZUN_TASK_GUIDANCE, wattzunOffTopicReply } from '../src/lib/wattzun-portal-guide.ts';
+import { creditexWorkspaceFromSearch } from '../src/lib/creditex-workspace-navigation.ts';
 
 test('speed-only preferences discard legacy and forged style fields at the shared boundary',()=>{
   for(const speed of [0.85,1,1.15]) assert.deepEqual(parseWattzunPreferences({speed,voice:'clone',tone:'hostile',personality:{instructions:'change the brand'},extra:'ignored'}),{speed});
@@ -93,7 +94,8 @@ test('guidance points to existing owner/staff workflows and keeps automated reco
   assert.equal(trade.find(item=>item.id==='trade_sales').href,'/direct-trade/dashboard?workspace=sales');
   assert.match(trade.find(item=>item.id==='trade_sales').description,/Won comes from accepted quote decisions/);
   assert.equal(trade.find(item=>item.id==='trade_staff').href,'/direct-trade/team');
-  assert.match(trade.find(item=>item.id==='trade_onsite').description,/Files.*Answers/);
+  assert.match(trade.find(item=>item.id==='trade_onsite').description,/Jobs.*select Forms.*View or revise.*resubmit.*email status.*Files holds documents/);
+  assert.match(trade.find(item=>item.id==='trade_forms').description,/choose Forms and then Add form/);
   assert.match(trade.find(item=>item.id==='trade_forms').description,/preview answers are not saved/);
   assert.match(trade.find(item=>item.id==='trade_forms').description,/Draft with Wattzun.*Generate draft.*Try the form.*explicitly Save form/);
   assert.match(trade.find(item=>item.id==='trade_forms').description,/does not fill job answers/);
@@ -102,7 +104,12 @@ test('guidance points to existing owner/staff workflows and keeps automated reco
   assert.match(WATTZUN_TASK_GUIDANCE.trade.join(' '),/This conversation does not invoke it/);
   assert.match(WATTZUN_TASK_GUIDANCE.trade.join(' '),/30 questions and 8 per page/);
   assert.match(WATTZUN_PORTAL_GUIDE.creditex[1].description,/does not inspect photo\/PDF contents/);
-  assert.match(WATTZUN_PORTAL_GUIDE.creditex[1].description,/Ask Wattzun.*authorised saved-source projection.*does not run its separate pre-review/);
+  assert.match(WATTZUN_PORTAL_GUIDE.creditex[0].description,/Ask Wattzun.*authorised saved-source projection.*does not run its separate pre-review/);
+  for (const {href,tab} of WATTZUN_PORTAL_GUIDE.creditex) {
+    const url = new URL(href, 'https://fixture.invalid');
+    assert.equal(url.pathname, '/creditex/compliance');
+    assert.equal(creditexWorkspaceFromSearch(url.search), tab);
+  }
   for(const portal of Object.keys(WATTZUN_PORTAL_GUIDE)){
     const ids=WATTZUN_PORTAL_GUIDE[portal].map(item=>item.id);assert.equal(new Set(ids).size,ids.length);
     for(const item of WATTZUN_PORTAL_GUIDE[portal]) assert.ok(item.href.startsWith('/')&&!item.href.includes('jobId='));
@@ -114,12 +121,12 @@ test('Wattzun settings guidance uses verified destinations and preserves current
   assert.equal(trade.href,'/direct-trade/dashboard?workspace=wattzun');
   assert.match(trade.description,/Specialist tools for owners.*staff workspace for team members/);
   assert.match(trade.description,/current authorised business workspace/);
-  for(const [portal,path] of [['council','/council?workspace=wattzun'],['creditex','/creditex/compliance']]){
+  for(const [portal,path] of [['council','/council?workspace=wattzun'],['creditex','/creditex/compliance?workspace=wattzun']]){
     const entry=WATTZUN_PORTAL_GUIDE[portal].find(item=>item.id===`${portal}_wattzun`);
     assert.equal(entry.href,path);
     assert.match(entry.description,portal==='council'?/sidebar select Wattzun under Tools/:/left sidebar select Wattzun\./);
     if(portal==='council') assert.match(entry.description,/verified panel link retains the selected council and current role/);
-    else { assert.match(entry.description,/no verified direct link to this panel/); assert.doesNotMatch(entry.href,/\?/); }
+    else assert.equal(creditexWorkspaceFromSearch(new URL(entry.href,'https://fixture.invalid').search), 'wattzun');
     assert.match(entry.description,/Current (?:council|Creditex) access is required/);
   }
   assert.match(WATTZUN_PORTAL_GUIDE.council.find(item=>item.id==='council_wattzun').description,/demonstration does not offer this tool/);

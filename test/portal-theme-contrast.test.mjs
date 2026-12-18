@@ -60,28 +60,95 @@ function tokens(css, selector) {
 
 function resolveToken(colour, style) {
   assert.equal(typeof colour, "string", "Every compliance surface/control must set its colour pair");
+  const mix = colour.match(/^color-mix\(in srgb, var\((--[\w-]+)\) (\d+)%, (#[a-f\d]{6})\)$/i);
+  if (mix) {
+    const accent = resolveToken(style[mix[1]], style);
+    const weight = Number(mix[2]) / 100;
+    const channel = (hex, offset) => parseInt(hex.slice(offset, offset + 2), 16);
+    return "#" + [1, 3, 5].map(offset => Math.round(channel(accent, offset) * weight + channel(mix[3], offset) * (1 - weight)).toString(16).padStart(2, "0")).join("");
+  }
   const variable = colour.match(/^var\((--[\w-]+)(?:,\s*(.*))?\)$/);
   if (!variable) return colour.length === 4 ? `#${[...colour.slice(1)].map(char => char.repeat(2)).join("")}` : colour;
   return resolveToken(style[variable[1]] ?? variable[2], style);
 }
 
 const complianceCss = read("components/FormCompliancePanel.module.css");
+function tradePalette(mode) {
+  const style = tokens(read("app/protected-workspaces.css"), ".trade-portal-shell");
+  const theme = read("app/tlink-colour-mode.css");
+  Object.assign(style, tokens(theme, ".trade-portal-shell"));
+  if (mode === "night") Object.assign(style, tokens(theme, 'html[data-tlink-colour-mode="night"] .trade-portal-shell'));
+  return style;
+}
+
+function checkContrast(css, style, foregroundSelector, backgroundSelector = foregroundSelector) {
+  const foreground = resolveToken(value(css, foregroundSelector, "color"), style);
+  const background = resolveToken(value(css, backgroundSelector, "background"), style);
+  const ratio = contrast(foreground, background);
+  assert.ok(ratio >= 4.5, `${foregroundSelector} on ${backgroundSelector}: ${foreground} on ${background} has ${ratio.toFixed(2)}:1 contrast`);
+}
+
 for (const mode of ["day", "night"]) {
   for (const workspace of ["creditex", "trade"]) {
     test(`${mode} ${workspace} compliance questions, notes and buttons have readable colour pairs`, () => {
-      const tradeStyle = tokens(read("app/protected-workspaces.css"), ".trade-portal-shell");
-      if (mode === "night") Object.assign(tradeStyle, tokens(read("app/tlink-colour-mode.css"), 'html[data-tlink-colour-mode="night"] .trade-portal-shell'));
-      const style = { ...(workspace === "creditex" ? palette(mode).style : tradeStyle), ...tokens(complianceCss, ".panel") };
+      const style = { ...(workspace === "creditex" ? palette(mode).style : tradePalette(mode)), ...tokens(complianceCss, ".panel") };
       for (const selector of [".editorQuestion", ".reviewQuestion", ".source", ".linkedAnswer", ".queue article", ".panel header > span", ".panel input:not([type=checkbox])", ".panel textarea", ".panel button", ".panel button:global(.btn)", '.choices button[aria-pressed=true]']) {
-        const foreground = resolveToken(value(complianceCss, selector, "color"), style);
-        const background = resolveToken(value(complianceCss, selector, "background"), style);
-        const ratio = contrast(foreground, background);
-        assert.ok(ratio >= 4.5, `${selector}: ${foreground} on ${background} has ${ratio.toFixed(2)}:1 contrast`);
+        checkContrast(complianceCss, style, selector);
       }
       assert.equal(resolveToken(value(complianceCss, ".panel input:not([type=checkbox])", "background"), style), style[workspace === "creditex" ? "--portal-input" : "--trade-field"]);
       assert.doesNotMatch(complianceCss, /--tlink-(?:surface|border|text-primary)/, "Unowned theme tokens previously produced white cards with light text");
     });
   }
+}
+
+const calculatorCss = read("components/CreditexVeuPilotWorkspace.module.css");
+const shellCss = read("components/CreditexCompliancePortal.module.css");
+for (const mode of ["day", "night"]) {
+  test(`${mode} Creditex product alert, GEMS advice, blocked reviews and correction controls are readable`, () => {
+    const style = palette(mode).style;
+    const alert = read("components/ProductRegistryAlerts.module.css");
+    checkContrast(alert, style, ".alert");
+    const advisory = resolveToken(value(alert, ".review :is(p, caption, th, td, label)", "color"), style);
+    const background = resolveToken(value(shellCss, ".supportingTools", "background"), style);
+    assert.ok(contrast(advisory, background) >= 4.5, `GEMS advisory ${advisory} on ${background}`);
+    const policy = read("components/CreditexEvidencePolicyGovernance.module.css");
+    checkContrast(policy, style, ".reviewList small", ".reviewSection");
+    checkContrast(policy, style, ".requestStatus strong");
+    const audit = read("components/CreditexJobAuditDesk.module.css");
+    for (const selector of [".actions .correction", ".error", ".success"]) checkContrast(audit, style, selector);
+  });
+
+  test(`${mode} admin notices stay readable against their actual notification surfaces`, () => {
+    const style = palette(mode).style;
+    const admin = read("components/AdminOperationsPortal.css");
+    for (const selector of [".admin-banner", ".admin-content > .admin-inline-status"]) checkContrast(admin, style, selector);
+    checkContrast(admin, style, ".admin-delivery-health dt", ".admin-delivery-health dl div");
+    checkContrast(admin, style, ".admin-notification-metrics article:first-child strong", ".admin-metric-grid article");
+    for (const card of [".admin-notification-card", ".admin-notification-card.status-resolved"]) {
+      checkContrast(admin, style, ".admin-notification-meta > strong", card);
+      checkContrast(admin, style, ".admin-notification-meta time", card);
+    }
+  });
+}
+
+for (const [context, style] of [
+  ...["day", "night"].flatMap(mode => [
+    [`${mode} Creditex`, { ...palette(mode).style, ...tokens(shellCss, ".calculatorPanel") }],
+    [`${mode} trade`, { ...tradePalette(mode), ...tokens(calculatorCss, ".tradeCalculatorSurface") }],
+  ]),
+  ["standalone", tokens(calculatorCss, ".tradeCalculatorSurface")],
+]) {
+  test(`${context} calculator keeps product choices, errors, refresh status and estimates readable`, () => {
+    const check = (text, surface) => checkContrast(calculatorCss, style, text, surface);
+    if (!context.includes("Creditex")) check(".allProgramCalculator > header label", ".tradeCalculatorSurface");
+    for (const selector of [".allProgramCalculator > header select", ".estimatorForm select", ".estimatorForm button",
+      ".stcEstimator > header > strong", ".officialProductPicker > .productRegistryNotice", ".officialProductPicker .productRegistryError",
+      ".stcEstimator > .error", ".estimateResult > header b", ".registryStatus button"]) check(selector);
+    for (const selector of [".officialProductPicker legend", ".officialProductPicker > small", ".allProgramCalculator .estimatorForm label"]) check(selector, ".officialProductPicker");
+    for (const selector of [".registryStatus small", ".registryStatus strong"]) check(selector, ".registryStatus");
+    for (const selector of [".estimateResult > header strong", ".estimateResult li span", ".estimateResolution", ".estimateResult code"]) check(selector, ".estimateResult");
+    check(".certificateQuoteDeductions dt small", ".certificateQuoteEstimate");
+  });
 }
 
 test("compliance inputs retain keyboard focus and the question layout fits narrow screens", () => {

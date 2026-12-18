@@ -139,6 +139,7 @@ test('explicit navigation resolves only a destination in the current portal', ()
   const f = fixture();
   for (const portal of ['trade', 'council', 'creditex']) {
     const options = request(); options.scope.portal = portal; options.input.portal = portal;
+    if (portal === 'creditex') options.creditexTabs = ['cases', 'wattzun'];
     const contract = f.createWattzunPortalReplyContract(options);
     const destinationId = guide.WATTZUN_PORTAL_GUIDE[portal][0].id;
     const action = { kind: 'open_workspace', destinationId };
@@ -148,6 +149,29 @@ test('explicit navigation resolves only a destination in the current portal', ()
     }
     if (portal !== 'trade') assert.deepEqual(contract.schema.properties.action.anyOf.filter(item => item.properties).map(item => item.properties.kind.enum[0]), ['open_workspace']);
   }
+});
+
+test('Creditex voice and text reject inaccessible links and actions even when requested in client input', async () => {
+  const f = fixture(), options = request();
+  options.scope.portal = 'creditex'; options.input.portal = 'creditex';
+  options.creditexTabs = ['tasks', 'calculator', 'wattzun'];
+  options.input.creditexTabs = ['cases', 'operations', 'forms', 'submissions'];
+  const contract = f.createWattzunPortalReplyContract(options);
+  const permitted = ['creditex_tasks', 'creditex_calculator', 'creditex_wattzun'];
+  assert.deepEqual(contract.input.navigationGuide.map(link => link.id), permitted);
+  assert.deepEqual(contract.schema.properties.linkIds.items.enum, permitted);
+  assert.deepEqual(contract.schema.properties.action.anyOf[1].properties.destinationId.enum, permitted);
+  for (const validate of [contract.validate, contract.validateVoice]) {
+    for (const id of ['creditex_audits', 'creditex_findings', 'creditex_forms', 'creditex_submissions']) {
+      assert.throws(() => validate({ ...answer, linkIds: [id] }));
+      assert.throws(() => validate({ ...answer, linkIds: [], action: {kind:'open_workspace', destinationId:id} }));
+    }
+    assert.deepEqual(validate({ ...answer, linkIds: ['creditex_tasks'] }).links, [{ label: 'Tasks', href: '/creditex/compliance?workspace=tasks' }]);
+  }
+  options.input.message = 'Find me a restaurant for dinner tonight.';
+  assert.deepEqual((await f.prepareWattzunPortalReply(options)).links, [{ label: 'Tasks', href: '/creditex/compliance?workspace=tasks' }]);
+  delete options.creditexTabs;
+  assert.deepEqual(f.createWattzunPortalReplyContract(options).input.navigationGuide.map(link => link.id), ['creditex_wattzun']);
 });
 
 test('form answer proposals are tied to the exact selected form and available questions', () => {
@@ -807,6 +831,7 @@ test('shared text and voice reply contract gives each portal its own grounded ro
   ]){
     const f=fixture({result:{...answer,linkIds:[]}}),options=request();
     options.scope={...options.scope,portal};options.input={...options.input,portal,message:'What can you help me with?'};
+    if (portal === 'creditex') options.creditexTabs = guide.creditexDestinations.map(link => link.tab);
     const replyContract=f.createWattzunPortalReplyContract(options);
     const instructions=replyContract.instructions.split('\n');
     assert.match(instructions[0],identity);
@@ -877,10 +902,14 @@ test('Council and Creditex links use only verified portal routes and describe th
       { label: 'Reports & insights', href: '/council?workspace=reports' },
       { label: 'Council team', href: '/council?workspace=team' },
     ], /Campaigns|Reports & insights|Council team/],
-    ['creditex', ['creditex_audits', 'creditex_findings'], [{ label: 'Creditex workspace', href: '/creditex/compliance' }], /Jobs|audit evidence/],
+    ['creditex', ['creditex_audits', 'creditex_findings'], [
+      { label: 'Jobs', href: '/creditex/compliance?workspace=cases' },
+      { label: 'Corrections', href: '/creditex/compliance?workspace=operations' },
+    ], /Jobs|audit evidence/],
   ]) {
     const f = fixture({ result: { ...answer, linkIds } }), options = request();
     options.scope = { portal, scopeId: 'fixture-workspace', label: `Fixture ${portal}` }; options.input = { ...options.input, portal, scopeId: 'fixture-workspace' };
+    if (portal === 'creditex') options.creditexTabs = ['cases', 'operations', 'wattzun'];
     const result = await f.prepareWattzunPortalReply(options);
     assert.deepEqual(result.links, expectedLinks);
     assert.equal(f.workflows[0].scopeUid, `${portal}:fixture-workspace`);
@@ -891,7 +920,7 @@ test('Council and Creditex links use only verified portal routes and describe th
 });
 
 test('real speech-speed question reaches the guarded model with released controls and resolves only the current portal destination',async()=>{
-  for(const [portal,path,label] of [['trade','/direct-trade/dashboard?workspace=wattzun','Wattzun tools'],['council','/council?workspace=wattzun','Wattzun tools'],['creditex','/creditex/compliance','Creditex workspace']]){
+  for(const [portal,path,label] of [['trade','/direct-trade/dashboard?workspace=wattzun','Wattzun tools'],['council','/council?workspace=wattzun','Wattzun tools'],['creditex','/creditex/compliance?workspace=wattzun','Wattzun tools']]){
     const f=fixture({result:{...answer,message:'Open Wattzun in your sidebar. Under Speaking speed, choose Slower, Normal or Quicker for the next spoken reply.',linkIds:[`${portal}_wattzun`]}});
     const options=request();
     options.scope={portal,scopeId:'fixture-workspace',label:`Fixture ${portal}`};
