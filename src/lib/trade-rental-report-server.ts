@@ -43,7 +43,7 @@ import { rentalReportBrandingProfile } from "@/lib/rental-report-branding.mjs";
 import { rentalObservationResponseProjection } from "@/lib/rental-quotation.mjs";
 import { ensureTradeRentalSchemaGuards } from "@/lib/trade-rental-schema-guards";
 import { ensureRentalCorrectionSchemaGuards } from "@/lib/trade-rental-correction-schema-guards";
-import { rentalAssessmentTables, rentalCorrectionActorGuard } from "@/lib/trade-rental-correction-drafts";
+import { rentalAssessmentTables, rentalCorrectionActorGuard, retainedRentalPhotoItemIds } from "@/lib/trade-rental-correction-drafts";
 import { rentalCurrentIssuedReportSql, rentalIssuedReportVisibilitySql } from "@/lib/trade-rental-report-visibility";
 
 type Row = Record<string, unknown>;
@@ -200,7 +200,7 @@ async function reportSource(access: TeamAccess, workOrderId: string, correction?
     || (correction ? String(job.stage) === 'cancelled' : ["completed", "cancelled"].includes(String(job.stage)))) {
     throw new Error("RENTAL_INSPECTION_LOCKED");
   }
-  const [moduleRows, itemRows, findingRows, evidenceRows, business, assessor] = await Promise.all([
+  const [moduleRows, itemRows, findingRows, evidenceRows, business, assessor, retainedPhotoItemIds] = await Promise.all([
     db.prepare(`SELECT * FROM ${tables.modules}
       WHERE inspection_id = ? AND firebase_uid = ? ORDER BY COALESCE(selected_required, 1) DESC, created_at, id`)
       .bind(inspection.id, access.ownerUid).all<Row>(),
@@ -225,6 +225,7 @@ async function reportSource(access: TeamAccess, workOrderId: string, correction?
     db.prepare(`SELECT id, member_uid, display_name, first_name, last_name, email, phone, role, capabilities
       FROM trade_team_members WHERE id = ? AND owner_uid = ? AND status = 'active'`)
       .bind(access.memberId, access.ownerUid).first<Row>(),
+    correction ? retainedRentalPhotoItemIds(db, inspection, access.ownerUid, workOrderId) : [],
   ]);
   if (!business || !assessor) throw new Error("ASSESSOR_REQUIRED");
   const selectedModuleKeys = parsedArray(inspection.selected_modules_snapshot || inspection.module_selection_snapshot).map(String).sort();
@@ -270,7 +271,7 @@ async function reportSource(access: TeamAccess, workOrderId: string, correction?
       })),
       findings: presentedFindings.filter((finding) => finding.moduleId === assessmentModule.id),
       evidenceCounts,
-      photoCounts, photoPurposes, pdfCounts,
+      photoCounts, photoPurposes, pdfCounts, retainedPhotoItemIds,
     });
     if (!completion.complete) throw new Error("RENTAL_MODULES_INCOMPLETE");
   }

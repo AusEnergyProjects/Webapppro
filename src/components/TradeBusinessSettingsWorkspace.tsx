@@ -719,7 +719,6 @@ export function TradeBusinessSettingsWorkspace({
       </div>
 
       <div style={settingsShellStyle}>
-        {profile.partnerType === "installer" && <><TradeCreditexOnboarding user={user} businessName={profile.businessName} businessAddress={[profile.addressLine1, profile.suburb, profile.addressState, profile.postcode].filter(Boolean).join(", ")} /><p><a href="/direct-trade/dashboard?workspace=training">Open activity training and team completion status</a></p></>}
         <nav
           className="business-settings-jump-nav"
           aria-label="Jump to business settings section"
@@ -847,6 +846,15 @@ export function TradeBusinessSettingsWorkspace({
                 </span>
               </a>
             </div>
+            {profile.partnerType === "installer" && (
+              <TradeCreditexOnboarding user={user}
+                servesNsw={visibleServiceStates(profile).includes("NSW")}
+                businessName={profile.businessName}
+                businessAddress={[profile.addressLine1, profile.suburb, profile.addressState, profile.postcode].filter(Boolean).join(", ")}
+              >
+                <a href="/direct-trade/dashboard?workspace=training">Activity training and team progress</a>
+              </TradeCreditexOnboarding>
+            )}
           </div>
         </section>
 

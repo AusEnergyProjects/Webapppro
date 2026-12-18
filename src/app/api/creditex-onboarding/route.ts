@@ -3,7 +3,7 @@ import { getD1 } from '../../../../db';
 import { sameOrigin } from '@/lib/admin-server';
 import { readBoundedJsonRequest } from '@/lib/bounded-json-request';
 import { creditexApiError, creditexJson, requireCreditexOnboardingAccess, requireCreditexTrainingReviewer } from '@/lib/creditex-onboarding-api';
-import { CreditexComplianceError, creditexWriteGuard, getCreditexBusinessRow, getCreditexBusinessStatus, onboardingAuditStatement, record, revisionInput, saveCreditexApplication, submitCreditexApplication, textField } from '@/lib/creditex-onboarding-server';
+import { CreditexComplianceError, creditexWriteGuard, getCreditexBusinessRow, getCreditexBusinessStatus, onboardingAuditStatement, personalEmailDomains, record, revisionInput, saveCreditexApplication, submitCreditexApplication, textField } from '@/lib/creditex-onboarding-server';
 import { inspectTeamMemberFile, safeTeamMemberFileName } from '@/lib/trade-team-member-files-server';
 
 export const runtime = 'edge';
@@ -46,7 +46,7 @@ export async function GET(request: Request) {
     if (!access.isOwner) return creditexJson({ ok: true, actor: access, business });
     const row = await getCreditexBusinessRow(db, access.ownerUid);
     const documents = await db.prepare('SELECT id,kind,file_name AS fileName,created_at AS createdAt FROM creditex_onboarding_documents WHERE owner_uid=? ORDER BY created_at DESC').bind(access.ownerUid).all();
-    return creditexJson({ ok: true, actor: access, business, application: row ? JSON.parse(row.application_json) : null, documents: documents.results });
+    return creditexJson({ ok: true, actor: access, business, application: row ? JSON.parse(row.application_json) : null, documents: documents.results, personalEmailDomains: [...personalEmailDomains] });
   } catch (error) { return creditexApiError(error); }
 }
 export async function PUT(request: Request) {

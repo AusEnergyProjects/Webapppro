@@ -1,0 +1,59 @@
+name: Rental revision on iPhone
+on:
+  push:
+    paths:
+      - '.github/workflows/rental-revision-ios.yml'
+      - 'mobile/qa/rental-revision/**'
+      - 'mobile/src/components/rental-inspection-workflow.tsx'
+      - 'mobile/src/lib/rental-save-queue.ts'
+      - 'mobile/src/lib/rental-inspection.ts'
+      - 'test/helpers/rental-revision-fixture.mjs'
+permissions:
+  contents: read
+jobs:
+  resubmit:
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      MAESTRO_CLI_NO_ANALYTICS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Boot iPhone with SDK 57 Expo Go and install the simulator test driver
+        working-directory: ${{ runner.temp }}
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          echo "DEVICE=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device"
+          curl -fsSL https://github.com/expo/expo-go-releases/releases/download/Expo-Go-57.0.9/Expo-Go-57.0.9.tar.gz -o go.tar.gz
+          echo "faff18034c9f3504ea4786f07350efab604610c61cfcabd0f2191fc4416a7614  go.tar.gz" | shasum -a 256 -c -
+          mkdir ExpoGo.app && tar xzf go.tar.gz -C ExpoGo.app
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" ExpoGo.app
+          curl -fsSL https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.14.0/maestro.zip -o maestro.zip
+          echo "8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500  maestro.zip" | shasum -a 256 -c -
+          unzip -q maestro.zip
+          chmod +x maestro/bin/maestro
+      - name: Install locked dependencies
+        run: |
+          npm ci --no-audit --no-fund
+          npm --prefix mobile ci --no-audit --no-fund
+      - name: Edit, resubmit and verify the captured PDF delivery
+        working-directory: mobile/qa/rental-revision
+        env:
+          EXPO_OFFLINE: '1'
+          EXPO_NO_DOTENV: '1'
+          EXPO_NO_TYPESCRIPT_SETUP: '1'
+        run: |
+          node --dns-result-order=ipv4first ../../node_modules/expo/bin/cli start --go --localhost --port 8196 &
+          node --experimental-strip-types server.mjs &
+          server=$!
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8197/ready
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8196/status
+          "$RUNNER_TEMP/maestro/bin/maestro" --device "$DEVICE" test open.yaml
+          wait "$server"

@@ -37,7 +37,7 @@ import {
 } from "@/lib/rental-quotation.mjs";
 import { currentRentalModuleCredentialSnapshot, rentalModuleProfileAnswers } from "@/lib/trade-rental-credentials";
 import { ensureTradeRentalSchemaGuards } from "@/lib/trade-rental-schema-guards";
-import { beginRentalCorrection, discardRentalCorrection, latestRentalCorrection, rentalAssessmentTables, rentalCorrectionActorGuard } from "@/lib/trade-rental-correction-drafts";
+import { beginRentalCorrection, discardRentalCorrection, latestRentalCorrection, rentalAssessmentTables, rentalCorrectionActorGuard, retainedRentalPhotoItemIds } from "@/lib/trade-rental-correction-drafts";
 import {
   BoundedJsonRequestError,
   readBoundedJsonRequest,
@@ -406,7 +406,7 @@ async function assessmentPayload(context: InspectionContext, origin = "") {
   const inspectionId = String(context.inspection.id);
   const reportInspectionId = deliveryInspectionId(context);
   const canReadDelivery = context.access.canRunReports || context.access.supportWorkOrderId;
-  const [moduleRows, itemRows, findingRows, evidenceRows, reports, deliveryRecipient, reportDelivery, deliveryReview] = await Promise.all([
+  const [moduleRows, itemRows, findingRows, evidenceRows, reports, deliveryRecipient, reportDelivery, deliveryReview, retainedPhotoItemIds] = await Promise.all([
     db.prepare(`SELECT * FROM ${rentalAssessmentTables(context.correction).modules}
       WHERE inspection_id = ? AND firebase_uid = ? ORDER BY COALESCE(selected_required, 1) DESC, created_at, id`)
       .bind(inspectionId, context.access.ownerUid).all<Row>(),
@@ -435,6 +435,7 @@ async function assessmentPayload(context: InspectionContext, origin = "") {
     canReadDelivery && (!context.correction || context.inspection.status === "issued")
       ? rentalReportDeliveryState(context.access.ownerUid, reportInspectionId) : null,
     canReadDelivery ? rentalReportDeliveryReview(context.access.ownerUid, reportInspectionId) : null,
+    context.correction ? retainedRentalPhotoItemIds(db, context.inspection, context.access.ownerUid, context.workOrderId) : [],
   ]);
   const modules = await Promise.all(moduleRows.results.map(async (row) => {
     const assessmentModule = presentModule(row);
@@ -474,7 +475,7 @@ async function assessmentPayload(context: InspectionContext, origin = "") {
     items: items.filter((item) => item.moduleId === module.id).map((item) => ({ ...item, responseJson: item.response })),
     findings: findings.filter((finding) => finding.moduleId === module.id),
     evidenceCounts,
-    photoCounts, photoPurposes, pdfCounts,
+    photoCounts, photoPurposes, pdfCounts, retainedPhotoItemIds,
   })]));
   return {
     inspection: { ...presentInspection(context.inspection), originalId: String(context.inspection.source_inspection_id || context.inspection.id) },
@@ -485,6 +486,7 @@ async function assessmentPayload(context: InspectionContext, origin = "") {
     findings,
     evidence,
     evidenceCounts,
+    retainedPhotoItemIds,
     evidenceBudget: {
       usedBytes: usedEvidenceBytes,
       maxBytes: MAX_RENTAL_REPORT_EVIDENCE_BYTES,
@@ -1063,7 +1065,7 @@ async function completeModule(context: InspectionContext, body: Row) {
   if (expectedRevision !== integer(assessmentModule.revision) || !["not_started", "draft"].includes(String(assessmentModule.status))) {
     throw new Error("RENTAL_MUTATION_CONFLICT");
   }
-  const [itemRows, findingRows, evidenceRows] = await Promise.all([
+  const [itemRows, findingRows, evidenceRows, retainedPhotoItemIds] = await Promise.all([
     getD1().prepare(`SELECT * FROM ${rentalAssessmentTables(context.correction).items} WHERE inspection_id = ? AND module_id = ? AND firebase_uid = ?`)
       .bind(context.inspection.id, moduleId, context.access.ownerUid).all<Row>(),
     getD1().prepare(`SELECT * FROM ${rentalAssessmentTables(context.correction).findings} WHERE inspection_id = ? AND module_id = ? AND firebase_uid = ?`)
@@ -1076,6 +1078,7 @@ async function completeModule(context: InspectionContext, body: Row) {
       WHERE evidence.inspection_id = ? AND evidence.module_id = ? AND evidence.firebase_uid = ? AND evidence.status = 'active'
       GROUP BY evidence.item_id`)
       .bind(context.workOrderId, context.inspection.id, moduleId, context.access.ownerUid).all<Row>(),
+    context.correction ? retainedRentalPhotoItemIds(getD1(), context.inspection, context.access.ownerUid, context.workOrderId) : [],
   ]);
   const evidenceCounts = Object.fromEntries(evidenceRows.results.map((row) => [String(row.item_id), integer(row.count)]));
   const photoPurposes = Object.fromEntries(evidenceRows.results.map((row) => [String(row.item_id), parsedArray(row.photo_purposes)]));
@@ -1094,7 +1097,7 @@ async function completeModule(context: InspectionContext, body: Row) {
     items: itemRows.results.map((row) => ({ ...presentItem(row), responseJson: parsedObject(row.response_json) })),
     findings: findingRows.results.map(presentFinding),
     evidenceCounts,
-    photoCounts, photoPurposes, pdfCounts,
+    photoCounts, photoPurposes, pdfCounts, retainedPhotoItemIds,
   });
   if (!completion.complete) return adminJson({ ok: false, error: "Finish the highlighted assessment items before completing this module.", blockers: completion.blockers }, 409);
   const credential = await currentRentalModuleCredentialSnapshot({

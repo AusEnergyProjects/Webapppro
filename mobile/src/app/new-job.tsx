@@ -374,7 +374,7 @@ export default function NewJobScreen() {
     setAddressPredictionSession({ token: Crypto.randomUUID(), query: '', predictions: [] }); setAddressLookupBusy(false);
     setBusy(true);
     try {
-      const result = await apiRequest<{ ok: boolean; id: string; workNumber?: string; calendarInvite?: CalendarInviteResult }>('/api/trade-crm', {
+      const result = await apiRequest<{ ok: boolean; id: string; workNumber?: string; workPackBlockers?: { message: string }[]; calendarInvite?: CalendarInviteResult }>('/api/trade-crm', {
         method: 'POST', body: JSON.stringify({
           action: 'create_scheduled_job', customerMode: selectedCustomer ? 'existing' : 'new', crmCustomerId: selectedCustomer?.customerId || '',
           serviceSiteMode: selectedCustomer ? 'existing' : 'new', serviceSiteId: selectedCustomer?.serviceSiteId || '', customerType: selectedCustomer?.customerType || 'residential',
@@ -394,10 +394,11 @@ export default function NewJobScreen() {
           rentalInspectionModulesJson: rentalModulesJson, rentalAssessmentScope: 'current_minimum_standards', emailCalendarInvite,
         }),
       });
-      await syncNow();
+      const syncMessage = await syncNow().then(() => '', () => '\n\nRefresh the schedule to see the saved job.');
+      const rebateMessage = result.workPackBlockers?.length ? '\n\nRebate work is pending. ' + result.workPackBlockers[0].message : '';
       const inviteMessage = result.calendarInvite?.requested ? `\n\n${result.calendarInvite.message}` : '';
       Alert.alert('Job added',
-        `${result.workNumber || 'The new job'} is saved in the selected worker's schedule.${inviteMessage}`,
+        `${result.workNumber || 'The new job'} is saved in the selected worker's schedule.${rebateMessage}${inviteMessage}${syncMessage}`,
         [{ text: 'Open schedule', onPress: () => {
           allowExit.current = true;
           router.replace('/(tabs)/work');

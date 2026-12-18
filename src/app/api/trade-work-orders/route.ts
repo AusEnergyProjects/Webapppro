@@ -729,7 +729,8 @@ export async function PATCH(request: Request) {
     const certificateTeamAccess = identity.partnerType === "installer" ? teamAccess || await requireInstallerTeamAccess(request) : null;
     const certificateAccess = { ownerUid: identity.uid, actorMemberId: certificateTeamAccess?.memberId || "",
       assignedMemberId: assigneeMemberId, workOrderId };
-    if (identity.partnerType === "installer"&&requestedStage!=="cancelled") await assertCertificateJobEligibility(db, certificateAccess);
+    const checkRebateWork = identity.partnerType === "installer" && (requestedStage === "in_progress" || requestedStage === "completed");
+    if (checkRebateWork) await assertCertificateJobEligibility(db, certificateAccess);
     if (assigneeLabel && !identity.teamAccess) throw new Error("TEAM_ACCESS_REQUIRED");
     if (privateDataDetected(assigneeLabel)) throw new Error("PRIVATE_DATA");
     const changes: string[] = [];
@@ -750,7 +751,7 @@ export async function PATCH(request: Request) {
     await guardedOnlineJobMutationBatch(db, [
       ...(requestedStage==="cancelled"?[tradeJobCancellationGuard(db,identity.uid,workOrderId)]:[]),
       ...complianceIntentStatements,
-      ...(identity.partnerType === "installer"&&requestedStage!=="cancelled" ? await certificateJobEligibilityGuards(db, certificateAccess) : []),
+      ...(checkRebateWork ? await certificateJobEligibilityGuards(db, certificateAccess) : []),
       db.prepare(`UPDATE trade_work_orders SET stage = ?, priority = ?, scheduled_start = ?, scheduled_end = ?,
         assignee_member_id = ?, assignee_label = ?, revision = ?, updated_at = ?
         WHERE id = ? AND firebase_uid = ? AND record_status = 'active'
@@ -761,7 +762,7 @@ export async function PATCH(request: Request) {
       eventStatement(db, identity.uid, workOrderId, "work_updated", changes.join(" ") || "Work record reviewed.", now),
       ...(requestedStage==="cancelled"?[cancelledJobAppointmentsStatement(db,identity.uid,workOrderId,now)]:[]),
       ...(scheduleChanged && requestedStage!=="cancelled" && identity.partnerType === "installer"
-        ? [await tradeJobScheduleEligibilityGuardStatement(db, { ...certificateAccess, changedAt: now })]
+        ? [await tradeJobScheduleEligibilityGuardStatement(db, { ownerUid: identity.uid, workOrderId, changedAt: now })]
         : []),
       ...offlineSyncStatements(db, identity, workOrderId, revision, now, assigneeMemberId,
         String(current.assignee_member_id || "")),

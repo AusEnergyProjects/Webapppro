@@ -18,5 +18,6 @@ test("service guide maps exact activities, retains passes and opens the chosen m
   let tree=render();assert.match(text(tree),/VEU Activity 6/);assert.doesNotMatch(text(tree),/VEU Activity 48/);
   nodes(tree,node=>node.type==="button"&&text(node)==="Start / continue")[0].props.onClick();assert.equal(opened[0],modules[0]);
   nodes(tree,node=>node.type==="button"&&text(node).startsWith("Insulation"))[0].props.onClick();tree=render();assert.match(text(tree),/VEU Activity 48/);assert.match(text(tree),/Passed/);assert.match(text(tree),/Module withdrawn/);
+  assert.match(text(tree),/job bookings can go ahead before training is complete/);
   nodes(tree,node=>node.type==="button"&&text(node).startsWith("Plumbing"))[0].props.onClick();tree=render();assert.match(text(tree),/No government activity training is assigned/);assert.match(text(tree),/licences, qualifications and job evidence still apply/);
 });

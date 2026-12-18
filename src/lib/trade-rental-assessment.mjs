@@ -788,16 +788,21 @@ export function rentalAssessmentCompletion(input) {
           blockers.push({ key: `appliance:${item.itemKey}:${index}`, label: `${itemLabel}: ${message}` });
         }
         const purposes = input.photoPurposes?.[item.id] || [];
-        for (const purpose of capture.photos) {
+        // A correction retains the previously issued photos under their original captions.
+        // Never infer a different subject from a changed answer or waive a professional PDF.
+        const retainedPhotos = dwellingAssessment && evidenceRequirement.minimumPhotos > 0
+          && !assessmentCheck.requiredPdfCount && Number(photoCounts[item.id]) > 0
+          && input.retainedPhotoItemIds?.includes(item.id);
+        for (const purpose of retainedPhotos ? [] : capture.photos) {
           if (!purposes.includes(purpose)) blockers.push({ key: `photo:${item.itemKey}:${purpose}`, label: `${itemLabel}: ${purpose}` });
         }
         const requiredEvidenceCount = evidenceRequirement.minimumFiles;
         const suppliedEvidenceCount = Math.max(0, Number(evidenceCounts[evidenceSource?.id || item.id] ?? evidenceCounts[evidenceSource?.itemKey || item.itemKey] ?? 0));
-        if (suppliedEvidenceCount < requiredEvidenceCount) {
+        if (!retainedPhotos && suppliedEvidenceCount < requiredEvidenceCount) {
           blockers.push({ key: `evidence:${item.itemKey}`, label: `${itemLabel} needs ${requiredEvidenceCount - suppliedEvidenceCount} more evidence file${requiredEvidenceCount - suppliedEvidenceCount === 1 ? "" : "s"}.` });
         }
         const suppliedPhotoCount = Math.max(0, Number(photoCounts[evidenceSource?.id || item.id] ?? photoCounts[evidenceSource?.itemKey || item.itemKey] ?? 0));
-        if (suppliedPhotoCount < evidenceRequirement.minimumPhotos) {
+        if (!retainedPhotos && suppliedPhotoCount < evidenceRequirement.minimumPhotos) {
           blockers.push({ key: `photo:${item.itemKey}`, label: `${itemLabel}: ${evidenceRequirement.reason}` });
         }
         if (Number(assessmentCheck.requiredPdfCount || 0) > 0 && ["meets", "does_not_meet"].includes(outcome)

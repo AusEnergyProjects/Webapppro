@@ -734,22 +734,25 @@ test("new work order and controlled intent share one atomic batch after enquiry 
     "INSERT INTO trade_work_orders",
     batchStart,
   );
-  const intentInsert = crmRoute.indexOf(
-    "INSERT INTO trade_work_order_compliance_intents",
+  const appointmentInsert = crmRoute.indexOf(
+    "INSERT INTO trade_crm_appointments",
     workOrderInsert,
   );
-  const batchExecution = crmRoute.indexOf(
-    "await db.batch([",
-    intentInsert,
+  const intentInsert = crmRoute.indexOf(
+    "INSERT INTO trade_work_order_compliance_intents",
+    appointmentInsert,
   );
+  const batchExecution = crmRoute.indexOf("await db.batch(batchStatements)", intentInsert);
   assert.ok(batchStart >= 0, "Missing creation batch");
   assert.ok(workOrderInsert > batchStart, "Work order is outside creation batch");
-  assert.ok(intentInsert > workOrderInsert, "Intent is outside creation batch");
-  assert.ok(
-    batchExecution > intentInsert,
-    "Work order and intent are not committed by one D1 batch",
-  );
-  assert.match(crmRoute.slice(batchExecution, crmRoute.indexOf(']);', batchExecution)), /certificateActivityEligibilityGuardStatement[\s\S]*\.\.\.batchStatements/);
+  assert.ok(appointmentInsert > workOrderInsert, "Appointment is outside creation batch");
+  assert.ok(intentInsert > appointmentInsert, "Intent is outside creation batch");
+  assert.ok(batchExecution > intentInsert, "Job, appointment and intent must commit in one D1 batch");
+  const eligibility = crmRoute.indexOf("await assertCertificateActivityEligibility(");
+  assert.ok(eligibility > batchExecution, "Rebate eligibility must be checked after the booking commits");
+  for (const operation of ["sendScheduledActivityCustomerDocuments", "autoOpenReadyPlannedComplianceWorkPacks", "openActivityRecord"]) {
+    assert.ok(crmRoute.indexOf(`await ${operation}(`, batchStart) > eligibility, `${operation} must follow the rebate check`);
+  }
 });
 
 test("converted-enquiry site adoption has a transactional write guard", () => {

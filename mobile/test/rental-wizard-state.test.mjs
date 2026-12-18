@@ -1105,7 +1105,7 @@ function renderedNativeBranch(select, environment) {
   if (branch.openingElement?.getText(ast) === '<View style={styles.photo}>') {
     const declarations = source.slice(source.indexOf('  const photoPurposes ='), source.indexOf('  function appliancePhoto('));
     const derive = new Function('environment', 'with(environment){' + ts.transpileModule(declarations +
-      '\nreturn {photosReady, missingPurposes, photoChangesPending};', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText + '}');
+      '\nreturn {photosReady, missingPurposes, photoChangesPending, retainedPhotos};', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText + '}');
     const scope = { data: {}, storedItem: undefined, appliances: { photos: [] }, removedPhotos: [], pendingSaves: [], online: true, ...environment };
     environment = { ...scope, ...derive(scope) };
   }
@@ -1553,6 +1553,17 @@ test('the correction uses only its remapped question, previews removed photos an
   assert.deepEqual(env.evidence.map(p => p.jobMediaId), ['overview']);
   assert.deepEqual(env.removedPhotos.map(p => p.jobMediaId), ['indicator']);
   assert.equal(env.photosReady, false);
+  env.data.retainedPhotoItemIds = ['old-item'];
+  assert.equal(derive(env).photosReady, false);
+  env.data.retainedPhotoItemIds = ['new-item'];
+  const carried = derive(env);
+  assert.equal(carried.photosReady, true);
+  assert.deepEqual(carried.missingPurposes, []);
+  const summary = renderedText(renderedNativeBranch(select, env));
+  assert.match(summary, /No retake needed/);
+  assert.match(summary, /Add optional photo/);
+  assert.doesNotMatch(summary, /Take photo|photos required|Controller switched on/);
+  env.data.retainedPhotoItemIds = [];
   const tree = renderedNativeBranch(select, env);
   const button = label => renderedNodes(tree, node => node.type === 'button' && renderedText(node) === label)[0];
   button('Preview removed photo').props.onPress(); assert.equal(env.preview.jobMediaId, 'indicator');

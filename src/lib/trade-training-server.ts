@@ -126,6 +126,8 @@ export async function certificateActivityEligibilityPredicate(input: Certificate
   }
   // Metadata comes only from the versioned catalogue. Three bound identity values
   // keep a twenty-activity batch below D1's 100-parameter limit.
+  // Keep the course checks separate from the approval checks so the combined
+  // read and atomic write guards fit D1's expression depth limit of 100.
   const sql = `EXISTS(WITH training_input(owner_uid,actor_member_id,assigned_member_id) AS (VALUES (?,?,?)),
     deployed_course(module_id,version,content_hash,category,jurisdiction,external_required,source_complete) AS (VALUES ${courseRows.join(',')}),
     required_course AS (SELECT deployed.module_id,COALESCE(published.version,deployed.version) version,COALESCE(published.content_hash,deployed.content_hash) content_hash,deployed.category,deployed.jurisdiction,deployed.external_required,CASE WHEN published.module_id IS NOT NULL THEN 1 ELSE deployed.source_complete END source_complete,0 additional,
@@ -140,14 +142,8 @@ export async function certificateActivityEligibilityPredicate(input: Certificate
     required_person(member_id) AS (
       SELECT assigned_member_id FROM training_input
       UNION SELECT owner_member.id FROM trade_team_members owner_member JOIN training_input ON owner_member.owner_uid=training_input.owner_uid WHERE owner_member.member_uid=training_input.owner_uid AND owner_member.status='active'
-    )
-    SELECT 1 FROM training_input WHERE ${businessApprovalSql('training_input.owner_uid')}
-      AND EXISTS(SELECT 1 FROM trade_team_members booking_actor WHERE booking_actor.owner_uid=training_input.owner_uid AND booking_actor.id=training_input.actor_member_id AND booking_actor.status='active')
-      AND EXISTS(SELECT 1 FROM trade_team_members assigned_member JOIN trade_accounts assigned_business ON assigned_business.firebase_uid=assigned_member.owner_uid
-        WHERE assigned_member.id=training_input.assigned_member_id AND assigned_member.owner_uid=training_input.owner_uid AND assigned_member.status='active'
-          AND EXISTS(SELECT 1 FROM json_each(${memberServiceStatesSql('assigned_member', 'assigned_business')})${serviceState ? ` WHERE value=${literal(serviceState)}` : ''}))
-      AND EXISTS(SELECT 1 FROM trade_team_members owner_member WHERE owner_member.owner_uid=training_input.owner_uid AND owner_member.member_uid=training_input.owner_uid AND owner_member.status='active')
-      AND NOT EXISTS(SELECT 1 FROM required_course WHERE
+    ),
+    ineligible_course AS (SELECT 1 FROM training_input CROSS JOIN required_course WHERE
         (required_course.retired=0 AND required_course.source_complete=0) OR NOT EXISTS(SELECT 1 FROM trade_accounts scoped_account WHERE scoped_account.firebase_uid=training_input.owner_uid
           AND EXISTS(SELECT 1 FROM json_each(scoped_account.capabilities) WHERE value=required_course.category)
           AND (required_course.jurisdiction='AU' OR EXISTS(SELECT 1 FROM json_each(${trainingServiceStatesSql('scoped_account')}) WHERE value=required_course.jurisdiction)))
@@ -166,7 +162,14 @@ export async function certificateActivityEligibilityPredicate(input: Certificate
             OR NOT EXISTS(SELECT 1 FROM trade_training_external_credentials credential JOIN trade_team_member_files evidence ON evidence.id=credential.document_id AND evidence.owner_uid=credential.owner_uid AND evidence.team_member_id=credential.member_id AND evidence.status='active'
               WHERE credential.owner_uid=training_input.owner_uid AND credential.member_id=training_input.assigned_member_id AND credential.module_id=required_course.module_id AND credential.revoked_at='' AND credential.reviewed_by_uid<>'' AND credential.credential_reference<>'' AND credential.scheme_participant_reference<>'' AND date(credential.expires_on)>=date('now') AND (evidence.expires_at='' OR date(evidence.expires_at)>=date('now')))
           ))))
-      ))`;
+    )
+    SELECT 1 FROM training_input WHERE ${businessApprovalSql('training_input.owner_uid')}
+      AND EXISTS(SELECT 1 FROM trade_team_members booking_actor WHERE booking_actor.owner_uid=training_input.owner_uid AND booking_actor.id=training_input.actor_member_id AND booking_actor.status='active')
+      AND EXISTS(SELECT 1 FROM trade_team_members assigned_member JOIN trade_accounts assigned_business ON assigned_business.firebase_uid=assigned_member.owner_uid
+        WHERE assigned_member.id=training_input.assigned_member_id AND assigned_member.owner_uid=training_input.owner_uid AND assigned_member.status='active'
+          AND EXISTS(SELECT 1 FROM json_each(${memberServiceStatesSql('assigned_member', 'assigned_business')})${serviceState ? ` WHERE value=${literal(serviceState)}` : ''}))
+      AND EXISTS(SELECT 1 FROM trade_team_members owner_member WHERE owner_member.owner_uid=training_input.owner_uid AND owner_member.member_uid=training_input.owner_uid AND owner_member.status='active')
+      AND NOT EXISTS(SELECT 1 FROM ineligible_course))`;
   return { sql, bindings: [input.ownerUid, input.actorMemberId, input.assignedMemberId] };
 }
 export async function certificateActivityEligibilityGuardStatement(db: D1Database, input: CertificateEligibilityInput) {
@@ -181,7 +184,7 @@ export async function getCertificateActivityEligibility(db: D1Database, input: C
   if (!input.actorMemberId || !input.assignedMemberId) reasons.push({ code: 'TRAINED_ASSIGNEE_REQUIRED', message: 'Choose an active team member who has passed the activity training.' });
   if (reasons.length) return { eligible: false, reasons };
   const actor = await db.prepare("SELECT id FROM trade_team_members WHERE owner_uid=? AND id=? AND status='active'").bind(input.ownerUid, input.actorMemberId).first();
-  if (!actor) return { eligible: false, reasons: [{ code: 'ACTIVE_BOOKING_MEMBER_REQUIRED', message: 'The person booking must be an active member of this business.' }] };
+  if (!actor) return { eligible: false, reasons: [{ code: 'ACTIVE_BOOKING_MEMBER_REQUIRED', message: 'You must be an active member of this business.' }] };
   const assignedScope = await getMemberTrainingScope(db, input.ownerUid, input.assignedMemberId);
   const owner = await db.prepare("SELECT id FROM trade_team_members WHERE owner_uid=? AND member_uid=? AND status='active' LIMIT 1").bind(input.ownerUid, input.ownerUid).first<{ id: string }>();
   if (!owner || !assignedScope) return { eligible: false, reasons: [{ code: 'ACTIVE_TEAM_REQUIRED', message: 'Choose an active technician in a business with an active owner.' }] };
@@ -192,13 +195,13 @@ export async function getCertificateActivityEligibility(db: D1Database, input: C
     const activity = GOVERNMENT_ACTIVITY_TEMPLATES.find(candidate => candidate.templateId === activityTemplateId);
     const program = activity ? trainingPrograms.get(activity.programCode) : undefined;
     if (activity && program && (['closed', 'future'].includes(activity.catalogueState) || ['closed', 'future'].includes(program.catalogueState))) {
-      reasons.push({ code: 'PROGRAMME_ACTIVITY_NOT_OPEN', message: 'This government programme or activity is closed or not yet open. Training completion does not permit booking it.', activityTemplateId }); continue;
+      reasons.push({ code: 'PROGRAMME_ACTIVITY_NOT_OPEN', message: 'This government programme or activity is closed or not yet open.', activityTemplateId }); continue;
     }
     const seedCourse = TRAINING_MODULES.find(candidate => candidate.activityTemplateIds.includes(activityTemplateId));
     const course = seedCourse && !retired.has(seedCourse.id) ? await loadTrainingModule(db, seedCourse.id) : undefined;
     if (!seedCourse) { reasons.push({ code: 'TRAINING_MODULE_UNAVAILABLE', message: 'This activity has no activity-specific training course and is unavailable for certificate jobs.', activityTemplateId }); continue; }
     if (!activity || !program || !assignedScope.businessCapabilities.includes(activity.serviceCategory) || !assignedScope.capabilities.includes(activity.serviceCategory)) {
-      reasons.push({ code: 'MEMBER_CAPABILITY_REQUIRED', message: 'Enable this service for both the business and the assigned technician before booking.', activityTemplateId }); continue;
+      reasons.push({ code: 'MEMBER_CAPABILITY_REQUIRED', message: 'Enable this service for both the business and the assigned technician before starting rebate work.', activityTemplateId }); continue;
     }
     if (program.jurisdiction !== 'AU' && (!assignedScope.serviceStates.includes(program.jurisdiction) || (serviceState !== undefined && program.jurisdiction !== serviceState))) {
       reasons.push({ code: 'MEMBER_SERVICE_REGION_REQUIRED', message: `Choose a technician who works in ${program.jurisdiction} for this activity.`, activityTemplateId }); continue;
@@ -233,11 +236,11 @@ export async function getCertificateActivityEligibility(db: D1Database, input: C
         if (!missingMembers.length) continue;
         missingPass = true;
         const people = missingMembers.map(memberId => memberId === owner.id ? 'Business owner' : assignedScope.displayName || 'Assigned technician');
-        reasons.push({ code: 'ACTIVITY_TRAINING_REQUIRED', message: `This booking can be made once the required training module is complete. Required module: ${requirement.course.title}. To be completed by: ${people.join(', ')}.`, activityTemplateId, moduleId: requirement.course.id, moduleTitle: requirement.course.title, trainingHref: `/direct-trade/dashboard?workspace=training&module=${encodeURIComponent(requirement.course.id)}` });
+        reasons.push({ code: 'ACTIVITY_TRAINING_REQUIRED', message: `Complete training before starting rebate work. ${requirement.course.title} is required for ${people.join(', ')}.`, activityTemplateId, moduleId: requirement.course.id, moduleTitle: requirement.course.title, trainingHref: `/direct-trade/dashboard?workspace=training&module=${encodeURIComponent(requirement.course.id)}` });
       }
       if (!missingPass && !unavailableContent) reasons.push(seedCourse.id === 'veu-48'
-        ? { code: 'EXTERNAL_INSTALLER_REQUIRED', message: 'The assigned technician needs current scheme credentials for this activity before booking.', activityTemplateId }
-        : { code: 'CERTIFICATE_ELIGIBILITY_CHANGED', message: 'The current business, technician or activity requirements changed. Refresh the job details before booking.', activityTemplateId });
+        ? { code: 'EXTERNAL_INSTALLER_REQUIRED', message: 'The assigned technician needs current scheme credentials before starting rebate work.', activityTemplateId }
+        : { code: 'CERTIFICATE_ELIGIBILITY_CHANGED', message: 'The current business, technician or activity requirements changed. Refresh the job before starting rebate work.', activityTemplateId });
     }
   }
   return { eligible: reasons.length === 0, reasons };

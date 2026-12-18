@@ -82,7 +82,7 @@ test("guided setup starts trade-owned work as a customer or job and creates one 
   assert.doesNotMatch(crm, /INSERT INTO trade_crm_photo_requests|sendPhotoRequestDelivery/);
   assert.doesNotMatch(crm, /INSERT INTO trade_crm_quick_invoices|sendQuickInvoiceDelivery/);
   assert.match(workspace, /governed activity form was attached to its draft compliance case and is ready for the assigned technician/);
-  assert.match(workspace, /field work is blocked until Creditex completes the governed activity form/);
+  assert.match(workspace, /Rebate work is pending/);
   assert.match(workspace, /TradePhotoRequestPanel/);
   assert.match(workspace, /TradeQuickInvoicePanel/);
   assert.match(crm, /appointmentTitle = `\$\{displayName\} \$\{SERVICE_LABELS\[serviceCategory\]\}`/);
@@ -113,7 +113,7 @@ test("guided job creation rechecks the selected worker inside its atomic batch w
   const appointmentInsert = guidedCreate.indexOf("INSERT INTO trade_crm_appointments", batch);
   const memberGuard = guidedCreate.indexOf("tradeCrmScheduleMemberGuardStatement", appointmentInsert);
   const eligibilityGuard = guidedCreate.indexOf("tradeJobScheduleEligibilityGuardStatement", appointmentInsert);
-  const commit = guidedCreate.lastIndexOf("await db.batch([", guidedCreate.indexOf("...batchStatements"));
+  const commit = guidedCreate.indexOf("await db.batch(batchStatements)");
 
   assert.ok(appointmentInsert > batch, "the first appointment must be part of the creation batch");
   assert.ok(memberGuard > appointmentInsert && memberGuard < commit, "member capability must be guarded inside the batch");
@@ -126,7 +126,7 @@ test("guided activity forms auto-open only after the job and intent commit", () 
     crm.indexOf('if (action === "create_job" || action === "create_scheduled_job")'),
     crm.indexOf('const workOrderId = cleanAdminText(body.workOrderId', crm.indexOf('if (action === "create_job" || action === "create_scheduled_job")')),
   );
-  const commit = guidedCreate.lastIndexOf("await db.batch([", guidedCreate.indexOf("...batchStatements"));
+  const commit = guidedCreate.indexOf("await db.batch(batchStatements)");
   const autoOpen = guidedCreate.indexOf("await autoOpenReadyPlannedComplianceWorkPacks", commit);
   const calendarSync = guidedCreate.indexOf("syncCreatedAppointmentToConnectedCalendars", autoOpen);
 

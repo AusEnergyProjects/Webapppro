@@ -144,6 +144,7 @@ export type RentalAssessmentResult = {
   evidence?: RentalAssessmentEvidence[];
   evidenceCounts?: Record<string, number>;
   evidenceBudget?: { usedBytes: number; maxBytes: number; remainingBytes: number };
+  retainedPhotoItemIds?: string[];
   completion?: Record<string, { complete: boolean; blockers: Array<{ key: string; label: string }> }>;
   reports?: Array<{
     id: string;

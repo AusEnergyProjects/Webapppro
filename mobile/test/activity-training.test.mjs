@@ -88,7 +88,8 @@ test('217 activity catalogue is paged, searchable and filtered by exact programm
   assert.match(text(tree), /12 of 117 matching activities/); assert.equal(cards().length, 12);
   nodes(tree, node => node.type === 'TextInput')[0].props.onChangeText('activity 120'); tree = h.render();
   assert.equal(cards().length, 1); assert.match(text(tree), /Specific activity 120/);
-  assert.match(text(tree), /business owner completes the private Creditex application/);
+  assert.match(text(tree), /For rebate work, the business owner completes the private Creditex application/);
+  assert.match(text(tree), /Job bookings can go ahead now. Complete the required training before doing rebate work/);
 });
 
 test('training groups and filters by canonical service with clear activity requirements', async () => {
@@ -104,7 +105,7 @@ test('training groups and filters by canonical service with clear activity requi
   assert.match(text(tree), /1 of 2 matching modules passed/);
   assert.match(text(tree), /Required before heating and cooling work under this activity/);
   assert.match(text(tree), /Required before insulation work under this activity/);
-  assert.match(text(tree), /business owner also needs to select this service/);
+  assert.match(text(tree), /business owner also needs to select this service in Business settings before starting rebate work/);
   const selector = nodes(tree, node => node.type === 'FieldSelect')[0];
   assert.deepEqual(selector.props.options, [{ value: '', label: 'All services' }, ...serviceCatalogue.ENERGY_SERVICE_CATALOGUE.filter(item => ['heating-cooling', 'insulation'].includes(item.id)).map(item => ({ value: item.id, label: item.label }))]);
   selector.props.onChange('heating-cooling'); tree = h.render();

@@ -423,10 +423,14 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
   const photoPurposes = new Set([...evidence.filter((entry) => entry.contentType.startsWith('image/')).map((entry) => entry.purpose),
     ...visiblePhotos.map((photo) => photo.purpose)]);
   const photoChangesPending = pendingSaves.some((entry) => !entry.finish || entry.status !== 'conflict');
-  const missingPurposes = appliances.photos.filter((purpose) => !photoPurposes.has(purpose));
-  const photosReady = !missingPurposes.length && evidence.length + visiblePhotos.length >= photoRequirement.minimumFiles
+  const retainedPhotos = Boolean(storedItem && data.correction && data.retainedPhotoItemIds?.includes(storedItem.id)
+    && evidence.some((entry) => entry.contentType.startsWith('image/'))
+    && !pendingSaves.some((save) => save.photoRemoval && save.status !== 'conflict'));
+  const missingPurposes = retainedPhotos ? [] : appliances.photos.filter((purpose) => !photoPurposes.has(purpose));
+  const photosReady = retainedPhotos || !missingPurposes.length && evidence.length + visiblePhotos.length >= photoRequirement.minimumFiles
     && evidence.filter((entry) => entry.contentType.startsWith('image/')).length + visiblePhotos.length >= photoRequirement.minimumPhotos;
   function appliancePhoto(purpose: string) {
+    if (retainedPhotos) return null;
     if (photoPurposes.has(purpose)) return <Text key={purpose} style={styles.small}>{purpose} (attached)</Text>;
     return <View key={purpose} style={styles.pendingPhoto}>
       <Text style={styles.label}>{purpose}</Text>
@@ -1035,7 +1039,9 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
           return !pending && entries.length > 0 && entries.every((entry) => {
             const requirement = rentalAssessorEvidenceRequirement(c, entry.outcome, entry.response, version);
             const capture = rentalApplianceCapture(c.key, version, entry.outcome, entry.response);
-            if (capture.blockers.length || capture.photos.some((purpose) => !data.evidence?.some((e) => e.itemId === entry.id && e.status === 'active'
+            if (capture.blockers.length) return false;
+            if (data.correction && data.retainedPhotoItemIds?.includes(entry.id)) return Boolean(entry.outcome);
+            if (capture.photos.some((purpose) => !data.evidence?.some((e) => e.itemId === entry.id && e.status === 'active'
               && e.contentType.startsWith('image/') && e.purpose === purpose))) return false;
             return entry.outcome && (data.evidence?.filter((e) => e.itemId === entry.id && e.status === 'active').length || 0) >= requirement.minimumFiles
               && (data.evidence?.filter((e) => e.itemId === entry.id && e.status === 'active' && e.contentType.startsWith('image/')).length || 0) >= requirement.minimumPhotos;
@@ -1155,7 +1161,8 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
             <FieldButton variant={draft.severity === 'immediate_safety_risk' ? 'primary' : 'secondary'} disabled={!editable || Boolean(busy)} onPress={() => change({ severity: draft.severity === 'immediate_safety_risk' ? 'required' : 'immediate_safety_risk' })}>{draft.severity === 'immediate_safety_risk' ? 'Immediate danger flagged' : 'Flag an immediate danger'}</FieldButton>
           </> : null}
           <View style={styles.photo}>
-            {photoRequirement.minimumFiles || photoRequirement.minimumPhotos ? photosReady
+            {retainedPhotos ? <Text style={styles.body}>Photos from the previous report are included. No retake needed.</Text>
+              : photoRequirement.minimumFiles || photoRequirement.minimumPhotos ? photosReady
               ? <Text style={styles.body}>Evidence attached. Keep it or add more.</Text>
               : <><Text style={styles.body}>{photoRequirement.reason}</Text>
                 {presentation?.photoGuidance || check.photoGuidance ? <Text style={styles.small}>{presentation?.photoGuidance || check.photoGuidance}</Text> : null}

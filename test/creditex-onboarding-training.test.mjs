@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
@@ -125,6 +127,35 @@ const booking = {ownerUid:'owner',actorMemberId:'owner-member',assignedMemberId:
 test('submission mirrors conditional Jotform fields and validates company, personal data and consent', () => {
   assert.doesNotThrow(() => onboarding.validateCreditexSubmission(application()));
   for (const altered of [ {...application(),doesNswWork:true}, {...application(),legalName:'Test Sole Trader'}, {...application(),acn:'123456789'}, {...application(),acceptedPrivacy:false}, {...application(),acceptedCompliance:false}, {...application(),agreementDocumentId:''}, {...application(),directorIsGuarantor:false}, {...application(),hasWebsite:true,website:'javascript:alert(1)'}, {...application(),director:{...application().director,email:'director@gmail.com'}} ]) assert.throws(() => onboarding.validateCreditexSubmission(altered), error => error.code==='ONBOARDING_INCOMPLETE');
+});
+test('Creditex names only the fields that failed without exposing private values or asking for valid evidence again', () => {
+  const details = application();
+  details.director.email = 'director@gmail.com';
+  details.witness.email = 'witness@hotmail.com';
+  assert.throws(() => onboarding.validateCreditexSubmission(details), {
+    code: 'ONBOARDING_INCOMPLETE', status: 400,
+    message: 'To submit to Creditex, provide a business email on a company domain for the director and witness. Creditex does not accept personal email addresses from gmail.com and hotmail.com.',
+  });
+  const incomplete = application();
+  incomplete.director.selfieDocumentId = '';
+  incomplete.witness.position = '';
+  assert.throws(() => onboarding.validateCreditexSubmission(incomplete), {
+    code: 'ONBOARDING_INCOMPLETE', status: 400,
+    message: "To submit to Creditex, provide a selfie of the director holding photo ID and the witness's position.",
+  });
+});
+test('Creditex accepts equivalent Australian mobile formats but rejects incomplete and non-mobile numbers', () => {
+  const details = application();
+  for (const mobile of ['0412 345 678', '(04) 1234 5678', '+61 412 345 678', '61 412 345 678', '+61 (0) 412-345-678', '0412.345.678']) {
+    details.director.mobile = mobile;
+    assert.doesNotThrow(() => onboarding.validateCreditexSubmission(details));
+  }
+  for (const mobile of ['0412 345 67', '02 1234 5678', '04123456789', '+64 412 345 678', '']) {
+    details.director.mobile = mobile;
+    assert.throws(() => onboarding.validateCreditexSubmission(details), {
+      code: 'ONBOARDING_INCOMPLETE', message: /director's Australian mobile number \(04XX XXX XXX or \+61 4XX XXX XXX\)/,
+    });
+  }
 });
 test('business revisions invalidate approval and concurrent saves are rejected with retained audit history', async () => {
   const f = fixture(); await approveBusiness(f);
@@ -745,18 +776,18 @@ test('a concurrent personal region change blocks start, checked answer and submi
   }
 });
 
-test('booking training errors name the missing module without disguising region or onboarding restrictions', async () => {
+test('rebate work training errors name the missing module without disguising region or onboarding restrictions', async () => {
   const f = fixture(); await approveBusiness(f);
   await assert.rejects(training.assertCertificateActivityEligibility(f.db, booking), error => error.code === 'ACTIVITY_TRAINING_REQUIRED'
-    && error.message.includes('This booking can be made once the required training module is complete.')
-    && error.message.includes('To be completed by: Business owner, Installer.')
+    && error.message.includes('Complete training before starting rebate work.')
+    && error.message.includes('is required for Business owner, Installer.')
     && error.trainingModules.some(module => module.id === 'veu-6' && module.title.includes('space heating')));
   const soleTrader = await training.getCertificateActivityEligibility(f.db, { ...booking, assignedMemberId: 'owner-member' });
   assert.equal(soleTrader.reasons.filter(reason => reason.moduleId === 'veu-6').length, 1);
-  assert.match(soleTrader.reasons[0].message, /To be completed by: Business owner\.$/);
+  assert.match(soleTrader.reasons[0].message, /is required for Business owner\.$/);
   await pass(f);
   await assert.rejects(training.assertCertificateActivityEligibility(f.db, booking), error => error.code === 'ACTIVITY_TRAINING_REQUIRED'
-    && error.message.includes('To be completed by: Installer.') && !error.message.includes('Business owner'));
+    && error.message.includes('is required for Installer.') && !error.message.includes('Business owner'));
   f.sql.exec(`UPDATE trade_team_members SET service_states='["NSW"]' WHERE id='installer-member'`);
   await assert.rejects(training.assertCertificateActivityEligibility(f.db, booking), error => error.code === 'MEMBER_SERVICE_REGION_REQUIRED' && error.trainingModules.length === 0);
 });
@@ -940,4 +971,34 @@ test('saved answers belong to the learner and team status never discloses anothe
   }
   const ownDetail = await ownerRoute.GET(new Request(`https://example.test/api/trade-training?submissionId=${own.id}`));
   assert.equal(ownDetail.status, 200); assert.equal((await ownDetail.json()).submission.snapshot.questions.length, 25);
+});
+
+test('rebate eligibility read and atomic write both compile under the D1 expression depth limit', async t => {
+  const f = fixture();
+  t.after(() => f.sql.close());
+  await approveBusiness(f);
+  await activate(f);
+  await pass(f);
+  await pass(f, 'installer-member');
+  const request = { ...booking, serviceState: 'VIC' };
+  const predicate = await training.certificateActivityEligibilityPredicate(request);
+  const guard = await training.certificateActivityEligibilityGuardStatement(f.db, request);
+  const probes = [
+    { sql: 'SELECT 1 AS eligible WHERE ' + predicate.sql, values: predicate.bindings },
+    { sql: guard.sql, values: guard.values },
+  ];
+  const schema = f.sql.prepare('SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY rowid').all();
+  const python = process.env.TLINK_SQLITE_DEPTH_PYTHON || (process.platform === 'win32'
+    ? path.join(homedir(), '.cache', 'codex-runtimes', 'codex-primary-runtime', 'dependencies', 'python', 'python.exe') : 'python3');
+  const run = spawnSync(python, ['-c', `import json,sqlite3,sys
+fixture=json.load(sys.stdin)
+db=sqlite3.connect(':memory:')
+db.setlimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH,100)
+for row in fixture['schema']: db.execute(row['sql'])
+for probe in fixture['probes']: db.execute('EXPLAIN '+probe['sql'],probe['values']).fetchall()`],
+    { input: JSON.stringify({ schema, probes }), encoding: 'utf8', timeout: 10000 });
+  assert.ifError(run.error);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal((await training.getCertificateActivityEligibility(f.db, request)).eligible, true);
+  await guard.run();
 });

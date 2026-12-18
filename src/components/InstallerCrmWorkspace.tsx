@@ -1422,6 +1422,7 @@ function InstallerCrmWorkspaceView({ takeLinkedJob, jobMenu, user, teamAccess, s
       setRefreshNonce((value) => value + 1);
       const calendarFailed = Number(result.calendarFailed || 0);
       const calendarSynced = Number(result.calendarSynced || 0);
+      setBookingTraining(result.trainingModules || []);
       const workPackBlockerMessages = Array.from(new Set(
         (result.workPackBlockers || []).map((item) => item.message).filter(Boolean),
       ));
@@ -1436,7 +1437,7 @@ function InstallerCrmWorkspaceView({ takeLinkedJob, jobMenu, user, teamAccess, s
         result.complianceIntentPlanned && result.workPackReady
           ? "The governed activity form was attached to its draft compliance case and is ready for the assigned technician. No certificate was created."
           : result.complianceIntentPlanned
-            ? `The job is saved, but field work is blocked until Creditex completes the governed activity form${workPackBlockerMessages.length ? `: ${workPackBlockerMessages.join(" ")}` : "."}`
+            ? `Rebate work is pending. ${workPackBlockerMessages.join(" ") || "Open the job to check the requirements."}`
             : "",
         calendarSynced ? `${calendarSynced} connected calendar ${calendarSynced === 1 ? "item" : "items"} updated.` : "",
         calendarFailed ? `Calendar sync needs another try. ${calendarFailed} ${calendarFailed === 1 ? "update was" : "updates were"} not completed.` : "",

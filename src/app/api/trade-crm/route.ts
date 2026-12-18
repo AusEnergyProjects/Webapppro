@@ -10,7 +10,7 @@ import { getD1 } from "../../../../db";
 import { loadBusinessReport } from "@/lib/trade-business-reports-server";
 import { loadHomeDashboard } from "@/lib/trade-home-dashboard-server";
 import { ReportInputError } from "@/lib/trade-business-reports";
-import { assertCertificateActivityEligibility, certificateActivityEligibilityGuardStatement } from "@/lib/trade-training-server";
+import { assertCertificateActivityEligibility } from "@/lib/trade-training-server";
 import { certificateActivityIds, assertCertificateJobEligibility, certificateJobEligibilityGuards } from "@/lib/trade-certificate-eligibility";
 import { mfaErrorResponse, adminJson, cleanAdminText, sameOrigin } from "@/lib/admin-server";
 import { TradeAccessError } from "@/lib/trade-access-server";
@@ -1708,6 +1708,8 @@ function tradeCrmScheduleMemberGuardStatement(
     (id, firebase_uid, operation_id, step_number, verified, created_at)
     VALUES (?, ?, ?, 1, CASE WHEN (${crewGuard.sql}) AND EXISTS (
       SELECT 1 FROM trade_team_members selected_member
+      JOIN trade_team_members booking_actor ON booking_actor.owner_uid = selected_member.owner_uid
+        AND booking_actor.id = ? AND booking_actor.status = 'active'
       WHERE selected_member.id = ? AND selected_member.owner_uid = ? AND selected_member.status = 'active'
         AND (selected_member.member_uid = ? OR ? = '' OR EXISTS (
           SELECT 1 FROM json_each(selected_member.capabilities) WHERE value IN (SELECT value FROM json_each(?))
@@ -1719,6 +1721,7 @@ function tradeCrmScheduleMemberGuardStatement(
       ownerUid,
       `schedule-member:${crypto.randomUUID()}`,
       ...crewGuard.bindings,
+      access.memberId,
       memberId,
       ownerUid,
       ownerUid,
@@ -2460,12 +2463,6 @@ export async function POST(request: Request) {
       const requiredServiceCategories = [...new Set([serviceCategory, ...complianceIntents.map((intent) => intent.activity.serviceCategory),
         ...(rentalModuleKeys.length ? [RENTAL_INSPECTION_SERVICE_CATEGORY] : []),
         ...safetyCheckKinds.map(kind => kind === "gas" ? "gas-safety-check" : "electrical-safety-check")])];
-      const trainingActivities = certificateActivityIds(complianceIntents.map((intent) => intent.activity.templateId));
-      if (trainingActivities.length) await assertCertificateActivityEligibility(db, {
-        ownerUid: identity.uid, actorMemberId: identity.memberId, assignedMemberId: assigneeMemberId,
-        activityTemplateIds: trainingActivities,
-        serviceState: String(serviceSite?.address_state || ""),
-      });
       let assignee = "";
       let assigneeUid = "";
       if (assigneeMemberId) {
@@ -2705,7 +2702,7 @@ export async function POST(request: Request) {
             credentialDate,
           })),
           await tradeJobScheduleEligibilityGuardStatement(db, {
-            ownerUid: identity.uid, actorMemberId: identity.memberId, assignedMemberId: assigneeMemberId,
+            ownerUid: identity.uid,
             workOrderId,
             changedAt: now,
           }),
@@ -2817,14 +2814,7 @@ export async function POST(request: Request) {
         ...jobSyncChangeStatements(db, { ownerUid: identity.uid, workOrderId, revision: 1, changedAt: now }),
       ];
       try {
-        await db.batch([
-          ...(trainingActivities.length ? [await certificateActivityEligibilityGuardStatement(db, {
-            ownerUid: identity.uid, actorMemberId: identity.memberId, assignedMemberId: assigneeMemberId,
-            activityTemplateIds: trainingActivities,
-            serviceState: String(serviceSite?.address_state || ""),
-          })] : []),
-          ...batchStatements,
-        ]);
+        await db.batch(batchStatements);
       } catch (error) {
         if (quickQuoteWorkOrderId) {
           const replay = await quickQuoteReplay(db, identity.uid, quickQuoteWorkOrderId);
@@ -2832,16 +2822,37 @@ export async function POST(request: Request) {
         }
         throw error;
       }
+      // Planning is independent of approval. Only start rebate work after the
+      // booking commits and eligibility has been confirmed.
+      const trainingActivities = certificateActivityIds(complianceIntents.map((intent) => intent.activity.templateId));
+      let rebateHold: PlannedComplianceWorkPackBlocker | undefined;
+      let trainingModules: CreditexComplianceError["trainingModules"] = [];
+      if (trainingActivities.length) {
+        try {
+          await assertCertificateActivityEligibility(db, {
+            ownerUid: identity.uid, actorMemberId: identity.memberId, assignedMemberId: assigneeMemberId,
+            activityTemplateIds: trainingActivities, serviceState: String(serviceSite?.address_state || ""),
+          });
+        } catch (error) {
+          if (error instanceof CreditexComplianceError) {
+            rebateHold = { code: error.code, message: error.message };
+            trainingModules = error.trainingModules;
+          } else {
+            console.error("Rebate eligibility check failed after booking", error);
+            rebateHold = { code: "REBATE_CHECK_UNAVAILABLE", message: "Reopen the job to check rebate eligibility before starting work." };
+          }
+        }
+      }
       let customerDocuments: ScheduledActivityCustomerDocumentReceipt = {
         requested: false,
-        status: "not_required",
+        status: rebateHold ? "unavailable" : "not_required",
         canRetry: false,
-        message: "No booking-time customer documents apply to the selected work.",
+        message: rebateHold ? "Rebate documents are on hold." : "No booking-time customer documents apply to the selected work.",
         acceptedAt: "",
         documentIds: [],
         documentSha256Set: [],
       };
-      if (guided && preparedComplianceIntents.length) {
+      if (guided && preparedComplianceIntents.length && !rebateHold) {
         try {
           customerDocuments = await sendScheduledActivityCustomerDocuments({
             appointmentId,
@@ -2866,8 +2877,8 @@ export async function POST(request: Request) {
         }
       }
       let complianceWorkPacks: readonly PlannedComplianceWorkPackReadiness[] = [];
-      let workPackBlockers: readonly PlannedComplianceWorkPackBlocker[] = [];
-      if (guided && preparedComplianceIntents.length) {
+      let workPackBlockers: readonly PlannedComplianceWorkPackBlocker[] = rebateHold ? [rebateHold] : [];
+      if (guided && preparedComplianceIntents.length && !rebateHold) {
         try {
           complianceWorkPacks = await autoOpenReadyPlannedComplianceWorkPacks(db, {
             workOrderId,
@@ -2889,7 +2900,7 @@ export async function POST(request: Request) {
       const activityForms: { intentId: string; activityTemplateId: string; recordId: string;
         recordNumber: string; formVersion: number; variantId: string }[] = [];
       const activityFormBlockers: { activityTemplateId: string; code: string; message: string }[] = [];
-      if (preparedComplianceIntents.length) {
+      if (preparedComplianceIntents.length && !rebateHold) {
         try {
           const { openActivityRecord } = await import("@/lib/trade-activity-forms-server");
           const selectedActivityIds = preparedComplianceIntents.map((prepared) => prepared.intent.activity.templateId);
@@ -2957,6 +2968,7 @@ export async function POST(request: Request) {
         complianceWorkPacks,
         workPackReady,
         workPackBlockers,
+        trainingModules,
         activityForms,
         activityFormBlockers,
         rentalInspectionAttached: Boolean(rentalTemplate),
@@ -3057,8 +3069,6 @@ export async function POST(request: Request) {
       const assigneeMemberId = requestedAssigneeMemberId;
       if (!identity.access.isOwner && identity.access.scheduleScope === "own" && !identity.access.crewLead
         && assigneeMemberId !== identity.memberId) throw new Error("JOB_RESCHEDULE_REQUIRED");
-      await assertCertificateJobEligibility(db, { ownerUid: identity.uid, actorMemberId: identity.memberId,
-        assignedMemberId: assigneeMemberId, workOrderId });
       const additionalWorker = Boolean(currentAssigneeMemberId && currentAssigneeMemberId !== assigneeMemberId);
       const assignmentChanged = !currentAssigneeMemberId;
       if (currentAssigneeMemberId !== assigneeMemberId && !canAssignJob(identity.access, currentAssigneeMemberId, assigneeMemberId)) {
@@ -3172,7 +3182,7 @@ export async function POST(request: Request) {
       }
       statements.push(
         await tradeJobScheduleEligibilityGuardStatement(db, {
-            ownerUid: identity.uid, actorMemberId: identity.memberId, assignedMemberId: assigneeMemberId,
+          ownerUid: identity.uid,
           workOrderId,
           changedAt: now,
         }),
@@ -3504,7 +3514,7 @@ export async function PATCH(request: Request) {
     if (action === "update_appointment") {
       const appointmentId = cleanAdminText(body.appointmentId, 180);
       const current = await db.prepare(`SELECT a.*, w.revision job_revision, w.stage job_stage,
-          w.assignee_member_id job_assignee_member_id
+          w.assignee_member_id job_assignee_member_id, w.service_category job_service_category
         FROM trade_crm_appointments a JOIN trade_work_orders w ON w.id = a.work_order_id
         WHERE a.id = ? AND a.firebase_uid = ? AND w.firebase_uid = ? AND w.record_status = 'active'`)
         .bind(appointmentId, identity.uid, identity.uid).first<Record<string, unknown>>();
@@ -3521,16 +3531,28 @@ export async function PATCH(request: Request) {
       }
       const status = body.status === undefined ? String(current.status) : cleanAdminText(body.status, 20);
       if (!APPOINTMENT_STATUSES.has(status)) return adminJson({ ok: false, error: "Choose a valid appointment status." }, 400);
-      const trainingGuards: D1PreparedStatement[] = [];
+      const appointmentGuards: D1PreparedStatement[] = [];
       if (status === "scheduled" || status === "completed") {
         if (["completed", "cancelled"].includes(String(current.job_stage))) throw new Error("TERMINAL_JOB_LOCKED");
+      }
+      if (status === "scheduled") {
+        appointmentGuards.push(
+          tradeCrmScheduleMemberGuardStatement(db, {
+            ownerUid: identity.uid, access: identity.access, memberId: String(current.assignee_member_id || ""),
+            serviceCategory: String(current.job_service_category || ""), changedAt: now,
+          }),
+          await tradeJobScheduleEligibilityGuardStatement(db, {
+            ownerUid: identity.uid, workOrderId: String(current.work_order_id), changedAt: now,
+          }),
+        );
+      } else if (status === "completed") {
         // An appointment and its job can retain different workers. Each actual
         // assignee must qualify; the booking person's completion is not inherited.
         for (const assignedMemberId of new Set([String(current.assignee_member_id || ""), String(current.job_assignee_member_id || "")])) {
           const certificateAccess = { ownerUid: identity.uid, actorMemberId: identity.memberId,
             assignedMemberId, workOrderId: String(current.work_order_id) };
           await assertCertificateJobEligibility(db, certificateAccess);
-          trainingGuards.push(...await certificateJobEligibilityGuards(db, certificateAccess));
+          appointmentGuards.push(...await certificateJobEligibilityGuards(db, certificateAccess));
         }
       }
       const jobRevision = nextJobRevision(current.job_revision);
@@ -3545,7 +3567,7 @@ export async function PATCH(request: Request) {
           [appointmentId, identity.uid, String(current.work_order_id), Number(current.revision), String(current.status),
             String(current.assignee_member_id || ""), String(current.starts_at), String(current.ends_at),
             Number(current.job_revision), String(current.job_stage), String(current.job_assignee_member_id || "")]),
-        ...trainingGuards,
+        ...appointmentGuards,
         db.prepare("UPDATE trade_crm_appointments SET status = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND firebase_uid = ?")
           .bind(status, now, appointmentId, identity.uid),
         db.prepare(`UPDATE trade_work_orders SET revision = ?, updated_at = ?

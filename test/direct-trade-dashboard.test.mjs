@@ -90,7 +90,8 @@ test("Business settings expose bounded branding, service, template and closure c
   assert.doesNotMatch(businessSettings, /Closing removes sign-in access/);
   assert.match(businessSettings, /compliance records/);
   assert.match(businessSettings, /authorised TLink administrator/);
-  assert.match(businessSettings, /profile\.partnerType === "installer" && <><TradeCreditexOnboarding user=\{user\}/);
+  assert.ok(businessSettings.indexOf("<TradeCreditexOnboarding") > businessSettings.indexOf("Verification centre"));
+  assert.match(businessSettings, /profile\.partnerType === "installer" && \(\s*<TradeCreditexOnboarding user=\{user\}\s+servesNsw=\{visibleServiceStates\(profile\)\.includes\("NSW"\)\}/);
   assert.match(businessSettings, /href="\/direct-trade\/dashboard\?workspace=training"/);
   assert.doesNotMatch(businessSettings, /CreditexOnboardingReviewWorkspace|creditex-training-governance/);
 });

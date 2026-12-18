@@ -762,7 +762,7 @@ test("job creation commits before mail while delivery recovery stays in the desk
   const mobileJob = fs.readFileSync(new URL("../mobile/src/app/job/[id].tsx", import.meta.url), "utf8");
   const mobileTypes = fs.readFileSync(new URL("../mobile/src/lib/types.ts", import.meta.url), "utf8");
   const syncRoute = fs.readFileSync(new URL("../src/app/api/trade-team/sync/route.ts", import.meta.url), "utf8");
-  const commit = route.lastIndexOf("await db.batch([", route.indexOf("...batchStatements"));
+  const commit = route.indexOf("await db.batch(batchStatements)");
   const send = route.indexOf("customerDocuments = await sendScheduledActivityCustomerDocuments", commit);
   const openPacks = route.indexOf("complianceWorkPacks = await autoOpenReadyPlannedComplianceWorkPacks", send);
   assert.ok(commit >= 0 && commit < send && send < openPacks);

@@ -227,7 +227,7 @@ test("personal training remains visible when the business has not enabled the se
   const h = harness(async () => ({ ok: true, business, memberId: "member-a", modules: [{ ...course(), businessServiceEnabled: false }] }));
   const tree = await h.mount();
   assert.ok(text(tree).includes("You can study this activity now"));
-  assert.ok(text(tree).includes("before programme work can be booked"));
+  assert.ok(text(tree).includes("before starting rebate work"));
   assert.ok(button(tree, "Open learning material"));
 });
 
@@ -312,12 +312,150 @@ const ownerSetup = (application = oldApplication()) => ({ ok: true, actor: { isO
 const field = (tree, title) => nodes(tree, node => node.props?.title === title)[0];
 const submitSetup = async h => { nodes(h.render(), node => node.type === "form")[0].props.onSubmit({ preventDefault() {} }); await flush(); return h.render(); };
 
+const rebateChoice = tree => nodes(nodes(tree, node => node.type === "label" && text(node).includes("I plan to do rebate work"))[0], node => node.type === "input")[0];
+
+test("new businesses see required Creditex documents only after selecting rebate work", async () => {
+  const h = harness(async () => ({ ...ownerSetup(null), business: { ...draftBusiness, status: "not_started", revision: 0, blockedReasons: ["Add a director identity document."] } }),
+    "TradeCreditexOnboarding", { servesNsw: true });
+  let tree = await h.mount();
+  assert.match(text(tree), /Rebate work through Creditex requires a completed application and training/);
+  assert.match(text(tree), /Job bookings can go ahead before these steps are complete/);
+  assert.doesNotMatch(text(tree), /optional|Finish business setup|director identity document|NSW contractor licence|selfie/i);
+  assert.equal(rebateChoice(tree).props.checked, false);
+  rebateChoice(tree).props.onChange({ target: { checked: true } });
+  tree = h.render();
+  assert.match(text(tree), /Add a director identity document/);
+  assert.match(text(tree), /service area includes NSW/);
+  assert.equal(rebateChoice(tree).props.checked, true);
+  field(tree, "Business address").props.onChange("Retained draft address");
+  rebateChoice(tree).props.onChange({ target: { checked: false } });
+  tree = h.render();
+  assert.equal(nodes(tree, node => node.type === "form").length, 0);
+  assert.doesNotMatch(text(tree), /director identity document|Retained draft address/i);
+  rebateChoice(tree).props.onChange({ target: { checked: true } });
+  assert.equal(field(h.render(), "Business address").props.value, "Retained draft address");
+  assert.equal(h.requests.length, 1);
+});
+
+test("saving rebate setup remembers intent without rewriting or withdrawing a draft or completed application on toggle", async () => {
+  let record = ownerSetup(null);
+  const h = harness(async (_url, init) => {
+    if (init.method === "PUT") record = ownerSetup(JSON.parse(init.body).application);
+    return record;
+  }, "TradeCreditexOnboarding");
+  rebateChoice(await h.mount()).props.onChange({ target: { checked: true } });
+  field(h.render(), "Business address").props.onChange("Saved address");
+  button(h.render(), "Save progress").props.onClick();
+  await flush();
+  assert.equal(h.requests.filter(request => request.method === "PUT").length, 1);
+  for (const approved of [false, true]) {
+    const saved = harness(async () => ({ ...record, business: { ...record.business, approved } }), "TradeCreditexOnboarding");
+    const tree = await saved.mount();
+    assert.equal(rebateChoice(tree).props.checked, true);
+    assert.equal(rebateChoice(tree).props.disabled, approved);
+    const open = button(tree, approved ? "View Creditex record" : "Continue Creditex application");
+    assert.equal(open.props["aria-expanded"], false);
+    open.props.onClick();
+    assert.equal(field(saved.render(), "Business address").props.value, "Saved address");
+    if (!approved) {
+      rebateChoice(saved.render()).props.onChange({ target: { checked: false } });
+      assert.match(text(saved.render()), /saved Creditex record is unchanged/);
+    }
+    assert.equal(saved.requests.length, 1);
+  }
+});
+
+test("Creditex shows the server's blocked personal domain at the relevant field before submission", async () => {
+  const draft = oldApplication();
+  draft.director.email = "first@Personal.example";
+  draft.witness.email = "second@personal.example";
+  const h = harness(async () => ({ ...ownerSetup(draft), personalEmailDomains: ["personal.example"] }),
+    "TradeCreditexOnboarding", { initialExpanded: true });
+  const tree = await h.mount();
+  for (const title of ["Business email", "Witness business email"]) {
+    const input = field(tree, title);
+    assert.match(input.props.error, /company email address.*personal\.example/);
+    assert.doesNotMatch(input.props.error, /first@|second@/);
+    const rendered = input.type(input.props);
+    assert.equal(nodes(rendered, node => node.type === "input")[0].props["aria-invalid"], true);
+    assert.equal(nodes(rendered, node => node.props?.role === "status").length, 1);
+    input.props.onChange("work@trade.example");
+  }
+  assert.equal(field(h.render(), "Business email").props.error, undefined);
+  assert.equal(field(h.render(), "Witness business email").props.error, undefined);
+  assert.equal(h.requests.length, 1);
+});
+
+test("NSW Creditex uploads attach to the correct saved fields and completion submits that exact revision", async () => {
+  const draft = { ...oldApplication(), acn: "004085616", acceptedCompliance: true };
+  const h = harness(async (_url, init) => {
+    if (!init.method) return ownerSetup(draft);
+    if (init.body instanceof FormData) {
+      const kind = init.body.get("kind");
+      return { ok: true, document: { id: "saved-" + kind, kind, fileName: kind + ".pdf" } };
+    }
+    if (init.method === "PUT") return { ok: true, business: { ...draftBusiness, revision: 5 } };
+    return { ok: true, business: { ...business, revision: 6, status: "completed" } };
+  }, "TradeCreditexOnboarding", { servesNsw: true });
+  const tree = await h.mount();
+  button(tree, "Continue Creditex application").props.onClick();
+  for (const kind of ["insurance", "director_id", "director_selfie", "contractor_licence", "partnership_agreement"]) {
+    const purpose = nodes(h.render(), node => node.type === "label" && text(node).startsWith("Document purpose"))[0];
+    nodes(purpose, node => node.type === "select")[0].props.onChange({ target: { value: kind } });
+    const current = h.render();
+    const input = nodes(current, node => node.type === "input" && node.props.type === "file")[0];
+    input.props.ref.current = { files: [new File(["test"], kind + ".pdf", { type: "application/pdf" })] };
+    button(current, "Upload document").props.onClick();
+    await flush();
+  }
+  const result = await submitSetup(h);
+  const writes = h.requests.filter(request => request.method && !(request.body instanceof FormData));
+  assert.deepEqual(writes.map(request => request.method), ["PUT", "POST"]);
+  const saved = JSON.parse(writes[0].body).application;
+  assert.equal(saved.insuranceDocumentId, "saved-insurance");
+  assert.equal(saved.director.idDocumentId, "saved-director_id");
+  assert.equal(saved.director.selfieDocumentId, "saved-director_selfie");
+  assert.equal(saved.contractorLicenceDocumentId, "saved-contractor_licence");
+  assert.equal(saved.agreementDocumentId, "saved-partnership_agreement");
+  assert.deepEqual(JSON.parse(writes[1].body), { action: "submit", expectedRevision: 5 });
+  assert.match(text(result), /Creditex setup complete/);
+});
+
+test("the Creditex field error appears once and clears while the owner corrects it", async () => {
+  const message = "To submit to Creditex, provide a business email on a company domain for the director.";
+  const h = harness(async (_url, init) => init.method === "POST"
+    ? { ok: false, code: "ONBOARDING_INCOMPLETE", error: message }
+    : { ...ownerSetup(), business: { ...draftBusiness, blockedReasons: [message] } },
+    "TradeCreditexOnboarding", { initialExpanded: true });
+  await h.mount();
+  const tree = await submitSetup(h);
+  assert.equal(text(tree).split(message).length - 1, 1);
+  assert.equal(nodes(tree, node => node.props?.role === "alert").length, 1);
+  field(tree, "Business email").props.onChange("director@company.example");
+  assert.ok(!text(h.render()).includes(message));
+});
+
+test("NSW licence selection follows the saved business region or an explicit NSW choice", async () => {
+  const licenceFields = tree => nodes(tree, node => node.type === "label" && text(node).startsWith("NSW contractor licence"));
+  const nsw = harness(async () => ownerSetup(), "TradeCreditexOnboarding", { initialExpanded: true, servesNsw: true });
+  const nswTree = await nsw.mount();
+  assert.match(text(nswTree), /service area includes NSW/);
+  assert.equal(licenceFields(nswTree).length, 1);
+  const vic = harness(async () => ownerSetup(), "TradeCreditexOnboarding", { initialExpanded: true, servesNsw: false });
+  const vicTree = await vic.mount();
+  assert.equal(licenceFields(vicTree).length, 0);
+  const optIn = nodes(vicTree, node => node.type === "label" && text(node).includes("performs work in NSW"))[0];
+  nodes(optIn, node => node.type === "input")[0].props.onChange({ target: { checked: true } });
+  assert.equal(licenceFields(vic.render()).length, 1);
+});
+
 test("old saved onboarding gets unsigned defaults and a usable agreement placeholder", async () => {
   const h = harness(async () => ownerSetup(), "TradeCreditexOnboarding", { initialExpanded: true });
   const tree = await h.mount();
   assert.match(text(tree), /Creditex partnership agreement: document to be supplied/);
   assert.match(text(tree), /save your business details and complete training now/);
-  assert.match(text(tree), /Automated ABN verification: connection to be supplied/);
+  assert.match(text(tree), /For TLink account access, check your ABN review/);
+  assert.ok(nodes(tree, node => node.type === "a" && node.props.href === "/direct-trade/dashboard/verification").length);
   assert.match(text(tree), /does not sign a contract/);
   assert.doesNotMatch(text(tree), /Awaiting approval|Approval pending|Awaiting Creditex review/i);
   const agreement = nodes(tree, node => node.type === "label" && text(node).startsWith("Signed Creditex partnership agreement"))[0];
@@ -345,8 +483,8 @@ test("one complete-setup action saves changed details then submits the returned 
   const saved = JSON.parse(mutations[0].body);
   assert.equal(saved.expectedRevision, 4); assert.equal(saved.application.legalName, "Current Company Pty Ltd");
   assert.deepEqual(JSON.parse(mutations[1].body), { action: "submit", expectedRevision: 5 });
-  assert.match(text(tree), /TL-CX-BUSINESS-REAL-RECORD/); assert.match(text(tree), /Business setup complete/);
-  assert.equal(button(tree, "Complete business setup").props.disabled, true);
+  assert.match(text(tree), /TL-CX-BUSINESS-REAL-RECORD/); assert.match(text(tree), /Creditex setup complete/);
+  assert.equal(button(tree, "Complete Creditex setup").props.disabled, true);
 });
 
 test("save failure preserves changed fields and never submits an old revision", async () => {
@@ -545,7 +683,7 @@ test("office-only staff receive a clear booking explanation without installation
   const tree = await h.mount();
   assert.match(text(tree), /No installation training needed/);
   assert.match(text(tree), /book and manage work within your access permissions/);
-  assert.match(text(tree), /technician assigned to carry out the work must have their own current training/);
+  assert.match(text(tree), /For rebate work, the business must be eligible and the technician must have current training and credentials/);
   assert.doesNotMatch(text(tree), /An empty list does not approve|0\s+of\s+0\s+activity modules passed|No activity modules are assigned/);
   assert.equal(nodes(tree, node => node.type === 'section' && node.props['aria-label'] === 'Your activity modules').length, 0);
   assert.equal(button(tree, 'Start assessment'), undefined);

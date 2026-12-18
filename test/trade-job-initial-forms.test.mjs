@@ -746,13 +746,46 @@ test('postcommit form storage failure is reported without leaking storage text o
   assert.equal(f.sql.prepare('SELECT COUNT(*) count FROM trade_activity_field_records').get().count, 0);
 });
 
-test('training revoked before the create transaction creates no Creditex job or field record', async t => {
-  const f = fixture(t, {}, { creditex: true }), before = f.state();
-  f.beforeBatch(() => f.sql.exec("UPDATE trade_training_completions SET expires_at='2000-01-01T00:00:00.000Z' WHERE member_id='member'"));
-  const result = await f.send(creditexCreate());
-  assert.equal(result.status, 409, JSON.stringify(result.body)); assert.deepEqual(f.state(), before);
-  assert.equal(f.activityOpenCalls.length, 0);
-});
+for (const [condition, blocker, update] of [
+  ['training pending', 'ACTIVITY_TRAINING_REQUIRED', "DELETE FROM trade_training_completions WHERE member_id='member' AND module_id='veu-1'"],
+  ['onboarding submitted', 'CREDITEX_ONBOARDING_REQUIRED', "UPDATE creditex_business_onboarding SET status='submitted',agreement_reference='',reviewed_by_uid='',reviewed_at='' WHERE owner_uid='owner'"],
+  ['training expired at commit', 'ACTIVITY_TRAINING_REQUIRED', "UPDATE trade_training_completions SET expires_at='2000-01-01T00:00:00.000Z' WHERE member_id='member'"],
+]) {
+  test(`create_scheduled_job saves the visit and planned intent but holds rebate work with ${condition}`, async t => {
+    let workPackCalls = 0;
+    const f = fixture(t, {}, { creditex: true, afterWorkPacks: () => { workPackCalls++; } });
+    if (condition === 'training expired at commit') f.beforeBatch(() => f.sql.exec(update));
+    else f.sql.exec(update);
+    const result = await f.send(creditexCreate());
+    assert.equal(result.status, 201, JSON.stringify(result.body));
+    const { body } = result;
+    assert.equal(body.ok, true);
+    assert.equal(body.complianceIntentCount, 1);
+    assert.deepEqual(f.sql.prepare(`SELECT j.id, a.id appointment, a.status visit, a.assignee_member_id worker,
+        i.status intent, i.activity_template_id activity FROM trade_work_orders j
+      JOIN trade_crm_appointments a ON a.work_order_id=j.id AND a.firebase_uid=j.firebase_uid
+      JOIN trade_work_order_compliance_intents i ON i.work_order_id=j.id AND i.installer_uid=j.firebase_uid
+      WHERE j.firebase_uid='owner'`).all().map(row => ({ ...row })), [{
+      id: body.id, appointment: body.appointmentId, visit: 'scheduled', worker: 'member', intent: 'planned', activity: 'veu-1',
+    }]);
+    assert.equal(body.workPackReady, false);
+    assert.equal(body.workPackBlockers[0].code, blocker);
+    if (blocker === 'ACTIVITY_TRAINING_REQUIRED') {
+      const course = certificateTestDependency('creditex-training-curriculum').TRAINING_MODULES.find(item => item.id === 'veu-1');
+      assert.deepEqual(body.trainingModules, [{ id: course.id, title: course.title }]);
+      assert.ok(body.workPackBlockers[0].message.includes(course.title));
+    }
+    assert.equal(body.customerDocuments.requested, false);
+    assert.equal(body.customerDocuments.status, 'unavailable');
+    assert.equal(workPackCalls, 0);
+    assert.deepEqual(body.complianceWorkPacks, []);
+    assert.deepEqual(body.activityForms, []);
+    assert.equal(f.activityOpenCalls.length, 0);
+    const state = f.state();
+    assert.equal(state.trade_activity_field_records, 0);
+    assert.equal(state.trade_activity_field_record_versions, 0);
+  });
+}
 
 test('Creditex premises mismatch is rejected before any job or selected form is saved', async t => {
   const f = fixture(t, {}, { creditex: true }), before = f.state();

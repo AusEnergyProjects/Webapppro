@@ -1,7 +1,5 @@
-import { CreditexComplianceError, creditexMutationConflict } from "@/lib/creditex-onboarding-server";
 import { getD1 } from "../../../../db";
 import { hasServiceCapability, serviceCapabilityIds } from "@/lib/energy-service-catalogue.mjs";
-import { assertCertificateJobEligibility } from "@/lib/trade-certificate-eligibility";
 import { mfaErrorResponse, adminJson, cleanAdminText, sameOrigin } from "@/lib/admin-server";
 import { canAssignJob, canViewSchedule, requireInstallerTeamAccess, type TeamAccess } from "@/lib/trade-team-server";
 import { jobSyncChangeStatements, nextJobRevision } from "@/lib/trade-team-sync-server";
@@ -35,9 +33,6 @@ export const runtime = "edge";
 function errorResponse(error: unknown) {
   const mfa = mfaErrorResponse(error);
   if (mfa) return mfa;
-  const conflict = creditexMutationConflict(error);
-  if (conflict) return adminJson({ ok: false, code: conflict.code, error: conflict.message }, conflict.status);
-  if (error instanceof CreditexComplianceError) return adminJson({ ok: false, code: error.code, error: error.message, trainingModules: error.trainingModules }, error.status);
   const code = error instanceof Error ? error.message : "";
   if (code === "JOB_SCHEDULE_ACCEPTANCE_REQUIRED" || isTradeJobScheduleEligibilityConflict(error)) {
     return adminJson({ ok: false, error: "Wait for the customer to accept the current Australian Energy Assessments quote before scheduling this job." }, 409);
@@ -125,8 +120,9 @@ function assertMemberCapability(member: Record<string, unknown>, serviceCategory
 
 function scheduleMemberGuardStatement(
   db: D1Database,
-  { ownerUid, memberId, serviceCategory, changedAt }: {
+  { ownerUid, actorMemberId, memberId, serviceCategory, changedAt }: {
     ownerUid: string;
+    actorMemberId: string;
     memberId: string;
     serviceCategory: string;
     changedAt: string;
@@ -136,13 +132,15 @@ function scheduleMemberGuardStatement(
     (id, firebase_uid, operation_id, step_number, verified, created_at)
     VALUES (?, ?, ?, 1, CASE WHEN EXISTS (
       SELECT 1 FROM trade_team_members selected_member
+      JOIN trade_team_members booking_actor ON booking_actor.owner_uid = selected_member.owner_uid
+        AND booking_actor.id = ? AND booking_actor.status = 'active'
       WHERE selected_member.id = ? AND selected_member.owner_uid = ? AND selected_member.status = 'active'
         AND (selected_member.member_uid = ? OR ? = '' OR EXISTS (
           SELECT 1 FROM json_each(selected_member.capabilities) WHERE value IN (SELECT value FROM json_each(?))
         ))
     ) THEN 1 ELSE 0 END, ?)`)
     .bind(crypto.randomUUID(), ownerUid, `schedule-member:${crypto.randomUUID()}`,
-      memberId, ownerUid, ownerUid, serviceCategory, JSON.stringify(serviceCapabilityIds(serviceCategory)), changedAt);
+      actorMemberId, memberId, ownerUid, ownerUid, serviceCategory, JSON.stringify(serviceCapabilityIds(serviceCategory)), changedAt);
 }
 
 async function schedulePayload(access: TeamAccess, rangeStart: string, rangeWeeks = 1) {
@@ -411,8 +409,6 @@ export async function PATCH(request: Request) {
           const appointmentRevision = Number(current.appointment_revision) + 1; const jobRevision = nextJobRevision(current.job_revision);
           const primaryVisit = current.current_assignee_member_id === current.job_assignee_member_id;
           await assertTradeJobReadyForScheduling(access.ownerUid, String(current.work_order_id));
-          await assertCertificateJobEligibility(db, { ownerUid: access.ownerUid, actorMemberId: access.memberId,
-            assignedMemberId: memberId, workOrderId: String(current.work_order_id) });
           const complianceIntentStatements = primaryVisit ? await plannedComplianceIntentReplanStatements(db, {
             actorUid: access.actorUid,
             changedAt: now,
@@ -481,8 +477,10 @@ export async function PATCH(request: Request) {
               previousAssigneeMemberId: String(current.current_assignee_member_id || ""),
               workOrderId: String(current.work_order_id),
             }),
+            scheduleMemberGuardStatement(db, { ownerUid: access.ownerUid, actorMemberId: access.memberId, memberId,
+              serviceCategory: String(current.service_category || ""), changedAt: now }),
             await tradeJobScheduleEligibilityGuardStatement(db, {
-              ownerUid: access.ownerUid, actorMemberId: access.memberId, assignedMemberId: memberId,
+              ownerUid: access.ownerUid,
               workOrderId: String(current.work_order_id),
               changedAt: now,
             }),
@@ -577,8 +575,6 @@ export async function PATCH(request: Request) {
         }
         assertMemberCapability(member, String(current.service_category || ""), access.ownerUid);
         await assertTradeJobReadyForScheduling(access.ownerUid, String(current.work_order_id));
-        await assertCertificateJobEligibility(db, { ownerUid: access.ownerUid, actorMemberId: access.memberId,
-          assignedMemberId: change.memberId, workOrderId: String(current.work_order_id) });
         prepared.push({
           ...change,
           current,
@@ -701,12 +697,13 @@ export async function PATCH(request: Request) {
         statements.push(
           scheduleMemberGuardStatement(db, {
             ownerUid: access.ownerUid,
+            actorMemberId: access.memberId,
             memberId: item.memberId,
             serviceCategory: String(item.current.service_category || ""),
             changedAt: now,
           }),
           await tradeJobScheduleEligibilityGuardStatement(db, {
-            ownerUid: access.ownerUid, actorMemberId: access.memberId, assignedMemberId: item.memberId,
+            ownerUid: access.ownerUid,
             workOrderId: String(item.current.work_order_id),
             changedAt: now,
           }),
@@ -762,8 +759,6 @@ export async function PATCH(request: Request) {
       if (["completed", "cancelled"].includes(String(current.job_stage))) throw new Error("TERMINAL_JOB_LOCKED");
       if ((body.expectedJobRevision !== undefined && Number(body.expectedJobRevision) !== Number(current.job_revision)) || Number(body.expectedRevision) !== Number(current.revision)) throw new Error("REVISION_CONFLICT");
       await assertTradeJobReadyForScheduling(access.ownerUid, String(current.work_order_id));
-      await assertCertificateJobEligibility(db, { ownerUid: access.ownerUid, actorMemberId: access.memberId,
-        assignedMemberId: memberId, workOrderId: String(current.work_order_id) });
       assertCurrentScheduleAssignment(access, String(current.assignee_member_id || ""));
       assertAssignmentChange(access, String(current.assignee_member_id || ""), memberId);
       assertMemberCapability(member, String(current.service_category || ""), access.ownerUid);
@@ -825,10 +820,10 @@ export async function PATCH(request: Request) {
           previousAssigneeMemberId: String(current.assignee_member_id || ""),
           workOrderId: String(current.work_order_id),
         }),
-        scheduleMemberGuardStatement(db, { ownerUid: access.ownerUid, memberId,
+        scheduleMemberGuardStatement(db, { ownerUid: access.ownerUid, actorMemberId: access.memberId, memberId,
           serviceCategory: String(current.service_category || ''), changedAt: now }),
         await tradeJobScheduleEligibilityGuardStatement(db, {
-          ownerUid: access.ownerUid, actorMemberId: access.memberId, assignedMemberId: memberId,
+          ownerUid: access.ownerUid,
           workOrderId: String(current.work_order_id),
           changedAt: now,
         }),
@@ -874,8 +869,6 @@ export async function PATCH(request: Request) {
         if (activeAppointment) throw new Error("RENTAL_ACTIVE_APPOINTMENT");
       }
       await assertTradeJobReadyForScheduling(access.ownerUid, workOrderId);
-      await assertCertificateJobEligibility(db, { ownerUid: access.ownerUid, actorMemberId: access.memberId,
-        assignedMemberId: memberId, workOrderId });
       assertCurrentScheduleAssignment(access, String(job.assignee_member_id || ""));
       assertAssignmentChange(access, String(job.assignee_member_id || ""), memberId);
       assertMemberCapability(member, String(job.service_category || ""), access.ownerUid);
@@ -918,8 +911,10 @@ export async function PATCH(request: Request) {
           previousAssigneeMemberId: String(job.assignee_member_id || ""),
           workOrderId,
         }),
+        scheduleMemberGuardStatement(db, { ownerUid: access.ownerUid, actorMemberId: access.memberId, memberId,
+          serviceCategory: String(job.service_category || ""), changedAt: now }),
         await tradeJobScheduleEligibilityGuardStatement(db, {
-          ownerUid: access.ownerUid, actorMemberId: access.memberId, assignedMemberId: memberId,
+          ownerUid: access.ownerUid,
           workOrderId,
           changedAt: now,
         }),

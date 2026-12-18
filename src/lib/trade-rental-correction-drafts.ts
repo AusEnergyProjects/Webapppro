@@ -21,6 +21,46 @@ const correctionTables = Object.freeze({ inspections: "trade_rental_corrections"
 /** Closed table families share the same assessment validation and mutation contracts. */
 export function rentalAssessmentTables(correction = false) { return correction ? correctionTables : originalTables; }
 
+/** Compare against the issued version's active links, never against a client claim or a filename.
+ * Copies get new item IDs, but keep their exact item key and the same job media. */
+export async function retainedRentalPhotoItemIds(db: D1Database, inspection: Row, ownerUid: string, workOrderId: string) {
+  const sourcePhotos = (tables: typeof originalTables | typeof correctionTables, source: string) => `
+    SELECT item.item_key, photo.job_media_id FROM source
+    JOIN ${tables.items} item ON item.inspection_id = ${source} AND item.firebase_uid = source.firebase_uid
+    JOIN ${tables.evidence} photo ON photo.inspection_id = item.inspection_id AND photo.item_id = item.id
+      AND photo.module_id = item.module_id AND photo.firebase_uid = item.firebase_uid
+    WHERE photo.status = 'active' AND photo.evidence_type = 'photo'`;
+  const rows = await db.prepare(`WITH source AS (
+    SELECT draft.firebase_uid, draft.id,
+      json_extract(report.report_snapshot, '$.report.assessmentCorrection.correctionId') AS previous_id,
+      draft.source_inspection_id AS original_id
+    FROM trade_rental_corrections draft
+    JOIN trade_rental_reports report ON report.id = draft.source_report_id AND report.status = 'issued'
+      AND report.inspection_id = draft.source_inspection_id AND report.firebase_uid = draft.firebase_uid
+      AND report.source_snapshot_sha256 = draft.source_snapshot_sha256
+    WHERE draft.id = ? AND draft.firebase_uid = ? AND draft.work_order_id = ?
+  ), previous AS (
+    ${sourcePhotos(originalTables, "source.original_id")} AND source.previous_id IS NULL
+    UNION ALL
+    ${sourcePhotos(correctionTables, "source.previous_id")} AND EXISTS (
+      SELECT 1 FROM trade_rental_corrections prior WHERE prior.id = source.previous_id
+        AND prior.firebase_uid = source.firebase_uid AND prior.source_inspection_id = source.original_id AND prior.status = 'issued')
+  )
+  SELECT item.id FROM source
+  JOIN trade_rental_correction_items item ON item.inspection_id = source.id AND item.firebase_uid = source.firebase_uid
+  JOIN trade_rental_correction_modules module ON module.id = item.module_id AND module.inspection_id = source.id
+    AND module.firebase_uid = source.firebase_uid AND module.module_key = 'minimum_standards'
+  JOIN previous ON previous.item_key = item.item_key
+  LEFT JOIN trade_rental_correction_evidence_links photo ON photo.inspection_id = source.id AND photo.item_id = item.id
+    AND photo.module_id = item.module_id AND photo.firebase_uid = source.firebase_uid
+    AND photo.job_media_id = previous.job_media_id AND photo.status = 'active' AND photo.evidence_type = 'photo'
+  LEFT JOIN trade_crm_job_media media ON media.id = photo.job_media_id AND media.firebase_uid = source.firebase_uid
+    AND media.work_order_id = ? AND media.content_type LIKE 'image/%'
+  GROUP BY item.id HAVING COUNT(media.id) = COUNT(*)`)
+    .bind(inspection.id, ownerUid, workOrderId, workOrderId).all<{ id: string }>();
+  return rows.results.map(row => row.id);
+}
+
 export function rentalCorrectionActorGuard(access: TeamAccess) {
   if (access.fieldSessionId && access.actorUid !== `field-member:${access.memberId}`) return { sql: "0=1", values: [] as unknown[] };
   const actor = messageActorGuard(access);

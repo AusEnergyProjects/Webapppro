@@ -55,20 +55,79 @@ async function complete(f, app = application(f)) {
   return onboarding.submitCreditexApplication(f.db,'owner','owner',1,f.verify);
 }
 function route(f, isOwner = true) {
+  const files = { exports: {} };
+  const fileSource = fs.readFileSync('src/lib/trade-team-member-files-server.ts', 'utf8');
+  new Function('exports', ts.transpileModule(fileSource, { compilerOptions: {module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022} }).outputText)(files.exports);
   const dependencies = {
-    'cloudflare:workers': { env: { EVIDENCE: { get: async key => f.objects.has(key) ? { body: f.objects.get(key) } : null } } },
+    'cloudflare:workers': { env: { EVIDENCE: { put: async (key, bytes) => f.objects.set(key, bytes), delete: async key => f.objects.delete(key), get: async key => f.objects.has(key) ? { body: f.objects.get(key) } : null } } },
     '../../../../db': { getD1: () => f.db }, '@/lib/admin-server': { sameOrigin: () => true },
     '@/lib/bounded-json-request': { readBoundedJsonRequest: request => request.json() },
     '@/lib/creditex-onboarding-api': {
       requireCreditexOnboardingAccess: async () => ({ ownerUid:'owner',actorUid:isOwner?'owner':'member',isOwner }),
       creditexJson: (body,status=200) => Response.json(body,{status}),
-      creditexApiError: error => Response.json({ok:false,code:error.code || 'FAILED'}, {status:error.status || 503}),
-    }, '@/lib/creditex-onboarding-server': onboarding, '@/lib/trade-team-member-files-server': {},
+      creditexApiError: error => Response.json({ok:false,code:error.code || 'FAILED',error:error.message}, {status:error.status || 503}),
+    }, '@/lib/creditex-onboarding-server': onboarding, '@/lib/trade-team-member-files-server': files.exports,
   };
   const code = ts.transpileModule(fs.readFileSync('src/app/api/creditex-onboarding/route.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
   const loaded = {exports:{}}; new Function('require','module','exports',code)(name => { assert.ok(dependencies[name],name);return dependencies[name]; },loaded,loaded.exports); return loaded.exports;
 }
 const submitRequest = () => new Request('https://example.test/api/creditex-onboarding',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'submit',expectedRevision:1})});
+
+test('NSW owner can correct rejected contact details and complete without repeating any private uploads', async t => {
+  const f = fixture();
+  t.after(() => f.sql.close());
+  f.sql.exec(`UPDATE trade_accounts SET service_states='["NSW","VIC"]'`);
+  const api = route(f);
+  const url = 'https://example.test/api/creditex-onboarding';
+  const upload = async kind => {
+    const data = new FormData();
+    data.set('action','upload');
+    data.set('kind',kind);
+    data.set('file',new File(['%PDF-1.7 test only ' + kind],kind + '.pdf',{ type:'application/pdf' }));
+    const res = await api.POST(new Request(url, { method:'POST', body:data }));
+    assert.equal(res.status,200);
+    return (await res.json()).document.id;
+  };
+  const send = (method, body) => api[method](new Request(url, { method, headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(body) }));
+  const input = application({ document: () => '' });
+  input.insuranceDocumentId = await upload('insurance');
+  input.contractorLicenceDocumentId = await upload('contractor_licence');
+  input.director.idDocumentId = await upload('director_id');
+  input.director.selfieDocumentId = await upload('director_selfie');
+  input.agreementDocumentId = await upload('partnership_agreement');
+  input.director.mobile = '+61 (0) 400 000 000';
+  input.director.email = 'director@gmail.com';
+  input.witness.email = 'witness@outlook.com';
+  const saved = await send('PUT',{ application:input, expectedRevision:0 });
+  assert.equal(saved.status,200);
+  const failed = await send('POST',{ action:'submit', expectedRevision:(await saved.json()).business.revision });
+  assert.equal(failed.status,400);
+  const issue = await failed.json();
+  assert.equal(issue.code,'ONBOARDING_INCOMPLETE');
+  assert.match(issue.error,/director and witness/i);
+  assert.doesNotMatch(issue.error,/selfie|mobile|identity document|position|@/i);
+  assert.equal(f.sql.prepare('SELECT count(*) n FROM creditex_onboarding_completions').get().n,0);
+  const reopened = await (await api.GET(new Request(url))).json();
+  assert.ok(reopened.personalEmailDomains.includes('gmail.com'));
+  assert.equal(reopened.documents.length,5);
+  assert.equal(reopened.application.director.selfieDocumentId,input.director.selfieDocumentId);
+  const staff = await (await route(f,false).GET(new Request(url))).json();
+  assert.equal(staff.application,undefined);
+  assert.equal(staff.documents,undefined);
+  const corrected = reopened.application;
+  corrected.director.email = 'director@company.example';
+  corrected.witness.email = 'witness@company.example';
+  const fixed = await send('PUT',{application:corrected,expectedRevision:reopened.business.revision});
+  assert.equal(fixed.status,200);
+  const done = await send('POST',{action:'submit',expectedRevision:(await fixed.json()).business.revision});
+  assert.equal(done.status,200);
+  const {business} = await done.json();
+  assert.equal(business.approved,true);
+  assert.equal(business.status,'completed');
+  assert.match(business.completionReference,/^TL-CX-ONBOARD-/);
+  assert.equal(f.objects.size,5);
+  assert.equal(f.sql.prepare('SELECT count(*) n FROM creditex_onboarding_completions').get().n,1);
+});
 
 test('valid supplied agreement completes onboarding automatically without reviewer or fabricated execution reference', async () => {
   const f=fixture(); const business=await complete(f);

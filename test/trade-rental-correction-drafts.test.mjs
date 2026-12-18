@@ -119,6 +119,9 @@ test('issued report corrections clone frozen assessment answers and evidence wit
   const clonedModule = f.sql.prepare('SELECT * FROM trade_rental_correction_modules').get();
   const clonedItem = f.sql.prepare('SELECT * FROM trade_rental_correction_items').get();
   const clonedEvidence = f.sql.prepare('SELECT * FROM trade_rental_correction_evidence_links').get();
+  assert.deepEqual(await api.retainedRentalPhotoItemIds(f.db, header, 'owner', 'job'), [clonedItem.id]);
+  assert.deepEqual(await api.retainedRentalPhotoItemIds(f.db, header, 'other', 'job'), []);
+  assert.deepEqual(await api.retainedRentalPhotoItemIds(f.db, header, 'owner', 'other-job'), []);
   assert.notEqual(clonedModule.id, 'module'); assert.notEqual(clonedItem.id, 'item');
   assert.equal(clonedItem.module_id, clonedModule.id); assert.equal(clonedEvidence.item_id, clonedItem.id); assert.equal(clonedEvidence.job_media_id, 'media');
   assert.equal(clonedModule.status, 'draft'); assert.equal(clonedModule.completed_at, ''); assert.deepEqual(JSON.parse(clonedModule.credential_snapshot), {});
@@ -179,6 +182,10 @@ test('a second general correction inherits the preceding issued correction rathe
   const context = { ...f.context, correction: true, inspection: f.sql.prepare('SELECT * FROM trade_rental_corrections WHERE id=?').get(first.id) };
   const second = await api.beginRentalCorrection(f.db, context, { reportId: 'report-2', expectedRevision: 3, reason: 'Second correction' });
   assert.equal(second.source_report_id, 'report-2');
+  const current = f.sql.prepare('SELECT id FROM trade_rental_correction_items WHERE inspection_id=?').get(second.id);
+  assert.deepEqual(await api.retainedRentalPhotoItemIds(f.db, second, 'owner', 'job'), [current.id]);
+  f.sql.prepare("UPDATE trade_rental_correction_evidence_links SET status='superseded' WHERE inspection_id=?").run(second.id);
+  assert.deepEqual(await api.retainedRentalPhotoItemIds(f.db, second, 'owner', 'job'), []);
   assert.equal(f.sql.prepare('SELECT public_notes FROM trade_rental_correction_items WHERE inspection_id=?').get(second.id).public_notes, 'First corrected answer');
   assert.equal(f.sql.prepare('SELECT public_notes FROM trade_rental_inspection_items').get().public_notes, 'Original recorded answer');
 });

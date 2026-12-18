@@ -2,7 +2,7 @@
 
 import { useTradeBusinessFetch } from "./TradeBusinessProvider";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { User } from "firebase/auth";
 import { ENERGY_SERVICE_CATALOGUE } from "@/lib/energy-service-catalogue.mjs";
 import { TRAINING_SERVICE_SECTIONS, trainingServiceSection } from "@/lib/training-service-sections.mjs";
@@ -22,6 +22,7 @@ export type CreditexOnboardingApplication = {
 type Document = { id: string; kind: string; fileName: string; createdAt?: string };
 type OnboardingResult = ApiResult & {
   actor?: { isOwner: boolean; displayName: string; memberId: string };
+  personalEmailDomains?: string[];
   business?: BusinessStatus; application?: CreditexOnboardingApplication | null; documents?: Document[];
 };
 type Source = { id: string; title: string; url: string };
@@ -35,7 +36,7 @@ type TeamProgress = { memberId: string; displayName: string; officeOnly?: boolea
 type UnavailableActivity = { id: string; title: string; programCode: string; serviceCategory: string; trainingSection?: string; status: "unavailable"; message: string };
 type SavedSubmission = { id: string; moduleId: string; version: string; scorePercent: number; firstTryScorePercent: number; reference: string; completedAt: string };
 type SubmittedAnswers = SavedSubmission & { snapshot: { title: string; questions: { id: string; prompt: string; options: { id: string; text: string }[]; selectedOptionId: string; explanation: string }[] } };
-type TrainingResult = ApiResult & { business: BusinessStatus; memberId: string; officeOnly?: boolean; selectedMember?: { isOwner: boolean }; trainingServiceStates?: string[]; trainingServiceIds?: string[]; modules: Module[]; team?: TeamProgress[]; unavailableActivities?: UnavailableActivity[]; submissions?: SavedSubmission[] };
+type TrainingResult = ApiResult & { business: BusinessStatus; memberId: string; officeOnly?: boolean; selectedMember?: { isOwner: boolean }; businessServiceStates?: string[]; trainingServiceStates?: string[]; trainingServiceIds?: string[]; modules: Module[]; team?: TeamProgress[]; unavailableActivities?: UnavailableActivity[]; submissions?: SavedSubmission[] };
 type Attempt = { id: string; moduleId: string; version: string | number; expiresAt: string;
   answers?: Record<string, string>; feedback?: Record<string, AnswerFeedback>;
   questions: { id: string; prompt: string; options: { id: string; text: string }[]; critical: boolean }[] };
@@ -80,17 +81,23 @@ async function request<T extends ApiResult>(fetch: typeof globalThis.fetch, user
   } finally { clearTimeout(timer); }
 }
 
-function TextField({ title, value, onChange, type = "text", required = false, maxLength = 300 }: {
-  title: string; value: string; onChange: (value: string) => void; type?: string; required?: boolean; maxLength?: number;
+function TextField({ title, value, onChange, type = "text", required = false, maxLength = 300, error }: {
+  title: string; value: string; onChange: (value: string) => void; type?: string; required?: boolean; maxLength?: number; error?: string;
 }) {
-  return <label className={styles.field}>{title}<input type={type} value={value} required={required} maxLength={maxLength} onChange={(event) => onChange(event.target.value)} /></label>;
+  return <label className={styles.field}>{title}
+    <input type={type} value={value} required={required} maxLength={maxLength} aria-invalid={Boolean(error)} onChange={(event) => onChange(event.target.value)} />
+    {error && <small role="status">{error}</small>}
+  </label>;
 }
 
-export function TradeCreditexOnboarding({ user, initialExpanded = false, businessName = "", businessAddress = "" }: { user: User; initialExpanded?: boolean; businessName?: string; businessAddress?: string }) {
+export function TradeCreditexOnboarding({ user, initialExpanded = false, servesNsw = false, businessName = "", businessAddress = "", children }: {
+  user: User; initialExpanded?: boolean; servesNsw?: boolean; businessName?: string; businessAddress?: string; children?: ReactNode;
+}) {
   const fetch = useTradeBusinessFetch();
   const [data, setData] = useState<OnboardingResult | null>(null);
   const [application, setApplication] = useState<CreditexOnboardingApplication>(() => ({ ...emptyApplication(), legalName: businessName, address: businessAddress }));
   const [expanded, setExpanded] = useState(initialExpanded);
+  const [rebateIntent, setRebateIntent] = useState<boolean | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -98,16 +105,22 @@ export function TradeCreditexOnboarding({ user, initialExpanded = false, busines
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [uploadKind, setUploadKind] = useState("insurance");
 
-  useEffect(() => { let active = true; void request<OnboardingResult>(fetch, user, "/api/creditex-onboarding").then((next) => {
-    if (active) { setData(next); if (next.application) setApplication({ ...emptyApplication(), ...next.application, acceptedCompliance: next.application.acceptedCompliance === true }); }
-  }).catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : "Onboarding could not be loaded."); });
-  return () => { active = false; }; }, [fetch, user]);
+  useEffect(() => {
+    let active = true;
+    void request<OnboardingResult>(fetch, user, "/api/creditex-onboarding").then((next) => {
+      if (!active) return;
+      setData(next);
+      setError("");
+      if (next.application) setApplication({ ...emptyApplication(), ...next.application, acceptedCompliance: next.application.acceptedCompliance === true });
+    }).catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : "Onboarding could not be loaded."); });
+    return () => { active = false; };
+  }, [fetch, user]);
 
   function change<K extends keyof CreditexOnboardingApplication>(key: K, value: CreditexOnboardingApplication[K]) {
-    setApplication((current) => ({ ...current, [key]: value })); setDirty(true); setNotice("");
+    setApplication((current) => ({ ...current, [key]: value })); setDirty(true); setNotice(""); setError("");
   }
   function personChange(kind: "director" | "guarantor", key: keyof Person, value: string) {
-    setApplication((current) => ({ ...current, [kind]: { ...current[kind], [key]: value } })); setDirty(true); setNotice("");
+    setApplication((current) => ({ ...current, [kind]: { ...current[kind], [key]: value } })); setDirty(true); setNotice(""); setError("");
   }
   async function persistApplication(expectedRevision: number) {
     const saved = await request<OnboardingResult>(fetch, user, "/api/creditex-onboarding", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedRevision, application }) });
@@ -121,7 +134,7 @@ export function TradeCreditexOnboarding({ user, initialExpanded = false, busines
     setBusy("save"); setError(""); setNotice("");
     try {
       await persistApplication(data.business.revision);
-      setNotice("Progress saved privately. Complete business setup when your details, documents and declarations are ready.");
+      setNotice("Creditex draft saved. You can return to it later.");
     } catch (reason) { setError(reason instanceof Error ? reason.message : "The application could not be saved."); }
     finally { setBusy(""); }
   }
@@ -133,7 +146,7 @@ export function TradeCreditexOnboarding({ user, initialExpanded = false, busines
       const completed = await request<OnboardingResult>(fetch, user, "/api/creditex-onboarding", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "submit", expectedRevision: saved.revision }) });
       if (!completed.business) throw new Error("Setup completion could not be confirmed. Refresh your status before trying again.");
       setData((current) => current ? { ...current, business: completed.business } : current);
-      setNotice(completed.business.approved ? "Business setup complete. Your completion record is saved." : "Complete the remaining setup requirements shown below.");
+      setNotice(completed.business.approved ? "Your Creditex completion record is saved." : "Check the remaining Creditex requirements below.");
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Business setup could not be completed. Check the details and try again."); }
     finally { setBusy(""); }
   }
@@ -154,7 +167,7 @@ export function TradeCreditexOnboarding({ user, initialExpanded = false, busines
       else if (uploadKind === "guarantor_id") personChange("guarantor", "idDocumentId", id);
       else if (uploadKind === "guarantor_selfie") personChange("guarantor", "selfieDocumentId", id);
       if (fileInputRef.current) fileInputRef.current.value = "";
-      setNotice("Document uploaded privately. Complete business setup or save progress to attach it to your record.");
+      setNotice("Document uploaded privately. Save progress to attach it to your Creditex application.");
     } catch (reason) { setError(reason instanceof Error ? reason.message : "The document could not be uploaded."); }
     finally { setBusy(""); }
   }
@@ -170,36 +183,66 @@ export function TradeCreditexOnboarding({ user, initialExpanded = false, busines
   }
   const isOwner = Boolean(data?.actor?.isOwner);
   const setupComplete = Boolean(data?.business?.approved);
-  const setupStatus = !data?.business ? "Not started" : setupComplete ? "Setup complete" : data.business.status === "suspended" ? "Setup suspended" : "Finish setup";
+  // Only saving or submitting creates a record. Hiding it never withdraws a saved application.
+  const plansRebateWork = rebateIntent ?? Boolean(data?.application || setupComplete || initialExpanded);
+  const showApplication = isOwner && plansRebateWork && expanded;
+  const needsNswLicence = servesNsw || application.doesNswWork;
+  function emailError(value: string) {
+    const domain = value.trim().toLowerCase().split("@")[1];
+    if (domain && data?.personalEmailDomains?.includes(domain)) return `Use your company email address. Creditex does not accept ${domain}.`;
+  }
   const documentSelect = (title: string, kind: string, value: string, onChange: (value: string) => void) => <label className={styles.field}>{title}<select value={value} onChange={(event) => onChange(event.target.value)}><option value="">Choose an uploaded document</option>{(data?.documents || []).filter((item) => item.kind === kind).map((item) => <option key={item.id} value={item.id}>{item.fileName}</option>)}</select></label>;
   const personFields = (kind: "director" | "guarantor") => <div className={styles.fields}>
     <TextField title="Full legal name" value={application[kind].name} onChange={(value) => personChange(kind, "name", value)} />
     <TextField title="Residential address" value={application[kind].address} onChange={(value) => personChange(kind, "address", value)} maxLength={500} />
-    <TextField title="Business email" type="email" value={application[kind].email} onChange={(value) => personChange(kind, "email", value)} />
+    <TextField title="Business email" type="email" value={application[kind].email} error={emailError(application[kind].email)} onChange={(value) => personChange(kind, "email", value)} />
     <TextField title="Australian mobile number" type="tel" value={application[kind].mobile} onChange={(value) => personChange(kind, "mobile", value)} />
     {documentSelect("Identity document", `${kind}_id`, application[kind].idDocumentId, (value) => personChange(kind, "idDocumentId", value))}
     {documentSelect("Selfie holding photo ID", `${kind}_selfie`, application[kind].selfieDocumentId, (value) => personChange(kind, "selfieDocumentId", value))}
   </div>;
 
   return <section className={`${styles.shell} ${styles.panel}`} aria-label="Creditex business onboarding">
-    <header><div><span className={styles.eyebrow}>Business setup</span><h3>Creditex onboarding</h3><p className={styles.muted}>Complete your business details, private documents and declarations. Current insurance, a signed agreement and the required activity training remain necessary for government program work.</p></div><span className={styles.badge}>{setupStatus}</span></header>
-    {error && <p className={`${styles.notice} ${styles.error}`} role="alert">{error}</p>}
-    {notice && <p className={styles.notice} role="status">{notice}</p>}
-    {!data && !error && <p role="status">Loading private onboarding status...</p>}
-    {data?.business && <><ol className={styles.steps}>{data.business.blockedReasons.map((reason) => <li key={reason}>{reason}</li>)}</ol>{setupComplete && <div className={styles.completion}><strong>Business setup complete</strong>{data.business.completionReference && <code>{data.business.completionReference}</code>}{data.business.completedAt && <small>Completed {date(data.business.completedAt)}</small>}<p>People carrying out activity work still need current training, licences and compliance evidence.</p></div>}</>}
+    <header>
+      <div>
+        <h3>Rebate work</h3>
+        {isOwner && <label className={styles.check}>
+          <input type="checkbox" checked={plansRebateWork} disabled={Boolean(busy) || setupComplete} onChange={(event) => {
+            setRebateIntent(event.target.checked);
+            setExpanded(event.target.checked);
+          }} />
+          I plan to do rebate work
+        </label>}
+        <p className={styles.muted}>Rebate work through Creditex requires a completed application and training. Job bookings can go ahead before these steps are complete.</p>
+        {plansRebateWork && children}
+      </div>
+      {isOwner && plansRebateWork && <button className={styles.secondary} type="button" disabled={Boolean(busy)} aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+        {expanded ? "Close application" : setupComplete ? "View Creditex record" : "Continue Creditex application"}
+      </button>}
+    </header>
+    {!plansRebateWork && data?.application && <p className={styles.muted}>Your saved Creditex record is unchanged. Tick the box to return to it.</p>}
+    {data?.business && (plansRebateWork || !isOwner) && <span className={styles.badge}>Creditex · {setupComplete ? "Complete" : label(data.business.status)}</span>}
+    {(showApplication || !data) && error && <p className={`${styles.notice} ${styles.error}`} role="alert">{error}</p>}
+    {showApplication && notice && <p className={styles.notice} role="status">{notice}</p>}
+    {!data && !error && <p role="status">Loading Creditex record...</p>}
+    {showApplication && !dirty && !error && data?.business && data.business.blockedReasons.length > 0 &&
+      <ol className={styles.steps}>{data.business.blockedReasons.map((reason) => <li key={reason}>{reason}</li>)}</ol>}
+    {showApplication && setupComplete && data?.business && <div className={styles.completion}><strong>Creditex setup complete</strong>{data.business.completionReference && <code>{data.business.completionReference}</code>}{data.business.completedAt && <small>Completed {date(data.business.completedAt)}</small>}<p>People carrying out activity work still need current training, licences and compliance evidence.</p></div>}
     {data && !isOwner && <p>The business owner manages the application and private documents. Activity training is needed if you carry out on-site work.</p>}
-    {isOwner && <><button className={styles.secondary} type="button" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>{expanded ? "Close application details" : setupComplete ? "View business setup" : "Finish business setup"}</button>
-      {expanded && <><p className={styles.muted}>Creditex&apos;s current intake requires a Pty Ltd company, a valid ACN, business email addresses and Australian mobile numbers. Supporting identity documents remain private to the business owner and authorised compliance staff. <a href="https://form.jotform.com/260537951473867" target="_blank" rel="noreferrer">View the Creditex reference form</a>.</p><p className={styles.notice}><strong>Automated ABN verification: connection to be supplied.</strong> Business verification continues through the <a href="/direct-trade/dashboard/verification">existing verification centre</a>. This placeholder does not verify the business.</p>
+    {showApplication && <>
+        <p className={styles.muted}>For TLink account access, check your ABN review in the <a href="/direct-trade/dashboard/verification">verification centre</a>. Creditex requires a Pty Ltd company, a valid ACN, business email addresses and Australian mobile numbers. Supporting identity documents remain private to the business owner and authorised compliance staff. <a href="https://form.jotform.com/260537951473867" target="_blank" rel="noreferrer">View the Creditex reference form</a>.</p>
         <section className={styles.card} aria-label="Upload private onboarding documents"><h4>1. Add supporting documents</h4><div className={styles.fields}><label className={styles.field}>Document purpose<select value={uploadKind} onChange={(event) => setUploadKind(event.target.value)}>{[["insurance", "Public and product liability insurance"], ["partnership_agreement", "Signed Creditex partnership agreement"], ["contractor_licence", "NSW contractor licence"], ["director_id", "Director identity"], ["director_selfie", "Director selfie holding photo ID"], ["guarantor_id", "Guarantor identity"], ["guarantor_selfie", "Guarantor selfie holding photo ID"], ["prior_proposal", "Previous proposal"]].map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label><label className={styles.field}>Private file<input ref={fileInputRef} type="file" accept="application/pdf,image/jpeg,image/png" /></label></div><div className={styles.actions}><button className={styles.secondary} type="button" disabled={Boolean(busy)} onClick={() => void upload()}>{busy === "upload" ? "Uploading..." : "Upload document"}</button></div>{(data?.documents || []).map((item) => <div className={styles.document} key={item.id}><span>{item.fileName}<br /><small>{label(item.kind)}</small></span><button className={styles.secondary} disabled={Boolean(busy)} type="button" onClick={() => void download(item)}>Download</button></div>)}</section>
         <form onSubmit={(event) => void submit(event)} className={styles.shell}><fieldset className={styles.formFields} disabled={Boolean(busy)}>
-          <section className={styles.card}><h4>2. Business details</h4><div className={styles.fields}><TextField title="Pty Ltd company legal name" value={application.legalName} onChange={(value) => change("legalName", value)} /><TextField title="Company ACN" value={application.acn} onChange={(value) => change("acn", value)} /><TextField title="Business address" value={application.address} onChange={(value) => change("address", value)} maxLength={500} /><TextField title="Insurance expiry" type="date" value={application.insuranceExpiresOn} onChange={(value) => change("insuranceExpiresOn", value)} />{documentSelect("Public and product liability insurance", "insurance", application.insuranceDocumentId, (value) => change("insuranceDocumentId", value))}{documentSelect("Previous proposal, if applicable", "prior_proposal", application.priorProposalDocumentId, (value) => change("priorProposalDocumentId", value))}</div><label className={styles.check}><input type="checkbox" checked={application.hasWebsite} onChange={(event) => change("hasWebsite", event.target.checked)} />The business has a website</label>{application.hasWebsite && <TextField title="Website" type="url" value={application.website} onChange={(value) => change("website", value)} />}<label className={styles.check}><input type="checkbox" checked={application.doesNswWork} onChange={(event) => change("doesNswWork", event.target.checked)} />The business performs work in NSW</label>{application.doesNswWork && documentSelect("NSW contractor licence", "contractor_licence", application.contractorLicenceDocumentId, (value) => change("contractorLicenceDocumentId", value))}</section>
+          <section className={styles.card}><h4>2. Business details</h4><div className={styles.fields}><TextField title="Pty Ltd company legal name" value={application.legalName} onChange={(value) => change("legalName", value)} /><TextField title="Company ACN" value={application.acn} onChange={(value) => change("acn", value)} /><TextField title="Business address" value={application.address} onChange={(value) => change("address", value)} maxLength={500} /><TextField title="Insurance expiry" type="date" value={application.insuranceExpiresOn} onChange={(value) => change("insuranceExpiresOn", value)} />{documentSelect("Public and product liability insurance", "insurance", application.insuranceDocumentId, (value) => change("insuranceDocumentId", value))}{documentSelect("Previous proposal, if applicable", "prior_proposal", application.priorProposalDocumentId, (value) => change("priorProposalDocumentId", value))}</div><label className={styles.check}><input type="checkbox" checked={application.hasWebsite} onChange={(event) => change("hasWebsite", event.target.checked)} />The business has a website</label>{application.hasWebsite && <TextField title="Website" type="url" value={application.website} onChange={(value) => change("website", value)} />}
+            {servesNsw ? <p className={styles.muted}>Your service area includes NSW. Add a company contractor licence for Creditex work in NSW.</p> :
+              <label className={styles.check}><input type="checkbox" checked={application.doesNswWork} onChange={(event) => change("doesNswWork", event.target.checked)} />The business performs work in NSW</label>}
+            {needsNswLicence && documentSelect("NSW contractor licence", "contractor_licence", application.contractorLicenceDocumentId, (value) => change("contractorLicenceDocumentId", value))}
+          </section>
           <section className={styles.card}><h4>3. Director</h4>{personFields("director")}</section>
-          <section className={styles.card}><h4>4. Guarantor and witness</h4><label className={styles.check}><input type="checkbox" checked={application.directorIsGuarantor} onChange={(event) => change("directorIsGuarantor", event.target.checked)} />The director is also the guarantor</label>{!application.directorIsGuarantor && <>{personFields("guarantor")}<TextField title="Guarantor position" value={application.guarantor.position} onChange={(value) => change("guarantor", { ...application.guarantor, position: value })} /></>}<div className={styles.fields}><TextField title="Witness full name" value={application.witness.name} onChange={(value) => change("witness", { ...application.witness, name: value })} /><TextField title="Witness position" value={application.witness.position} onChange={(value) => change("witness", { ...application.witness, position: value })} /><TextField title="Witness business email" type="email" value={application.witness.email} onChange={(value) => change("witness", { ...application.witness, email: value })} /></div></section>
+          <section className={styles.card}><h4>4. Guarantor and witness</h4><label className={styles.check}><input type="checkbox" checked={application.directorIsGuarantor} onChange={(event) => change("directorIsGuarantor", event.target.checked)} />The director is also the guarantor</label>{!application.directorIsGuarantor && <>{personFields("guarantor")}<TextField title="Guarantor position" value={application.guarantor.position} onChange={(value) => change("guarantor", { ...application.guarantor, position: value })} /></>}<div className={styles.fields}><TextField title="Witness full name" value={application.witness.name} onChange={(value) => change("witness", { ...application.witness, name: value })} /><TextField title="Witness position" value={application.witness.position} onChange={(value) => change("witness", { ...application.witness, position: value })} /><TextField title="Witness business email" type="email" value={application.witness.email} error={emailError(application.witness.email)} onChange={(value) => change("witness", { ...application.witness, email: value })} /></div></section>
           <section className={styles.card}><h4>5. Signed agreement and declarations</h4>{documentSelect("Signed Creditex partnership agreement", "partnership_agreement", application.agreementDocumentId, (value) => change("agreementDocumentId", value))}{!application.agreementDocumentId && <div className={styles.notice}><strong>Creditex partnership agreement: document to be supplied</strong><p>You can save your business details and complete training now. A real signed agreement is required before certificate work. If you already have it, upload it under Add supporting documents and select it here.</p></div>}<p className={styles.muted}>Use the agreement already signed by the required parties. Completing this setup records your declarations; it does not sign a contract.</p><label className={styles.check}><input type="checkbox" checked={application.acceptedCompliance} onChange={(event) => change("acceptedCompliance", event.target.checked)} /><span>I am authorised to complete this setup for the business. The information and documents are accurate and current, and the uploaded Creditex partnership agreement is signed. Each person must pass the activity training they need and maintain the required licences and compliance evidence.</span></label></section>
           <label className={styles.check}><input type="checkbox" checked={application.acceptedPrivacy} onChange={(event) => change("acceptedPrivacy", event.target.checked)} /><span>I am authorised to provide these details and documents to Australian Energy Assessments and Creditex for onboarding, identity checks and compliance purposes. I have informed the other people named in this application. <a href="/privacy" target="_blank" rel="noreferrer">Privacy policy</a></span></label>
-          {setupComplete && dirty && <p className={styles.notice}>Your changes need to be saved and checked. Complete business setup to update the record before government program work continues.</p>}<div className={styles.actions}><button className={styles.button} disabled={Boolean(busy) || (setupComplete && !dirty)} type="submit">{busy === "submit" ? "Completing setup..." : "Complete business setup"}</button><button className={styles.secondary} disabled={Boolean(busy) || (!dirty && Boolean(data?.application))} type="button" onClick={() => void save()}>{busy === "save" ? "Saving..." : "Save progress"}</button></div>
+          {setupComplete && dirty && <p className={styles.notice}>Complete Creditex setup again to use these changes for government program work.</p>}<div className={styles.actions}><button className={styles.button} disabled={Boolean(busy) || (setupComplete && !dirty)} type="submit">{busy === "submit" ? "Completing setup..." : "Complete Creditex setup"}</button><button className={styles.secondary} disabled={Boolean(busy) || (!dirty && Boolean(data?.application))} type="button" onClick={() => void save()}>{busy === "save" ? "Saving..." : "Save progress"}</button></div>
         </fieldset></form>
-      </>}
     </>}
   </section>;
 }
@@ -345,18 +388,18 @@ export function TradeTrainingWorkspace({ user }: { user: User }) {
     </details>
     {!data?.officeOnly && data?.trainingServiceStates?.length ? <p className={styles.muted}>Training for {data.trainingServiceStates.join(", ")}, plus relevant national programs. {data.selectedMember?.isOwner ? "Change your business regions in Business > Services and areas." : "Your business owner or team manager can change your regions in Team > your profile > Service regions. Only regions the business also serves apply."}</p> : null}
     {data && !data.officeOnly && <TrainingServiceGuide services={data.trainingServiceIds || [...new Set(data.modules.map(module => module.serviceCategory || ""))]} states={data.trainingServiceStates || []} modules={data.modules} unavailable={data.unavailableActivities || []} busy={Boolean(busy)} onOpen={openModule} />}
-    <TradeCreditexOnboarding user={user} />
+    <TradeCreditexOnboarding user={user} servesNsw={data?.businessServiceStates?.includes("NSW")} />
     {error && <p className={`${styles.notice} ${styles.error}`} role="alert">{error}</p>}
     {!data && !error && <p role="status">Loading your activity training...</p>}
-    {data?.officeOnly && <section className={styles.panel} aria-label="Office work training status"><h3>No installation training needed</h3><p>You can book and manage work within your access permissions once the business is eligible for that activity. The technician assigned to carry out the work must have their own current training and credentials.</p><p className={styles.muted}>If you will also carry out on-site work, ask the business owner or team manager to select those services in your Team profile. The relevant training will then appear here.</p></section>}
-    {data && !data.officeOnly && <section className={styles.panel} aria-label="Your activity modules"><header><div><h3>Your training to-do list</h3><p className={styles.muted}>Each person carrying out on-site activity work completes their own assessment. Passing records learning completion; business setup, current insurance, licences and job evidence remain required.</p></div><button className={styles.secondary} type="button" disabled={Boolean(busy)} onClick={() => { setError(""); void load().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Status could not be refreshed.")); }}>Refresh status</button></header>
+    {data?.officeOnly && <section className={styles.panel} aria-label="Office work training status"><h3>No installation training needed</h3><p>You can book and manage work within your access permissions. For rebate work, the business must be eligible and the technician must have current training and credentials.</p><p className={styles.muted}>If you will also carry out on-site work, ask the business owner or team manager to select those services in your Team profile. The relevant training will then appear here.</p></section>}
+    {data && !data.officeOnly && <section className={styles.panel} aria-label="Your activity modules"><header><div><h3>Your training to-do list</h3><p className={styles.muted}>Before doing rebate work, each technician must pass their own assessment. Creditex setup, current insurance, licences and job evidence are still required.</p></div><button className={styles.secondary} type="button" disabled={Boolean(busy)} onClick={() => { setError(""); void load().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Status could not be refreshed.")); }}>Refresh status</button></header>
       {data.selectedMember?.isOwner && <p className={styles.notice}>Your current activity pass counts for both the business training requirement and your own on-site work. You complete each current module once, including when you work alone. Any other on-site team member must earn their own pass.</p>}
       <div className={styles.fields}><label className={styles.field}>Find an activity<input type="search" value={moduleSearch} placeholder="Activity number, program or work type" onChange={(event) => { setModuleSearch(event.target.value); setVisibleModuleCount(12); }} /></label><label className={styles.field}>Service category<select aria-label="Service category" value={serviceFilter} onChange={(event) => { setServiceFilter(event.target.value); setVisibleModuleCount(12); }}><option value="">All assigned services</option>{TRAINING_SERVICE_SECTIONS.filter((service) => assignedSections.has(service.id)).map((service) => <option key={service.id} value={service.id}>{service.label}</option>)}</select></label><label className={styles.field}>Program<select aria-label="Program" value={programFilter} onChange={(event) => { setProgramFilter(event.target.value); setVisibleModuleCount(12); }}><option value="">All programs</option>{programs.map((program) => <option key={program} value={program}>{program}</option>)}</select></label><label className={styles.field}>Status<select aria-label="Training status" value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setVisibleModuleCount(12); }}><option value="todo">To do</option><option value="passed">Passed</option><option value="all">All modules</option></select></label></div>
       <p className={styles.muted}>Training is grouped by the services in Business and Team. Complete the module for the activity you will carry out. The list already reflects your service states and relevant national programs.</p>
       <small>{matchingModules.length + matchingUnavailable.length} matching activities across {serviceGroups.length} training sections.</small>
       {serviceGroups.map((group) => <details className={styles.serviceGroup} key={group.id} open={serviceGroups.length === 1 || Boolean(moduleSearch)}>
         <summary><span><strong>{group.label}</strong><small>{group.modules.length + group.unavailable.length} matching {group.modules.length + group.unavailable.length === 1 ? "activity" : "activities"}</small></span><span className={styles.badge}>{group.passed} of {group.total} modules passed</span></summary>
-        <div className={styles.serviceContent}><p className={styles.muted}>Choose the activity for your {group.label.toLowerCase()} work. Each activity has its own required training and a 100% pass mark.</p><div className={styles.grid}>{group.modules.slice(0, visibleModuleCount).map((module) => <article className={styles.card} key={module.id}><header><div><small>{module.activityTemplateIds.join(" · ")}</small><h4>{module.title}</h4></div><span className={`${styles.badge} ${module.status === "passed" ? styles.passed : ""}`}>{module.status === "passed" ? "✓ Passed" : learningStatus(module.status)}</span></header><p className={styles.requirement}>Required for {group.label} jobs using this activity under {moduleProgram(module)}. The business owner and the technician doing this work need current passes. Office staff can book eligible work within their permissions.</p><p className={styles.muted}>{module.estimatedMinutes} minutes · Version {module.version} · Pass mark {module.passPercent}%</p>{module.businessServiceEnabled === false && <p className={styles.notice}>You can study this activity now. The business owner must also enable this service in Business settings before programme work can be booked.</p>}{module.completion && module.status === "passed" && <div className={styles.completion}><strong>Learning completion reference</strong><code>{module.completion.reference}</code><small>Valid until {date(module.completion.expiresAt)}</small></div>}{!module.assessmentAvailable && <p className={styles.notice}>{assessmentReason(module)}</p>}<button type="button" className={styles.secondary} onClick={() => openModule(module)} disabled={Boolean(busy)}>{module.status === "passed" ? "Review learning material" : "Open learning material"}</button></article>)}</div>
+        <div className={styles.serviceContent}><p className={styles.muted}>Choose the activity for your {group.label.toLowerCase()} work. Each activity has its own required training and a 100% pass mark.</p><div className={styles.grid}>{group.modules.slice(0, visibleModuleCount).map((module) => <article className={styles.card} key={module.id}><header><div><small>{module.activityTemplateIds.join(" · ")}</small><h4>{module.title}</h4></div><span className={`${styles.badge} ${module.status === "passed" ? styles.passed : ""}`}>{module.status === "passed" ? "✓ Passed" : learningStatus(module.status)}</span></header><p className={styles.requirement}>Required for {group.label} jobs using this activity under {moduleProgram(module)}. The business owner and the technician doing this work need current passes. Office staff can book jobs within their permissions.</p><p className={styles.muted}>{module.estimatedMinutes} minutes · Version {module.version} · Pass mark {module.passPercent}%</p>{module.businessServiceEnabled === false && <p className={styles.notice}>You can study this activity now. The business owner must also enable this service in Business settings before starting rebate work.</p>}{module.completion && module.status === "passed" && <div className={styles.completion}><strong>Learning completion reference</strong><code>{module.completion.reference}</code><small>Valid until {date(module.completion.expiresAt)}</small></div>}{!module.assessmentAvailable && <p className={styles.notice}>{assessmentReason(module)}</p>}<button type="button" className={styles.secondary} onClick={() => openModule(module)} disabled={Boolean(busy)}>{module.status === "passed" ? "Review learning material" : "Open learning material"}</button></article>)}</div>
           {group.modules.length > visibleModuleCount && <button className={styles.secondary} type="button" onClick={() => setVisibleModuleCount((count) => count + 12)}>Show 12 more activities for {group.label}</button>}
           {group.unavailable.length > 0 && <div className={styles.notice}><strong>These activities remain locked</strong><p>A complete activity-specific curriculum is needed before this work can be enabled.</p>{group.unavailable.map((item) => <p key={item.id}><strong>{item.programCode} · {item.title}</strong><br /><span className={styles.muted}>{item.message}</span></p>)}</div>}
         </div>

@@ -54,9 +54,10 @@ export function normaliseCreditexApplication(value: unknown): CreditexApplicatio
   if (row.acceptedCompliance !== undefined && typeof row.acceptedCompliance !== 'boolean') throw new CreditexComplianceError('INPUT_INVALID', 'acceptedCompliance must be yes or no.', 400);
   return { legalName: textField(row.legalName), acn: textField(row.acn, 20).replace(/\s/g, ''), hasWebsite: row.hasWebsite === true, website: textField(row.website, 1000), address: textField(row.address, 1000), insuranceDocumentId: textField(row.insuranceDocumentId, 80), insuranceExpiresOn: textField(row.insuranceExpiresOn, 10), priorProposalDocumentId: textField(row.priorProposalDocumentId, 80), doesNswWork: row.doesNswWork === true, contractorLicenceDocumentId: textField(row.contractorLicenceDocumentId, 80), director: person(row.director), directorIsGuarantor: row.directorIsGuarantor === true, guarantor: { ...person(guarantor), position: textField(guarantor.position) }, witness: { name: textField(witness.name), position: textField(witness.position), email: textField(witness.email).toLowerCase() }, acceptedPrivacy: row.acceptedPrivacy === true, agreementDocumentId: textField(row.agreementDocumentId, 80), acceptedCompliance: row.acceptedCompliance === true };
 }
-const personalEmailDomains = new Set(['gmail.com','googlemail.com','hotmail.com','outlook.com','live.com','yahoo.com','yahoo.com.au','icloud.com','aol.com','proton.me','protonmail.com']);
-function validCorporateEmail(email: string) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && !personalEmailDomains.has(email.split('@')[1]);
+export const personalEmailDomains: ReadonlySet<string> = new Set(['gmail.com','googlemail.com','hotmail.com','outlook.com','live.com','yahoo.com','yahoo.com.au','icloud.com','aol.com','proton.me','protonmail.com']);
+function validAustralianMobile(mobile: string) {
+  const compact = mobile.replace(/[\s.-]/g, '').replace(/^\+?61\(0\)/, '+61').replace(/[()]/g, '');
+  return /^(?:0|\+?61)4\d{8}$/.test(compact);
 }
 function validAcn(acn: string) {
   return /^\d{9}$/.test(acn) && (10 - [...acn.slice(0, 8)].reduce((sum, n, i) => sum + Number(n) * (8 - i), 0) % 10) % 10 === Number(acn[8]);
@@ -69,19 +70,40 @@ export function validateCreditexSubmission(application: CreditexApplication, now
   if (application.hasWebsite) {
     try { const url = new URL(application.website); if (!['https:', 'http:'].includes(url.protocol)) missing.push('company website'); } catch { missing.push('company website'); }
   }
-  if (!application.insuranceDocumentId || !isValidDate(application.insuranceExpiresOn) || application.insuranceExpiresOn < now.toISOString().slice(0, 10)) missing.push('current public and product liability insurance and expiry');
+  if (!application.insuranceDocumentId) missing.push('public and product liability insurance document');
+  if (!isValidDate(application.insuranceExpiresOn) || application.insuranceExpiresOn < now.toISOString().slice(0, 10)) missing.push('current insurance expiry date');
   if (application.doesNswWork && !application.contractorLicenceDocumentId) missing.push('NSW company contractor licence');
-  const people: [string, CreditexPerson][] = [['Director', application.director]];
-  if (!application.directorIsGuarantor) people.push(['Guarantor', application.guarantor]);
+  const emailRoles: string[] = [];
+  const blockedDomains = new Set<string>();
+  function checkEmail(role: string, email: string) {
+    const domain = email.split('@')[1]?.toLowerCase();
+    if (domain && personalEmailDomains.has(domain)) blockedDomains.add(domain);
+    else if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return;
+    emailRoles.push(role);
+  }
+  const people: [string, CreditexPerson][] = [['director', application.director]];
+  if (!application.directorIsGuarantor) people.push(['guarantor', application.guarantor]);
   for (const [label, value] of people) {
-    if (!value.name || !value.address || !validCorporateEmail(value.email) || !/^(?:04\d{8}|\+614\d{8})$/.test(value.mobile.replace(/[\s()-]/g, '')) || !value.idDocumentId || !value.selfieDocumentId) missing.push(`${label} name, address, business email, AU mobile, photo ID and selfie holding ID`);
+    if (!value.name) missing.push(`the ${label}'s full legal name`);
+    if (!value.address) missing.push(`the ${label}'s residential address`);
+    checkEmail(label, value.email);
+    if (!validAustralianMobile(value.mobile)) missing.push(`the ${label}'s Australian mobile number (04XX XXX XXX or +61 4XX XXX XXX)`);
+    if (!value.idDocumentId) missing.push(`the ${label}'s identity document`);
+    if (!value.selfieDocumentId) missing.push(`a selfie of the ${label} holding photo ID`);
   }
   if (!application.directorIsGuarantor && !application.guarantor.position) missing.push('guarantor company position');
-  if (!application.witness.name || !application.witness.position || !validCorporateEmail(application.witness.email)) missing.push('witness name, position and business email');
+  if (!application.witness.name) missing.push("the witness's full name");
+  if (!application.witness.position) missing.push("the witness's position");
+  checkEmail('witness', application.witness.email);
   if (!application.acceptedPrivacy) missing.push('consent to use onboarding information');
   if (requireSignedDocument && !application.agreementDocumentId) missing.push('signed Creditex partnership agreement');
   if (requireSignedDocument && !application.acceptedCompliance) missing.push('business compliance declaration');
-  if (missing.length) throw new CreditexComplianceError('ONBOARDING_INCOMPLETE', `Complete: ${missing.join('; ')}.`, 400);
+  if (missing.length || emailRoles.length) {
+    const list = new Intl.ListFormat('en-AU');
+    if (emailRoles.length) missing.push(`a business email on a company domain for the ${list.format(emailRoles)}`);
+    const hint = blockedDomains.size ? ` Creditex does not accept personal email addresses from ${list.format(blockedDomains)}.` : '';
+    throw new CreditexComplianceError('ONBOARDING_INCOMPLETE', `To submit to Creditex, provide ${list.format(missing)}.${hint}`, 400);
+  }
 }
 
 export async function getCreditexBusinessRow(db: D1Database, ownerUid: string) {

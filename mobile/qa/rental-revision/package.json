@@ -1,0 +1,7 @@
+{
+  "name": "tlink-revision-qa",
+  "private": true,
+  "version": "1.0.0",
+  "main": "index.js",
+  "dependencies": { "expo": "~57.0.16", "react": "19.2.3", "react-native": "0.86.2" }
+}

@@ -1,0 +1,10 @@
+appId: host.exp.Exponent
+---
+- launchApp
+- openLink: exp://127.0.0.1:8196
+- tapOn:
+    text: "Open"
+    optional: true
+- tapOn:
+    text: "Allow"
+    optional: true

@@ -134,13 +134,6 @@ function fixture() {
       status text NOT NULL, notes text NOT NULL, revision integer NOT NULL,
       created_at text NOT NULL, updated_at text NOT NULL
     );
-    CREATE TABLE trade_crm_appointment_revisions (
-      id text PRIMARY KEY NOT NULL, appointment_id text NOT NULL, work_order_id text NOT NULL,
-      firebase_uid text NOT NULL, revision integer NOT NULL, starts_at text NOT NULL,
-      ends_at text NOT NULL, assignee_member_id text NOT NULL, assignee_label text NOT NULL,
-      change_source text NOT NULL, source_reference text NOT NULL, changed_by_uid text NOT NULL,
-      created_at text NOT NULL, UNIQUE (appointment_id, revision)
-    );
     CREATE TABLE trade_crm_customers (
       id text PRIMARY KEY NOT NULL, firebase_uid text NOT NULL, first_name text NOT NULL,
       last_name text NOT NULL, business_name text NOT NULL, email text NOT NULL,
@@ -151,15 +144,9 @@ function fixture() {
       address_line_1 text NOT NULL, address_line_2 text NOT NULL, suburb text NOT NULL,
       address_state text NOT NULL, postcode text NOT NULL
     );
-    CREATE TABLE trade_crm_appointment_reschedule_requests (
-      id text PRIMARY KEY NOT NULL, appointment_id text NOT NULL, work_order_id text NOT NULL,
-      firebase_uid text NOT NULL, status text NOT NULL, preferred_windows text NOT NULL,
-      reason text NOT NULL, access_notes text NOT NULL, requested_appointment_revision integer NOT NULL,
-      original_starts_at text NOT NULL, original_ends_at text NOT NULL,
-      proposed_starts_at text NOT NULL, proposed_ends_at text NOT NULL,
-      proposed_assignee_member_id text NOT NULL, proposed_assignee_label text NOT NULL,
-      decision_note text NOT NULL, revision integer NOT NULL, requested_at text NOT NULL,
-      decided_at text NOT NULL
+    CREATE TABLE trade_work_order_tasks (
+      id text PRIMARY KEY NOT NULL, firebase_uid text NOT NULL, status text NOT NULL,
+      completed_at text NOT NULL, revision integer NOT NULL, updated_at text NOT NULL
     );
     CREATE TABLE trade_crm_write_guards (
       id text PRIMARY KEY NOT NULL, firebase_uid text NOT NULL, operation_id text NOT NULL,
@@ -212,6 +199,7 @@ function fixture() {
       ('appointment-b', 'job-b', 'owner-1', 'site_visit', 'Job B visit', '2099-01-05T11:00', '2099-01-05T12:00',
         'member-a', 'Worker A', 'scheduled', 'Call on arrival', 1, '2026-01-01', '2026-01-01');
   `);
+  database.exec(read('../drizzle/0055_appointment_rescheduling.sql'));
   installCreditexTrainingFixture(database);
   const crewMigration = read('../drizzle/0231_trade_crews.sql');
   const memberColumns = new Set(database.prepare('PRAGMA table_info(trade_team_members)').all().map(row => row.name));
@@ -451,36 +439,106 @@ test('certificate appointment moves accept the exact approved business and indiv
   assert.equal(database.prepare("SELECT starts_at FROM trade_crm_appointments WHERE id='appointment-a'").get().starts_at, '2099-01-05T11:00');
 });
 
-for (const qualification of ['revoked', 'wrong_activity', 'revoked_during_save']) {
-  test(`certificate batch rescheduling rejects ${qualification} training and preserves every appointment`, async () => {
-    const { database, d1 } = fixture();
+async function assertCertificateStillBlocked(d1, assignedMemberId) {
+  const result = await certificateTestDependency('trade-training-server').getCertificateActivityEligibility(d1, {
+    ownerUid: 'owner-1', actorMemberId: 'member-a', assignedMemberId, activityTemplateIds: ['veu-1'], serviceState: 'VIC',
+  });
+  assert.equal(result.eligible, false, 'appointment changes must not grant certificate eligibility');
+  assert.ok(result.reasons.length);
+}
+
+for (const qualification of ['pending', 'revoked', 'wrong_activity', 'revoked_during_save']) {
+  test(`batch rescheduling permits ${qualification} training while certificate work stays blocked`, async t => {
+    const { database, d1 } = fixture(); t.after(() => database.close());
     attachCertificateIntent(database);
-    const appointments = database.prepare('SELECT * FROM trade_crm_appointments ORDER BY id').all();
-    const jobs = database.prepare('SELECT * FROM trade_work_orders ORDER BY id').all();
     const revoke = () => database.exec("UPDATE trade_training_completions SET revoked_at='2026-09-18T01:00:00Z', revocation_note='Revoked by reviewer' WHERE member_id='member-a' AND module_id='veu-1'");
-    if (qualification === 'wrong_activity') database.exec("DELETE FROM trade_training_completions WHERE member_id='member-a' AND module_id<>'veu-6'");
+    if (qualification === 'pending') database.exec("DELETE FROM trade_training_completions WHERE owner_uid='owner-1'");
+    else if (qualification === 'wrong_activity') database.exec("DELETE FROM trade_training_completions WHERE member_id='member-a' AND module_id<>'veu-6'");
     else if (qualification === 'revoked_during_save') d1.setBeforeBatch(revoke);
     else revoke();
     const notifications = []; const synced = [];
     const response = await scheduleRoute(d1, notifications, synced).PATCH(batchRequest(swappedChanges));
-    assert.equal(response.status, qualification === "revoked_during_save" ? 409 : 403, JSON.stringify(await response.clone().json()));
-    assert.deepEqual(database.prepare('SELECT * FROM trade_crm_appointments ORDER BY id').all(), appointments);
-    assert.deepEqual(database.prepare('SELECT * FROM trade_work_orders ORDER BY id').all(), jobs);
-    assert.equal(database.prepare('SELECT COUNT(*) count FROM trade_crm_appointment_revisions').get().count, 0);
-    assert.equal(database.prepare('SELECT COUNT(*) count FROM trade_work_order_events').get().count, 0);
-    assert.equal(database.prepare('SELECT COUNT(*) count FROM trade_team_sync_changes').get().count, 0);
-    assert.deepEqual(notifications, []); assert.deepEqual(synced, []);
+    assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
+    assert.equal(database.prepare("SELECT starts_at FROM trade_crm_appointments WHERE id='appointment-a'").get().starts_at, swappedChanges[0].startsAt);
+    assert.equal(database.prepare('SELECT COUNT(*) count FROM trade_crm_appointment_revisions').get().count, 4);
+    assert.equal(notifications.length, 2);
+    assert.equal(synced.length, 2);
+    await assertCertificateStillBlocked(d1, 'member-a');
   });
 }
 
-test('certificate reassignment checks the proposed worker separately from the qualified dispatcher', async () => {
-  const { database, d1 } = fixture();
+test('reassignment can book an active worker without giving them the qualified dispatcher’s certificate access', async t => {
+  const { database, d1 } = fixture(); t.after(() => database.close());
   attachCertificateIntent(database);
   database.exec("UPDATE trade_training_completions SET revoked_at='2026-09-18T01:00:00Z' WHERE member_id='member-b' AND module_id='veu-1'");
   const response = await scheduleRoute(d1).PATCH(batchRequest([{ ...swappedChanges[0], memberId: 'member-b' }]));
-  assert.equal(response.status, 403, JSON.stringify(await response.clone().json()));
-  assert.equal(database.prepare("SELECT assignee_member_id FROM trade_crm_appointments WHERE id='appointment-a'").get().assignee_member_id, 'member-a');
+  assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
+  assert.equal(database.prepare("SELECT assignee_member_id FROM trade_crm_appointments WHERE id='appointment-a'").get().assignee_member_id, 'member-b');
+  await assertCertificateStillBlocked(d1, 'member-b');
 });
+
+test('dispatch can accept a customer change request before onboarding or training without approving either', async t => {
+  const { database, d1 } = fixture(); t.after(() => database.close());
+  attachCertificateIntent(database);
+  database.exec(`
+    DELETE FROM creditex_business_onboarding WHERE owner_uid='owner-1';
+    DELETE FROM trade_training_completions WHERE owner_uid='owner-1';
+    INSERT INTO trade_crm_appointment_reschedule_requests
+      (id, appointment_id, work_order_id, firebase_uid, crm_customer_id, customer_firebase_uid, actor_email,
+       requested_appointment_revision, original_starts_at, requested_at, created_at, updated_at)
+    VALUES ('change-a','appointment-a','job-a','owner-1','customer-a','customer-uid','alex@example.test',
+      1,'2099-01-05T10:00','2099-01-04','2099-01-04','2099-01-04');
+    INSERT INTO trade_work_order_tasks VALUES ('change-a:review-task','owner-1','pending','',1,'2099-01-04');
+  `);
+  const notifications = []; const synced = [];
+  const response = await scheduleRoute(d1, notifications, synced).PATCH(scheduleMutationRequest({
+    action: 'review_reschedule_request', requestId: 'change-a', decision: 'accepted',
+    memberId: 'member-b', expectedRequestRevision: 1, expectedAppointmentRevision: 1,
+    startsAt: '2099-01-05T14:00', durationMinutes: 60,
+  }));
+  assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
+  assert.equal(database.prepare("SELECT status FROM trade_crm_appointment_reschedule_requests WHERE id='change-a'").get().status, 'accepted');
+  assert.equal(database.prepare("SELECT starts_at FROM trade_crm_appointments WHERE id='appointment-a'").get().starts_at, '2099-01-05T14:00');
+  assert.equal(database.prepare("SELECT status FROM trade_work_order_tasks WHERE id='change-a:review-task'").get().status, 'completed');
+  assert.equal(notifications.length, 1);
+  assert.equal(synced.length, 1);
+  await assertCertificateStillBlocked(d1, 'member-b');
+});
+
+for (const action of ['schedule_job', 'schedule_appointment']) {
+  const change = {
+    action, workOrderId: 'job-a', appointmentId: 'appointment-a', expectedRevision: action === 'schedule_job' ? 3 : 1,
+    memberId: 'member-b', startsAt: '2099-01-05T13:00', durationMinutes: 60,
+  };
+  test(`${action} saves an appointment during onboarding without granting program approval`, async t => {
+    const { database, d1 } = fixture(); t.after(() => database.close());
+    attachCertificateIntent(database);
+    database.exec("DELETE FROM creditex_business_onboarding WHERE owner_uid='owner-1'");
+    const response = await scheduleRoute(d1).PATCH(scheduleMutationRequest(change));
+    assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
+    assert.equal(database.prepare("SELECT assignee_member_id FROM trade_crm_appointments WHERE work_order_id='job-a' AND starts_at=?").get(change.startsAt).assignee_member_id, 'member-b');
+    assert.equal(database.prepare("SELECT COUNT(*) n FROM creditex_business_onboarding WHERE owner_uid='owner-1'").get().n, 0);
+    await assertCertificateStillBlocked(d1, 'member-b');
+  });
+  for (const member of ['member-a', 'member-b']) {
+    test(`${action} still rolls back if ${member} is suspended during a booking`, async t => {
+      const { database, d1 } = fixture(); t.after(() => database.close());
+      attachCertificateIntent(database);
+      const appointments = database.prepare('SELECT * FROM trade_crm_appointments ORDER BY id').all();
+      const jobs = database.prepare('SELECT * FROM trade_work_orders ORDER BY id').all();
+      d1.setBeforeBatch(() => database.prepare("UPDATE trade_team_members SET status='suspended' WHERE id=?").run(member));
+      const notifications = []; const synced = [];
+      const response = await scheduleRoute(d1, notifications, synced).PATCH(scheduleMutationRequest(change));
+      assert.equal(response.status, 409, JSON.stringify(await response.clone().json()));
+      assert.deepEqual(database.prepare('SELECT * FROM trade_crm_appointments ORDER BY id').all(), appointments);
+      assert.deepEqual(database.prepare('SELECT * FROM trade_work_orders ORDER BY id').all(), jobs);
+      assert.equal(database.prepare('SELECT COUNT(*) count FROM trade_crm_appointment_revisions').get().count, 0);
+      assert.equal(database.prepare('SELECT COUNT(*) count FROM trade_work_order_events').get().count, 0);
+      assert.equal(database.prepare('SELECT COUNT(*) count FROM trade_team_sync_changes').get().count, 0);
+      assert.deepEqual(notifications, []); assert.deepEqual(synced, []);
+    });
+  }
+}
 
 test("save_schedule_changes atomically swaps two appointments and records every revision", async () => {
   const { database, d1 } = fixture();

@@ -159,6 +159,7 @@ type AssessmentResult = {
   evidence?: AssessmentEvidence[];
   evidenceCounts?: Record<string, number>;
   evidenceBudget?: { usedBytes: number; maxBytes: number; remainingBytes: number };
+  retainedPhotoItemIds?: string[];
   completion?: Record<string, { complete: boolean; blockers: CompletionBlocker[] }>;
   reports?: Array<{ id: string; reportNumber: string; revision: number; status: string; issuedAt: string; pdfSizeBytes: number;
     internalPdfUrl: string;
@@ -418,6 +419,7 @@ function AssessmentItemCard({
   item,
   finding,
   evidence: questionFiles,
+  retainedPhotos = false,
   observationCandidates,
   onObservationChange,
   busy,
@@ -437,6 +439,7 @@ function AssessmentItemCard({
   item: LocalItem;
   finding?: AssessmentFinding;
   evidence: AssessmentEvidence[];
+  retainedPhotos?: boolean;
   observationCandidates: AssessmentItem[];
   onObservationChange: (item: AssessmentItem) => void;
   busy: string;
@@ -474,8 +477,8 @@ function AssessmentItemCard({
   const evidence = questionFiles.filter(entry => entry.status === "active");
   const linkedPhotos = evidence.filter(entry => entry.contentType.startsWith("image/"));
   const attached = (purpose: string) => linkedPhotos.some(entry => entry.purpose === purpose);
-  const photosReady = linkedPhotos.length > 0 && linkedPhotos.length >= evidenceRequirement.minimumPhotos
-    && capture.photos.every(attached);
+  const photosReady = linkedPhotos.length > 0 && (retainedPhotos || linkedPhotos.length >= evidenceRequirement.minimumPhotos
+    && capture.photos.every(attached));
   const photosOnly = module.key === "minimum_standards" && check.key === "ceiling_2027_readiness";
   const [selectedNames, setSelectedNames] = useState<Record<string, string>>({});
   const unassigned = questionFiles.filter(photo => photo.itemId === item.id && photo.jobMediaId
@@ -549,6 +552,7 @@ function AssessmentItemCard({
   }
 
   function appliancePhoto(purpose: string) {
+    if (retainedPhotos) return null;
     const linked = attached(purpose);
     const choosePhoto = (camera: boolean) => chooseTradePhoto(formRef.current?.elements.namedItem(purpose), camera);
     return <div className={styles.photoSlot} role="group" aria-label={purpose} key={purpose}>
@@ -747,8 +751,8 @@ function AssessmentItemCard({
       </fieldset>
 
       <aside className={styles.guidance}>
-        <strong>{evidenceRequirement.minimumFiles === 0 ? "Photos are optional for this answer" : photosReady && evidenceRequirement.minimumPhotos > 0 ? "Required photos attached" : "What to photograph"}</strong>
-        {(!photosReady || !evidenceRequirement.minimumPhotos) && <p>{evidenceRequirement.reason}</p>}
+        <strong>{retainedPhotos ? "Previous photos included. No retake needed." : evidenceRequirement.minimumFiles === 0 ? "Photos are optional for this answer" : photosReady && evidenceRequirement.minimumPhotos > 0 ? "Required photos attached" : "What to photograph"}</strong>
+        {!retainedPhotos && (!photosReady || !evidenceRequirement.minimumPhotos) && <p>{evidenceRequirement.reason}</p>}
         <small>{presentation.help}</small>
       </aside>
 
@@ -823,7 +827,7 @@ function AssessmentItemCard({
       </details>}
 
       {isAdverse && !simpleReview && <section className={styles.findingFields}>
-        <header><span>Observation</span><strong>{evidenceRequirement.minimumPhotos > 0 ? "Include an overview and close photo" : "Record what needs follow-up"}</strong></header>
+        <header><span>Observation</span><strong>{!photosReady && evidenceRequirement.minimumPhotos > 0 ? "Include an overview and close photo" : "Record what needs follow-up"}</strong></header>
         <div className={styles.detailGrid}>
           <label><span>Severity *</span><select name="severity" value={severity} onChange={(event) => setSeverity(event.target.value)} disabled={readOnly}>{severityOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
           <label><span>Finding status</span><input value={severity === "immediate_safety_risk" ? "Safety issue" : outcome === "does_not_meet" ? readiness ? "Upgrade planning" : "Does not meet this check" : presentation.outcomeOptions.find(option => option.value === outcome)?.label || "Result not confirmed"} readOnly aria-describedby={`status-${item.instanceKey}`} /><small id={`status-${item.instanceKey}`}>Set automatically from the assessment result and safety severity.</small></label>
@@ -856,7 +860,7 @@ function AssessmentItemCard({
 
     <section className={styles.evidenceArea}>
       {uploadError && <p role="alert">File not attached. Check the upload message and try again.</p>}
-      <header><div><span>Evidence</span><strong>{evidenceRequirement.minimumFiles === 0 ? `${evidence.length} optional file${evidence.length === 1 ? "" : "s"}` : `${evidence.length} of ${evidenceRequirement.minimumFiles} required file${evidenceRequirement.minimumFiles === 1 ? "" : "s"}`}</strong></div></header>
+      <header><div><span>Evidence</span><strong>{retainedPhotos ? "Included in this revision" : evidenceRequirement.minimumFiles === 0 ? `${evidence.length} optional file${evidence.length === 1 ? "" : "s"}` : `${evidence.length} of ${evidenceRequirement.minimumFiles} required file${evidenceRequirement.minimumFiles === 1 ? "" : "s"}`}</strong></div></header>
       {evidenceRequirement.minimumPhotos > 0 && !photosReady && <p>{linkedPhotos.length} of {evidenceRequirement.minimumPhotos} required photo{evidenceRequirement.minimumPhotos === 1 ? "" : "s"}. {evidenceRequirement.reason}</p>}
       {!photosReady && (evidenceRequirement.minimumFiles > 0 || evidenceRequirement.minimumPhotos > 0) && (presentation.photoGuidance || check.photoGuidance) && <p>{presentation.photoGuidance || check.photoGuidance}</p>}
       {evidence.length > 0 && <ul>{evidence.map((entry) => <li key={entry.id}><div><strong>{entry.fileName}</strong><small>{entry.caption || entry.purpose} | {bytesLabel(entry.sizeBytes)}</small>{entry.capture && <small>{entry.capture.source === "in_app_camera" ? "Captured" : "Uploaded"} {dateLabel(entry.capture.capturedAtUtc)}{entry.capture.locationCaptured && entry.capture.latitude !== null && entry.capture.longitude !== null && entry.capture.accuracyMetres !== null ? ` | GPS at ${entry.capture.source === "in_app_camera" ? "capture" : "upload"} ${entry.capture.latitude.toFixed(6)}, ${entry.capture.longitude.toFixed(6)} | accuracy ${Math.round(entry.capture.accuracyMetres)} m` : ""}</small>}</div>{!readOnly && <button type="button" disabled={Boolean(busy)} onClick={() => void onUnlink(item, entry.id)}>{busy === `unlink:${entry.id}` ? "Removing..." : entry.contentType.startsWith("image/") ? "Remove photo" : "Remove file"}</button>}</li>)}</ul>}
@@ -1483,6 +1487,7 @@ export function TradeRentalInspectionPanel({ moduleId, user, workOrderId, readOn
                 </div>}
                 <AssessmentItemCard key={item.revision}
                 module={activeModule} section={section} check={check} item={{ ...item, sortOrder: (sections.findIndex((candidate) => candidate.key === section.key) + 1) * 100 + checkIndex * 10 + instanceIndex }}
+                retainedPhotos={Boolean(data.correction && item.id && data.retainedPhotoItemIds?.includes(item.id))}
                 finding={finding} evidence={evidence} observationCandidates={observationCandidates} onObservationChange={recordObservation} busy={busy} readOnly={!canEdit || activeModule.status === "complete"}
                 onPreviewPhoto={previewPhoto} onUsePhoto={assignPhoto}
                 onSave={(body, photos) => saveItem(item, body, photos)} onUpload={uploadEvidence} onUnlink={unlinkEvidence} onDirtyChange={markItemDirty} onRegisterDraft={registerItemDraft} />

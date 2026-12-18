@@ -1030,10 +1030,10 @@ function programmeAppointmentFixture() {
     VALUES ('intent-1','veu-3','job-1','owner-1','planned','veu-3',1,'2026-01-01');`);
   return value;
 }
-function appointmentStatusRequest(status) {
+function appointmentStatusRequest(status, appointmentId = 'appointment-1') {
   return new Request('https://example.test/api/trade-crm', { method: 'PATCH',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ action: 'update_appointment', appointmentId: 'appointment-1', status }) });
+    body: JSON.stringify({ action: 'update_appointment', appointmentId, status }) });
 }
 function appointmentStatusState(database) {
   return { ...database.prepare("SELECT status,revision,assignee_member_id FROM trade_crm_appointments WHERE id='appointment-1'").get() };
@@ -1068,24 +1068,27 @@ test("a removed own-scope collaborator cannot restore job access by reactivating
   assert.equal(database.prepare("SELECT status FROM trade_crm_appointments WHERE id='appointment-1'").get().status, "cancelled");
   assert.equal(database.prepare("SELECT revision FROM trade_work_orders WHERE id='job-1'").get().revision, 3);
 });
-for (const status of ['scheduled', 'completed']) {
-  for (const memberId of ['member-a', 'member-b', 'training-owner-owner-1']) {
-    test(`appointment ${status} requires the actual job worker, appointment worker and owner: ${memberId}`, async () => {
-      const { database, d1 } = programmeAppointmentFixture();
-      database.prepare("UPDATE trade_training_completions SET revoked_at='2026-09-18' WHERE module_id='veu-3' AND member_id=?").run(memberId);
-      const before = appointmentStatusState(database);
-      const response = await crmRoute(d1, access()).PATCH(appointmentStatusRequest(status));
-      assert.equal(response.status, 403);
-      assert.equal((await response.json()).code, 'ACTIVITY_TRAINING_REQUIRED');
-      assert.deepEqual(appointmentStatusState(database), before);
-    });
-  }
+for (const memberId of ['member-a', 'member-b', 'training-owner-owner-1']) {
+  test(`pending training for ${memberId} allows reactivation but blocks completing the visit`, async () => {
+    const { database, d1 } = programmeAppointmentFixture();
+    database.prepare("UPDATE trade_training_completions SET revoked_at='2026-09-18' WHERE module_id='veu-3' AND member_id=?").run(memberId);
+    const route = crmRoute(d1, access());
+    assert.equal((await route.PATCH(appointmentStatusRequest('scheduled'))).status, 200);
+    assert.deepEqual(appointmentStatusState(database), { status: 'scheduled', revision: 2, assignee_member_id: 'member-b' });
+    const before = certificateBookingMutationState(database);
+    const response = await route.PATCH(appointmentStatusRequest('completed'));
+    assert.equal(response.status, 403);
+    assert.equal((await response.json()).code, 'ACTIVITY_TRAINING_REQUIRED');
+    assert.deepEqual(certificateBookingMutationState(database), before);
+  });
 }
-test('current completions for both actual workers allow appointment status reactivation', async () => {
+test('current completions for both actual workers allow appointment reactivation and completion', async () => {
   const { database, d1 } = programmeAppointmentFixture();
-  const response = await crmRoute(d1, access()).PATCH(appointmentStatusRequest('scheduled'));
-  assert.equal(response.status, 200);
+  const route = crmRoute(d1, access());
+  assert.equal((await route.PATCH(appointmentStatusRequest('scheduled'))).status, 200);
   assert.deepEqual(appointmentStatusState(database), { status: 'scheduled', revision: 2, assignee_member_id: 'member-b' });
+  assert.equal((await route.PATCH(appointmentStatusRequest('completed'))).status, 200);
+  assert.deepEqual(appointmentStatusState(database), { status: 'completed', revision: 3, assignee_member_id: 'member-b' });
 });
 for (const status of ['cancelled', 'no_show']) {
   test(`appointment ${status} remains available after training revocation`, async () => {
@@ -1096,22 +1099,45 @@ for (const status of ['cancelled', 'no_show']) {
     assert.equal(appointmentStatusState(database).status, status);
   });
 }
-for (const [name, mutate] of [
-  ['completion revoked', "UPDATE trade_training_completions SET revoked_at='2026-09-18' WHERE module_id='veu-3' AND member_id='member-b'"],
-  ['course withdrawn', "UPDATE trade_training_module_reviews SET status='withdrawn' WHERE module_id='veu-3'"],
+for (const [change, sql] of [
+  ['assigned technician deactivated', "UPDATE trade_team_members SET status='inactive' WHERE id='member-b'"],
+  ['service capability removed', "UPDATE trade_team_members SET capabilities='[]' WHERE id='member-b'"],
+  ['quote acceptance withdrawn', "DELETE FROM trade_crm_quote_acceptances WHERE quote_id='quote-1'"],
+]) {
+  test(`appointment reactivation rolls back with ${change} at commit`, async () => {
+    const { database, d1 } = programmeAppointmentFixture();
+    const before = certificateBookingMutationState(database);
+    d1.setBeforeBatch(() => database.exec(sql));
+    const response = await crmRoute(d1, access({ isOwner: true })).PATCH(appointmentStatusRequest('scheduled'));
+    assert.equal(response.status, 409, JSON.stringify(await response.json()));
+    assert.equal(d1.batchCalls, 1);
+    assert.deepEqual(certificateBookingMutationState(database), before);
+  });
+}
+
+const visitChanges = [
   ['job reassigned', "UPDATE trade_work_orders SET assignee_member_id='member-b',revision=revision+1 WHERE id='job-1'"],
   ['appointment reassigned', "UPDATE trade_crm_appointments SET assignee_member_id='member-a',revision=revision+1 WHERE id='appointment-1'"],
   ['appointment became active', "UPDATE trade_crm_appointments SET status='in_progress',revision=revision+1 WHERE id='appointment-1'"],
-]) {
-  test(`appointment status mutation rolls back when ${name} before its batch`, async () => {
-    const { database, d1 } = programmeAppointmentFixture();
-    let concurrent;
-    d1.setBeforeBatch(() => { database.exec(mutate); concurrent = appointmentStatusState(database); });
-    const response = await crmRoute(d1, access()).PATCH(appointmentStatusRequest('scheduled'));
-    assert.equal(response.status, 409);
-    assert.equal((await response.json()).code, 'CREDITEX_ELIGIBILITY_CHANGED');
-    assert.deepEqual(appointmentStatusState(database), concurrent);
-  });
+];
+const trainingChanges = [
+  ['completion revoked', "UPDATE trade_training_completions SET revoked_at='2026-09-18' WHERE module_id='veu-3' AND member_id='member-b'"],
+  ['course withdrawn', "UPDATE trade_training_module_reviews SET status='withdrawn' WHERE module_id='veu-3'"],
+];
+for (const status of ['scheduled', 'completed']) {
+  const changes = status === 'completed' ? [...visitChanges, ...trainingChanges] : visitChanges;
+  for (const [name, mutate] of changes) {
+    test(`marking appointment ${status} rolls back when ${name} before its batch`, async () => {
+      const { database, d1 } = programmeAppointmentFixture();
+      if (status === 'completed') database.exec("UPDATE trade_crm_appointments SET status='scheduled' WHERE id='appointment-1'");
+      let concurrent;
+      d1.setBeforeBatch(() => { database.exec(mutate); concurrent = certificateBookingMutationState(database); });
+      const response = await crmRoute(d1, access()).PATCH(appointmentStatusRequest(status));
+      assert.equal(response.status, 409);
+      assert.equal((await response.json()).code, 'CREDITEX_ELIGIBILITY_CHANGED');
+      assert.deepEqual(certificateBookingMutationState(database), concurrent);
+    });
+  }
 }
 
 test('office staff can reactivate an appointment for a trained technician without taking installation training', async () => {
@@ -1123,15 +1149,18 @@ test('office staff can reactivate an appointment for a trained technician withou
   assert.equal(appointmentStatusState(database).status, 'scheduled');
   assert.equal(database.prepare("SELECT COUNT(*) count FROM trade_training_completions WHERE member_id='member-c'").get().count, 0);
 });
-test('office staff cannot reactivate an appointment when the assigned technician lacks a current pass', async () => {
+test('office staff can reactivate but cannot complete a visit when the assigned technician lacks a current pass', async () => {
   const { database, d1 } = programmeAppointmentFixture();
   database.exec("INSERT INTO trade_team_members (id,owner_uid,member_uid,display_name,capabilities,status) VALUES ('member-c','owner-1','actor-3','Booking staff','[]','active')");
   database.exec("UPDATE trade_training_completions SET revoked_at='2026-09-19' WHERE module_id='veu-3' AND member_id='member-b'");
-  const response = await crmRoute(d1, access({ memberId: 'member-c', actorUid: 'actor-3', jobScope: 'team' }))
-    .PATCH(appointmentStatusRequest('scheduled'));
+  const route = crmRoute(d1, access({ memberId: 'member-c', actorUid: 'actor-3', jobScope: 'team' }));
+  assert.equal((await route.PATCH(appointmentStatusRequest('scheduled'))).status, 200);
+  assert.equal(appointmentStatusState(database).status, 'scheduled');
+  const before = certificateBookingMutationState(database);
+  const response = await route.PATCH(appointmentStatusRequest('completed'));
   assert.equal(response.status, 403);
   assert.equal((await response.json()).code, 'ACTIVITY_TRAINING_REQUIRED');
-  assert.equal(appointmentStatusState(database).status, 'cancelled');
+  assert.deepEqual(certificateBookingMutationState(database), before);
 });
 for (const jobStage of ['completed','cancelled']) {
   test(`appointment status cannot reactivate an already ${jobStage} job`, async () => {
@@ -1146,7 +1175,8 @@ for (const jobStage of ['completed','cancelled']) {
 
 function nationalCertificateBookingFixture(siteState = 'VIC') {
   const f = fixture();
-  f.database.exec(`UPDATE trade_accounts SET service_states='["VIC","NSW"]',capabilities='["hot-water"]';
+  f.database.exec(`ALTER TABLE trade_crm_appointments ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+    UPDATE trade_accounts SET service_states='["VIC","NSW"]',capabilities='["hot-water"]';
     UPDATE trade_team_members SET service_states='["VIC"]' WHERE id='member-a';`);
   f.database.prepare(`INSERT INTO trade_work_order_compliance_intents
     (id,activity_template_id,work_order_id,installer_uid,status,intent_key,revision,created_at,site_jurisdiction)
@@ -1163,56 +1193,72 @@ function certificateBookingMutationState(database) {
   };
 }
 
-test('national certificate appointment cannot book a VIC-only technician at an NSW site in a multi-state business', async () => {
+async function bookNationalVisit(route, database) {
+  const response = await route.POST(appointmentRequest('member-a'));
+  const result = await response.json();
+  assert.equal(response.status, 201, JSON.stringify(result));
+  assert.equal(result.ok, true);
+  const visits = database.prepare('SELECT id,status,assignee_member_id FROM trade_crm_appointments').all();
+  assert.deepEqual(visits.map(row => ({ ...row })), [{ id: result.id, status: 'scheduled', assignee_member_id: 'member-a' }]);
+  return result.id;
+}
+
+test('a VIC-only technician can book but cannot complete an NSW national certificate visit', async () => {
   const { database, d1 } = nationalCertificateBookingFixture('NSW');
   try {
+    const route = crmRoute(d1, access());
+    const id = await bookNationalVisit(route, database);
     const before = certificateBookingMutationState(database);
-    const response = await crmRoute(d1, access()).POST(appointmentRequest('member-a'));
+    const batches = d1.batchCalls;
+    const response = await route.PATCH(appointmentStatusRequest('completed', id));
     const result = await response.json();
     assert.equal(response.status, 403);
     assert.equal(result.code, 'MEMBER_SERVICE_REGION_REQUIRED');
     assert.match(result.error, /technician who works in the job location/);
-    assert.equal(d1.batchCalls, 0, 'the wrong-region booking is rejected before any mutation batch');
+    assert.equal(d1.batchCalls, batches, 'wrong-region completion rejected before any mutation batch');
     assert.deepEqual(certificateBookingMutationState(database), before);
   } finally { database.close(); }
 });
 
-test('the same trained VIC-only technician can book a national certificate appointment at a VIC site', async () => {
+test('the same trained VIC-only technician can book and complete a national certificate appointment at a VIC site', async () => {
   const { database, d1 } = nationalCertificateBookingFixture('VIC');
   try {
-    const response = await crmRoute(d1, access()).POST(appointmentRequest('member-a'));
-    const result = await response.json();
-    assert.equal(response.status, 201, JSON.stringify(result));
-    assert.equal(result.ok, true);
-    assert.equal(database.prepare('SELECT COUNT(*) count FROM trade_crm_appointments').get().count, 1);
-    assert.equal(database.prepare("SELECT assignee_member_id FROM trade_crm_appointments").get().assignee_member_id, 'member-a');
+    const route = crmRoute(d1, access());
+    const id = await bookNationalVisit(route, database);
+    assert.equal((await route.PATCH(appointmentStatusRequest('completed', id))).status, 200);
+    assert.equal(database.prepare('SELECT status FROM trade_crm_appointments WHERE id=?').get(id).status, 'completed');
   } finally { database.close(); }
 });
 
-test('a missing national-activity pass names the required module and returns training navigation data without saving the booking', async () => {
+test('a missing national-activity pass allows booking and names the required module when completion is attempted', async () => {
   const { database, d1 } = nationalCertificateBookingFixture('VIC');
   try {
     database.exec("DELETE FROM trade_training_completions WHERE member_id='member-a' AND module_id='sres-ashp'");
+    const route = crmRoute(d1, access());
+    const id = await bookNationalVisit(route, database);
     const before = certificateBookingMutationState(database);
-    const response = await crmRoute(d1, access()).POST(appointmentRequest('member-a'));
+    const batches = d1.batchCalls;
+    const response = await route.PATCH(appointmentStatusRequest('completed', id));
     const result = await response.json();
     const course = certificateTestDependency('creditex-training-curriculum').TRAINING_MODULES.find(item => item.id === 'sres-ashp');
     assert.equal(response.status, 403);
     assert.equal(result.code, 'ACTIVITY_TRAINING_REQUIRED');
     assert.ok(result.error.includes(course.title));
-    assert.match(result.error, /booking can be made once the required training module is complete/);
+    assert.match(result.error, /Complete training before starting rebate work/);
     assert.deepEqual(result.trainingModules, [{ id: course.id, title: course.title }]);
-    assert.equal(d1.batchCalls, 0);
+    assert.equal(d1.batchCalls, batches);
     assert.deepEqual(certificateBookingMutationState(database), before);
   } finally { database.close(); }
 });
 
-test('national certificate booking rolls back when technician coverage changes after the initial check', async () => {
+test('national certificate completion rolls back when technician coverage changes after the initial check', async () => {
   const { database, d1 } = nationalCertificateBookingFixture('VIC');
   try {
+    const route = crmRoute(d1, access());
+    const id = await bookNationalVisit(route, database);
     const before = certificateBookingMutationState(database);
     d1.setBeforeBatch(() => database.exec(`UPDATE trade_team_members SET service_states='["NSW"]' WHERE id='member-a'`));
-    const response = await crmRoute(d1, access()).POST(appointmentRequest('member-a'));
+    const response = await route.PATCH(appointmentStatusRequest('completed', id));
     assert.equal(response.status, 409);
     assert.deepEqual(certificateBookingMutationState(database), before);
     assert.equal(database.prepare("SELECT service_states FROM trade_team_members WHERE id='member-a'").get().service_states, '["NSW"]', 'the concurrent region update remains saved');

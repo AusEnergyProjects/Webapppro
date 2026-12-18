@@ -103,8 +103,8 @@ test('office-only members have no installation warning, module count or own asse
   const h=harness(()=>payload({officeOnly:true,canTakeTraining:true,selectedMember:{memberId:'member-a',displayName:'Office Scheduler',isOwner:false,isSelf:true},modules:[]}));
   const tree=await h.settle();
   assert.match(text(tree),/Office only: no installation training needed/);
-  assert.match(text(tree),/book and manage eligible work within their access permissions/);
-  assert.match(text(tree),/technician assigned to carry out the work must meet the activity requirements/);
+  assert.match(text(tree),/book and manage jobs within their access permissions/);
+  assert.match(text(tree),/For rebate work, the business and assigned technician must meet the activity requirements/);
   assert.doesNotMatch(text(tree),/0 of 0 modules passed|An empty list does not approve|Select and save the relevant services/);
   assert.equal(button(tree,'Open my training'),undefined);
   assert.equal(nodes(tree,node=>node.type==='a'&&text(node)==='Open my training').length,0);

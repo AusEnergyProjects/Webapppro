@@ -184,6 +184,15 @@ function loadRoute(fixture, permissions = {}, reportApi = {}, runtime = {}) {
     "@/lib/trade-rental-credentials": credentials,
     "@/lib/trade-rental-schema-guards": { ensureTradeRentalSchemaGuards: async () => {} },
     "@/lib/trade-rental-correction-drafts": { latestRentalCorrection: async () => runtime.correction || null,
+      retainedRentalPhotoItemIds: async (db, inspection, ownerUid, workOrderId) => {
+        assert.equal(db, fixture.d1);
+        assert.equal(inspection.id, runtime.correction.id);
+        assert.equal(ownerUid, inspection.firebase_uid);
+        assert.equal(workOrderId, inspection.work_order_id);
+        // The delivery-only corrections in this fixture have no photos to carry forward.
+        assert.equal(fixture.sql.prepare("SELECT COUNT(*) n FROM trade_rental_evidence_links").get().n, 0);
+        return [];
+      },
       rentalAssessmentTables: () => ({ inspections: 'trade_rental_inspections', modules: 'trade_rental_inspection_modules',
         items: 'trade_rental_inspection_items', findings: 'trade_rental_findings', evidence: 'trade_rental_evidence_links', events: 'trade_rental_inspection_events' }) },
     "@/lib/bounded-json-request": { BoundedJsonRequestError: class extends Error {}, readBoundedJsonRequest: (request) => request.json() },
@@ -1497,6 +1506,7 @@ test('rental V2 and V3 send the issued report during finalisation, with the sour
     assert.equal(await lifetime.at(-1),result);
     const payload = await result.json();
     assert.equal(payload.issuedReport.reportId,reportId);
+    assert.deepEqual(payload.retainedPhotoItemIds,[]);
     assert.equal(payload.reportDelivery.status,version === 2 ? 'accepted' : 'failed');
     assert.deepEqual(calls,[['issue',correction.id,5],['send','inspection',reportId,recipient]]);
   }
