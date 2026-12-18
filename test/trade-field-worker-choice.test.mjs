@@ -109,7 +109,7 @@ function fixture(overrides = {}) {
     "@/lib/trade-rental-credentials": rentalCredentials,
   });
   const get = (query = {}) => route.GET(new Request(`https://example.test/api/field/job-options?${new URLSearchParams({ state: "VIC", serviceCategory: "rental-inspection", ...query })}`));
-  return { db, d1, get };
+  return { db, d1, get, access };
 }
 
 function selection(programCode, activityKey) {
@@ -308,7 +308,7 @@ test("scheduled creation refuses an omitted worker before any database mutation"
 });
 
 test("specialised rental checks require credentials valid for the appointment even for the owner", async () => {
-  const { db, d1, get } = fixture();
+  const { db, d1, get, access } = fixture();
   try {
     db.exec(`INSERT INTO trade_team_member_files VALUES ('electrical-file','business','both','active','2099-01-01');
       INSERT INTO trade_team_member_credentials VALUES ('electrical','business','both','electrical-file','licensed_electrician','active','licence','VIC','2099-01-01','A123');`);
@@ -320,9 +320,12 @@ test("specialised rental checks require credentials valid for the appointment ev
     assert.deepEqual(extra.assignees, []);
     const guard = sourceFunction(crm, "tradeCrmScheduleMemberGuardStatement", { ...rentalCredentials, crewMutationGuard,
       serviceCapabilityIds: energyServices.serviceCapabilityIds });
-    const guardInput = { access: { isOwner: true }, ownerUid: "business", memberId: "both", serviceCategory: "rental-inspection", changedAt: "2026-09-07T00:00:00Z",
+    const guardInput = { access, ownerUid: "business", memberId: "both", serviceCategory: "rental-inspection", changedAt: "2026-09-07T00:00:00Z",
       credentialDate: "2030-01-01", rentalGates: ["licensed_electrician"] };
     await guard(d1, guardInput).run();
+    db.prepare("UPDATE trade_team_members SET status='inactive' WHERE id=?").run(access.memberId);
+    await assert.rejects(guard(d1, guardInput).run(), /CHECK constraint failed/);
+    db.prepare("UPDATE trade_team_members SET status='active' WHERE id=?").run(access.memberId);
     db.prepare("UPDATE trade_team_member_files SET expires_at = '2029-12-31' WHERE id = 'electrical-file'").run();
     assert.deepEqual((await (await get(selected)).json()).assignees, []);
     await assert.rejects(guard(d1, guardInput).run(), /CHECK constraint failed/);
