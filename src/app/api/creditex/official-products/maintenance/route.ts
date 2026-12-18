@@ -176,6 +176,7 @@ export async function POST(request: Request) {
       (fleetLease) => syncOfficialProductRegistry(database, definition, {
         artifactStore,
         fleetLeaseId: fleetLease.leaseId,
+        automaticGemsStep: definition.registryCode === "gems-products",
         maximumStreamingRecordsPerRun:
           creditexAutomaticProductRegistryStreamingBudget(definition),
       }),

@@ -33,8 +33,8 @@ export const CREDITEX_PRODUCT_REGISTRY_FLEET_HEARTBEAT_MS = 30 * 1000;
 export const CREDITEX_PRODUCT_REGISTRY_BACKGROUND_DRAIN_MS = 22_000;
 export const CREDITEX_PRODUCT_REGISTRY_BACKGROUND_DRAIN_MAX_STEPS = 64;
 export const CREDITEX_PRODUCT_REGISTRY_BACKGROUND_SOURCE_TIMEOUT_MS = 18_000;
-// These whole-register imports must finish validation and activation in one
-// invocation. Cron and a waiting client can keep the invocation alive during I/O.
+// Cron and a waiting client can keep the invocation alive during source I/O.
+// A changed GEMS register then stages one verified file per invocation.
 export const CREDITEX_COMPLETE_REGISTER_TIMEOUT_MS = 120_000;
 export function creditexRequiresCompleteRegisterImport(registryCode: string) {
   return registryCode === "gems-products" || registryCode === "cer_sres_swh";
@@ -199,6 +199,7 @@ type RegistrySynchronizer = typeof syncOfficialProductRegistry;
 type RegistryMaintenanceStatus = Pick<
   CreditexOfficialProductRegistryStatus,
   "registryCode" | "status" | "lastCheckedAt" | "lastAttempt"
+    | "refreshProgress" | "sourceUpdateRequired"
 >;
 
 export type CreditexProductRegistryMaintenanceTarget = Readonly<{
@@ -227,6 +228,7 @@ export function creditexProductRegistryRefreshDue(
   now = new Date(),
 ) {
   if (creditexProductRegistryRetryBackoffActive(status, now)) return false;
+  if (status.sourceUpdateRequired) return true;
   if (status.lastAttempt?.status === "failed") return true;
   if (status.status !== "current") return true;
   if (!status.lastCheckedAt) return true;
@@ -274,6 +276,7 @@ export function creditexAutomaticProductRegistryMaintenanceTargets({
       loadStatus: (database: D1Database, now: Date) => (
         loadOfficialProductRegistryStatus(database, definition.registryCode, {
           now,
+          includeRefreshProgress: definition.registryCode === "gems-products",
         })
       ),
       hasPendingWork: (database: D1Database) => (
@@ -292,6 +295,7 @@ export function creditexAutomaticProductRegistryMaintenanceTargets({
           artifactStore,
           now,
           fleetLeaseId,
+          automaticGemsStep: definition.registryCode === "gems-products",
           maximumStreamingRecordsPerRun:
             creditexAutomaticProductRegistryStreamingBudget(definition),
           sourceFetchTimeoutMs: creditexRequiresCompleteRegisterImport(definition.registryCode)
@@ -330,6 +334,17 @@ type RefreshRequestRow = Readonly<{
   attempt_count: number;
   requested_at: string;
 }>;
+
+function hasPendingRegistryWork(
+  database: D1Database,
+  target: CreditexProductRegistryMaintenanceTarget,
+  status: RegistryMaintenanceStatus,
+) {
+  const progress = status.refreshProgress;
+  return progress === undefined
+    ? target.hasPendingWork?.(database) ?? false
+    : progress !== null && progress.phase !== "queued";
+}
 
 export async function enqueueCreditexProductRegistryRefresh(
   database: D1Database,
@@ -376,14 +391,24 @@ export async function seedDueCreditexProductRegistryRefreshRequests({
   targets: readonly CreditexProductRegistryMaintenanceTarget[];
 }) {
   const registryCodes = (await Promise.all(targets.map(async (target) => {
-    const [status, pendingWork] = await Promise.all([
-      target.loadStatus(database, now),
-      target.hasPendingWork
-        ? target.hasPendingWork(database)
-        : Promise.resolve(false),
-    ]);
+    const status = await target.loadStatus(database, now);
+    const progress = status.refreshProgress;
     if (creditexProductRegistryRetryBackoffActive(status, now)) return null;
-    return pendingWork || creditexProductRegistryRefreshDue(status, now)
+    // A reviewed GEMS activation can supersede an earlier daily hold. Reconcile
+    // it even before not_before, without deleting a later request or attempt.
+    if (
+      target.registryCode === "gems-products"
+      && progress?.phase === "queued"
+      && progress.attemptCount > 0
+      && healthyAttemptSatisfiesRefreshRequest(status, progress.updatedAt)
+    ) {
+      await database.prepare(`DELETE FROM compliance_official_product_refresh_requests
+        WHERE registry_code = ? AND requested_at = ? AND updated_at = ?`)
+        .bind(target.registryCode, progress.startedAt, progress.updatedAt)
+        .run();
+    }
+    return creditexProductRegistryRefreshDue(status, now)
+      || await hasPendingRegistryWork(database, target, status)
       ? target.registryCode
       : null;
   }))).filter((registryCode): registryCode is string => registryCode !== null);
@@ -410,7 +435,7 @@ async function loadQueuedRefreshRequest(
 
 function healthyAttemptSatisfiesRefreshRequest(
   status: RegistryMaintenanceStatus,
-  request: RefreshRequestRow,
+  requestedAt: string,
 ) {
   if (
     status.status !== "current"
@@ -418,10 +443,10 @@ function healthyAttemptSatisfiesRefreshRequest(
     || !["success", "unchanged"].includes(status.lastAttempt.status)
   ) return false;
   const acceptedAt = Date.parse(status.lastAttempt.checkedAt);
-  const requestedAt = Date.parse(request.requested_at);
+  const requestedTime = Date.parse(requestedAt);
   return Number.isFinite(acceptedAt)
-    && Number.isFinite(requestedAt)
-    && acceptedAt >= requestedAt;
+    && Number.isFinite(requestedTime)
+    && acceptedAt >= requestedTime;
 }
 
 export async function hasDueCreditexProductRegistryRefreshRequest(
@@ -480,7 +505,13 @@ async function deferQueuedRefreshRequest(
     || (error instanceof CreditexSresRegistryError && error.code === "SRES_PRODUCT_SOURCE_COUNT_REGRESSION");
   let retryDelay = CREDITEX_PRODUCT_REGISTRY_RETRY_BACKOFF_MS;
   if (needsReview) retryDelay = CREDITEX_PRODUCT_REGISTRY_PROACTIVE_REFRESH_MS;
-  else if (error !== undefined) retryDelay = rapidRetryDelays[attemptCount] ?? CREDITEX_PRODUCT_REGISTRY_QUEUED_RETRY_MAX_MS;
+  // After the first four fast retries, allow an unavailable GEMS feed
+  // fifteen minutes to recover instead of retrying on every minute tick.
+  else if (error !== undefined && (
+    registryCode !== "gems-products" || attemptCount <= rapidRetryDelays.length
+  )) {
+    retryDelay = rapidRetryDelays[attemptCount] ?? CREDITEX_PRODUCT_REGISTRY_QUEUED_RETRY_MAX_MS;
+  }
   const notBefore = new Date(
     now.getTime() + retryDelay,
   ).toISOString();
@@ -612,13 +643,12 @@ export async function maintainNextCreditexProductRegistry({
         }
         ({ target, status } = available[0]);
       }
-      const pendingWork = target.hasPendingWork
-        ? await target.hasPendingWork(database)
-        : false;
+      const pendingWork = await hasPendingRegistryWork(database, target, status);
       if (
         queued
         && !pendingWork
-        && healthyAttemptSatisfiesRefreshRequest(status, queued)
+        && !status.sourceUpdateRequired
+        && healthyAttemptSatisfiesRefreshRequest(status, queued.requested_at)
       ) {
         await completeQueuedRefreshRequest(database, target.registryCode);
         return {
@@ -722,7 +752,9 @@ export async function maintainNextCreditexProductRegistry({
           outcome: "progressed" as const,
           stagedRecordCount: result.stagedRecordCount || 0,
           recordCount: result.recordCount || 0,
-          ...(result.phase === "cleanup"
+          // Each GEMS replay needs a fresh Worker subrequest budget. The next
+          // minute tick picks up the still-due request from the retained files.
+          ...(result.phase === "cleanup" || target.registryCode === "gems-products"
             ? { deferContinuation: true as const }
             : {}),
         };
@@ -747,9 +779,7 @@ export async function maintainNextCreditexProductRegistry({
             recordCount: result.recordCount || 0,
           };
         }
-        const remainingPendingWork = target.hasPendingWork
-          ? await target.hasPendingWork(database)
-          : false;
+        const remainingPendingWork = await hasPendingRegistryWork(database, target, completedStatus);
         if (remainingPendingWork) {
           if (!queued) {
             await enqueueRefresh(
@@ -862,6 +892,9 @@ export async function drainCreditexProductRegistryMaintenance({
       database,
       now: now(),
       preferredRegistryCode: nextPreferredRegistryCode,
+      // Root calls already seeded the queue. Dispatch and continuation calls
+      // must not bypass a retry hold set while they were waiting for the lease.
+      queuedOnly: true,
       returnScheduledFailures: true,
       scheduledOperationTimeoutMs: scheduled
         ? CREDITEX_COMPLETE_REGISTER_TIMEOUT_MS

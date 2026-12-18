@@ -38,12 +38,12 @@ class ProductError extends Error {
   }
 }
 
-function routeFixture({ configuredToken = "x".repeat(64) } = {}) {
+function routeFixture({ configuredToken = "x".repeat(64), registryCode = "veu-approved-products" } = {}) {
   const calls = [];
   const database = {};
   const definition = {
-    registryCode: "veu-approved-products",
-    sources: [{ streamingParser: {} }],
+    registryCode,
+    sources: registryCode === "gems-products" ? [{}] : [{ streamingParser: {} }],
   };
   const route = compile(routeSource, "maintenance/route.ts", {
     "cloudflare:workers": {
@@ -76,7 +76,8 @@ function routeFixture({ configuredToken = "x".repeat(64) } = {}) {
     "@/lib/creditex-product-registry-maintenance": {
       CREDITEX_PRODUCT_REGISTRY_DISPATCH_HEADER:
         "X-Creditex-Product-Registry-Dispatch",
-      creditexAutomaticProductRegistryStreamingBudget: () => 15_000,
+      creditexAutomaticProductRegistryStreamingBudget: selected =>
+        selected.sources[0].streamingParser ? 15_000 : undefined,
       enqueueCreditexProductRegistryRefresh: async (_db, registryCode) => {
         calls.push(["enqueue", registryCode]);
       },
@@ -129,6 +130,21 @@ test("maintenance refresh acquires once in foreground and dispatches retained re
   assert.equal(calls[1][1], "veu-approved-products");
   assert.equal(calls[1][2].fleetLeaseId, "fleet-lease");
   assert.equal(calls[1][2].maximumStreamingRecordsPerRun, 15_000);
+  assert.equal(calls[1][2].automaticGemsStep, false);
+  assert.equal((await response.json()).result.complete, false);
+});
+
+test("authenticated GEMS maintenance uses the same retained file steps as cron without approving any decrease", async () => {
+  const token = "m".repeat(64);
+  const registryCode = "gems-products";
+  const { route, calls } = routeFixture({ configuredToken: token, registryCode });
+  const response = await route.POST(maintenanceRequest(token, { registryCode }));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("X-Creditex-Product-Registry-Dispatch"), registryCode);
+  assert.deepEqual(calls[0], ["enqueue", registryCode]);
+  assert.equal(calls[1][2].automaticGemsStep, true);
+  assert.equal(calls[1][2].maximumStreamingRecordsPerRun, undefined);
+  assert.equal(calls[1][2].reviewedCountDecrease, undefined);
   assert.equal((await response.json()).result.complete, false);
 });
 

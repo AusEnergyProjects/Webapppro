@@ -6,6 +6,7 @@ import {
   CREDITEX_OFFICIAL_PRODUCT_SOURCE_CONTRACT,
   GEMS_DECEMBER_SCHEMA_DATE,
   GEMS_GAS_DELIVERY_FIELD,
+  GEMS_PUBLISHED_GAS_DELIVERY_FIELD,
   PUBLISHED_GEMS_SCHEMA_DATE,
 } from "./creditex-official-product-sources.ts";
 
@@ -172,6 +173,7 @@ function forEachCsvRow(
   let inQuotes = false;
   let quotedFieldClosed = false;
   let endedWithRecordSeparator = false;
+  const publisherCsv = source.registryCode === "gems-products" && source.url.endsWith("/download");
 
   const pushField = () => {
     row.push(field);
@@ -217,6 +219,12 @@ function forEachCsvRow(
         if (text[index + 1] === '"') {
           appendFieldCharacter('"', index);
           index += 1;
+        } else if (publisherCsv && source.productKind === "television"
+          && source.expectedFields[row.length] === "Family Name"
+          && /[-.]/.test(text[index + 1]) && text[index + 2] === '"') {
+          // The publisher embeds literal "-" and "." in quoted family descriptions.
+          appendFieldCharacter(text.slice(index, index + 3), index);
+          index += 2;
         } else {
           inQuotes = false;
           quotedFieldClosed = true;
@@ -235,6 +243,16 @@ function forEachCsvRow(
     }
     if (character === '"') {
       if (field.length !== 0) {
+        const column = source.expectedFields[row.length];
+        if (publisherCsv && (
+          (source.productKind === "television" && (column === "Model_No" || column === "Family Name")
+            && /\d$/.test(field) && text[index + 1] === " ")
+          || (source.productKind === "clothes_dryer" && column === "Prog Name")
+        )) {
+          // Literal inch marks and dryer programme names in unquoted fields.
+          appendFieldCharacter(character, index);
+          continue;
+        }
         throw sourceError(
           "OFFICIAL_PRODUCT_SOURCE_CSV_MALFORMED",
           source,
@@ -980,6 +998,7 @@ function formulaAttributes(
 }
 
 function gasDeliveryField(source: OfficialProductSource) {
+  if (source.expectedFields.includes(GEMS_PUBLISHED_GAS_DELIVERY_FIELD)) return GEMS_PUBLISHED_GAS_DELIVERY_FIELD;
   return source.verifiedAt === GEMS_DECEMBER_SCHEMA_DATE
     ? GEMS_GAS_DELIVERY_FIELD
     : "Nominal Delivery output (x Litres per min. @ 45AdegC rise)";
@@ -1095,6 +1114,23 @@ function yesNoWithQualifiedYes(
   );
 }
 
+// The GEMS Regulator identifies Australian registrations with A. Both
+// legacy and RECAP IDs occur in publisher CSVs. A blank sales column is
+// distinct from an explicit NZ-only listing. Preserve that distinction.
+// https://www.energyrating.gov.au/program-tools/energy-rating-recap/support/glossary
+// https://www.energyrating.gov.au/industry-information/understand-requirements/labelling/other-labelling-requirements
+function australianRegistration(
+  source: OfficialProductSource,
+  attributes: Readonly<Record<string, OfficialProductAttribute>>,
+) {
+  const registration = optionalText(source, attributes, "Registration Number");
+  if (!registration || !/^A[A-Z]{2}(?:\d{4,5}|\d{9})$/.test(registration)) return false;
+  return ["Regulator", "Jurisdiction"].every(field => {
+    const country = optionalText(source, attributes, field);
+    return !country || country === "Australia" || country === "AUS";
+  });
+}
+
 function eligibilityAttributes(
   source: OfficialProductSource,
   attributes: Readonly<Record<string, OfficialProductAttribute>>,
@@ -1121,6 +1157,9 @@ function eligibilityAttributes(
       attributes,
       marketAvailabilityField(source),
     );
+    if (!normalized.sourceSoldIn && australianRegistration(source, attributes)) {
+      normalized.gemsAustralianMarketBasis = "registration";
+    }
     normalized.sourceApplicationStandard = optionalText(
       source,
       attributes,

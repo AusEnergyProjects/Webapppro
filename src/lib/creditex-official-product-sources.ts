@@ -700,7 +700,7 @@ const publishedGemsSchemas = [
   },
 ] as const;
 
-export const GEMS_PRODUCT_SOURCES: readonly OfficialProductSource[] = publishedGemsSchemas.map(
+export const GEMS_DATASTORE_SOURCES: readonly OfficialProductSource[] = publishedGemsSchemas.map(
   (published) => {
     const source = ARCHIVED_GEMS_PRODUCT_SOURCES.find(({ sourceKey }) => sourceKey === published.sourceKey);
     if (!source) throw new Error("Unrecognised GEMS publication");
@@ -710,6 +710,29 @@ export const GEMS_PRODUCT_SOURCES: readonly OfficialProductSource[] = publishedG
       availabilityField: published.expectedFields.includes("Available") ? "Available" : null,
       verifiedAt: source.productKind === "gas_water_heater" || source.productKind === "television"
         ? GEMS_DECEMBER_SCHEMA_DATE : PUBLISHED_GEMS_SCHEMA_DATE,
+    };
+  },
+);
+
+// The DataStore index can lag the publisher's file, truncate model numbers
+// and rewrite units. The CKAN resource download URL survives dated file renames.
+export const GEMS_PUBLISHED_GAS_DELIVERY_FIELD =
+  "Nominal Delivery output (x Litres per min. @ 45°C rise)";
+const NON_LABELLED_KINDS = new Set<OfficialProductKind>([
+  "electric_water_heater", "gas_water_heater", "close_control_air_conditioner",
+  "electric_motor", "commercial_refrigerator", "chiller",
+]);
+export const GEMS_PRODUCT_SOURCES: readonly OfficialProductSource[] = GEMS_DATASTORE_SOURCES.map(
+  source => {
+    const nonLabelled = NON_LABELLED_KINDS.has(source.productKind);
+    const dataset = nonLabelled
+      ? "5b70b4e7-4171-4c60-b2e9-6461bc213ac0" : "559708e5-480e-4f94-8429-c49571e82761";
+    return {
+      ...source,
+      url: `https://data.gov.au/data/dataset/${dataset}/resource/${source.resourceId}/download`,
+      licence: nonLabelled ? GEMS_NON_LABELLED_LICENCE : GEMS_LICENCE,
+      expectedFields: source.expectedFields.slice(1).map(name =>
+        name === GEMS_GAS_DELIVERY_FIELD ? GEMS_PUBLISHED_GAS_DELIVERY_FIELD : name),
     };
   },
 );

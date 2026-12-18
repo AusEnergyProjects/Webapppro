@@ -350,6 +350,12 @@ export function CreditexOfficialProductPicker({
   ]);
 
   const options = products;
+  const selection = options.find(product => product.id === selectedId);
+  const approvalNotice = selection?.registryCode !== "gems-products"
+    ? "Approved for the selected date."
+    : selection.attributes.gemsAustralianMarketBasis === "registration"
+      ? "Australian GEMS registration. Check rebate eligibility separately."
+      : "Listed for Australia. Check rebate eligibility separately.";
   return (
     <fieldset
       aria-busy={busy}
@@ -484,7 +490,7 @@ export function CreditexOfficialProductPicker({
       ) : busy ? (
         <small aria-live="polite">Checking approved products...</small>
       ) : selectedId ? (
-        <small aria-live="polite">Approved for the selected date.</small>
+        <small aria-live="polite">{approvalNotice}</small>
       ) : null}
     </fieldset>
   );

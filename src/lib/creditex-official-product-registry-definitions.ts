@@ -77,7 +77,11 @@ function record(
     approvalStatus: value.approvalStatus,
     eligibleFrom: value.eligibleFrom || "",
     eligibleTo: value.eligibleTo || "",
-    availableInAustralia: value.availableInAustralia === true,
+    // Index both published Australian sales and Australian registrations.
+    // Search and final selection still independently enforce status and dates.
+    availableInAustralia: value.availableInAustralia === true
+      || (value.availableInAustralia === null
+        && value.attributes.gemsAustralianMarketBasis === "registration"),
     attributes: { ...value.attributes },
   };
 }

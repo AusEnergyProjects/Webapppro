@@ -9,6 +9,7 @@ import {
   CER_CEC_PRODUCT_SOURCES,
   ARCHIVED_GEMS_PRODUCT_SOURCES,
   GEMS_PRODUCT_SOURCES,
+  GEMS_DATASTORE_SOURCES,
   LICENCE_REQUIRED_PRODUCT_CONNECTORS,
   OFFICIAL_PRODUCT_SOURCES,
 } from "../src/lib/creditex-official-product-sources.ts";
@@ -97,7 +98,9 @@ test("official sources preserve registry and licence boundaries", () => {
     && source.licence.status === "confirmed_open"
     && source.licence.identifier === "CC-BY-3.0-AU"
     && source.format === "csv"
-    && source.url === `https://data.gov.au/data/datastore/dump/${source.resourceId}?format=csv`
+    && source.url.startsWith("https://data.gov.au/data/dataset/")
+    && source.url.endsWith(`/resource/${source.resourceId}/download`)
+    && !source.expectedFields.includes("_id")
     && source.expectedContentTypes.includes("application/octet-stream")
     && source.maxBytes <= 8_000_000
   )));
@@ -796,6 +799,7 @@ test("November GEMS exports use published registration identities, dates and fie
   assert.equal(record.eligibleFrom, null);
   assert.equal(record.eligibleTo, "2028-10-22");
   assert.equal(record.availableInAustralia, null);
+  assert.equal(record.attributes.gemsAustralianMarketBasis, "registration");
   assert.equal(record.attributes.mepsCompliantAt75Percent, true);
   assert.equal(record.attributes.mepsCompliantAt100Percent, true);
   assert.equal(record.attributes.fullLoadTorqueNm, null);
@@ -824,7 +828,7 @@ test("December GEMS exports retain delivery rates, strict calendar dates and una
     const cells = source.expectedFields.map(name => String(row[name] ?? ""));
     return parseOfficialProductSource(source, csvFixture(source, cells), "text/csv")[0];
   }
-  const delivery = "Nominal Delivery output (x Litres per min. @ 45degC rise)";
+  const delivery = "Nominal Delivery output (x Litres per min. @ 45°C rise)";
   const heater = { Brand: "Test", "Model Number": "G", "Registration Number": "R",
     SubmitStatus: "Approved", "Expiry Date": "2032-01-22T00:00:00", [delivery]: 16.5 };
   const product = read(gas, heater);
@@ -874,7 +878,8 @@ test("live official feeds satisfy their controlled schemas and record floors", {
 test("all official GEMS CSV dumps normalize identically to their CKAN JSON records", {
   timeout: 180_000,
 }, async () => {
-  for (const source of GEMS_PRODUCT_SOURCES) {
+  for (const source of GEMS_DATASTORE_SOURCES) {
+    assert.equal(source.url, `https://data.gov.au/data/datastore/dump/${source.resourceId}?format=csv`);
     const jsonSource = {
       ...source,
       url:

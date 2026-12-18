@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 
+import { GEMS_PRODUCT_SOURCES } from "../src/lib/creditex-official-product-sources.ts";
 import { CreditexOfficialProductError } from "../src/lib/creditex-official-product-registry.ts";
 import {
   creditexAutomaticProductRegistries,
@@ -13,6 +15,7 @@ import {
   CREDITEX_PRODUCT_REGISTRY_PROACTIVE_REFRESH_MS,
   CREDITEX_PRODUCT_REGISTRY_QUEUED_RETRY_MAX_MS,
   CREDITEX_PRODUCT_REGISTRY_RETRY_BACKOFF_MS,
+  creditexAutomaticProductRegistryMaintenanceTargets,
   creditexAutomaticProductRegistryStreamingBudget,
   creditexProductRegistryRefreshDue,
   drainCreditexProductRegistryMaintenance,
@@ -746,6 +749,14 @@ test("durable refresh requests coalesce and failure is deferred with backoff", a
     database.state.refreshRequests.get("gems-products").attemptCount,
     4,
   );
+  const sustainedFailure = await maintainNextCreditexProductRegistry({
+    database,
+    now: attemptedAt,
+    returnScheduledFailures: true,
+    targets: [target],
+    withFleetLease: realFleetLease,
+  });
+  assert.equal(sustainedFailure.retryAfterMs, CREDITEX_PRODUCT_REGISTRY_RETRY_BACKOFF_MS);
   assert.equal(database.state.lease, null);
 });
 
@@ -1155,8 +1166,208 @@ test("a reviewed decrease waits until the next daily check and a waiting client 
   await enqueueCreditexProductRegistryRefresh(database, registryCode, NOW, { ensureSchema: withoutSchemaInstall });
   assert.equal((await run()).retryAfterMs, CREDITEX_PRODUCT_REGISTRY_PROACTIVE_REFRESH_MS);
   assert.equal((await run()).outcome, "no_targets");
+  const lateDispatch = await drainCreditexProductRegistryMaintenance({
+    database, preferredRegistryCode: registryCode, targets: [target],
+    now: () => new Date(NOW.getTime() + CREDITEX_PRODUCT_REGISTRY_RETRY_BACKOFF_MS),
+    maintain: input => maintainNextCreditexProductRegistry({ ...input, withFleetLease: realFleetLease }),
+  });
+  assert.equal(lateDispatch.outcome, "no_targets");
   assert.equal(attempts, 1);
   assert.equal(database.state.refreshRequests.get(registryCode).notBefore, new Date(NOW.getTime() + CREDITEX_PRODUCT_REGISTRY_PROACTIVE_REFRESH_MS).toISOString());
+});
+
+function automaticGemsFixture(t) {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  db.exec("PRAGMA foreign_keys = ON");
+  for (const migration of [
+    "0124_creditex_sres_product_registry",
+    "0125_creditex_official_product_registry",
+    "0148_creditex_official_product_refresh_requests",
+    "0149_creditex_official_product_stream_staging",
+    "0150_creditex_official_product_refresh_progress",
+    "0151_creditex_official_product_source_acquisition",
+  ]) {
+    db.exec(fs.readFileSync(new URL(`../drizzle/${migration}.sql`, import.meta.url), "utf8"));
+  }
+  const prepare = (sql, values = []) => ({
+    bind: (...args) => prepare(sql, args),
+    first: async () => db.prepare(sql).get(...values) ?? null,
+    all: async () => ({ results: db.prepare(sql).all(...values) }),
+    run: () => ({ success: true, meta: db.prepare(sql).run(...values) }),
+  });
+  const database = {
+    prepare,
+    async batch(statements) {
+      db.exec("BEGIN");
+      try {
+        const results = statements.map(statement => statement.run());
+        db.exec("COMMIT");
+        return results;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+  const objects = new Map();
+  const artifactStore = {
+    async head(key) { return objects.get(key) ?? null; },
+    async get(key) { return objects.get(key) ?? null; },
+    async put(key, bytes, { customMetadata }) {
+      const stored = Uint8Array.from(bytes);
+      objects.set(key, { customMetadata, size: stored.length, arrayBuffer: async () => stored.slice().buffer });
+    },
+  };
+  const registryCode = "gems-products";
+  const targets = creditexAutomaticProductRegistryMaintenanceTargets({ artifactStore })
+    .filter(target => target.registryCode === registryCode);
+  assert.equal(targets.length, 1);
+  return {
+    db,
+    database,
+    run: () => drainCreditexProductRegistryMaintenance({ database, targets, scheduled: true }),
+    status: () => targets[0].loadStatus(database, new Date()),
+  };
+}
+
+function gemsCsv(source, count) {
+  const [registration, brand, model] = source.identityFields;
+  const fields = {
+    [registration]: "REG",
+    [brand]: "Example",
+    [model]: "Unit",
+    [source.eligibleFromField]: "2025-01-01",
+    [source.eligibleToField]: "2030-01-01",
+    [source.approvalStatusField]: "Approved",
+    Regulator: "AUS",
+  };
+  const header = source.expectedFields.map(name => JSON.stringify(name)).join(",");
+  const row = source.expectedFields.map(name => fields[name] || "").join(",");
+  return [header, ...Array.from({ length: count }, (_, i) => row.replace("REG", "REG" + i))].join("\n");
+}
+
+test("a changed source immediately replaces a superseded GEMS hold, preserving any subsequent retry", async t => {
+  const { db, database, status } = automaticGemsFixture(t);
+  const registryCode = "gems-products";
+  const older = new Date(NOW.getTime() - 60_000).toISOString();
+  const holdUntil = new Date(NOW.getTime() + 3_600_000).toISOString();
+  db.prepare(`INSERT INTO compliance_official_product_refresh_requests
+    (registry_code, requested_at, not_before, updated_at, attempt_count) VALUES (?, ?, ?, ?, 1412)`)
+    .run(registryCode, older, holdUntil, older);
+  const targets = [{
+    registryCode,
+    loadStatus: async () => registryStatus({
+      registryCode,
+      sourceUpdateRequired: true,
+      lastAttempt: { status: "success", checkedAt: NOW.toISOString(), message: "" },
+      lastCheckedAt: NOW.toISOString(),
+      refreshProgress: (await status()).refreshProgress,
+    }),
+    refresh: async () => {
+      throw new CreditexOfficialProductError("OFFICIAL_PRODUCT_SOURCE_COUNT_REGRESSION", 409, "Review required");
+    },
+  }];
+  const run = now => drainCreditexProductRegistryMaintenance({ database, targets, now: () => now, scheduled: true });
+  const result = await run(new Date(NOW.getTime() + 1_000));
+  assert.equal(result.outcome, "retry_scheduled");
+  assert.equal(result.retryAfterMs, CREDITEX_PRODUCT_REGISTRY_PROACTIVE_REFRESH_MS);
+  const newHold = (await status()).refreshProgress;
+  assert.equal(newHold.attemptCount, 1);
+  await run(new Date(NOW.getTime() + 3_600_000));
+  assert.deepEqual((await status()).refreshProgress, newHold);
+});
+
+test("minute cron imports all 11 GEMS files, recovers an outage and holds decreases for review", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW.getTime() });
+  const { db, database, run, status } = automaticGemsFixture(t);
+  const totals = GEMS_PRODUCT_SOURCES.reduce((n, source) => n + source.minimumRecords, 0);
+  const files = new Map(GEMS_PRODUCT_SOURCES.map(source => [source.url, gemsCsv(source, source.minimumRecords)]));
+  assert.equal(files.size, 11);
+  let outage = false;
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async url => {
+    assert.ok(files.has(url), url);
+    requests.push(url);
+    return outage
+      ? new Response(null, { status: 503 })
+      : new Response(files.get(url), { headers: { "content-type": "text/csv" } });
+  });
+  const minute = () => t.mock.timers.tick(60_000);
+  const importFiles = async (previousId, count) => {
+    const initialRequests = requests.length;
+    for (let i = 0; i <= files.size; i++) {
+      const result = await run();
+      const state = await status();
+      assert.equal(result.outcome, "progressed", JSON.stringify(state.lastAttempt));
+      assert.equal(result.steps, 1);
+      assert.equal(result.recordCount, count);
+      assert.equal(state.snapshotId, previousId, "partial data must never replace the active register");
+      assert.deepEqual(requests.slice(initialRequests), [...files.keys()], "each file must be downloaded once");
+      minute();
+    }
+    const activated = await run();
+    assert.equal(activated.outcome, "refreshed");
+    assert.equal(activated.changed, true);
+    const current = await status();
+    assert.equal(current.status, "current");
+    assert.equal(current.lastAttempt.status, "success");
+    assert.equal(current.refreshProgress, null);
+    assert.equal(current.recordCount, count);
+    assert.notEqual(current.snapshotId, previousId);
+    return current.snapshotId;
+  };
+  assert.equal((await status()).status, "unavailable");
+  const firstId = await importFiles(null, totals);
+  await run();
+  assert.equal(requests.length, 11, "fresh files are not polled on each tick");
+
+  // Mimic the old held queue left by a successful administrator review.
+  const older = new Date(NOW.getTime() - 60_000).toISOString();
+  const future = new Date(Date.now() + 60 * 60_000).toISOString();
+  for (const code of ["gems-products", "nsw-tessa-products"]) {
+    db.prepare(`INSERT INTO compliance_official_product_refresh_requests
+      (registry_code, requested_at, not_before, updated_at, attempt_count) VALUES (?, ?, ?, ?, 1412)`)
+      .run(code, older, future, older);
+  }
+  await run();
+  assert.equal((await status()).refreshProgress, null);
+  assert.equal(await hasQueuedCreditexProductRegistryRefreshRequest(database, ["nsw-tessa-products"]), true);
+  assert.equal(requests.length, 11);
+
+  t.mock.timers.tick(CREDITEX_PRODUCT_REGISTRY_PROACTIVE_REFRESH_MS);
+  outage = true;
+  const failure = await run();
+  assert.equal(failure.outcome, "retry_scheduled");
+  assert.equal((await status()).snapshotId, firstId);
+  assert.equal((await status()).lastAttempt.status, "failed");
+  await run();
+  assert.equal(requests.length, 12, "a repeated tick must respect a failed source's retry time");
+  outage = false;
+  minute();
+  const recovered = await run();
+  assert.equal(recovered.outcome, "refreshed");
+  assert.equal(recovered.changed, false);
+  assert.equal((await status()).lastAttempt.status, "unchanged");
+  assert.equal((await status()).refreshProgress, null);
+  assert.equal((await status()).snapshotId, firstId);
+
+  t.mock.timers.tick(49 * 60 * 60_000);
+  assert.equal((await status()).status, "stale");
+  const air = GEMS_PRODUCT_SOURCES[0];
+  files.set(air.url, gemsCsv(air, air.minimumRecords + 1));
+  const secondId = await importFiles(firstId, totals + 1);
+  t.mock.timers.tick(CREDITEX_PRODUCT_REGISTRY_PROACTIVE_REFRESH_MS);
+  files.set(air.url, gemsCsv(air, air.minimumRecords));
+  const hold = await run();
+  assert.equal(hold.outcome, "retry_scheduled");
+  assert.equal(hold.retryAfterMs, CREDITEX_PRODUCT_REGISTRY_PROACTIVE_REFRESH_MS);
+  const count = requests.length;
+  t.mock.timers.tick(CREDITEX_PRODUCT_REGISTRY_RETRY_BACKOFF_MS);
+  await run();
+  assert.equal((await status()).snapshotId, secondId);
+  assert.equal((await status()).refreshProgress.attemptCount, 1);
+  assert.equal(requests.length, count);
 });
 
 test("background drain advances consecutive replay quanta in one invocation", async () => {
@@ -1477,7 +1688,8 @@ test("dispatch responses and health traffic each schedule one bounded registry m
   assert.match(continuationBlock, /redirect: "manual"/);
   assert.match(continuationBlock, /if \(!response\.ok\)/);
   const scheduledBlock = worker.slice(worker.indexOf("async scheduled"));
-  assert.match(scheduledBlock, /drainCreditexProductRegistryMaintenance/);
+  assert.match(worker, /const NOTIFICATION_DELIVERY_CRON = "\* \* \* \* \*"/);
+  assert.match(scheduledBlock, /controller\.cron === NOTIFICATION_DELIVERY_CRON[\s\S]*drainCreditexProductRegistryMaintenance\(\{\s*database: getD1\(\),\s*scheduled: true/);
   assert.match(scheduledBlock, /creditexAutomaticProductRegistryMaintenanceTargets/);
   assert.doesNotMatch(scheduledBlock, /for \(const definition of .*ProductRegistr/);
 });
@@ -1491,6 +1703,7 @@ test("Sites deployment enables and audits public self-continuation fetches", () 
     new URL("../scripts/audit-sites-server-bundle.mjs", import.meta.url),
     "utf8",
   );
+  assert.match(vite, /triggers:\s*\{\s*crons:\s*\[[^\]]*"\* \* \* \* \*"/);
   assert.match(
     vite,
     /compatibility_flags:\s*\[[\s\S]*"nodejs_compat"[\s\S]*"global_fetch_strictly_public"[\s\S]*\]/,

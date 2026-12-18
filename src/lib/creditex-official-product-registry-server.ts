@@ -29,8 +29,8 @@ const PRODUCT_INSERT_MAX_ROWS = 500;
 const PRODUCT_INSERT_MAX_BIND_BYTES = 1_500_000;
 const PRODUCT_INSERT_BATCH_MAX_STATEMENTS = 4;
 const PRODUCT_INSERT_BATCH_MAX_BIND_BYTES = 6_000_000;
-// A full GEMS refresh writes all eleven files in one invocation. Keep each
-// transaction small enough to leave room for concurrent calculator reads.
+// Keep each category's writes small enough for concurrent calculator reads.
+const GEMS_AUTOMATIC_PREFIX = "gems-auto:";
 const GEMS_WRITE_ROWS = 250;
 const GEMS_STATEMENT_BYTES = 400_000;
 const GEMS_BATCH_STATEMENTS = 2;
@@ -1911,6 +1911,26 @@ async function loadPendingOfficialProductRefresh(
         && currentReceiptCovers(progress.created_at),
     };
   }
+  if (registryCode === "gems-products") {
+    const candidate = await db.prepare(`SELECT id, source_sha256, record_count, created_at,
+        (SELECT count(*) FROM compliance_official_products WHERE snapshot_id = snapshot.id) AS staged
+      FROM compliance_official_product_snapshots snapshot
+      WHERE registry_code = ? AND status = 'staging' AND id GLOB ? LIMIT 1`)
+      .bind(registryCode, GEMS_AUTOMATIC_PREFIX + "*")
+      .first<{ id: string; source_sha256: string; record_count: number; created_at: string; staged: number }>();
+    if (candidate) {
+      return {
+        phase: candidate.staged === candidate.record_count ? "activate" : "products",
+        snapshotId: candidate.id,
+        sourceSha256: candidate.source_sha256,
+        recordCount: candidate.record_count,
+        stagedRecordCount: candidate.staged,
+        checkedAt: candidate.created_at,
+        updatedAt: candidate.created_at,
+        postActivationCleanup: false,
+      };
+    }
+  }
   if (!acquisition) return null;
   return {
     phase: acquisition.phase === "cleanup" ? "cleanup" : "acquisition",
@@ -2851,6 +2871,10 @@ async function activateOfficialProductStagingSnapshot(
         input.reviewAuditMessage,
       ),
   );
+  if (input.registryCode === "gems-products" && input.reviewAuditMessage) {
+    activationStatements.push(db.prepare(`DELETE FROM compliance_official_product_refresh_requests
+      WHERE registry_code = ? AND requested_at <= ?`).bind(input.registryCode, input.checkedAt));
+  }
   const results = await db.batch(activationStatements);
   if (
     input.progressRevision !== undefined
@@ -3143,6 +3167,7 @@ export async function syncOfficialProductRegistry(
     now?: Date;
     reviewedCountDecrease?: CreditexReviewedProductCountDecrease;
     gemsReviewStep?: string;
+    automaticGemsStep?: boolean;
     controlledImportReview?: CreditexControlledProductImportReview;
     controlledImportPermissionArtifact?:
       CreditexControlledProductPermissionArtifact;
@@ -3167,6 +3192,13 @@ export async function syncOfficialProductRegistry(
   const checkedAt = (options.now || new Date()).toISOString();
   const checkedOn = australianRegulatorDate(checkedAt);
   const step = options.gemsReviewStep;
+  const automaticGems = options.automaticGemsStep === true;
+  if (automaticGems && (definition.registryCode !== "gems-products"
+    || step !== undefined || options.reviewedCountDecrease || options.controlledImportReview
+    || definition.sources.some(source => source.streamingParser)
+    || options.maximumStreamingRecordsPerRun !== undefined)) {
+    return fail("OFFICIAL_PRODUCT_REQUEST_INVALID", 400, "Invalid automatic GEMS refresh.");
+  }
   if (step !== undefined && (definition.registryCode !== "gems-products"
     || !options.reviewedCountDecrease?.gemsAdmin
     || (step !== "start" && !/^[a-f0-9]{64}$/.test(step))
@@ -3250,8 +3282,7 @@ export async function syncOfficialProductRegistry(
     : undefined;
   const controlledImportPermissionArtifact =
     options.controlledImportPermissionArtifact;
-  // Only a single streaming source has a durable replay cursor. A partial
-  // multi-file import must be discarded and fetched again on the next run.
+  // Streaming registries use a row cursor. GEMS resumes at a file boundary.
   const resumableStagingAllowed = definition.sources.length === 1
     && Boolean(definition.sources[0].streamingParser)
     && !options.reviewedCountDecrease
@@ -3413,8 +3444,19 @@ export async function syncOfficialProductRegistry(
     // Each continuation revalidates the retained manifest and the exact decreases
     // against the live register below. The client cannot supply files or a cursor.
     const continuing = step !== undefined && step !== "start";
-    const retainedGems = continuing
+    let retainedGems = continuing || automaticGems
       ? await loadResumableStagingSnapshot(db, definition, null) : null;
+    if (automaticGems && retainedGems) {
+      const { id, created_at: started } = retainedGems.snapshot;
+      const automatic = id.startsWith(GEMS_AUTOMATIC_PREFIX);
+      const elapsed = Date.parse(checkedAt) - Date.parse(started);
+      if (elapsed < 0 || australianRegulatorDate(started) !== checkedOn
+        || elapsed > (automatic ? 60 : 20) * 60_000) {
+        retainedGems = null;
+      } else if (!automatic) {
+        return fail("OFFICIAL_PRODUCT_REFRESH_IN_PROGRESS", 409, "A GEMS review is in progress.");
+      }
+    }
     if (continuing && (!retainedGems || !current
       || australianRegulatorDate(retainedGems.snapshot.created_at) !== checkedOn
       || retainedGems.snapshot.created_at > checkedAt
@@ -3659,11 +3701,12 @@ export async function syncOfficialProductRegistry(
       };
     }
     stage = "saving the source records";
-    const candidateId = retainedGems?.snapshot.id ?? crypto.randomUUID();
+    const candidateId = retainedGems?.snapshot.id
+      ?? (automaticGems ? GEMS_AUTOMATIC_PREFIX : "") + crypto.randomUUID();
     const reviewKey = step ? await sha256Hex(canonicalJson({
       candidateId, current: current?.id, sourceSha256, acceptedDecreaseReview,
     })) : "";
-    if (retainedGems && (reviewKey !== step || retainedGems.snapshot.source_sha256 !== sourceSha256
+    if (retainedGems && ((continuing && reviewKey !== step) || retainedGems.snapshot.source_sha256 !== sourceSha256
       || retainedGems.snapshot.record_count !== recordCount)) {
       return fail("OFFICIAL_PRODUCT_REQUEST_INVALID", 409, "The GEMS review changed. Check the latest counts.");
     }
@@ -3802,14 +3845,15 @@ export async function syncOfficialProductRegistry(
         checkedAt,
       };
     }
-    const pendingReview = (stagedRecordCount: number, insertedThisRun: number) => ({
+    const pendingGems = (stagedRecordCount: number, insertedThisRun: number) => ({
       changed: false, complete: false as const, phase: "products" as const,
       registryCode: definition.registryCode, snapshotId: stagingSnapshotId, sourceSha256,
-      recordCount, stagedRecordCount, insertedThisRun, checkedAt, gemsReviewStep: reviewKey,
+      recordCount, stagedRecordCount, insertedThisRun, checkedAt,
+      ...(reviewKey ? { gemsReviewStep: reviewKey } : {}),
     });
-    if (step === "start") return pendingReview(0, 0);
+    if (step === "start" || (automaticGems && !retainedGems)) return pendingGems(0, 0);
 
-    // Commit at most one verified file per reviewed request. Only complete,
+    // Commit at most one verified file per invocation. Only complete,
     // contiguous sources count. Reconcile the full register before activation.
     let firstSource = 0;
     let stagedCount = 0;
@@ -3897,7 +3941,7 @@ export async function syncOfficialProductRegistry(
         stagedRecords = null;
       }
       await renewLease(db, definition.registryCode, leaseId, checkedAt);
-      if (retainedGems) return pendingReview(stagedCount + artifact.recordCount, artifact.recordCount);
+      if (retainedGems) return pendingGems(stagedCount + artifact.recordCount, artifact.recordCount);
     }
     const inserted = await db.prepare(`SELECT count(*) AS count
       FROM compliance_official_products WHERE snapshot_id = ?`)
@@ -4137,6 +4181,9 @@ export async function loadOfficialProductRegistryStatus(
       // The audit stays in the sync run. Calculator users only need the outcome.
       message: lastAttempt.status === "success" ? "" : lastAttempt.message,
     } : null,
+    ...(registryCode === "gems-products"
+      && snapshot?.source_manifest_json.includes("https://data.gov.au/data/datastore/dump/")
+      ? { sourceUpdateRequired: true } : {}),
     ...(options.includeRefreshProgress ? { refreshProgress } : {}),
   };
 }

@@ -241,6 +241,7 @@ export type CreditexOfficialProductRegistryStatus = {
     checkedAt: string;
     message: string;
   } | null;
+  sourceUpdateRequired?: boolean;
   refreshProgress?: {
     phase: "queued" | "acquisition" | "supplements" | "products" | "activate" | "cleanup";
     stagedRecordCount: number;

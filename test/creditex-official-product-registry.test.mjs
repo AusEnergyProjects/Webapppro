@@ -23,6 +23,7 @@ import {
   CREDITEX_AUTOMATIC_PRODUCT_REGISTRIES,
   CREDITEX_CER_CEC_PRODUCT_REGISTRY,
   CREDITEX_CONTROLLED_MANUAL_PRODUCT_REGISTRIES,
+  CREDITEX_GEMS_PRODUCT_REGISTRY,
   CREDITEX_VEU_PRODUCT_REGISTRY,
 } from "../src/lib/creditex-official-product-registry-definitions.ts";
 import {
@@ -32,7 +33,7 @@ import {
   CREDITEX_VEU_DURABLE_ACQUISITION_MAX_CURRENT_SCALE_QUANTA,
 } from "../src/lib/creditex-veu-product-sources.ts";
 import { parseOfficialProductSource } from "../src/lib/creditex-official-product-parsers.ts";
-import { ARCHIVED_GEMS_PRODUCT_SOURCES } from "../src/lib/creditex-official-product-sources.ts";
+import { ARCHIVED_GEMS_PRODUCT_SOURCES, GEMS_PRODUCT_SOURCES } from "../src/lib/creditex-official-product-sources.ts";
 import { CREDITEX_TESSA_PRODUCT_MINIMUM_RECORDS } from "../src/lib/creditex-tessa-product-parser.ts";
 import { creditexAutomaticProductRegistryStreamingBudget } from "../src/lib/creditex-product-registry-maintenance.ts";
 
@@ -2728,6 +2729,70 @@ test("a non-boundary legacy replay cannot bootstrap over the prior current snaps
     .get(harness.registryCode).count, 1);
 });
 
+test("automatic GEMS publishes only reconciled files and enforces market evidence for all eleven categories", async t => {
+  const { database, d1, artifactStore } = fixture();
+  t.after(() => database.close());
+  const prefixes = ["AAC", "AHW", "AGW", "ACC", "ARF", "ATV", "ACD", "APP", "AEM", "ARC", "ACH"];
+  const files = new Map();
+  const registry = CREDITEX_GEMS_PRODUCT_REGISTRY;
+  registry.sources.forEach((source, index) => {
+    const schema = GEMS_PRODUCT_SOURCES.find(s => s.sourceKey === source.sourceKey);
+    const [registration, brand, model] = schema.identityFields;
+    const market = schema.expectedFields.find(field => /^(Sold_in|SoldIn|Available)$/.test(field));
+    const code = prefixes[index].slice(1);
+    const rows = [
+      ["A", "", "1234"], ["A", "", "123456789"], ["Z", "Australia", "1235"],
+      ["A", "New Zealand", "1236"], ["Z", "", "1237"], ["N", "", "123456788"],
+      ["A", "", "1238"], ["A", "", "BROKEN"],
+    ].map(([country, sold, suffix], i) => {
+      const row = {
+        [registration]: country + code + suffix, [brand]: "Example", [model]: "Unit" + i,
+        [market]: sold, SubmitStatus: "Approved", "Effective date": "2026-01-01",
+        [schema.eligibleToField]: i === 6 ? "2026-12-17" : "2026-12-18",
+      };
+      return schema.expectedFields.map(name => row[name] || "").join(",");
+    });
+    const extra = Array.from({ length: schema.minimumRecords - rows.length }, (_, i) =>
+      rows[4].replace("Unit4", "NZ" + i));
+    files.set(source.url, [schema.expectedFields.join(","), ...rows, ...extra].join("\n"));
+  });
+  const now = new Date("2026-12-18T00:00:00Z");
+  const run = () => syncOfficialProductRegistry(d1, registry, {
+    now, automaticGemsStep: true, artifactStore,
+    fetchImpl: async url => new Response(files.get(url), { headers: { "content-type": "text/csv" } }),
+  });
+  assert.equal((await run()).stagedRecordCount, 0);
+  let total = 0;
+  assert.equal(registry.sources.length, 11);
+  for (const source of registry.sources) {
+    total += source.minimumRecords;
+    assert.equal((await run()).stagedRecordCount, total);
+    const status = await loadOfficialProductRegistryStatus(d1, "gems-products", { now, includeRefreshProgress: true });
+    assert.equal(status.snapshotId, null);
+    assert.equal(status.refreshProgress.stagedRecordCount, total);
+  }
+  assert.equal((await run()).changed, true);
+  const installationDate = "2026-12-18";
+  const selectedProductIds = {};
+  for (const { productKind } of registry.sources) {
+    const result = await searchOfficialProducts(d1, { installationDate, productKind, brand: "Example" }, { now });
+    assert.deepEqual(result.products.map(p => p.model), ["Unit0", "Unit1", "Unit2"], productKind);
+    assert.equal(result.facets.models.length, 3);
+    assert.equal(result.products[0].attributes.sourceSoldIn, null);
+    assert.equal(result.products[0].attributes.gemsAustralianMarketBasis, "registration");
+    selectedProductIds[productKind] = result.products[0].id;
+    const rejected = database.prepare("SELECT source_key, source_record_key FROM compliance_official_products WHERE product_kind=? AND model='Unit3'").get(productKind);
+    await assert.rejects(validateOfficialProductSelections(d1, {
+      installationDate, requiredKinds: [productKind],
+      selectedProductIds: { [productKind]: stableProductId(rejected.source_key, rejected.source_record_key) },
+    }, { now }), { code: "OFFICIAL_PRODUCT_NOT_ELIGIBLE" });
+  }
+  const verified = await validateOfficialProductSelections(d1, {
+    installationDate, requiredKinds: Object.keys(selectedProductIds), selectedProductIds,
+  }, { now });
+  assert.equal(verified.selections.length, 11);
+});
+
 test("signed GEMS steps keep one baseline, reviewer and manifest until the final atomic publication", async t => {
   const { database, d1, artifactStore } = fixture();
   t.after(() => database.close());
@@ -2755,6 +2820,10 @@ test("signed GEMS steps keep one baseline, reviewer and manifest until the final
   const first = await run("start");
   assert.equal(first.stagedRecordCount, 0);
   const token = first.gemsReviewStep;
+  await assert.rejects(syncOfficialProductRegistry(d1, registry, {
+    automaticGemsStep: true, artifactStore, now,
+  }), { code: "OFFICIAL_PRODUCT_REFRESH_IN_PROGRESS" });
+  await assert.rejects(run(token, { automaticGemsStep: true }), /Invalid automatic GEMS refresh/);
   assert.match(token, /^[a-f0-9]{64}$/);
   await assert.rejects(run("invalid"), /Invalid GEMS review step/);
   await assert.rejects(run(token, { reviewedCountDecrease: { ...approval, reviewedByUid: "other" } }), /review changed/);
@@ -2774,7 +2843,11 @@ test("signed GEMS steps keep one baseline, reviewer and manifest until the final
     assert.equal(result.complete, false);
     assert.equal(await active(), baseline.snapshotId);
   }
+  database.prepare(`INSERT INTO compliance_official_product_refresh_requests
+    (registry_code, requested_at, not_before, updated_at) VALUES ('gems-products', ?, ?, ?)`)
+    .run(now.toISOString(), now.toISOString(), now.toISOString());
   const done = await run(start.gemsReviewStep);
+  assert.equal(database.prepare("SELECT count(*) n FROM compliance_official_product_refresh_requests").get().n, 0);
   assert.equal(done.reviewedCountDecrease, true);
   assert.equal(await active(), start.snapshotId);
   await assert.rejects(run(start.gemsReviewStep), /expired/);
