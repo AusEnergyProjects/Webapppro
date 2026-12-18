@@ -236,7 +236,15 @@ export function FieldOfficialAssessmentWizard({ workOrderId, recordId, online, o
     if (!original.exists || original.size < 5 || original.size > maximumMb * 1024 * 1024) throw new Error(`Choose an evidence file under ${maximumMb} MB.`);
     if (service === 'safety' && record && (record.evidence.length >= 24 || record.evidence.reduce((sum, item) => sum + item.size, 0) + original.size > 12 * 1024 * 1024)) throw new Error('Keep evidence within 24 files and 12 MB in total so it can be attached to the email.');
     const kept = new File(Paths.document, `${service}-${Crypto.randomUUID()}-${name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-100)}`);
-    original.copy(kept); const item = { fieldKey: field.key, uri: kept.uri, name };
+    try {
+      await original.copy(kept);
+      if (!kept.exists || kept.size !== original.size) throw new Error('The file could not be copied completely. Choose it again.');
+    } catch (error) {
+      if (kept.exists) kept.delete();
+      throw error;
+    }
+    if (!current.current.alive) { kept.delete(); return; }
+    const item = { fieldKey: field.key, uri: kept.uri, name };
     setPending(item); await upload(item);
   }
   async function retainPhoto(field: ExpandedActivityField, uri: string, name: string) {
@@ -253,6 +261,9 @@ export function FieldOfficialAssessmentWizard({ workOrderId, recordId, online, o
       const permission = await ImagePicker.requestCameraPermissionsAsync();
       if (!permission.granted) throw new Error('Allow camera access in your phone settings to take evidence photos.');
       const result = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 1, allowsEditing: false, exif: true, cameraType: ImagePicker.CameraType.back });
+      if (!result.canceled && result.assets[0]) await retainPhoto(field, result.assets[0].uri, result.assets[0].fileName || 'Assessment-photo.jpg');
+    } else if (service === 'safety' && field.type === 'photo') {
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: false, allowsMultipleSelection: false, quality: 1, exif: true });
       if (!result.canceled && result.assets[0]) await retainPhoto(field, result.assets[0].uri, result.assets[0].fileName || 'Assessment-photo.jpg');
     } else {
       const result = await DocumentPicker.getDocumentAsync({ type: field.type === 'photo' ? ['image/jpeg', 'image/png'] : service === 'safety' ? ['application/pdf'] : ['application/pdf', 'image/jpeg', 'image/png'], copyToCacheDirectory: true, multiple: false });

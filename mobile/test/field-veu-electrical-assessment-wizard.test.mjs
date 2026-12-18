@@ -49,7 +49,13 @@ function harness({ record = fixture(), canManage = true, online = true, adapter 
     constructor(...parts) { const uri = parts.join('/'); const bytes = state.files.get(uri) || new Uint8Array([0xff, 0xd8, 0xff, 1, 2, 3]);
       super([bytes], { type: uri.endsWith('.pdf') ? 'application/pdf' : 'image/jpeg' }); this.uri = uri; this.name = parts.at(-1); }
     get exists() { return state.files.has(this.uri); } get size() { return state.files.get(this.uri)?.byteLength || 6; } get contentUri() { return `content://fixture/${this.name}`; }
-    copy(target) { state.files.set(target.uri, state.files.get(this.uri)); } delete() { state.files.delete(this.uri); }
+    async copy(target) {
+      const bytes = state.files.get(this.uri);
+      state.files.set(target.uri, new Uint8Array(0));
+      if (state.copyGate) await state.copyGate;
+      state.files.set(target.uri, state.shortCopy ? bytes.slice(0, 1) : bytes);
+    }
+    delete() { state.files.delete(this.uri); }
     write(bytes) { if (state.fileWriteError) throw state.fileWriteError; state.files.set(this.uri, bytes); }
     async bytes() { return state.files.get(this.uri) || new Uint8Array([0xff, 0xd8, 0xff, 1, 2, 3]); }
   }
@@ -96,6 +102,7 @@ function harness({ record = fixture(), canManage = true, online = true, adapter 
       Directory: { pickDirectoryAsync: async () => { if (state.folderError) throw state.folderError; return { createFile: name => new LocalFile('user-selected-folder', name) }; } } },
     'expo-document-picker': { getDocumentAsync: async () => state.document || { canceled: true, assets: [] } },
     'expo-image-picker': { CameraType: { back: 'back' }, requestCameraPermissionsAsync: async () => ({ granted: state.cameraPermission !== false }),
+      launchImageLibraryAsync: async options => { state.libraryOptions = options; return state.libraryPhoto || { canceled: true, assets: [] }; },
       launchCameraAsync: async options => { state.cameraOptions = options; return state.photo || { canceled: true, assets: [] }; } },
     '@/lib/theme': { colours: {}, spacing: {}, radius: {} }, '@/lib/use-business-api': { useBusinessApi: () => api },
     '@/providers/app-provider': { useApp: () => ({ user: { localOwnerKey: 'business-test' } }) },

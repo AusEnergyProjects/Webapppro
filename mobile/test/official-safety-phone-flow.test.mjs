@@ -172,6 +172,40 @@ for (const kind of ['electrical', 'electrical_visual', 'gas']) test(`${kind} off
   assert.equal(files.state.requests.some(item => item.init.method === 'POST'), false, 'Files reopens the retained record without creating or resending it');
 });
 
+for (const source of ['camera', 'library']) test(source + ' waits for the complete native file before hashing and uploading the revised safety photo', async t => {
+  const record = filled('electrical_visual');
+  record.amendment = { sourceId: 'previous', number: 1 };
+  const h = await loaded(harness(record)); t.after(() => h.cleanup());
+  await h.section(record.form.fields.find(field => field.type === 'photo').section);
+  const bytes = new Uint8Array([255,216,255,31,41,59,26,255,217]);
+  h.state.files.set('source.jpg', bytes);
+  h.state[source === 'camera' ? 'photo' : 'libraryPhoto'] = { canceled: false, assets: [{uri: 'source.jpg', fileName:'site.jpg'}] };
+  let release;
+  h.state.copyGate = new Promise(resolve => { release = resolve; });
+  await h.press(source === 'camera' ? 'Take evidence photo' : 'Choose evidence photo');
+  assert.equal(h.state.photoPrepared, 1);
+  assert.equal(h.state.requests.some(item => item.body?.action === 'upload'), false);
+  assert.equal(h.state.files.has('prepared/photo.jpg'), true);
+  release(); await flush(); h.render();
+  if (source === 'library') assert.deepEqual(h.state.libraryOptions.mediaTypes, ['images']);
+  assert.equal(h.state.requests.filter(item => item.body?.action === 'upload').length, 1);
+  assert.equal(h.state.record.evidence[0].sha256, activityHash(bytes));
+  assert.deepEqual([...h.state.files.keys()], ['source.jpg']);
+});
+
+test('a truncated native copy is cleaned up before any upload and preserves the original', async t => {
+  const record = filled('electrical_visual');
+  const h = await loaded(harness(record)); t.after(() => h.cleanup());
+  await h.section(record.form.fields.find(field => field.type === 'photo').section);
+  h.state.shortCopy = true;
+  h.state.files.set('source.jpg', new Uint8Array([255,216,255,31,41,59,26,255,217]));
+  h.state.photo = { canceled: false, assets: [{uri: 'source.jpg', fileName:'site.jpg'}] };
+  await h.press('Take evidence photo');
+  assert.match(h.texts(), /could not be copied completely/);
+  assert.equal(h.state.requests.some(item => item.body?.action === 'upload'), false);
+  assert.deepEqual([...h.state.files.keys()], ['source.jpg']);
+});
+
 test('a revision can remove inherited evidence after confirmation, and must replace required proof before signing', async t => {
   const value = filled('electrical_visual');
   value.amendment = { sourceId: 'previous', number: 1 };
