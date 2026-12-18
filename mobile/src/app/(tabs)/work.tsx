@@ -1,3 +1,4 @@
+/// <reference types="expo/types/metro-require" />
 import { JobToolsButton } from '@/components/trade-tools';
 import { useBusinessApi } from '@/lib/use-business-api';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
@@ -102,6 +103,17 @@ function JobCard({ job, reason, onActions }: { job: FieldJob; reason?: string; o
 
 export default function WorkScreen() {
   const { jobs, sync, syncNow, refreshLocal, user } = useApp();
+  // Load the job screen code after the schedule paints. Do not mount a job,
+  // start a time entry or read any customer records before a tap.
+  const hasJobs = jobs.length > 0;
+  useEffect(() => {
+    if (!hasJobs) return;
+    const idle = requestIdleCallback(() => {
+      const screen = require.context('../job', false, /^\.\/\[id\]\.tsx$/);
+      screen('./[id].tsx');
+    });
+    return () => cancelIdleCallback(idle);
+  }, [hasJobs]);
   const [actionJob, setActionJob] = useState<FieldJob | null>(null);
   const [jobPatches, setJobPatches] = useState<Record<string, AppointmentActionResult['jobPatch']>>({});
   const [appointmentMessage, setAppointmentMessage] = useState('');

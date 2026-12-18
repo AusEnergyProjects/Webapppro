@@ -234,6 +234,16 @@ function fixture(t) {
     loseCommitOnce() { loseCommit = true; }, failProgressOnce() { failProgressRead = true; }, provider(mode) { providerMode = mode; },
     onObjectWrite(callback) { beforeObjectWrite = callback; },onObjectRead(callback){beforeObjectRead=callback;},onQuery(callback){beforeQuery=callback;} };
 }
+test('synced check buttons cannot reopen a removed form and history is still available', async t => {
+  const h = fixture(t), record = await h.service.startSafetyCheckRecord(worker, jobId, 'gas');
+  assert.deepEqual(await h.service.readSafetyCheckRecord(worker, record.id, true), record);
+  h.sqlite.prepare('INSERT INTO trade_job_form_removals VALUES (?,?,?,?,?)')
+    .run(worker.ownerUid, jobId, 'safety:' + record.id, worker.actorUid, new Date().toISOString());
+  await assert.rejects(h.service.readSafetyCheckRecord(worker, record.id, true), { code: 'SAFETY_CHECK_NOT_FOUND' });
+  assert.deepEqual(await h.service.readSafetyCheckRecord(worker, record.id), record);
+  h.sqlite.prepare('DELETE FROM trade_job_form_removals WHERE form_key=?').run('safety:' + record.id);
+  assert.deepEqual(await h.service.readSafetyCheckRecord(worker, record.id, true), record);
+});
 test('admin support reads the same saved safety answers while job scope and writes remain enforced', async t => {
   const h = fixture(t), record = await h.service.startSafetyCheckRecord(worker, jobId, 'gas');
   const support = { ...worker, actorUid: 'support-admin', memberId: '', supportWorkOrderId: jobId, canManageFieldEvidence: false };
@@ -397,6 +407,8 @@ for (const [kind, check, failed, passed] of [
     { code: 'SAFETY_CHECK_COMPLETE_LOCKED' });
 
   let draft = await service.reviseSafetyCheck(worker, first.id, first.revision);
+  await assert.rejects(service.readSafetyCheckRecord(worker, first.id, true), { code: 'SAFETY_CHECK_NOT_FOUND' });
+  assert.deepEqual(await service.readSafetyCheckRecord(worker, draft.id, true), draft);
   const base = draft.revision;
   h.loseCommitOnce();
   draft = await service.removeSafetyCheckEvidence(worker, draft.id, base, original.id, 'remove-photo');

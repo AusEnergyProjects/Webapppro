@@ -7,7 +7,11 @@ import { requestWithCreditexTokenRecovery } from '../src/lib/creditex-auth-token
 
 // Execute the actual portal request callback, including its token-recovery boundary.
 const source = fs.readFileSync(new URL('../src/components/CreditexCompliancePortal.tsx', import.meta.url), 'utf8');
-const callback = source.slice(source.indexOf('  const api = useCallback('), source.indexOf('  const downloadOfficialSource = useCallback('));
+const file = ts.createSourceFile('CreditexCompliancePortal.tsx', source, ts.ScriptTarget.ES2022);
+const portal = file.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'CreditexCompliancePortal');
+const apiStatement = portal.body.statements.find(node => ts.isVariableStatement(node)
+  && node.declarationList.declarations.some(declaration => declaration.name.getText(file) === 'api'));
+const callback = apiStatement.getText(file);
 const compiled = ts.transpileModule(callback, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 function harness(fetch, getIdToken = async () => 'test-token') {
   const timers = new Map(); let id = 0;

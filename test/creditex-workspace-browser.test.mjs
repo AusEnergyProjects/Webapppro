@@ -99,6 +99,8 @@ test("Creditex links dashboard activity counts to the matching queue without a s
     t.after(() => page.close());
     page.setDefaultTimeout(10000);
     const errors = [], queries = [];
+    const refresh = Promise.withResolvers();
+    t.after(() => refresh.resolve());
     page.on("pageerror", error => { t.diagnostic(error.message); errors.push(error.message); });
     await page.route("**/*", route => {
       const request = route.request();
@@ -108,7 +110,7 @@ test("Creditex links dashboard activity counts to the matching queue without a s
         case "/creditex/compliance": return route.fulfill({ contentType: "text/html", body: '<!doctype html><div id="app"></div>' });
         case "/tlink-icon-192.png": return route.fulfill({ path: "public/tlink-icon-192.png" });
         case "/api/creditex/session": return ok({ member });
-        case "/api/creditex/job-audit": return ok({ dashboard });
+        case "/api/creditex/job-audit": return ok({ dashboard: queries.length ? dashboard : { ...dashboard, awaitingAudit: 0 } });
         case "/api/creditex/notifications": return ok({ items: [], unreadCount: 0 });
         case "/api/tlink/portals": return ok({ portals: ["trade", "admin", "creditex", "council"].map(id => ({ id, available: id === "creditex", status: id === "creditex" ? "ready" : "no_access" })) });
         case "/api/portal-profile-avatar": return ok({ memberId: "local", revision: "" });
@@ -116,6 +118,7 @@ test("Creditex links dashboard activity counts to the matching queue without a s
         case "/api/creditex/job-intents": {
           const audit = searchParams.get("audit");
           queries.push(audit);
+          if (queries.length === 1) return refresh.promise.then(() => ok({ items: [job], total: 1, page: 1, totalPages: 1 }));
           return ok({ items: [{ ...job, auditCompleted: audit === "completed" }], total: 1, page: 1, totalPages: 1 });
         }
         default: errors.push("Unexpected request " + pathname); return route.abort();
@@ -144,9 +147,27 @@ test("Creditex links dashboard activity counts to the matching queue without a s
       await checkLayout(page, width + "-" + mode + "-home", page.getByText(label, { exact: true }));
       await checkWorkspaceBar(page, width + "-" + mode);
       await page.evaluate(() => { window.debounces = 0; });
+      if (mode === "day") await page.evaluate(() => {
+        const watch = () => {
+          const jobs = document.getElementById("creditex-panel-cases");
+          if (jobs?.innerText.includes("Checking for updates")) performance.mark("emptyPreview");
+          else requestAnimationFrame(watch);
+        };
+        document.addEventListener("click", () => requestAnimationFrame(watch), { capture: true, once: true });
+      });
       await page.getByRole("button", { name: new RegExp(label) }).click();
+      if (mode === "day") {
+        // Hold the live response until the verified zero is actually visible.
+        await page.getByText("No matching jobs", { exact: true }).waitFor();
+        assert.equal(await page.getByText(/0 matching records · Checking for updates/).count(), 1);
+        await page.waitForFunction(() => performance.getEntriesByName("emptyPreview").length);
+        const elapsed = await page.evaluate(() => Math.round(performance.measure("firstEmpty", "navigate", "emptyPreview").duration));
+        t.diagnostic("Local fixture, click to first empty preview frame before response " + elapsed + "ms");
+        refresh.resolve();
+      }
       const openJob = page.getByRole("button", { name: "Open job " + job.jobNumber });
       await openJob.waitFor();
+      assert.equal(await page.getByText("No matching jobs", { exact: true }).count(), 0);
       const { elapsed, top } = await openJob.evaluate(button => {
         const request = performance.getEntriesByType("resource").findLast(entry => entry.name.includes("/api/creditex/job-intents?"));
         const click = performance.getEntriesByName("navigate").at(-1);

@@ -76,8 +76,11 @@ test("the mobile sync contract is authenticated, assignment scoped and cursor bo
   assert.match(syncRoute, /requireRegisteredMobileDevice/);
   assert.match(syncRoute, /MOBILE_CONTRACT_VERSION/);
   const getHandler = syncRoute.slice(syncRoute.indexOf("export async function GET"), syncRoute.indexOf("function actionReceiptStatement"));
-  assert.ok(getHandler.indexOf("const next = await highWater(access)") < getHandler.indexOf("const jobs = await accessibleJobs(access)"));
-  assert.ok(getHandler.indexOf("FROM trade_team_sync_changes WHERE") < getHandler.lastIndexOf("const jobs = await accessibleJobs(access)"));
+  const highWaterRead = getHandler.indexOf("const next = await highWater(access)");
+  const changeRead = getHandler.indexOf("FROM trade_team_sync_changes WHERE");
+  const jobRead = "await accessibleJobs(access, includeSafetyPreview)";
+  assert.ok(highWaterRead >= 0 && highWaterRead < getHandler.indexOf(jobRead));
+  assert.ok(changeRead > getHandler.indexOf(jobRead) && changeRead < getHandler.lastIndexOf(jobRead));
 });
 
 test("mobile payloads preserve Australian Energy Assessments customer privacy and short-lived direct addresses", () => {

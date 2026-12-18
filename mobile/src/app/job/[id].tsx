@@ -27,7 +27,7 @@ import { FieldCommercialWorkspace } from '@/components/field-commercial-workspac
 import { FieldFormLibrary } from '@/components/field-form-library';
 import { FieldVeuElectricalAssessmentPicker, type FieldElectricalAssessmentState } from '@/components/field-veu-electrical-assessment-picker';
 import { FieldVeuElectricalAssessmentWizard } from '@/components/FieldVeuElectricalAssessmentWizard';
-import { FieldSafetyCheckPicker, type FieldSafetyCheckState } from '@/components/FieldSafetyCheckPicker';
+import { FieldSafetyCheckPicker, SafetyCheckPreviewButtons, syncedSafetyChecks, type FieldSafetyCheckState } from '@/components/FieldSafetyCheckPicker';
 import { FieldSafetyCheckWizard } from '@/components/FieldSafetyCheckWizard';
 import { FieldSwmsFiles, FieldSwmsForm, type SwmsPayload } from '@/components/field-swms-form';
 import { RentalInspectionWorkflow } from '@/components/rental-inspection-workflow';
@@ -319,6 +319,7 @@ export default function JobScreen() {
   const { id, openCommercial } = useLocalSearchParams<{ id: string; openCommercial?: string }>();
   useJobTimeTracking(String(id || ''));
   const {
+    user,
     findJob,
     saveAction,
     saveActionInBackground,
@@ -1407,12 +1408,14 @@ export default function JobScreen() {
   const completionLabel = job.collaborativeJob && (job.remainingActiveVisits || 0) > 1 ? 'Complete visit' : 'Complete job';
   const syncLabel = !sync.online ? 'Offline' : sync.conflicts ? 'Action required' : sync.running || sync.queuedActions || sync.queuedUploads ? 'Syncing' : 'Saved';
   const creditexManual = job.fieldLane === 'creditex_manual';
+  const checkingForms = !creditexManual && sync.online && !jobForms.index && !jobForms.error;
+  const checkButtons = checkingForms ? syncedSafetyChecks(sync.safetyPreview, user?.localOwnerKey, job.id) : [];
   const syntheticManual = job.recordMode === 'synthetic_test' && creditexManual;
   if (!creditexManual && electricalAssessmentId) return <Screen scroll={false} style={{ padding: 0 }}><FieldVeuElectricalAssessmentWizard key={`${job.id}:${electricalAssessmentId}`} workOrderId={job.id} recordId={electricalAssessmentId} online={sync.online} onReturnToJob={() => { setElectricalAssessmentId(null); void load(); }} onChanged={async () => { await syncNow(); await load(); }} /></Screen>;
   const safetyEntry = safetyCheckId && jobForms.index?.forms.find(item => item.key === 'safety:' + safetyCheckId);
   const mayReviseCheck = !['cancelled', 'imported'].includes(job.stage)
     && !(safetyEntry && (safetyEntry.removed || safetyEntry.status === 'Previous report'));
-  if (!creditexManual && safetyCheckId) return <Screen scroll={false} style={{ padding: 0 }}><FieldSafetyCheckWizard key={`${job.id}:${safetyCheckId}`} workOrderId={job.id} recordId={safetyCheckId} onRevision={mayReviseCheck ? setSafetyCheckId : undefined} online={sync.online} onReturnToJob={() => { setSafetyCheckId(null); void load(); }} onChanged={async () => { await syncNow(); await load(); }} /></Screen>;
+  if (!creditexManual && safetyCheckId) return <Screen scroll={false} style={{ padding: 0 }}><FieldSafetyCheckWizard key={`${job.id}:${safetyCheckId}`} workOrderId={job.id} recordId={safetyCheckId} requireAttached={!activeFormId} onRevision={mayReviseCheck ? setSafetyCheckId : undefined} online={sync.online} onReturnToJob={() => { setSafetyCheckId(null); void load(); }} onChanged={async () => { await syncNow(); await load(); }} /></Screen>;
   if (!creditexManual && complianceIntents.some((intent) => intent.id === activeFormId)) return <Screen scroll={false} style={{ padding: 0 }}><ActivityFieldFormWizard key={activeFormId} workOrderId={job.id} intentId={activeFormId!} variantId={complianceIntents.find((intent) => intent.id === activeFormId)?.variantId || ''} online={sync.online} onReturnToJob={() => { setActiveFormId(null); void load(); }} onChanged={async () => { await syncNow(); await load(); }} /></Screen>;
   const versionLabels = new Map(jobForms.index?.forms.map(item => [item.key, ` · V${item.versionNumber ?? item.amendmentNumber + 1}`]));
   const rentalVersion = jobForms.index?.forms.find(item => item.key.startsWith('rental:'))?.versionNumber;
@@ -1440,6 +1443,17 @@ export default function JobScreen() {
   }
   if (selectedBusinessForm) return <Screen><JobFieldForm key={selectedBusinessForm.id} form={selectedBusinessForm} workOrderId={job.id} busy={busy === 'form:' + selectedBusinessForm.id} onSave={saveForm} onReturnToJob={() => setActiveFormId(null)} /></Screen>;
   if (job.rentalInspection && activeFormId === 'rental') return <Screen scroll={false} style={{ padding: 0 }}><RentalInspectionWorkflow workOrderId={job.id} summary={job.rentalInspection} online={sync.online} onReturnToJob={() => { setActiveFormId(null); void load(false); }} onChanged={async () => { await load(false); await syncNow(); await load(false); }} /></Screen>;
+  const formsFirst = Boolean(job.rentalInspection || fieldForms.length || complianceIntents.length
+    || checkButtons.length || jobForms.index?.forms.some(item => !item.removed && item.key.startsWith('safety:')));
+  const jobActions = !activeFormId ? <View style={styles.card}>
+        <Text style={styles.cardTitle}>Job actions</Text>
+        {!job.protectedJob && (job.customerPhone || job.serviceAddress) ? <View style={styles.row}>{job.customerPhone ? <><Pressable accessibilityRole="link" onPress={() => void Linking.openURL(`tel:${job.customerPhone.replace(/[^+\d]/g, '')}`)} style={[styles.contactAction, styles.flex]}><Text style={styles.contactActionText}>Call</Text></Pressable><Pressable accessibilityRole="link" onPress={() => void Linking.openURL(`sms:${job.customerPhone.replace(/[^+\d]/g, '')}`)} style={[styles.contactAction, styles.flex]}><Text style={styles.contactActionText}>Text</Text></Pressable></> : null}{job.serviceAddress ? <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(job.serviceAddress)}`)} style={[styles.contactAction, styles.flex]}><Text style={styles.contactActionText}>Directions</Text></Pressable> : null}</View> : null}
+        {!creditexManual ? <JobToolsButton job={job} /> : null}
+        <FieldButton variant="secondary" onPress={() => setActiveFormId('files')}>Files</FieldButton>
+        {!syntheticManual ? <FieldButton variant="secondary" disabled={Boolean(busy)} loading={busy === 'document:general'} onPress={() => void chooseDocument()}>Upload file</FieldButton> : null}
+        {!syntheticManual && !complianceCases.length ? <FieldButton variant="secondary" disabled={Boolean(busy)} loading={busy === 'photo:general'} onPress={() => void capturePhoto()}>Take photo</FieldButton> : null}
+        {job.description ? <Text style={styles.body}>{job.description}</Text> : null}
+      </View> : null;
   return (
     <Screen scrollKey={activeFormId || 'overview'}>
       <View style={styles.hero}>
@@ -1457,21 +1471,12 @@ export default function JobScreen() {
         <View style={styles.flex}><Text style={styles.cardTitle}>{syntheticManual ? 'Compliance test' : 'Protected job'}</Text><Text style={styles.body}>{syntheticManual ? 'Use only the supplied test alias and synthetic postcode. This lane cannot create certificates, registry submissions, trades or settlements.' : 'Contact the customer through Australian Energy Assessments. Their contact details and street address are private.'}</Text></View>
       </View> : null}
 
-      {!activeFormId ? <View style={styles.card}>
-        <Text style={styles.cardTitle}>Job actions</Text>
-        {!job.protectedJob && (job.customerPhone || job.serviceAddress) ? <View style={styles.row}>{job.customerPhone ? <><Pressable accessibilityRole="link" onPress={() => void Linking.openURL(`tel:${job.customerPhone.replace(/[^+\d]/g, '')}`)} style={[styles.contactAction, styles.flex]}><Text style={styles.contactActionText}>Call</Text></Pressable><Pressable accessibilityRole="link" onPress={() => void Linking.openURL(`sms:${job.customerPhone.replace(/[^+\d]/g, '')}`)} style={[styles.contactAction, styles.flex]}><Text style={styles.contactActionText}>Text</Text></Pressable></> : null}{job.serviceAddress ? <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(job.serviceAddress)}`)} style={[styles.contactAction, styles.flex]}><Text style={styles.contactActionText}>Directions</Text></Pressable> : null}</View> : null}
-        {!creditexManual ? <JobToolsButton job={job} /> : null}
-        <FieldButton variant="secondary" onPress={() => setActiveFormId('files')}>Files</FieldButton>
-        {!syntheticManual ? <FieldButton variant="secondary" disabled={Boolean(busy)} loading={busy === 'document:general'} onPress={() => void chooseDocument()}>Upload file</FieldButton> : null}
-        {!syntheticManual && !complianceCases.length ? <FieldButton variant="secondary" disabled={Boolean(busy)} loading={busy === 'photo:general'} onPress={() => void capturePhoto()}>Take photo</FieldButton> : null}
-        {job.description ? <Text style={styles.body}>{job.description}</Text> : null}
-      </View> : null}
-
-      {!creditexManual ? <FieldCommercialWorkspace workOrderId={job.id} selected={activeFormId} onSelect={setActiveFormId} online={sync.online} protectedJob={job.protectedJob} /> : null}
+      {!formsFirst ? jobActions : null}
 
       {!activeFormId ? <View style={styles.card}>
         <Text style={styles.cardTitle}>Forms</Text>
-        {!creditexManual && sync.online && !jobForms.index && !jobForms.error ? <Text style={styles.meta}>Loading forms…</Text> : null}
+        {checkButtons.length > 0 ? <SafetyCheckPreviewButtons records={checkButtons} onOpen={setSafetyCheckId} />
+          : checkingForms ? <Text style={styles.meta}>Loading forms…</Text> : null}
         {!creditexManual && jobForms.index ? <FieldVeuElectricalAssessmentPicker key={job.id} workOrderId={job.id} online={sync.online} mode="attached" index={jobForms.index} onStateChange={setElectricalAssessmentState} onOpen={setElectricalAssessmentId} onChanged={async () => { await syncNow(); await load(); }} /> : null}
         {!creditexManual && jobForms.index ? <FieldSafetyCheckPicker key={`safety:${job.id}`} workOrderId={job.id} online={sync.online} mode="attached" index={jobForms.index} onStateChange={setSafetyCheckState} onOpen={setSafetyCheckId} onChanged={async () => { await syncNow(); await load(); }} /> : null}
         {activityLoadError ? <Text style={styles.meta}>{activityLoadError}</Text> : null}
@@ -1497,6 +1502,9 @@ export default function JobScreen() {
         {!creditexManual && sync.online && !['imported','cancelled'].includes(job.stage) ?
           <JobFormManagement forms={jobForms} /> : null}
       </View> : null}
+
+      {formsFirst ? jobActions : null}
+      {!creditexManual ? <FieldCommercialWorkspace workOrderId={job.id} selected={activeFormId} onSelect={setActiveFormId} online={sync.online} protectedJob={job.protectedJob} /> : null}
 
       {complianceIntents.some((intent) => intent.id === activeFormId) ? <View style={styles.card}>
         {complianceIntents.filter((intent) => intent.id === activeFormId).map((intent, index) => {

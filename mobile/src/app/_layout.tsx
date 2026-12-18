@@ -2,6 +2,7 @@ import '@/lib/background';
 import '@/lib/notifications';
 
 import { Stack } from 'expo-router';
+import { Platform } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 
 import { DashboardAppUpdate } from '@/components/dashboard-app-update';
@@ -31,7 +32,7 @@ function AppNavigation() {
         <Stack.Screen name="index" options={{ headerShown: false }} />
         <Stack.Protected guard={access.status === 'approved'}>
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-          <Stack.Screen name="job/[id]" options={{ title: 'Job details', headerBackTitle: 'Work' }} />
+          <Stack.Screen name="job/[id]" options={{ title: 'Job details', headerBackTitle: 'Work', animation: Platform.OS === 'android' ? 'none' : 'default' }} />
           <Stack.Screen name="new-job" options={{ title: 'New field job', headerBackTitle: 'Schedule' }} />
           <Stack.Screen name="new-commercial" options={{ title: 'Quote or invoice', headerBackTitle: 'Work' }} />
           <Stack.Screen name="expenses" options={{ title: 'Expenses & mileage', headerBackTitle: 'Schedule' }} />

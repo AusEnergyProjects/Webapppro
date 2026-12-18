@@ -43,7 +43,7 @@ export async function GET(request: Request) {
     if (id) {
       if (query.get("view") === "pdf") return bytesResponse(await readSafetyCheckPdf(access, id));
       if (query.get("view") === "evidence") return bytesResponse(await readSafetyCheckEvidence(access, id, string(query.get("evidenceId"))));
-      return adminJson({ ok: true, record: await safetyCheckPresentation(access, await readSafetyCheckRecord(access, id)), canManage: access.canManageFieldEvidence });
+      return adminJson({ ok: true, record: await safetyCheckPresentation(access, await readSafetyCheckRecord(access, id, query.get("view") === "attached")), canManage: access.canManageFieldEvidence });
     }
     return adminJson({ ok: true, records: await listSafetyCheckRecords(access, string(query.get("workOrderId"))), canManage: access.canManageFieldEvidence });
   } catch (error) { return failure(error); }

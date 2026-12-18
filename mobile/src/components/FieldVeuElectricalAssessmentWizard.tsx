@@ -40,7 +40,8 @@ export function FieldVeuElectricalAssessmentWizard(props: WizardProps) {
   return <FieldOfficialAssessmentWizard {...props} service="piesa" />;
 }
 
-export function FieldOfficialAssessmentWizard({ workOrderId, recordId, online, onReturnToJob, onChanged, service, onRevision }: WizardProps & {
+export function FieldOfficialAssessmentWizard({ workOrderId, recordId, online, onReturnToJob, onChanged, service, onRevision, requireAttached }: WizardProps & {
+  requireAttached?: boolean;
   service: 'piesa' | 'safety';
   onRevision?: (recordId: string) => void;
 }) {
@@ -117,10 +118,11 @@ export function FieldOfficialAssessmentWizard({ workOrderId, recordId, online, o
   }, [recordId, workOrderId, service]);
   const refresh = useCallback(async (signal?: AbortSignal) => {
     if (!online) throw new Error('Connect to load and complete this assessment.');
-    const result = await apiRequest<Result>(`${endpoint}?recordId=${encodeURIComponent(recordId)}`, { signal });
+    const view = service === 'safety' && requireAttached ? '&view=attached' : '';
+    const result = await apiRequest<Result>(`${endpoint}?recordId=${encodeURIComponent(recordId)}${view}`, { signal });
     if (signal?.aborted || !current.current.alive) return;
     adopt(result.record, false, result.canManage === true); setCanManage(result.canManage === true);
-  }, [online, apiRequest, recordId, adopt, endpoint]);
+  }, [online, apiRequest, recordId, adopt, endpoint, service, requireAttached]);
   useEffect(() => {
     const state = current.current; state.alive = true;
     const controller = new AbortController();

@@ -65,7 +65,16 @@ function humanField(field: string) {
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-export function CreditexPlannedIntakeQueue({ api, onDirtyChange, mode = "jobs", initialSearch = "", initialAudit, initialLoad }: { api: Api; onDirtyChange?: (dirty: boolean) => void; mode?: "jobs" | "corrections"; initialSearch?: string; initialAudit?: "awaiting" | "completed"; initialLoad?: (path: string, signal: AbortSignal) => ReturnType<Api> }) {
+type AuditStage = "awaiting" | "completed";
+export function CreditexPlannedIntakeQueue({ api, onDirtyChange, mode = "jobs", initialSearch = "", initialAudit, initialEmptyAudit, initialLoad }: {
+  api: Api;
+  onDirtyChange?: (dirty: boolean) => void;
+  mode?: "jobs" | "corrections";
+  initialSearch?: string;
+  initialAudit?: AuditStage;
+  initialEmptyAudit?: AuditStage;
+  initialLoad?: (path: string, signal: AbortSignal) => ReturnType<Api>;
+}) {
   const corrections = mode === "corrections";
   const [items, setItems] = useState<PlannedIntake[]>([]);
   const [search, setSearch] = useState(initialSearch);
@@ -104,6 +113,11 @@ export function CreditexPlannedIntakeQueue({ api, onDirtyChange, mode = "jobs", 
   if (!corrections && queueView === "bin") query.set("view", "bin");
   for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value);
   const queryKey = query.toString();
+  // A verified zero is only a preview. Never mark this query loaded or skip its request.
+  const [emptyQuery, setEmptyQuery] = useState(() =>
+    !corrections && !initialSearch && initialAudit && initialEmptyAudit === initialAudit ? queryKey : null);
+  if (emptyQuery && emptyQuery !== queryKey) setEmptyQuery(null);
+  const checkingEmpty = emptyQuery === queryKey;
   const message = queueError?.query === queryKey ? queueError.text : "";
   const hasLoaded = loadedQuery !== null;
   const updating = loading || (loadedQuery !== queryKey && !message);
@@ -148,6 +162,7 @@ export function CreditexPlannedIntakeQueue({ api, onDirtyChange, mode = "jobs", 
     } finally {
       if (requestId === requestSequence.current && !controller.signal.aborted) {
         requestController.current = null;
+        setEmptyQuery(null);
         setLoading(false);
       }
     }
@@ -290,7 +305,7 @@ export function CreditexPlannedIntakeQueue({ api, onDirtyChange, mode = "jobs", 
         closeAudit(); setQueueView(queueView === "bin" ? "active" : "bin"); setPage(1);
       }}>{queueView === "bin" ? "Back to active jobs" : "Bin"}</button>}
     </div>
-    <div className={styles.resultBar} aria-live="polite"><span>{updating ? "Updating jobs..." : message ? hasLoaded ? `${items.length} previously loaded ${items.length === 1 ? "record" : "records"} shown` : "Job count unavailable" : `${total} matching ${total === 1 ? "record" : "records"}${totalPages > 1 ? ` · Page ${page} of ${totalPages}` : ""}`}{!updating && !message && activeFilters ? ` · ${activeFilters} filters applied` : ""}</span>{(search || activeFilters || sort !== "plannedStart" || sortDirection !== "asc") && <button type="button" className={styles.detailButton} onClick={resetFilters}>Reset filters & sort</button>}</div>
+    <div className={styles.resultBar} aria-live="polite"><span>{checkingEmpty ? "0 matching records · Checking for updates..." : updating ? "Updating jobs..." : message ? hasLoaded ? `${items.length} previously loaded ${items.length === 1 ? "record" : "records"} shown` : "Job count unavailable" : `${total} matching ${total === 1 ? "record" : "records"}${totalPages > 1 ? ` · Page ${page} of ${totalPages}` : ""}`}{!updating && !message && activeFilters ? ` · ${activeFilters} filters applied` : ""}</span>{(search || activeFilters || sort !== "plannedStart" || sortDirection !== "asc") && <button type="button" className={styles.detailButton} onClick={resetFilters}>Reset filters & sort</button>}</div>
     {actionMessage && <p className={styles.tableHint} role="status">{actionMessage}</p>}
     {message && <div className={`${styles.message} ${styles.loadError}`} role="alert"><div><strong>{hasLoaded ? "Jobs could not be updated" : "Jobs could not be loaded"}</strong><p>{message}</p>{hasLoaded && <p>Showing the last loaded results. They may not match the current filters.</p>}</div><button type="button" onClick={() => void load()} disabled={updating}>Retry</button></div>}
       <div ref={tableRef} className={styles.tableWrap} aria-busy={updating} data-stale={stale || undefined} tabIndex={0} role="region" aria-label={corrections ? "Jobs requiring corrections" : "Assigned jobs"}><table>
@@ -313,7 +328,7 @@ export function CreditexPlannedIntakeQueue({ api, onDirtyChange, mode = "jobs", 
           <td data-label="Planned">{dateTime(item.plannedStart)}</td>
           <td data-label="Assigned to">{item.assigneeLabel || "Unassigned"}</td>
           <td data-label="Status"><span className={styles.status}>{statusLabel}</span>{auditDetail && <small>{auditDetail}</small>}{item.lifecycle?.detail && <small>{item.lifecycle.detail}</small>}</td>
-        </tr>; })}{!items.length && <tr><td colSpan={8}><div className={styles.empty}><strong>{updating ? "Loading jobs..." : message ? "Results unavailable for these filters" : corrections && !search && !activeFilters ? "No corrections required" : "No matching jobs"}</strong><span>{message ? "Retry or adjust the filters." : corrections && !search && !activeFilters ? "Jobs appear here when a correction is requested." : "Change the filters or reset your search."}</span></div></td></tr>}</tbody>
+        </tr>; })}{!items.length && <tr><td colSpan={8}><div className={styles.empty}><strong>{updating && !checkingEmpty ? "Loading jobs..." : message ? "Results unavailable for these filters" : corrections && !search && !activeFilters ? "No corrections required" : "No matching jobs"}</strong><span>{message ? "Retry or adjust the filters." : corrections && !search && !activeFilters ? "Jobs appear here when a correction is requested." : "Change the filters or reset your search."}</span></div></td></tr>}</tbody>
       </table></div>
     {!updating && !message && totalPages === 1 && <small className={styles.singlePage}>{PAGE_SIZE} records per page</small>}
     {!updating && !message && totalPages > 1 && <nav className={styles.pagination} aria-label="Certificate-work register pages">

@@ -12,7 +12,7 @@ function validDashboard(value: unknown): value is AuditDashboard {
   return counts.every(key => { const entry = Object.getOwnPropertyDescriptor(value, key)?.value; return typeof entry === "number" && Number.isSafeInteger(entry) && entry >= 0; });
 }
 export function CreditexHomeDashboard({ user, canManageTeam, onNavigate, onAudit, canAccess = () => true }: {
-  user: User; canManageTeam: boolean; onNavigate: (tab: Destination) => void; onAudit?: (stage: 'awaiting' | 'completed') => void; canAccess?: (tab: Destination) => boolean;
+  user: User; canManageTeam: boolean; onNavigate: (tab: Destination) => void; onAudit?: (stage: 'awaiting' | 'completed', emptyForUid?: string) => void; canAccess?: (tab: Destination) => boolean;
 }) {
   const [loaded, setLoaded] = useState<{ uid: string; dashboard: AuditDashboard } | null>(null);
   const dashboard = loaded?.uid === user.uid ? loaded.dashboard : null;
@@ -28,12 +28,17 @@ export function CreditexHomeDashboard({ user, canManageTeam, onNavigate, onAudit
         if (controller.signal.aborted) return;
         const response = await fetch("/api/creditex/job-audit?view=dashboard", { signal: controller.signal, headers: { Authorization: "Bearer " + token }, cache: "no-store" });
         const result: { ok: boolean; dashboard?: unknown; error?: string } = await response.json();
-        if (!response.ok || !result.ok || !validDashboard(result.dashboard)) throw new Error(result.error || "Your compliance workload could not be loaded.");
+        if (!response.ok || result.ok !== true || !validDashboard(result.dashboard)) throw new Error(result.error || "Your compliance workload could not be loaded.");
         if (!controller.signal.aborted) { setLoaded({ uid: user.uid, dashboard: result.dashboard }); setError(""); }
       } catch (failure) { if (!controller.signal.aborted) { setLoaded(null); setError(failure instanceof Error ? failure.message : "Your compliance workload could not be loaded."); } }
     })();
     return () => controller.abort();
   }, [user, reload, canViewJobs]);
+  function openAudit(stage: "awaiting" | "completed") {
+    if (!onAudit) return onNavigate("cases");
+    const count = stage === "awaiting" ? dashboard?.awaitingAudit : dashboard?.auditCompleted;
+    onAudit(stage, count === 0 ? user.uid : undefined);
+  }
   const metrics = [
     { key: "awaitingAudit", label: "Awaiting audit", destination: "cases", audit: "awaiting" },
     { key: "correctionsRequired", label: "Corrections required", destination: "operations" },
@@ -59,7 +64,7 @@ export function CreditexHomeDashboard({ user, canManageTeam, onNavigate, onAudit
         <header><h2>Job activities</h2><button type="button" onClick={() => { setLoaded(null); setReload(value => value + 1); }}>Refresh</button></header>
         <p role="status">{dashboard ? dashboard.total + " current job activities · " + dashboard.inProgress + " still in progress" : error ? "Workload unavailable." : "Loading current compliance workload..."}</p>
         <div className={styles.metrics}>{metrics.filter(metric => canAccess(metric.destination)).map(metric =>
-          <button type="button" key={metric.key} onClick={() => "audit" in metric && onAudit ? onAudit(metric.audit) : onNavigate(metric.destination)}>
+          <button type="button" key={metric.key} onClick={() => "audit" in metric ? openAudit(metric.audit) : onNavigate(metric.destination)}>
             <span>{metric.label}</span>
             {dashboard && <span role="meter" aria-label={metric.label} aria-valuemin={0} aria-valuemax={Math.max(dashboard.total, 1)} aria-valuenow={dashboard[metric.key]}>
               <i style={{ width: (dashboard.total ? Math.min(100, dashboard[metric.key] / dashboard.total * 100) : 0) + "%" }}/>
@@ -72,7 +77,7 @@ export function CreditexHomeDashboard({ user, canManageTeam, onNavigate, onAudit
       {shortcuts.length > 0 && <section className={styles.card}>
         <h2>Quick actions</h2>
         <div className={styles.actions}>
-          {shortcuts.map(action => <button key={action.tab} type="button" onClick={() => action.tab === "cases" && onAudit ? onAudit("awaiting") : onNavigate(action.tab)}>
+          {shortcuts.map(action => <button key={action.tab} type="button" onClick={() => action.tab === "cases" ? openAudit("awaiting") : onNavigate(action.tab)}>
             <i aria-hidden="true">{action.icon}</i><strong>{action.title}</strong>
           </button>)}
         </div>

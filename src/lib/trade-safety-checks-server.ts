@@ -129,13 +129,24 @@ async function parse(row:Row):Promise<SafetyCheckRecord> {
     form,formSha256:activityHash(form),answers,evidence,signatures,signerDefaults:{customer:value.signerDefaults.customer,technician:value.signerDefaults.technician},
     createdAt:value.createdAt,updatedAt:value.updatedAt,completedAt:value.completedAt};
 }
-async function stored(access:TeamAccess,id:string,mutate=false) {
-  const row=await getD1().prepare("SELECT * FROM trade_safety_checks WHERE id=? AND owner_uid=?").bind(identifier(id),access.ownerUid).first<Row>();
+async function stored(access:TeamAccess,id:string,requireAttached=false) {
+  // A synced button may predate a removal or a revision. Check the current attachment
+  // in the record read so opening it need not wait for the whole job's form index.
+  const attached = requireAttached ? `
+    AND NOT EXISTS (SELECT 1 FROM trade_job_form_removals r WHERE r.owner_uid=s.owner_uid
+      AND r.work_order_id=s.work_order_id AND r.form_key='safety:' || s.id)
+    AND NOT EXISTS (SELECT 1 FROM trade_safety_checks newer WHERE newer.owner_uid=s.owner_uid
+      AND newer.work_order_id=s.work_order_id AND json_extract(newer.payload,'$.amendment.sourceId')=s.id)` : "";
+  const row=await getD1().prepare(`SELECT * FROM trade_safety_checks s WHERE id=? AND owner_uid=?${attached}`)
+    .bind(identifier(id),access.ownerUid).first<Row>();
+  if(!row && requireAttached) fail("SAFETY_CHECK_NOT_FOUND","This form has changed. Return to the job and choose a current form.",404);
   if(!row) fail("SAFETY_CHECK_NOT_FOUND","This assessment was not found in your business.",404);
-  await scope(access,row.work_order_id,mutate);
+  await scope(access,row.work_order_id);
   return {row,record:await parse(row)};
 }
-export async function readSafetyCheckRecord(access:TeamAccess,id:string) {return (await stored(access,id)).record;}
+export async function readSafetyCheckRecord(access:TeamAccess,id:string,requireAttached=false) {
+  return (await stored(access,id,requireAttached)).record;
+}
 /** Internal adapter for the separately authorised, immutable customer-report capability. */
 export async function completedSafetyReportSnapshot(ownerUid:string,id:string,workOrderId:string,revision:number,pdfSha256:string) {
   const row=await getD1().prepare("SELECT * FROM trade_safety_checks WHERE id=? AND owner_uid=? AND work_order_id=? AND revision=? AND status='complete' AND pdf_sha256=?")

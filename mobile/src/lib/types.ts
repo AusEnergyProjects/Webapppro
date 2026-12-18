@@ -788,7 +788,17 @@ export type DevicePolicy = {
   updateUrl?: string;
 };
 
+export type SafetyCheckPreview = {
+  id: string;
+  workOrderId: string;
+  kind: import('../../../src/lib/job-safety-check').SafetyCheckKind;
+  recordNumber: string;
+  versionNumber: number;
+  status: 'draft' | 'complete';
+};
+
 export type SyncResponse = {
+  safetyChecks?: SafetyCheckPreview[];
   ok: boolean;
   contractVersion: number;
   bootstrap: boolean;

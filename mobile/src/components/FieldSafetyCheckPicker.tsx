@@ -15,6 +15,25 @@ const verified = (record: Check, workOrderId: string) => Boolean(record && typeo
   && record.workOrderId === workOrderId && kinds.includes(record.kind) && ['draft', 'complete'].includes(record.status)
   && typeof record.recordNumber === 'string');
 
+function attachedButton(record: Check, onOpen: (id: string) => void, disabled: boolean) {
+  return <FieldButton key={record.id} variant="secondary" disabled={disabled} onPress={() => onOpen(record.id)}>{`${title(record.kind)} · ${record.status === "complete" ? "Complete" : "Draft"}\nV${record.versionNumber ?? 1} · ${record.recordNumber}`}</FieldButton>;
+}
+
+export function syncedSafetyChecks(preview: import('@/lib/sync').SyncOutcome['safetyPreview'], ownerKey: string | undefined, jobId: string) {
+  if (!ownerKey || preview?.ownerKey !== ownerKey) return [];
+  return preview.records.filter(record => verified(record, jobId)
+    && Number.isSafeInteger(record.versionNumber) && record.versionNumber > 0);
+}
+
+export function SafetyCheckPreviewButtons({ records, onOpen }: {
+  records: Check[]; onOpen: (id: string) => void;
+}) {
+  return <View style={styles.section}>
+    {records.map(record => attachedButton(record, onOpen, false))}
+    <Text style={styles.help}>Checking for changes…</Text>
+  </View>;
+}
+
 export function FieldSafetyCheckPicker({ workOrderId, online, onChanged, onOpen, mode = 'library', onStateChange, index }: {
   index?: import("../../../src/lib/trade-job-form-summary").JobFormIndex;
   workOrderId: string; online: boolean; onChanged: () => Promise<void>; onOpen: (recordId: string) => void;
@@ -81,7 +100,7 @@ export function FieldSafetyCheckPicker({ workOrderId, online, onChanged, onOpen,
     {mode !== "attached" && <Text style={styles.title}>Official safety checks</Text>}
     {mode === 'library' ? <Text style={styles.help}>For the two-yearly electrical check, choose inspection and testing.</Text> : null}
     {loading ? <Text style={styles.help}>Loading this job&apos;s safety checks...</Text> : null}
-    {visible.map(record => mode === "attached" ? <FieldButton key={record.id} variant="secondary" disabled={!online || Boolean(busy)} onPress={() => onOpen(record.id)}>{`${title(record.kind)} · ${record.status === "complete" ? "Complete" : "Draft"}\nV${record.versionNumber ?? 1} · ${record.recordNumber}`}</FieldButton> : <View key={record.id} style={styles.section}>
+    {visible.map(record => mode === "attached" ? attachedButton(record, onOpen, !online || Boolean(busy)) : <View key={record.id} style={styles.section}>
       <Text style={styles.title}>{title(record.kind)}</Text><Text style={styles.help}>V{(record.amendment?.number ?? 0) + 1} · {record.recordNumber} · {record.status === 'complete' ? 'Completed safety check PDF' : 'Saved draft'}</Text>
       <FieldButton variant="secondary" disabled={!online || Boolean(busy)} onPress={() => onOpen(record.id)}>{`${record.status === 'complete' ? 'View completed' : 'Open'} ${title(record.kind)}`}</FieldButton>
     </View>)}

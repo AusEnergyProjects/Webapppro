@@ -800,7 +800,7 @@ async function reconcileMissingDerivedLifecycleChanges(
     .run();
 }
 
-async function accessibleJobs(access: TeamAccess) {
+async function accessibleJobs(access: TeamAccess, includeSafetyPreview: boolean) {
   const db = getD1();
   const auditOutcomeSql = tradeJobAuditOutcomeSql("w");
   const lifecycleStatusSql = tradeJobLifecycleStatusSql({
@@ -809,7 +809,7 @@ async function accessibleJobs(access: TeamAccess) {
     scheduleSql: "COALESCE(a.starts_at, w.scheduled_start, '')",
     auditOutcomeSql,
   });
-  const [jobRows, taskRows, mediaRows, formRows, intentRows, complianceRows, rentalRows] = await Promise.all([
+  const [jobRows, taskRows, mediaRows, formRows, intentRows, complianceRows, rentalRows, checkRows] = await Promise.all([
     db.prepare(`SELECT w.id, w.work_number, w.title, w.service_category, w.site_area, w.stage, w.priority,
         w.scheduled_start, w.scheduled_end, w.assignee_member_id, w.assignee_label, w.source_type,
         w.revision, w.updated_at, d.customer_source, d.description,
@@ -1041,6 +1041,24 @@ async function accessibleJobs(access: TeamAccess) {
         access.memberId,
         MAX_SYNC_COMPANION_ROWS + 1,
       ).all<Record<string, unknown>>(),
+    // Send only the current check buttons, even on a delta with no changed jobs.
+    // The form index and the individual record endpoint remain authoritative.
+    includeSafetyPreview ? db.prepare(`WITH selected AS (
+        SELECT s.id, s.work_order_id, s.kind, s.status, s.created_at,
+          json_extract(s.payload, '$.recordNumber') record_number,
+          json_extract(s.payload, '$.amendment.sourceId') parent,
+          COALESCE(json_extract(s.payload, '$.amendment.number'), 0) + 1 version
+        FROM trade_safety_checks s
+        WHERE s.owner_uid = ? AND s.work_order_id IN (${ACCESSIBLE_JOB_COHORT_SQL})
+      )
+      SELECT id, work_order_id AS workOrderId, kind, status, record_number AS recordNumber, version AS versionNumber
+      FROM selected s
+      WHERE s.id NOT IN (SELECT parent FROM selected WHERE parent IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM trade_job_form_removals r
+          WHERE r.owner_uid = ? AND r.work_order_id = s.work_order_id AND r.form_key = 'safety:' || s.id)
+      ORDER BY s.created_at, s.id LIMIT ?`)
+      .bind(access.ownerUid, access.ownerUid, access.jobScope, access.memberId, access.ownerUid, MAX_SYNC_COMPANION_ROWS + 1)
+      .all<{ workOrderId: string }>() : undefined,
   ]);
   const companionRowCount = taskRows.results.length
     + mediaRows.results.length
@@ -1067,7 +1085,7 @@ async function accessibleJobs(access: TeamAccess) {
   ) {
     throw new Error("SYNC_RESPONSE_CARDINALITY_EXCEEDED");
   }
-  return new Map(jobRows.results.map((row) => {
+  const jobs = new Map(jobRows.results.map((row) => {
     const protectedJob = row.source_type === "opportunity" || row.customer_source === "platform_private";
     const customerContext = !protectedJob
       && (row.customer_source === "trade_owned" || row.customer_source === "public_lead_released");
@@ -1341,6 +1359,9 @@ async function accessibleJobs(access: TeamAccess) {
       })(),
     }];
   }));
+  const safetyChecks = checkRows && checkRows.results.length <= MAX_SYNC_COMPANION_ROWS
+    ? checkRows.results.filter(check => jobs.has(check.workOrderId)) : undefined;
+  return { jobs, safetyChecks };
 }
 
 async function highWater(access: TeamAccess) {
@@ -1365,10 +1386,11 @@ export async function GET(request: Request) {
     const limit = Number.isInteger(requestedLimit) ? Math.max(1, Math.min(MAX_CHANGES, requestedLimit)) : 100;
     const serverTime = new Date().toISOString();
 
+    const includeSafetyPreview = url.searchParams.get("includeSafetyPreview") === "1";
     if (cursor === null) {
       const next = await highWater(access);
-      const jobs = await accessibleJobs(access);
-      return adminJson({ ok: true, contractVersion: CONTRACT_VERSION, bootstrap: true, serverTime,
+      const { jobs, safetyChecks } = await accessibleJobs(access, includeSafetyPreview);
+      return adminJson({ ok: true, contractVersion: CONTRACT_VERSION, bootstrap: true, serverTime, safetyChecks,
         nextCursor: `v1:${next}`, hasMore: false,
         device: { id: device.deviceId, name: device.deviceName, platform: device.platform },
         devicePolicy: mobileAppPolicy(device.platform),
@@ -1381,7 +1403,7 @@ export async function GET(request: Request) {
     const rows = await getD1().prepare(`SELECT sequence, entity_type, entity_id, operation, revision, changed_at
       FROM trade_team_sync_changes WHERE owner_uid = ? AND audience_member_id = ? AND sequence > ?
       ORDER BY sequence LIMIT ?`).bind(access.ownerUid, audience, cursor, limit + 1).all<Record<string, unknown>>();
-    const jobs = await accessibleJobs(access);
+    const { jobs, safetyChecks } = await accessibleJobs(access, includeSafetyPreview);
     const hasMore = rows.results.length > limit;
     const page = rows.results.slice(0, limit);
     const latest = new Map<string, Record<string, unknown>>();
@@ -1394,7 +1416,7 @@ export async function GET(request: Request) {
         operation: "upsert", revision: entity.revision, changedAt: row.changed_at, entity };
     });
     const next = page.length ? Number(page.at(-1)?.sequence || cursor) : cursor;
-    return adminJson({ ok: true, contractVersion: CONTRACT_VERSION, bootstrap: false, serverTime,
+    return adminJson({ ok: true, contractVersion: CONTRACT_VERSION, bootstrap: false, serverTime, safetyChecks,
       nextCursor: `v1:${next}`, hasMore, devicePolicy: mobileAppPolicy(device.platform), changes });
   } catch (error) { return syncError(error); }
 }

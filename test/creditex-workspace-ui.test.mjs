@@ -489,3 +489,80 @@ test('opening a workload starts with the correct server filter immediately and c
   assert.equal(new URL(h.requests.at(-1),'https://example.test').searchParams.has('audit'),false);
   assert.equal(button(tree,'Awaiting audit · Clear filter'),undefined);h.cleanup();
 });
+
+test('the portal shows an authorised dashboard zero while the matching queue loads, never on another account or ordinary navigation', () => {
+  const panel = (tree, name) => nodes(tree, n => n.type?.displayName === name)[0];
+  for (const [uid, stage] of [[user.uid, 'completed'], ['previous-user', undefined], [undefined, undefined]]) {
+    const h = portal('reviewer');
+    panel(h.render(), 'CreditexHomeDashboard').props.onAudit('completed', uid);
+    const tree = h.render(), queue = panel(tree, 'CreditexPlannedIntakeQueue');
+    assert.equal(queue.props.initialAudit, 'completed');
+    assert.equal(queue.props.initialEmptyAudit, stage);
+    assert.equal(text(tree).includes('No completed audits.'), Boolean(stage));
+    assert.equal(typeof queue.props.initialLoad, 'function');
+    button(tree, 'Home dashboard').props.onClick();
+    button(h.render(), 'Jobs').props.onClick();
+    assert.equal(panel(h.render(), 'CreditexPlannedIntakeQueue').props.initialEmptyAudit, undefined);
+    h.cleanup();
+  }
+  const denied = portal('reviewer', { session: { permissions: [] } });
+  panel(denied.render(), 'CreditexHomeDashboard').props.onAudit('awaiting', user.uid);
+  assert.equal(panel(denied.render(), 'CreditexPlannedIntakeQueue'), undefined);
+  assert.doesNotMatch(text(denied.render()), /No jobs awaiting audit/);
+  denied.cleanup();
+});
+
+test('zero is visible on first render and the live request can replace it with new jobs or an access error', async () => {
+  for (const stage of ['awaiting', 'completed']) {
+    const pending = [];
+    const props = { initialAudit: stage, initialEmptyAudit: stage,
+      initialLoad: (path, signal) => new Promise(resolve => pending.push({ path, signal, resolve })) };
+    const h = runtime('CreditexPlannedIntakeQueue', props);
+    let tree = h.render();
+    assert.match(text(tree), /0 matching records · Checking for updates/);
+    assert.match(text(tree), /No matching jobs/);
+    assert.doesNotMatch(text(tree), /Loading jobs|Updating jobs/);
+    assert.equal(pending.length, 1);
+    assert.equal(new URL(pending[0].path, 'https://example.test').searchParams.get('audit'), stage);
+    assert.equal(h.requests.length, 0);
+    props.initialEmptyAudit = undefined;
+    assert.match(text(h.render()), /No matching jobs/);
+    pending[0].resolve(stage === 'awaiting' ? { ok: true, items: jobs, total: 2 } : { ok: false, error: 'Access changed.' });
+    await flush();
+    tree = h.render();
+    assert.doesNotMatch(text(tree), /0 matching records|Checking for updates|No matching jobs|previously loaded/);
+    if (stage === 'awaiting') {
+      assert.match(text(tree), /JOB-1/);
+      assert.match(text(tree), /2 matching records/);
+    } else {
+      assert.match(text(tree), /Access changed/);
+      assert.match(text(tree), /Job count unavailable/);
+      button(tree, 'Retry').props.onClick();
+      assert.match(text(h.render()), /Loading jobs/);
+      assert.equal(h.requests.length, 1);
+      await flush();
+    }
+    h.cleanup();
+  }
+});
+
+test('a dashboard zero never covers filtered jobs, other stages, corrections or a later request', async () => {
+  const props = { initialAudit: 'awaiting', initialEmptyAudit: 'awaiting' };
+  for (const other of [{ initialAudit: 'completed' }, { initialSearch: 'Alex' }, { mode: 'corrections' }]) {
+    const h = runtime('CreditexPlannedIntakeQueue', { ...props, ...other });
+    assert.match(text(h.render()), /Loading jobs/);
+    h.cleanup();
+  }
+  let pending;
+  const h = runtime('CreditexPlannedIntakeQueue', props, { api: (path, init) =>
+    new Promise(resolve => { pending = { resolve, signal: init.signal }; }) });
+  const tree = h.render();
+  button(tree, 'Bin').props.onClick();
+  assert.match(text(h.render()), /Loading jobs/);
+  assert.equal(pending.signal.aborted, true);
+  pending.resolve({ ok: true, items: jobs, total: 2 });
+  await flush();
+  button(h.render(), 'Back to active jobs').props.onClick();
+  assert.doesNotMatch(text(h.render()), /Checking for updates|No matching jobs|JOB-1/);
+  h.cleanup();
+});

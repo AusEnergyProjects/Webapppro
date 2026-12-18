@@ -156,3 +156,30 @@ test("Home counts open their exact job worklist without duplicate status labels"
   assert.deepEqual(stages,["awaiting","completed"]);
   h.cleanup();
 });
+
+test("only explicit current-user zero counts give the matching audit list an empty preview", async () => {
+  const h = harness(), visits = [];
+  h.props.onAudit = (stage, emptyForUid) => visits.push([stage, emptyForUid]);
+  const open = (tree, label) => { button(tree, label).props.onClick(); return visits.at(-1); };
+  let tree = h.render();
+  assert.deepEqual(open(tree, "Awaiting audit"), ["awaiting", undefined]);
+  await flush();
+  h.requests[0].respond({ ok: true, dashboard: dashboard({ awaitingAudit: 0 }) });
+  tree = await h.settle();
+  assert.deepEqual(open(tree, "Awaiting audit"), ["awaiting", "member-1"]);
+  assert.deepEqual(open(tree, "✓ Audit a job"), ["awaiting", "member-1"]);
+  assert.deepEqual(open(tree, "Audits completed"), ["completed", undefined]);
+  h.props.user = member("member-2");
+  assert.deepEqual(open(h.render(), "Awaiting audit"), ["awaiting", undefined]);
+  await flush();
+  h.requests[1].respond({ ok: true, dashboard: dashboard({ auditCompleted: 0 }) });
+  tree = await h.settle();
+  assert.deepEqual(open(tree, "Audits completed"), ["completed", "member-2"]);
+  assert.deepEqual(open(tree, "✓ Audit a job"), ["awaiting", undefined]);
+  button(tree, "Refresh").props.onClick();
+  assert.deepEqual(open(h.render(), "Audits completed"), ["completed", undefined]);
+  await flush();
+  h.requests[2].respond({ ok: false, error: "Access changed." }, 403);
+  assert.deepEqual(open(await h.settle(), "Audits completed"), ["completed", undefined]);
+  h.cleanup();
+});

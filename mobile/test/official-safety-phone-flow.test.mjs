@@ -96,6 +96,33 @@ async function signActualInk(h) {
   assert.equal(request.strokes[0].points.length, 4);
 }
 
+test('synced safety buttons open directly with the current-attachment guard, leaving history readable', async t => {
+  const value = record('gas');
+  for (const requireAttached of [true, false]) {
+    const h = harness(value);
+    t.after(() => h.cleanup());
+    h.state.props.requireAttached = requireAttached;
+    await loaded(h);
+    assert.deepEqual(h.state.requests.map(r => r.path), [
+      '/api/trade-safety-checks?recordId=' + encodeURIComponent(value.id) + (requireAttached ? '&view=attached' : ''),
+    ]);
+    assert.ok(h.texts().includes(value.form.title));
+  }
+});
+
+test('preview buttons are scoped to this business and job, with no persisted actions or approval data', () => {
+  const exports = {};
+  Function('require', 'exports', compile(read('../src/components/FieldSafetyCheckPicker.tsx')))(
+    id => id === 'react-native' ? { StyleSheet: { create: value => value } }
+      : id === '@/lib/theme' ? { colours: {}, spacing: {} } : {}, exports);
+  const check = { id: 'one', kind: 'gas', status: 'draft', workOrderId: 'job', recordNumber: 'GSC-test', versionNumber: 2 };
+  const preview = { ownerKey: 'business', records: [check, { ...check, workOrderId: 'other' },
+    { ...check, kind: 'invalid' }, { ...check, versionNumber: 0 }, null] };
+  assert.deepEqual(exports.syncedSafetyChecks(preview, 'business', 'job'), [check]);
+  assert.deepEqual(exports.syncedSafetyChecks(preview, 'different', 'job'), []);
+  assert.deepEqual(exports.syncedSafetyChecks(undefined, 'business', 'job'), []);
+});
+
 for (const kind of ['electrical', 'electrical_visual', 'gas']) test(`${kind} official phone flow saves answers and required evidence, draws ink, completes and reopens its PDF without duplicate sending`, async t => {
   const value = record(kind), target = filled(kind), h = await loaded(harness(value)); t.after(() => h.cleanup());
   assert.ok(h.texts().includes(value.form.title));

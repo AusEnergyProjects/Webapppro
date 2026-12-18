@@ -329,7 +329,7 @@ export function CreditexCompliancePortal() {
   const [tab, setTab] = useState<WorkspaceTab>("home");
   const rulesRequest = useRef<AbortController | null>(null);
   const [rulesState, setRulesState] = useState<"loading" | "ready" | "error">("loading");
-  const [jobSearch, setJobSearch] = useState<{ query: string; nonce: number; audit?: "awaiting" | "completed" }>({ query: "", nonce: 0 });
+  const [jobSearch, setJobSearch] = useState<{ query: string; nonce: number; audit?: "awaiting" | "completed"; emptyForUid?: string }>({ query: "", nonce: 0 });
   const [jobTarget, setJobTarget] = useState<string | null>(null);
   const [customerTarget, setCustomerTarget] = useState('');
   const [connectTarget, setConnectTarget] = useState({ peerId: '', intentId: '', nonce: 0 });
@@ -378,11 +378,11 @@ export function CreditexCompliancePortal() {
   function openJob(intentId: string) {
     return selectTab("cases", intentId);
   }
-  function searchJobs(query: string, audit?: 'awaiting' | 'completed') {
+  function searchJobs(query: string, audit?: 'awaiting' | 'completed', emptyForUid?: string) {
     if (tab === "cases" && !jobTarget && auditDirty.current && !window.confirm("Discard the unsaved audit answers?")) return false;
     if (!selectTab("cases")) return false;
     auditDirty.current = false;
-    setJobSearch(current => ({ query, audit, nonce: current.nonce + 1 }));
+    setJobSearch(current => ({ query, audit, emptyForUid, nonce: current.nonce + 1 }));
     return true;
   }
   function openContact(intentId: string) {
@@ -548,6 +548,9 @@ export function CreditexCompliancePortal() {
   // is shared and only for this visit. Filters, refresh and retry always fetch again.
   const queueEnabled = Boolean(session && user && !loading && !mfaRequired && !resolver && !jobTarget
     && (tab === "cases" || tab === "operations") && permitted("jobs"));
+  const emptyAudit = queueEnabled && tab === "cases" && !jobSearch.query && user
+    && jobSearch.emptyForUid === user.uid && firebaseAuth.currentUser?.uid === user.uid
+    ? jobSearch.audit : undefined;
   const initialQueue = useMemo(() => {
     if (!queueEnabled) return null;
     const query = new URLSearchParams({ status: "all", search: tab === "operations" ? "" : jobSearch.query,
@@ -571,12 +574,15 @@ export function CreditexCompliancePortal() {
     return {
       start, cancel,
       read(url: string, signal: AbortSignal) {
+        // The mounted queue now owns the one-time dashboard result for this visit.
+        setJobSearch(current => current.nonce === jobSearch.nonce && current.emptyForUid
+          ? { ...current, emptyForUid: undefined } : current);
         if (url !== path) return api(url, { signal });
         signal.addEventListener("abort", cancel, { once: true });
         return start();
       },
     };
-  }, [api, jobSearch, queueEnabled, tab]);
+  }, [api, jobSearch.audit, jobSearch.nonce, jobSearch.query, queueEnabled, tab]);
   useEffect(() => {
     if (!initialQueue) return;
     // The queue displays the same rejection when its chunk finishes loading.
@@ -1380,7 +1386,7 @@ export function CreditexCompliancePortal() {
 
         {tab === "home" && <section id="creditex-panel-home" role="tabpanel" aria-labelledby="creditex-tab-home">
           {gemsReview && <ProductRegistryAlerts gemsReview={gemsReview} />}
-          <CreditexHomeDashboard user={user} canManageTeam={permitted('team_access') || permitted('team_details')} onNavigate={selectTab} onAudit={stage => searchJobs("", stage)} canAccess={canAccessTab} /></section>}
+          <CreditexHomeDashboard key={`${user.uid}:${permitted("jobs")}`} user={user} canManageTeam={permitted('team_access') || permitted('team_details')} onNavigate={selectTab} onAudit={(stage, emptyForUid) => searchJobs("", stage, emptyForUid)} canAccess={canAccessTab} /></section>}
         {tab === "wattzun" && <section id="creditex-panel-wattzun" role="tabpanel" aria-labelledby="creditex-tab-wattzun"><WattzunToolsWorkspace user={user} portal="creditex" creditexTabs={visibleTabs.map(item => item.id)} onCreditexNavigate={navigateVisibleTab} /></section>}
         {tab === "connect" && <section id="creditex-panel-connect" role="tabpanel" aria-labelledby="creditex-tab-connect"><PortalConnectWorkspace key={`${user.uid}:${connectTarget.nonce}`} workspace="creditex" user={user} initialIntentId={connectTarget.intentId} initialPeerId={connectTarget.peerId} canViewCustomers={permitted('customers')} canMessageTeam={permitted('messages')} onActiveChange={reportCallActive}/></section>}
         {tab === "tasks" && <section id="creditex-panel-tasks" role="tabpanel" aria-labelledby="creditex-tab-tasks"><PortalTeamWorkspace key={`${user.uid}:${taskTarget}`} workspace="creditex" user={user} view="tasks" initialTaskId={taskTarget}/></section>}
@@ -1400,7 +1406,8 @@ export function CreditexCompliancePortal() {
             role="tabpanel"
             aria-labelledby="creditex-tab-cases"
           >
-            {jobTarget ? <CreditexJobAuditDesk key={jobTarget} user={user} intentId={jobTarget} onClose={() => selectTab("cases")} onChanged={() => setJobSearch(current => ({ ...current, nonce: current.nonce + 1 }))} onDirtyChange={reportAuditDirty}/> : <CreditexPlannedIntakeQueue key={`${user.uid}:${jobSearch.nonce}`} initialSearch={jobSearch.query} initialAudit={jobSearch.audit} initialLoad={initialQueue?.read} api={api} onDirtyChange={reportAuditDirty} />}
+            {emptyAudit && <p role="status">{emptyAudit === "awaiting" ? "No jobs awaiting audit." : "No completed audits."} Checking for updates...</p>}
+            {jobTarget ? <CreditexJobAuditDesk key={jobTarget} user={user} intentId={jobTarget} onClose={() => selectTab("cases")} onChanged={() => setJobSearch(current => ({ ...current, nonce: current.nonce + 1 }))} onDirtyChange={reportAuditDirty}/> : <CreditexPlannedIntakeQueue key={`${user.uid}:${jobSearch.nonce}`} initialSearch={jobSearch.query} initialAudit={jobSearch.audit} initialEmptyAudit={emptyAudit} initialLoad={initialQueue?.read} api={api} onDirtyChange={reportAuditDirty} />}
           </div>
         )}
 

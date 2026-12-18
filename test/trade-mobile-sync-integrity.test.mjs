@@ -1002,6 +1002,47 @@ test("offline form progress runs once after all successful action receipts apply
   } finally { database.close(); }
 });
 
+test("synced safety buttons match assigned active forms on bootstrap and unchanged cursors", async t => {
+  const db = syncDatabase();
+  t.after(() => db.close());
+  db.exec(fs.readFileSync(new URL("../drizzle/0264_trade_electrical_visual.sql", import.meta.url), "utf8"));
+  db.exec(`INSERT INTO trade_work_orders (id,firebase_uid,partner_type,record_status,stage,revision,updated_at,assignee_member_id)
+    VALUES ('unassigned','owner-1','installer','active','scheduled',1,'now','other-member')`);
+  const insert = db.prepare(`INSERT INTO trade_safety_checks
+    (id,owner_uid,work_order_id,kind,revision,status,payload,payload_sha256,actor_uid,created_at,updated_at,instance)
+    VALUES (?,?,?,?,1,'draft',?,?,'staff','now','now',?)`);
+  function add(id, kind, instance = 1, workOrderId = "job-1", ownerUid = "owner-1", amendment) {
+    const payload = { id, kind, workOrderId, ownerUid, recordNumber: "TEST-" + id, revision: 1, status: "draft",
+      completedAt: "", amendment, evidence: ["private.jpg"], answers: { secret: "excluded" } };
+    insert.run(id, ownerUid, workOrderId, kind, JSON.stringify(payload), "0".repeat(64), instance);
+  }
+  add("old", "gas");
+  add("gas", "gas", 2, "job-1", "owner-1", { number: 1, sourceId: "old" });
+  add("visual", "electrical_visual");
+  add("testing", "electrical");
+  add("deleted", "electrical", 2);
+  add("foreign", "gas", 1, "job-1", "owner-2");
+  add("hidden", "gas", 1, "unassigned");
+  db.exec("INSERT INTO trade_job_form_removals VALUES ('owner-1','job-1','safety:deleted','staff','now')");
+  const { route } = routeHarness(db);
+  assert.equal((await bootstrap(route)).payload.safetyChecks, undefined);
+  const request = async (cursor = "") => {
+    const response = await route.GET(new Request(
+      "https://app.example/api/trade-team/sync?deviceId=device-001&platform=android&appVersion=1.3.3&includeSafetyPreview=1" + cursor));
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const initial = await request();
+  const delta = await request("&cursor=" + encodeURIComponent(initial.nextCursor));
+  const expected = ["gas", "testing", "visual"].map((id, i) => ({
+    id, workOrderId: "job-1", recordNumber: "TEST-" + id, versionNumber: i ? 1 : 2,
+    kind: ["gas", "electrical", "electrical_visual"][i], status: "draft",
+  }));
+  assert.deepEqual(initial.safetyChecks, expected);
+  assert.deepEqual(delta.safetyChecks, expected);
+  assert.deepEqual(delta.changes, []);
+});
+
 test("bootstrap fails closed before companion rows can exceed its response cap", async () => {
   const database = syncDatabase("in_progress", 5);
   const insert = database.prepare(`INSERT INTO trade_work_order_tasks

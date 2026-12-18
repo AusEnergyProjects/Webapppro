@@ -24,6 +24,7 @@ let activeSync: Promise<SyncOutcome> | null = null;
 const MAX_SYNC_PAGES = 100;
 
 export type SyncOutcome = {
+  safetyPreview?: { ownerKey: string; records: NonNullable<SyncResponse['safetyChecks']> };
   lastSyncedAt: string;
   queuedActions: number;
   queuedUploads: number;
@@ -135,6 +136,7 @@ async function fetchChanges(mode: FieldAccessMode) {
   let cursor = await getSetting(setting);
   let hasMore = true;
   let pages = 0;
+  let safetyChecks: SyncResponse['safetyChecks'];
   while (hasMore) {
     pages += 1;
     if (pages > MAX_SYNC_PAGES) {
@@ -147,7 +149,9 @@ async function fetchChanges(mode: FieldAccessMode) {
       limit: '200',
     });
     if (cursor) params.set('cursor', cursor);
+    if (mode === 'trade_team' && pages === 1) params.set('includeSafetyPreview', '1');
     const response = await apiRequest<SyncResponse>(`${syncPath(mode)}?${params}`);
+    if (pages === 1 && mode === 'trade_team' && Array.isArray(response.safetyChecks)) safetyChecks = response.safetyChecks;
     // Authoritative removals must also retire retained rental drafts, finish requests and photos.
     // Do this before advancing the cursor, so interrupted cleanup is replayed on the next sync.
     if (mode === 'trade_team') for (const change of response.changes) {
@@ -163,6 +167,7 @@ async function fetchChanges(mode: FieldAccessMode) {
     await setSetting(setting, cursor);
     hasMore = response.hasMore;
   }
+  return safetyChecks;
 }
 
 async function revokedSignOut() {
@@ -184,6 +189,7 @@ async function performSync(verifiedModes?: FieldAccessMode[]): Promise<SyncOutco
     const modes = verifiedModes?.length ? [...new Set(verifiedModes)] : await verifyFieldAccessModes();
     await setSetting('field_access_mode', modes[0]);
     await purgeExpiredAddresses();
+    let safetyPreview: SyncOutcome['safetyPreview'];
     for (const mode of modes) {
       await registerDevice(mode, principal.localOwnerKey);
       if (mode === 'trade_team') await processActivityFormCompletionQueue();
@@ -196,13 +202,15 @@ async function performSync(verifiedModes?: FieldAccessMode[]): Promise<SyncOutco
       // uploads before sending either authoritative action.
       await processUploadQueue(mode);
       await sendActions(mode);
-      await fetchChanges(mode);
+      const records = await fetchChanges(mode);
+      if (records) safetyPreview = { ownerKey: principal.localOwnerKey, records };
     }
     const lastSyncedAt = new Date().toISOString();
     await setSetting('last_synced_at', lastSyncedAt);
     const counts = await queueCounts();
     return {
       lastSyncedAt,
+      safetyPreview,
       queuedActions: counts.actions,
       queuedUploads: counts.uploads,
       conflicts: counts.conflicts,
