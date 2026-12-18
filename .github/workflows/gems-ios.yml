@@ -33,10 +33,13 @@ jobs:
           xcrun simctl boot "$device"
           curl -fsSL https://github.com/expo/expo-go-releases/releases/download/Expo-Go-57.0.9/Expo-Go-57.0.9.tar.gz -o "$RUNNER_TEMP/go.tar.gz"
           echo "faff18034c9f3504ea4786f07350efab604610c61cfcabd0f2191fc4416a7614  $RUNNER_TEMP/go.tar.gz" | shasum -a 256 -c -
-          mkdir "$RUNNER_TEMP/expo"
-          tar xzf "$RUNNER_TEMP/go.tar.gz" -C "$RUNNER_TEMP/expo"
+          # Expo publishes the bundle contents directly at the archive root.
+          app="$RUNNER_TEMP/ExpoGo.app"
+          mkdir "$app"
+          tar xzf "$RUNNER_TEMP/go.tar.gz" -C "$app"
+          plutil -lint "$app/Info.plist"
           xcrun simctl bootstatus "$device" -b
-          xcrun simctl install "$device" "$RUNNER_TEMP/expo/"*.app
+          xcrun simctl install "$device" "$app"
       - name: Verify live categories, models and registrations
         env:
           EXPO_OFFLINE: '1'
@@ -50,7 +53,7 @@ jobs:
           config.resolver.resolveRequest = (context, name, platform) => name === 'expo-notifications'
             ? { type: 'empty' } : (resolve ?? context.resolveRequest)(context, name, platform);
           JS
-          node node_modules/expo/bin/cli start --go --localhost --port 8895 > "$RUNNER_TEMP/metro.log" 2>&1 &
+          node --dns-result-order=ipv4first node_modules/expo/bin/cli start --go --localhost --port 8895 > "$RUNNER_TEMP/metro.log" 2>&1 &
           trap 'tail -60 "$RUNNER_TEMP/metro.log"' EXIT
           curl --retry 20 --retry-connrefused --retry-delay 2 -fsS http://127.0.0.1:8895/status
           node <<'JS'
