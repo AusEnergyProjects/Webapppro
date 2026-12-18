@@ -22,6 +22,13 @@ const programEstimates = read(
 );
 const stcEstimates = read("../src/app/api/creditex/stc-estimates/route.ts");
 
+test("the phone opens the same public estimator without another site menu or account prompt", () => {
+  const mobile = read("../src/app/direct-trade/dashboard/rebates/page.tsx");
+  assert.match(mobile, /<PublicRebateCalculatorWorkspace embedded/);
+  assert.match(mobile, /Check eligibility/);
+  assert.doesNotMatch(mobile, /SiteHeader|SiteFooter|Authorization|firebase/);
+});
+
 test("the public calculator is a direct no-account quote flow", () => {
   assert.match(page, /PublicRebateCalculatorWorkspace/);
   assert.match(workspace, /No account is needed/);

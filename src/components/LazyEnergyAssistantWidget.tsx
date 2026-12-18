@@ -7,7 +7,7 @@ const DeferredWattzunPortalAssistant = lazy(() => import("./WattzunPortalAssista
 const DeferredPublicEnergyAssistantWidget = lazy(() => import("./LazyPublicEnergyAssistantWidget").then((module) => ({ default: module.LazyPublicEnergyAssistantWidget })));
 
 const hiddenRoute = (pathname: string) => /\/(print|pdf|reset-password|customer-hub|council)(\/|$)/.test(pathname)
-  || /^\/direct-trade\/dashboard\/measure\/?$/.test(pathname)
+  || /^\/direct-trade\/dashboard\/(?:measure|rebates)\/?$/.test(pathname)
   || /^\/reports\/safety(?:\/|$)/.test(pathname);
 
 export function LazyEnergyAssistantWidget() {

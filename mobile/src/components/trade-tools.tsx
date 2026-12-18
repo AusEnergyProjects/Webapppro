@@ -25,7 +25,7 @@ export function JobToolsButton({ job, completed, toggleCompleted }: ToolsProps) 
     setBusy(tool);
     try {
       if (tool === 'measure') await openSatelliteMeasure(job, user.localOwnerKey);
-      else await openBrowserAsync(API_BASE_URL + '/calculator', { dismissButtonStyle: 'done', createTask: false });
+      else await openBrowserAsync(API_BASE_URL + '/direct-trade/dashboard/rebates', { dismissButtonStyle: 'done', createTask: false });
     } catch (error) {
       Alert.alert('Could not open tool', error instanceof Error ? error.message : 'Check your connection and try again.');
     } finally { setBusy(undefined); }

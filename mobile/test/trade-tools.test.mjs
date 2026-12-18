@@ -50,7 +50,7 @@ test('job opens live rebates without sending job details and binds measurements 
   const [rebate, measure] = buttons({ job });
   rebate.props.onPress();
   measure.props.onPress();
-  assert.deepEqual(calls, ['https://tlink.test/calculator', [job, 'business-a']]);
+  assert.deepEqual(calls, ['https://tlink.test/direct-trade/dashboard/rebates', [job, 'business-a']]);
   assert.equal(buttons({ job: { fieldLane: 'creditex_manual' } })[1], null);
   assert.equal(setup(true, '').buttons({ job })[1], null);
 });
