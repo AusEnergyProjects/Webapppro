@@ -1,3 +1,4 @@
+import * as evidenceFiles from "../src/components/prepareTradeEvidenceFile.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
@@ -551,6 +552,7 @@ test("v4 web markup uses compact controls and removes already captured equipment
     "@/lib/rental-quotation.mjs": quotationModule,
     "@/lib/rental-assessor-workflow.mjs": workflowModule,
     "@/lib/trade-rental-assessment.mjs": assessmentModule,
+    "./prepareTradeEvidenceFile": evidenceFiles,
     "./TradeRentalInspectionPanel.module.css": { __esModule: true, default: new Proxy({}, { get: (_target, key) => String(key) }) },
     "./TradeWorkTimeTracking": { useFormTimeTracking: () => ({ bind: {}, markCompleted() {} }), WorkTimeStatus: () => null },
   };

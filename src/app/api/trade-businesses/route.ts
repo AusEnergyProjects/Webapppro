@@ -6,8 +6,13 @@ export const runtime = "edge";
 
 export async function GET(request: Request) {
   try {
-    const businesses = await listTradeBusinesses(await requireFirebaseIdentity(request));
-    return adminJson({ ok: true, businesses, requiresSelection: businesses.length > 1 });
+    const started = performance.now();
+    const identity = await requireFirebaseIdentity(request);
+    const verified = performance.now();
+    const businesses = await listTradeBusinesses(identity);
+    const response = adminJson({ ok: true, businesses, requiresSelection: businesses.length > 1 });
+    response.headers.set("Server-Timing", `identity;dur=${Math.round(verified - started)}, businesses;dur=${Math.round(performance.now() - verified)}`);
+    return response;
   } catch (error) {
     if (error instanceof TradeBusinessContextError) {
       return adminJson({ ok: false, code: error.code, error: error.publicMessage }, error.status);

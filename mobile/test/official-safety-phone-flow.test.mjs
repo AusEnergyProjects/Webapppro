@@ -199,17 +199,17 @@ for (const kind of ['electrical', 'electrical_visual', 'gas']) test(`${kind} off
   assert.equal(files.state.requests.some(item => item.init.method === 'POST'), false, 'Files reopens the retained record without creating or resending it');
 });
 
-for (const source of ['camera', 'library']) test(source + ' waits for the complete native file before hashing and uploading the revised safety photo', async t => {
+for (const source of ['camera', 'library', 'files']) test(source + ' waits for the complete native file before hashing and uploading the revised safety photo', async t => {
   const record = filled('electrical_visual');
   record.amendment = { sourceId: 'previous', number: 1 };
   const h = await loaded(harness(record)); t.after(() => h.cleanup());
   await h.section(record.form.fields.find(field => field.type === 'photo').section);
   const bytes = new Uint8Array([255,216,255,31,41,59,26,255,217]);
   h.state.files.set('source.jpg', bytes);
-  h.state[source === 'camera' ? 'photo' : 'libraryPhoto'] = { canceled: false, assets: [{uri: 'source.jpg', fileName:'site.jpg'}] };
+  h.state[source === 'camera' ? 'photo' : source === 'files' ? 'document' : 'libraryPhoto'] = { canceled: false, assets: [{uri: 'source.jpg', fileName:'site.jpg', name:'site.jpg'}] };
   let release;
   h.state.copyGate = new Promise(resolve => { release = resolve; });
-  await h.press(source === 'camera' ? 'Take evidence photo' : 'Choose evidence photo');
+  await h.press(source === 'camera' ? 'Take evidence photo' : source === 'files' ? 'Upload from Files' : 'Choose evidence photo');
   assert.equal(h.state.photoPrepared, 1);
   assert.equal(h.state.requests.some(item => item.body?.action === 'upload'), false);
   assert.equal(h.state.files.has('prepared/photo.jpg'), true);
@@ -241,6 +241,9 @@ test('a revision can remove inherited evidence after confirmation, and must repl
     contentType: 'image/jpeg', fileName: 'Old photo.jpg' });
   const h = await loaded(harness(value)); t.after(() => h.cleanup());
   await h.section(photo.section);
+  assert.match(h.texts(), /Photo attached/);
+  assert.ok(h.button('Take another photo'));
+  assert.equal(h.state.requests.some(item => item.body?.action === 'upload'), false);
   await h.press('Remove evidence');
   assert.equal(h.state.requests.some(item => item.body?.action === 'remove_evidence'), false);
   const updated = {...value, revision: 2, evidence: []};

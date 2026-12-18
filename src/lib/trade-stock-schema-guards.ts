@@ -502,18 +502,32 @@ function stockReadRows<T>(result: D1Result<unknown> | undefined, valid: (row: un
   return result.results;
 }
 
-export async function ensureTradeStockSchemaGuards(database: D1Database) {
-  if (ready.has(database)) return;
-  // Independent metadata reads share a round trip; migrations still validate before rollout access.
-  const readGuards = () => database.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND name IN (SELECT value FROM json_each(?))")
-    .bind(JSON.stringify(TRADE_STOCK_SCHEMA_GUARD_DEFINITIONS.map(definition => definition.name)));
-  const initial = await database.batch<unknown>([
-    database.prepare(`SELECT type,name,sql FROM sqlite_schema WHERE name IN (${TRADE_STOCK_SCHEMA_OBJECTS.map(() => "?").join(",")})`)
-      .bind(...TRADE_STOCK_SCHEMA_OBJECTS.map(object => object.name)),
-    readGuards(),
+export function tradeStockObjectsQuery(database: D1Database) {
+  return database.prepare(`SELECT type,name,sql FROM sqlite_schema WHERE name IN (${TRADE_STOCK_SCHEMA_OBJECTS.map(() => "?").join(",")})`)
+    .bind(...TRADE_STOCK_SCHEMA_OBJECTS.map(object => object.name));
+}
+
+async function readStockGuards(database: D1Database) {
+  const snapshot = await database.batch<unknown>([
+    database.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND name IN (SELECT value FROM json_each(?))")
+      .bind(JSON.stringify(TRADE_STOCK_SCHEMA_GUARD_DEFINITIONS.map(definition => definition.name))),
+    database.prepare("SELECT id FROM trade_stock_location_rollout WHERE id=1"),
   ]);
-  if (!Array.isArray(initial) || initial.length !== 2) throw new Error("TRADE_STOCK_SCHEMA_VERIFICATION_UNAVAILABLE");
-  const installedObjects = new Map(stockReadRows(initial[0], schemaObjectRow).map(object => [object.name, object]));
+  if (!Array.isArray(snapshot) || snapshot.length !== 2) throw new Error("TRADE_STOCK_SCHEMA_VERIFICATION_UNAVAILABLE");
+  const guards = new Map(stockReadRows(snapshot[0], triggerRow).map(row => [row.name, row.sql || ""]));
+  const rollout = stockReadRows(snapshot[1], rolloutRow);
+  return { guards, rollout };
+}
+
+export async function ensureTradeStockSchemaGuards(database: D1Database, objects?: D1Result<unknown>) {
+  if (ready.has(database)) return;
+  // The TLink migration batch supplies this read. Direct stock callers must perform it themselves.
+  if (objects === undefined) {
+    const metadata = await database.batch<unknown>([tradeStockObjectsQuery(database)]);
+    if (!Array.isArray(metadata) || metadata.length !== 1) throw new Error("TRADE_STOCK_SCHEMA_VERIFICATION_UNAVAILABLE");
+    objects = metadata[0];
+  }
+  const installedObjects = new Map(stockReadRows(objects, schemaObjectRow).map(object => [object.name, object]));
   for (const expected of TRADE_STOCK_SCHEMA_OBJECTS) {
     const current = installedObjects.get(expected.name);
     if (!current) throw new Error(`TRADE_STOCK_MIGRATIONS_REQUIRED:${expected.name}`);
@@ -521,7 +535,8 @@ export async function ensureTradeStockSchemaGuards(database: D1Database) {
       throw new Error(`TRADE_STOCK_SCHEMA_MISMATCH:${expected.name}`);
     }
   }
-  const installed = new Map(stockReadRows(initial[1], triggerRow).map(row => [row.name, row.sql || ""]));
+  // Read the marker only after checking the rollout table exists and has the expected schema.
+  const { guards: installed, rollout } = await readStockGuards(database);
   const upgrades: D1PreparedStatement[] = [];
   for (const definition of TRADE_STOCK_SCHEMA_GUARD_DEFINITIONS) {
     const current = installed.get(definition.name);
@@ -530,19 +545,15 @@ export async function ensureTradeStockSchemaGuards(database: D1Database) {
       upgrades.push(database.prepare(`DROP TRIGGER IF EXISTS ${definition.name}`), database.prepare(definition.sql));
     } else if (!current) upgrades.push(database.prepare(definition.sql));
   }
-  const rollout = await database.prepare("SELECT id FROM trade_stock_location_rollout WHERE id=1").all<{id:number}>();
-  if (!rollout.results.length) upgrades.push(...LOCATION_ROLLOUT_STATEMENTS.map(sql=>database.prepare(sql)));
-  if (upgrades.length) await database.batch(upgrades);
-  const verified = await database.batch<unknown>([
-    readGuards(),
-    database.prepare("SELECT id FROM trade_stock_location_rollout WHERE id=1"),
-  ]);
-  if (!Array.isArray(verified) || verified.length !== 2) throw new Error("TRADE_STOCK_SCHEMA_VERIFICATION_UNAVAILABLE");
-  const verifiedMap = new Map(stockReadRows(verified[0], triggerRow).map(row => [row.name, row.sql || ""]));
-  for (const definition of TRADE_STOCK_SCHEMA_GUARD_DEFINITIONS) {
-    if (canonicalTradeStockSchemaSql(verifiedMap.get(definition.name) || "") !== canonicalTradeStockSchemaSql(definition.sql)) throw new Error(`TRADE_STOCK_GUARD_UNAVAILABLE:${definition.name}`);
+  if (!rollout.length) upgrades.push(...LOCATION_ROLLOUT_STATEMENTS.map(sql=>database.prepare(sql)));
+  if (upgrades.length) {
+    await database.batch(upgrades);
+    const verified = await readStockGuards(database);
+    for (const definition of TRADE_STOCK_SCHEMA_GUARD_DEFINITIONS) {
+      if (canonicalTradeStockSchemaSql(verified.guards.get(definition.name) || "") !== canonicalTradeStockSchemaSql(definition.sql)) throw new Error(`TRADE_STOCK_GUARD_UNAVAILABLE:${definition.name}`);
+    }
+    if (!verified.rollout.length) throw new Error("TRADE_STOCK_GUARD_UNAVAILABLE:location_rollout");
   }
-  if (!stockReadRows(verified[1], rolloutRow).length) throw new Error("TRADE_STOCK_GUARD_UNAVAILABLE:location_rollout");
   // Cache only completed verification. A disconnected request must not block another request's installation.
   ready.add(database);
 }

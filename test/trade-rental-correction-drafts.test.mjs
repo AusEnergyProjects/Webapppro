@@ -269,3 +269,45 @@ test('correction save, metadata, reopen and completion transactions recheck acco
     }
   }
 });
+
+test('an assigned assessor can reuse an old photo in a correction without changing the original purpose, time or bytes', async t => {
+  const f = fixture(); t.after(() => f.sql.close());
+  f.sql.exec("ALTER TABLE trade_crm_job_media ADD COLUMN caption TEXT DEFAULT 'Equipment'");
+  const envelope = JSON.stringify({ source: 'native_file_upload', capture: { observedAtUtc: now },
+    location: { state: 'captured', observedAtUtc: now, latitude: -37.8, longitude: 145, accuracyMetres: 8 } });
+  f.sql.prepare('UPDATE trade_crm_job_media SET evidence_envelope=?').run(envelope);
+  f.sql.exec("UPDATE trade_rental_evidence_links SET purpose='Overview'");
+  const original = f.sql.prepare('SELECT * FROM trade_rental_evidence_links').get();
+  const media = f.sql.prepare('SELECT * FROM trade_crm_job_media').get();
+  const route = routeFor(f);
+  const open = await route.post({ action: 'begin_report_correction', reportId: 'report', expectedInspectionRevision: 1 });
+  assert.equal(open.status, 200);
+  let result = await open.json();
+  const [item] = result.items;
+  assert.equal(result.evidence.length, 1);
+  const [saved] = result.evidence;
+  assert.equal(saved.itemId, item.id);
+  assert.equal(saved.jobMediaId, media.id);
+  assert.equal(saved.purpose, 'Overview');
+  assert.equal(saved.capture.capturedAtUtc, now);
+  const edit = async body => {
+    const response = await route.post({ expectedModuleRevision: result.modules[0].revision, ...body });
+    assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
+    result = await response.json();
+    assert.equal(result.evidence.length, 1);
+    assert.equal(result.evidence[0].id, saved.id);
+  };
+  const link = { action: 'link_evidence', itemId: item.id, jobMediaId: saved.jobMediaId, purpose: 'Operating indicator' };
+  await edit(link);
+  assert.equal(result.evidence[0].purpose, link.purpose);
+  assert.equal((await route.post({ ...link, purpose: 'Stale change', expectedModuleRevision: 1 })).status, 409);
+  await edit({ action: 'unlink_evidence', evidenceId: saved.id });
+  assert.equal(result.evidence[0].status, 'superseded');
+  assert.equal(result.evidenceCounts[item.id], 0);
+  await edit(link);
+  assert.equal(result.evidence[0].status, 'active');
+  assert.equal(result.evidenceCounts[item.id], 1);
+  assert.deepEqual(result.evidence[0].capture, saved.capture);
+  assert.deepEqual(f.sql.prepare('SELECT * FROM trade_rental_evidence_links').get(), original);
+  assert.deepEqual(f.sql.prepare('SELECT * FROM trade_crm_job_media').all(), [media]);
+});

@@ -276,7 +276,10 @@ export async function createRentalAssessmentPdfBytes(snapshot, evidenceAssets = 
       const images = await Promise.all(row.map(embedEvidence));
       const captions = row.map((entry) => {
         const standard = itemStandards.get(entry.itemId);
-        const caption = standard ? `Assessed standard: ${standard}` : entry.caption || entry.purpose || entry.fileName || "Evidence";
+        const purpose = entry.purpose && entry.purpose !== standard ? entry.purpose : "";
+        const caption = standard
+          ? [purpose, `Assessed standard: ${standard}`].filter(Boolean).join(" | ")
+          : entry.purpose || entry.caption || entry.fileName || "Evidence";
         const lines = wrap(regular, evidenceReferences.get(entry.id) + " | " + safe(caption), 7.8, columnWidth);
         return standard ? lines : lines.slice(0, 3);
       });
@@ -326,13 +329,20 @@ export async function createRentalAssessmentPdfBytes(snapshot, evidenceAssets = 
         for (const line of wrap(font, value, size, innerWidth)) lines.push({ value: line, font, size, height: options.height || 9, color: options.bold ? palette.ink : palette.muted });
       };
       const standard = itemStandards.get(entry.itemId);
-      addLines(standard ? `Assessed standard: ${standard}` : entry.caption || entry.purpose || "Assessment evidence", { bold: true, size: 8.2, height: 10.5 });
-      if (standard && entry.caption && standard !== entry.caption) addLines(`Captured caption: ${entry.caption}`);
-      if (entry.purpose && entry.purpose !== entry.caption) addLines(`Purpose: ${entry.purpose}`);
+      addLines(standard ? `Assessed standard: ${standard}` : entry.purpose || entry.caption || "Assessment evidence", { bold: true, size: 8.2, height: 10.5 });
+      if (standard && entry.purpose && entry.purpose !== standard) addLines(`Purpose: ${entry.purpose}`);
+      if ((standard || entry.purpose) && entry.caption && entry.caption !== standard && entry.caption !== entry.purpose) {
+        addLines(`Captured caption: ${entry.caption}`);
+      }
       addLines(`File: ${entry.fileName || "Evidence file"} | ${entry.contentType || "Unknown format"}`, { size: 6.5, height: 8 });
-      if (entry.capture?.capturedAtUtc) addLines(`${entry.capture.source === "in_app_camera" ? "Captured" : "Added"}: ${dateTime(entry.capture.capturedAtUtc)}`);
+      const uploadedPhoto = entry.contentType?.startsWith("image/")
+        && ["native_file_upload", "web_file_upload"].includes(entry.capture?.source);
+      if (entry.capture?.capturedAtUtc) {
+        const label = uploadedPhoto ? "Photo added from device" : entry.capture.source === "in_app_camera" ? "Captured" : "Added";
+        addLines(`${label}: ${dateTime(entry.capture.capturedAtUtc)}`);
+      }
       if (entry.capture?.locationCaptured) {
-        addLines(`Device-reported GPS: ${Number(entry.capture.latitude).toFixed(6)}, ${Number(entry.capture.longitude).toFixed(6)}`);
+        addLines(`${uploadedPhoto ? "GPS when added" : "Device-reported GPS"}: ${Number(entry.capture.latitude).toFixed(6)}, ${Number(entry.capture.longitude).toFixed(6)}`);
         addLines(`Reported accuracy: ${Math.round(Number(entry.capture.accuracyMetres))} metres`);
       }
       if (entry.originalSha256) addLines(`SHA-256: ${entry.originalSha256}`, { size: 6.3, height: 8 });

@@ -649,28 +649,48 @@ export function canonicalCreditexSchemaGuardSql(sql: string) {
   return canonical.trim();
 }
 
-async function installedGuards(database: D1Database, definitions: readonly SchemaGuardDefinition[]) {
+type CreditexSchemaRow = { name: string; sql?: string | null };
+
+function creditexGuardQuery(database: D1Database, definitions: readonly SchemaGuardDefinition[]) {
+  return database.prepare(
+    "SELECT name, sql FROM sqlite_schema WHERE type = 'trigger' AND name IN (SELECT value FROM json_each(?))",
+  ).bind(JSON.stringify(definitions.map(definition => definition.name)));
+}
+
+function creditexGuardMap(result: D1Result<CreditexSchemaRow>) {
+  if (!result?.success || !Array.isArray(result.results)) throw new Error("CREDITEX_SCHEMA_VERIFICATION_UNAVAILABLE");
   const installed = new Map<string, string>();
-  const result = await database.prepare(
-    `SELECT name, sql FROM sqlite_schema WHERE type = 'trigger' AND name IN (SELECT value FROM json_each(?))`,
-  ).bind(JSON.stringify(definitions.map(definition => definition.name))).all<{ name: string; sql: string | null }>();
   for (const row of result.results) {
-    installed.set(String(row.name), String(row.sql || ""));
+    if (typeof row?.name !== "string" || typeof row.sql !== "string" || installed.has(row.name)) {
+      throw new Error("CREDITEX_SCHEMA_VERIFICATION_UNAVAILABLE");
+    }
+    installed.set(row.name, row.sql);
   }
   return installed;
 }
 
-async function requireCreditexSchemaMigrations(database: D1Database) {
+async function installedGuards(database: D1Database, definitions: readonly SchemaGuardDefinition[]) {
+  return creditexGuardMap(await creditexGuardQuery(database, definitions).all<CreditexSchemaRow>());
+}
+
+async function requireCreditexSchemaMigrations(database: D1Database, definitions: readonly SchemaGuardDefinition[]) {
   const tableNames = CREDITEX_REQUIRED_SCHEMA_TABLES
     .map((name) => `'${name}'`)
     .join(", ");
-  const [tables, caseColumns, intentColumns] = await database.batch<{ name: string }>([
+  // The trigger snapshot and prerequisites are read together. Validate migrations before any installation.
+  const snapshot = await database.batch<CreditexSchemaRow>([
     database.prepare(`SELECT name FROM sqlite_schema
       WHERE type = 'table'
         AND name IN (${tableNames})`),
     database.prepare("PRAGMA table_xinfo(`compliance_cases`)"),
     database.prepare("PRAGMA table_xinfo(`trade_work_order_compliance_intents`)"),
+    creditexGuardQuery(database, definitions),
   ]);
+  if (!Array.isArray(snapshot) || snapshot.length !== 4 || snapshot.some(result =>
+    result?.success !== true || !Array.isArray(result.results) || result.results.some(row => typeof row?.name !== "string"))) {
+    throw new Error("CREDITEX_SCHEMA_VERIFICATION_UNAVAILABLE");
+  }
+  const [tables, caseColumns, intentColumns, guards] = snapshot;
   const installedTables = new Set(
     tables.results.map((row) => String(row.name)),
   );
@@ -694,10 +714,12 @@ async function requireCreditexSchemaMigrations(database: D1Database) {
   if (missing.length) {
     throw new Error(`CREDITEX_SCHEMA_MIGRATIONS_REQUIRED:${missing.join(",")}`);
   }
+  return creditexGuardMap(guards);
 }
 
 async function requireCreditexOfficialSourceCustodySchema(
   database: D1Database,
+  definitions: readonly SchemaGuardDefinition[],
 ) {
   const required = [
     "compliance_official_source_artifacts",
@@ -717,16 +739,15 @@ async function requireCreditexOfficialSourceCustodySchema(
       `CREDITEX_OFFICIAL_SOURCE_CUSTODY_SCHEMA_MIGRATIONS_REQUIRED:${missing.join(",")}`,
     );
   }
+  return installedGuards(database, definitions);
 }
 
 async function installCreditexSchemaGuards(
   database: D1Database,
   definitions: readonly SchemaGuardDefinition[],
-  requireMigrations: (database: D1Database) => Promise<void> =
-    requireCreditexSchemaMigrations,
+  readSchema = requireCreditexSchemaMigrations,
 ) {
-  await requireMigrations(database);
-  let installed = await installedGuards(database, definitions);
+  let installed = await readSchema(database, definitions);
   const replacements = [...JOB_DELETION_SCHEMA_GUARDS, ...draftComplianceDeletionGuardDefinitions]
     .filter((replacement) => definitions.some((definition) => definition.name === replacement.name));
   if (replacements.some((replacement) =>

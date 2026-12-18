@@ -39,7 +39,7 @@ function harness({ emailVerified = true, token, reload, reply } = {}) {
   const window = eventTarget();
   const document = { ...eventTarget(), visibilityState: "visible" };
   const values = {
-    user, retry: 0, window, document, AbortController,
+    user, retry: 0, window, document, AbortController, prepareLink() {},
     previousUid: { current: user.uid }, identityRevision: { current: 1 },
     reload: async account => { calls.push(["reload", account.uid]); await reload?.(account); },
     fetch: async (url, init) => { calls.push(["fetch", url, init]); return reply ? reply() : Response.json({ businesses: [employer] }); },

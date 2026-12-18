@@ -114,7 +114,7 @@ function schemaGuardD1(database) {
           sql,
           bind(names) {
             const requested = new Set(JSON.parse(names));
-            return { all: async () => {
+            return { sql, all: async () => {
               const response = await this.all();
               return { ...response, results: response.results.filter(row => requested.has(row.name)) };
             } };

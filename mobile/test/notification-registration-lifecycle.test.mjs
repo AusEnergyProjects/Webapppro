@@ -22,7 +22,7 @@ const business = { ownerUid: 'business-a', memberId: 'member-a', businessName: '
 
 function harness(overrides = {}) {
   const state = { events: [], requests: [], registrations: [], invalidations: 0, nativeEnabled: true, serverToken: '', modes: ['trade_team'], sync: {}, tokenListener: null };
-  const refs = { switching: { current: false }, authGeneration: { current: 1 }, notificationRegistrations: { current: new Set() }, localWrites: { current: 0 } };
+  const refs = { lastNetwork: { current: null }, switching: { current: false }, authGeneration: { current: 1 }, notificationRegistrations: { current: new Set() }, localWrites: { current: 0 } };
   const dependencies = {
     ...refs, signedIn: true, access: { status: 'approved' }, user: principal,
     APP_VERSION: '1.0.2', MOBILE_PLATFORM: 'ios', firebaseAuth: { currentUser: identity },
@@ -50,6 +50,7 @@ function harness(overrides = {}) {
     setLoading: () => {}, setChoosingBusiness: () => {}, setBusinessError: () => {},
     setSync: value => { state.sync = typeof value === 'function' ? value(state.sync) : value; },
     loadBusinesses: async () => { state.events.push('businesses-loaded'); }, syncNow: async () => {},
+    setBusinesses: choices => { state.businesses = choices; },
     businessPrincipal: () => principal, legacyLocalWork: async () => null,
     getBusinessSession: async () => ({ business, principal }), prepareLocalDataOwner: async () => {}, saveBusinessSession: async () => {},
     NetInfo: { addEventListener: () => () => {} },
@@ -60,7 +61,7 @@ function harness(overrides = {}) {
     AppState: { currentState: 'active', addEventListener: (_name, callback) => { state.foreground = callback; return { remove() {} }; } },
     subscribeNativeCallToken: callback => { state.tokenListener = callback; return () => { state.tokenListener = null; }; },
     getRememberedPushToken: async () => 'cached-message-token', notificationDeviceState: async () => ({ granted: true, muted: false }), rememberPushToken: async () => {},
-    requestNotificationPermissionOnce: async () => {},
+    requestNotificationPermissionOnce: async () => false,
     onAuthStateChanged: (_auth, callback) => { state.authCallback = callback; return () => {}; },
     ...overrides,
   };
@@ -79,6 +80,8 @@ function harness(overrides = {}) {
   assert.ok(auth && tokens && permission);
   const api = new Function(...Object.keys(dependencies), compile(`${bodies}
     return { ${names.join(',')}, authEffect: ${auth}, tokenEffect: ${tokens}, permissionEffect: ${permission} };`))(...Object.values(dependencies));
+  api.discover = new Function(...Object.keys(dependencies), 'activateBusiness', compile(`return ${callbacks.get('loadBusinesses')};`))(
+    ...Object.values(dependencies), api.activateBusiness);
   return { state, ...refs, api, dependencies };
 }
 
@@ -140,6 +143,105 @@ test('normal registration pins its authorised business and skips work while chan
   h.switching.current = true; await h.api.registerNotificationDevice(); assert.equal(h.state.requests.length, 1);
 });
 
+test('business discovery overlaps background shutdown but activation waits for previous sync', async () => {
+  const stopping = deferred(), draining = deferred();
+  const calls = [];
+  const h = harness({
+    unregisterBackgroundSync: () => stopping.promise,
+    waitForActiveSync: () => { calls.push('drain'); return draining.promise; },
+    apiRequest: async (path, _init, user) => {
+      assert.equal(user, identity);
+      calls.push(path);
+      return { businesses: [business] };
+    },
+    syncNow: async () => { calls.push('sync'); },
+  });
+  const loading = h.api.discover(identity);
+  await settle();
+  assert.deepEqual(calls, ['/api/trade-businesses']);
+  assert.equal(h.state.businesses, undefined);
+  stopping.resolve(); await settle();
+  assert.deepEqual(calls, ['/api/trade-businesses', 'drain']);
+  assert.equal(h.state.user, undefined);
+  draining.resolve(); await loading;
+  assert.deepEqual(calls, ['/api/trade-businesses', 'drain', 'sync']);
+  assert.equal(h.state.user, principal);
+});
+
+test('failed discovery cannot offer a retry before sync stops or activate a fallback business', async () => {
+  const draining = deferred(), errors = [];
+  const h = harness({
+    waitForActiveSync: () => draining.promise,
+    apiRequest: async () => { throw new Error('Access unavailable'); },
+    setBusinessError: message => { if (message) errors.push(message); },
+  });
+  const loading = h.api.discover(identity);
+  await settle();
+  assert.deepEqual(errors, []);
+  draining.resolve(); await loading;
+  assert.deepEqual(errors, ['Access unavailable']);
+  assert.equal(h.state.user, undefined);
+  assert.equal(h.state.businesses, undefined);
+});
+
+test('a discovery response from a previous sign-in cannot activate or unlock a different session', async () => {
+  const response = deferred(), loading = [];
+  const h = harness({ apiRequest: () => response.promise, setLoading: value => loading.push(value) });
+  const obsolete = h.api.discover(identity);
+  h.authGeneration.current++;
+  response.resolve({ businesses: [business] }); await obsolete;
+  assert.equal(h.state.businesses, undefined);
+  assert.equal(h.state.user, undefined);
+  assert.deepEqual(loading, [true]);
+});
+
+test('sign-in and approval ignore replays of the network snapshot but sync after reconnection', async () => {
+  let calls = 0, listener;
+  const network = { isConnected: true, isInternetReachable: true };
+  const options = {
+    lastNetwork: { current: null },
+    NetInfo: { addEventListener: callback => { listener = callback; callback(network); return () => {}; } },
+    syncNow: async () => { calls++; },
+  };
+  harness({ ...options, signedIn: false }).api.tokenEffect()();
+  const h = harness(options);
+  await h.api.activateBusiness(identity, business);
+  h.api.tokenEffect()();
+  const cleanup = h.api.tokenEffect();
+  assert.equal(calls, 1);
+  listener({ isConnected: false, isInternetReachable: false });
+  assert.equal(h.state.sync.online, false);
+  listener(network);
+  assert.equal(h.state.sync.online, true);
+  assert.equal(calls, 2);
+  cleanup();
+});
+
+test('failed business switch restarts device sync on the original business', async () => {
+  let syncs = 0;
+  const h = harness({
+    apiRequest: async () => { throw new Error('Could not release old device'); },
+    syncNow: async () => { syncs++; },
+  });
+  await h.api.openBusinessChooser();
+  assert.equal(h.switching.current, false);
+  assert.equal(h.state.access.status, 'approved');
+  assert.equal(syncs, 1);
+});
+
+test('approved launch leaves device registration to sync unless permission may have changed', async () => {
+  const h = harness();
+  const cleanup = h.api.permissionEffect(); await settle();
+  assert.equal(h.state.registrations.length, 0);
+  h.state.foreground('active'); await settle();
+  assert.equal(h.state.registrations.length, 1);
+  cleanup();
+  const prompted = harness({ requestNotificationPermissionOnce: async () => true });
+  const dispose = prompted.api.permissionEffect(); await settle();
+  assert.equal(prompted.state.registrations.length, 1);
+  dispose();
+});
+
 test('same-business cold start retains pending system ringing while restoring the principal', async () => {
   const h = harness(); await h.api.activateBusiness(identity, business);
   assert.equal(h.state.nativeEnabled, true); assert.equal(h.state.events.includes('native-disabled'), false);
@@ -193,6 +295,6 @@ test('native token events reuse cached ordinary tokens and never reconfigure nat
 
 test('permission preparation never registers after its approved screen is disposed', async () => {
   const permission = deferred(); const h = harness({ requestNotificationPermissionOnce: () => permission.promise });
-  const cleanup = h.api.permissionEffect(); cleanup(); permission.resolve(); await settle();
+  const cleanup = h.api.permissionEffect(); cleanup(); permission.resolve(true); await settle();
   assert.equal(h.state.registrations.length, 0); assert.equal(h.state.requests.length, 0);
 });

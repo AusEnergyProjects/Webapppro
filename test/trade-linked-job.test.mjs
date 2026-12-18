@@ -87,3 +87,16 @@ test('focus and pointer share one job read and changing rows drops the old one',
   f.hide();
   assert.equal(take('C'), undefined);
 });
+
+test("the mounted dashboard reuses one matching gate read and never supplies it to a different job", async t => {
+  const f = open(t);
+  const scoped = (...args) => f.request(...args);
+  const take = f.api.useLinkedJob("a/b", f.user, scoped, { request: f.request, take: f.take });
+  assert.equal(await (await take("a/b", f.user, scoped, f.controller.signal)).text(), "ok");
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.claim(), undefined);
+  const other = f.api.useLinkedJob("other", f.user, scoped, { request: f.request, take: f.take });
+  assert.ok((await other("other", f.user, scoped, f.controller.signal)).ok);
+  assert.equal(f.calls.length, 2);
+  assert.match(f.calls[1].url, /id=other$/);
+});

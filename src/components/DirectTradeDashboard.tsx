@@ -3,7 +3,7 @@ import { TradeLeadFilters, TradeLeadList, type TradeLeadOpportunity as Dashboard
 
 import TradeTeamPresence from "./TradeTeamPresence";
 
-import { TradeBusinessGate, useTradeBusiness, useTradeBusinessFetch } from "./TradeBusinessProvider";
+import { TradeBusinessGate, useTradeLinkedJob, useTradeBusiness, useTradeBusinessFetch } from "./TradeBusinessProvider";
 
 import {
   useCallback,
@@ -24,7 +24,6 @@ import type { FinanceView } from "./TradeFinanceWorkspace";
 import { TLinkAccountTrigger, TLinkMenuTrigger } from "./TLinkMenuTrigger";
 import { TLinkNavigationIcon } from "./TLinkNavigationIcon";
 import { SiteFooter } from "./SiteFooter";
-import { useLinkedJob } from "@/lib/use-linked-job";
 import { TradeBusinessHub } from "./TradeBusinessHub";
 import {
   AeaProductLink,
@@ -671,7 +670,7 @@ function TradeAccessPanel({ profile }: { profile: DashboardProfile }) {
 
 export function DirectTradeDashboard() {
   useEffect(() => {
-    // Download only the code while the account gate verifies a direct job link.
+    // Preload the job screen while the account gate verifies a direct job link.
     if (jobNavigationFromSearch(window.location.search)) {
       void import("./InstallerCrmWorkspace").catch(error => console.warn("Could not preload the job screen", error));
     }
@@ -784,7 +783,7 @@ function DirectTradeDashboardContent() {
   const [commandTarget, setCommandTarget] = useState<TLinkCommandTarget | null>(() =>
     typeof window === "undefined" ? null : dashboardCommandTargetFromSearch(window.location.search)
   );
-  const takeLinkedJob = useLinkedJob(selectedBusiness && workspace === "work" && commandTarget?.kind === "job" ? commandTarget.id : "", user, fetch);
+  const takeLinkedJob = useTradeLinkedJob(selectedBusiness && workspace === "work" && commandTarget?.kind === "job" ? commandTarget.id : "", user, fetch);
   const [visibleEvidenceMatches, setVisibleEvidenceMatches] = useState<Record<string, boolean>>({});
   const [evidencePhotoUrls, setEvidencePhotoUrls] = useState<Record<string, Record<string, string>>>({});
   const [evidencePhotoBusy, setEvidencePhotoBusy] = useState("");

@@ -5,6 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AppState, Text, View } from 'react-native';
 import { parseStoredWorkTime, workTimePageKey, WorkTimeQueue, WorkTimeRecorder, WORK_TIME_HEARTBEAT_MS, type WorkTimeContext } from '../../../src/lib/trade-work-time-client';
 import { useBusinessApi } from '@/lib/use-business-api';
+import { colours } from '@/lib/theme';
 import { useApp } from '@/providers/app-provider';
 
 type FormContext = Omit<WorkTimeContext, 'kind'>;
@@ -121,5 +122,5 @@ export function useJobTimeTracking(workOrderId: string) {
 
 export function WorkTimeStatus() {
   const status = useContext(Context)?.status;
-  return status ? <Text accessibilityRole="text" style={{ color: '#704d16', paddingVertical: 8 }}>{status}</Text> : null;
+  return status ? <Text accessibilityRole="text" style={{ color: colours.amber, paddingVertical: 8 }}>{status}</Text> : null;
 }

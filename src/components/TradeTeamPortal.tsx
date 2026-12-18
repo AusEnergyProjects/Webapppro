@@ -5,7 +5,7 @@ import { WattzunToolsWorkspace } from "./WattzunToolsWorkspace";
 import { TradeTeamTimeWorkspace } from "./TradeTeamTimeWorkspace";
 import { TradeCrewWorkspace } from "./TradeCrewWorkspace";
 
-import { TradeBusinessGate, useTradeBusiness, useTradeBusinessFetch } from "./TradeBusinessProvider";
+import { TradeBusinessGate, useTradeLinkedJob, useTradeBusiness, useTradeBusinessFetch } from "./TradeBusinessProvider";
 
 import { FormEvent, useCallback, useEffect, useRef, useState, type Ref } from "react";
 import { browserPopupRedirectResolver, createUserWithEmailAndPassword, GoogleAuthProvider, onAuthStateChanged, reload, sendEmailVerification, signInWithEmailAndPassword, signInWithPopup, signOut, updateProfile, type User } from "firebase/auth";
@@ -21,7 +21,6 @@ import { TLinkNavigationIcon } from "./TLinkNavigationIcon";
 import type { TLinkColourMode } from "@/lib/trade-device-client";
 import { DEFAULT_TRADE_PERSONAL_APPEARANCE, readTradePersonalAppearance, tradePersonalAppearanceStorageKey, writeTradePersonalAppearance, type TradePersonalAppearance } from "@/lib/trade-personal-appearance";
 import { createMapNavigationGuard } from "@/lib/trade-map-navigation";
-import { useLinkedJob } from "@/lib/use-linked-job";
 import { InstallerCrmWorkspace } from "./InstallerCrmWorkspace";
 import { TradeTeamSettings, type TradeTeamPermissions } from "./TradeTeamSettings";
 import dynamic from "next/dynamic";
@@ -211,7 +210,7 @@ function TradeTeamPortalContent({ onInvitationAccepted }: { onInvitationAccepted
   const registerMapSave = useCallback((save: (() => Promise<unknown>) | null) => mapNavigation.register(save), [mapNavigation]);
   const setPortalView = useCallback((view: PortalView) => { void mapNavigation.run(() => setPortalViewState(view)); }, [mapNavigation, setPortalViewState]);
   const [crmTarget, setCrmTarget] = useState<TLinkCommandTarget | null>(null);
-  const takeLinkedJob = useLinkedJob(business && portalView === "business" && crmTarget?.kind === "job" ? crmTarget.id : "", user, fetch);
+  const takeLinkedJob = useTradeLinkedJob(business && portalView === "business" && crmTarget?.kind === "job" ? crmTarget.id : "", user, fetch);
   const [crmView, setCrmView] = useState("today");
   const workspaceLocation = useRef(typeof window === "undefined" ? "" : `${window.location.pathname}${window.location.search}${window.location.hash}`);
   const appearanceScope = tradePersonalAppearanceStorageKey(user?.uid || "", business?.ownerUid || "");

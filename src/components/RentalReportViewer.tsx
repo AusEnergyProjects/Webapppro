@@ -161,17 +161,17 @@ function EvidenceGallery({ entries, standards, register = false }: { entries: Ev
   return <div className={styles.gallery}>
     {entries.map((entry) => <a href={entry.viewUrl} target="_blank" rel="noreferrer" key={entry.id}>
       {entry.contentType.startsWith("image/")
-        ? <img src={entry.viewUrl} alt={entry.caption || entry.purpose || entry.fileName} loading="lazy" />
+        ? <img src={entry.viewUrl} alt={entry.purpose || entry.caption || entry.fileName} loading="lazy" />
         : <div className={styles.documentIcon}>PDF</div>}
       <span>
-        <strong>{standards?.get(entry.itemId) ? `Assessed standard: ${standards.get(entry.itemId)}` : entry.caption || entry.purpose || entry.fileName}</strong>
-        {register && entry.caption && standards?.get(entry.itemId) !== entry.caption && <small>Captured caption: {entry.caption}</small>}
-        {(register || !standards?.get(entry.itemId)) && entry.purpose && entry.purpose !== entry.caption && <small>Purpose: {entry.purpose}</small>}
+        <strong>{standards?.get(entry.itemId) ? `Assessed standard: ${standards.get(entry.itemId)}` : entry.purpose || entry.caption || entry.fileName}</strong>
+        {standards?.get(entry.itemId) && entry.purpose && entry.purpose !== standards.get(entry.itemId) && <small>Purpose: {entry.purpose}</small>}
+        {register && entry.caption && entry.caption !== entry.purpose && standards?.get(entry.itemId) !== entry.caption && <small>Captured caption: {entry.caption}</small>}
         <small>{entry.fileName} | {bytesLabel(entry.sizeBytes)}</small>
         {entry.capture && <small>
-          {entry.capture.source === "in_app_camera" ? "Captured" : "Added"} {dateLabel(entry.capture.capturedAtUtc, true)}
+          {entry.capture.source === "in_app_camera" ? "Captured" : entry.contentType.startsWith("image/") ? "Photo added from device" : "Added"} {dateLabel(entry.capture.capturedAtUtc, true)}
           {entry.capture.locationCaptured && entry.capture.latitude !== null && entry.capture.longitude !== null && entry.capture.accuracyMetres !== null
-            ? ` | device-reported GPS ${entry.capture.latitude.toFixed(6)}, ${entry.capture.longitude.toFixed(6)} | accuracy ${Math.round(entry.capture.accuracyMetres)} m`
+            ? ` | ${entry.capture.source === "in_app_camera" ? "Device-reported GPS" : "GPS when added"} ${entry.capture.latitude.toFixed(6)}, ${entry.capture.longitude.toFixed(6)} | accuracy ${Math.round(entry.capture.accuracyMetres)} m`
             : ""}
         </small>}
       </span>

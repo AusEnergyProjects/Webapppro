@@ -80,11 +80,14 @@ test('registration outage reuses cache only after current permission is confirme
 
 test('first approved sign-in prompts only once when permission has never been decided',async()=>{
  const h=deviceHarness({permission:{status:'undetermined',granted:false,canAskAgain:true}});
- await Promise.all([h.api.requestNotificationPermissionOnce(),h.api.requestNotificationPermissionOnce()]);await h.api.requestNotificationPermissionOnce();
+ assert.deepEqual(await Promise.all([h.api.requestNotificationPermissionOnce(), h.api.requestNotificationPermissionOnce()]), [true, true]);
+ assert.equal(await h.api.requestNotificationPermissionOnce(), false);
  assert.equal(h.calls.requests,1);assert.equal(h.calls.tokens,1);
  assert.ok(h.calls.categories.some(category=>category.id==='team-messages'&&category.actions[0].identifier==='open-conversation'));
  for(const permission of [{status:'denied',granted:false,canAskAgain:true},{status:'granted',granted:true,canAskAgain:true}]){
-  const decided=deviceHarness({permission});await decided.api.requestNotificationPermissionOnce();assert.equal(decided.calls.requests,0);
+  const decided = deviceHarness({ permission });
+  assert.equal(await decided.api.requestNotificationPermissionOnce(), false);
+  assert.equal(decided.calls.requests, 0);
  }
 });
 

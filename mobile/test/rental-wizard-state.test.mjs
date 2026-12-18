@@ -825,7 +825,7 @@ test('the camera releases the form after durable photo storage while GPS remains
   assert.deepEqual(env.cacheRef.current.drafts, {}, 'Late GPS must not recreate a submitted draft');
 });
 
-test('insulation gallery selection retains its original and truthfully records upload-time metadata without camera access', async () => {
+for (const source of ['gallery', 'files']) test(source + ' selection retains the photo and purpose and records upload-time metadata without camera access', async () => {
   let resolveGps;
   const gps = new Promise(resolve => { resolveGps = resolve; });
   const files = new Set(['gallery.heic']);
@@ -839,7 +839,13 @@ test('insulation gallery selection retains its original and truthfully records u
   const env = { editable: true, draft: { photos: [] }, key: 'insulation', workOrderId: 'job',
     active: { key: 'minimum_standards' }, check: { key: 'ceiling_2027_readiness' },
     writes: [], cacheRef: { current: { drafts: {}, answers: {} } }, localOwner: { current: { key: 'owner', epoch: 1 } }, mounted: { current: true },
-    perform: async (name, action) => { assert.equal(name, 'gallery'); await action(); },
+    perform: async (name, action) => { assert.equal(name, source); await action(); },
+    DocumentPicker: { getDocumentAsync: async options => {
+      assert.equal(source, 'files'); assert.equal(options.copyToCacheDirectory, true);
+      assert.equal(env.gpsStarted, undefined); assert.ok(options.type.includes('image/heic'));
+      return { canceled: false, assets: [{ uri: 'gallery.heic', mimeType: 'image/heic', name: 'emailed-photo.heic' }] };
+    } },
+    Image: { getSize: async uri => { assert.equal(uri, 'gallery.heic'); return { width: 3000, height: 2000 }; } },
     observeLocation: () => { env.gpsStarted = true; return gps; }, observedTime: () => ({ captureObservedAtUtc: '2026-10-08T08:00:00Z' }),
     ImagePicker: { requestCameraPermissionsAsync() { assert.fail('Gallery does not need camera permission'); }, launchCameraAsync() { assert.fail('Gallery does not open the camera'); },
       launchImageLibraryAsync: async options => { assert.equal(env.gpsStarted, undefined, 'GPS describes selection time, not time spent browsing the library');
@@ -848,8 +854,12 @@ test('insulation gallery selection retains its original and truthfully records u
     Crypto: { randomUUID: () => 'gallery-photo-id' }, Directory, File, Paths: { document: 'file:///document' },
     assertLocalDataOwner() {}, setCache() {}, persist: async cache => { env.writes.push(JSON.parse(JSON.stringify(cache))); },
     rememberRentalPhotoLocation: async (...args) => { env.remembered = args; }, setError(message) { env.error = message; } };
-  await mountedHandler('capture', 'updatePhoto', env)(true);
+  const purpose = 'Air conditioner 1 / Controller switched on or operating indicator';
+  if (source === 'files') env.check.key = 'cooling_2027_readiness';
+  await mountedHandler('capture', 'updatePhoto', env)(source, purpose);
   const retained = env.writes[0].drafts.insulation.photos[0];
+  assert.equal(retained.purpose, purpose);
+  assert.deepEqual([retained.width, retained.height], [3000, 2000]);
   assert.equal(retained.source, 'native_file_upload'); assert.equal(retained.locationPending, true);
   assert.equal(retained.capture.captureObservedAtUtc, '2026-10-08T08:00:00Z', 'EXIF date is never represented as the current observed upload time');
   assert.ok(retained.uri.endsWith('.heic')); assert.ok(files.has(retained.uri));
@@ -859,16 +869,21 @@ test('insulation gallery selection retains its original and truthfully records u
   assert.equal(env.remembered[1], retained.uri); assert.deepEqual(env.cacheRef.current.drafts, {});
 });
 
-test('gallery cancellation and non-insulation calls never retain or queue a photo', async () => {
+test('gallery and file cancellation never retain or queue a photo on any question', async () => {
   const env = { editable: true, draft: { photos: [] }, active: { key: 'minimum_standards' }, check: { key: 'ceiling_2027_readiness' },
     perform: async (_name, run) => run(), ImagePicker: { launchImageLibraryAsync: async () => ({ canceled: true, assets: null }) },
     observeLocation() { assert.fail('Canceled selection does not record a location'); }, persist() { assert.fail('Canceled selection has no draft mutation'); } };
-  await mountedHandler('capture', 'updatePhoto', env)(true);
-  env.check.key = 'cooling_2027_readiness'; env.perform = () => assert.fail('Gallery is limited to insulation');
-  await mountedHandler('capture', 'updatePhoto', env)(true);
+  await mountedHandler('capture', 'updatePhoto', env)('gallery');
+  env.check.key = 'cooling_2027_readiness';
+  env.DocumentPicker = { getDocumentAsync: async () => ({ canceled: true, assets: null }) };
+  await mountedHandler('capture', 'updatePhoto', env)('gallery');
+  await mountedHandler('capture', 'updatePhoto', env)('files');
+  env.editable = false; env.perform = () => assert.fail('Read-only forms cannot open either picker');
+  await mountedHandler('capture', 'updatePhoto', env)('gallery');
+  await mountedHandler('capture', 'updatePhoto', env)('files');
 });
 
-test('native insulation exposes camera and gallery controls with the same edit and busy gates', () => {
+test('all rental questions expose camera, gallery and Files controls with the same edit and busy gates', () => {
   const select = (node, ast) => ts.isJsxElement(node) && node.openingElement.getText(ast) === '<View style={styles.photo}>';
   const env = { check: { key: 'ceiling_2027_readiness' }, photoRequirement: { minimumFiles: 1, minimumPhotos: 1 }, active: { key: 'minimum_standards' },
     presentation: undefined,
@@ -876,12 +891,18 @@ test('native insulation exposes camera and gallery controls with the same edit a
     capture(fromGallery) { env.called = fromGallery; } };
   const button = label => renderedNodes(renderedNativeBranch(select, env), node => node.type === 'button' && renderedText(node) === label)[0];
   assert.equal(button('Take photo').props.disabled, false); assert.equal(button('Upload from gallery').props.disabled, false);
-  button('Upload from gallery').props.onPress(); assert.equal(env.called, true);
-  for (const patch of [{ editable: false }, { busy: 'camera' }, { busy: 'gallery' }]) {
+  button('Upload from gallery').props.onPress(); assert.equal(env.called, 'gallery');
+  button('Upload from Files').props.onPress(); assert.equal(env.called, 'files');
+  for (const patch of [{ editable: false }, { busy: 'camera' }, { busy: 'gallery' }, { busy: 'files' }]) {
     const old = Object.fromEntries(Object.keys(patch).map(key => [key, env[key]])); Object.assign(env, patch);
-    assert.equal(button('Take photo').props.disabled, true); assert.equal(button('Upload from gallery').props.disabled, true); Object.assign(env, old);
+    assert.equal(button('Take photo').props.disabled, true);
+    assert.equal(button('Upload from gallery').props.disabled, true);
+    assert.equal(button('Upload from Files').props.disabled, true);
+    Object.assign(env, old);
   }
-  env.check.key = 'cooling_2027_readiness'; assert.equal(button('Upload from gallery'), undefined);
+  env.check.key = 'cooling_2027_readiness';
+  assert.equal(button('Upload from gallery').props.disabled, false);
+  assert.equal(button('Upload from Files').props.disabled, false);
 });
 
 test('dwelling checks retain historical dimensions without asking for them again; fixed windows save their reason without typing', async () => {
@@ -1081,6 +1102,13 @@ function renderedNativeBranch(select, environment) {
   let branch;
   function visit(node) { if (select(node, ast)) branch = node; ts.forEachChild(node, visit); }
   visit(ast); assert.ok(branch, 'Evaluate the actual native JSX branch');
+  if (branch.openingElement?.getText(ast) === '<View style={styles.photo}>') {
+    const declarations = source.slice(source.indexOf('  const photoPurposes ='), source.indexOf('  function appliancePhoto('));
+    const derive = new Function('environment', 'with(environment){' + ts.transpileModule(declarations +
+      '\nreturn {photosReady, missingPurposes, photoChangesPending};', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText + '}');
+    const scope = { data: {}, storedItem: undefined, appliances: { photos: [] }, removedPhotos: [], pendingSaves: [], online: true, ...environment };
+    environment = { ...scope, ...derive(scope) };
+  }
   const output = ts.transpileModule(`export function render() { return ${branch.getText(ast)}; }`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
@@ -1470,6 +1498,96 @@ test('review recognises saved offline occupancy but never hides invalid or confl
   assert.deepEqual(rentalPendingCompletionBlockers(result, assessmentModule, [save]), []);
   assert.equal(rentalPendingCompletionBlockers(result, assessmentModule, [{ ...save, status: 'conflict' }]).length, 1);
   assert.equal(rentalPendingCompletionBlockers(result, assessmentModule, [{ ...save, body: { ...save.body, answers: { occupancyAtAssessment: 'invalid' } } }]).length, 1);
+});
+
+test('a corrected non-reverse-cycle cooler saves Next without a retake and leaves missing proof for Finish', async () => {
+  const env = saveEnvironment();
+  const template = rentalAssessmentTemplateSnapshot(['minimum_standards']).modules.minimum_standards;
+  env.active = { id: 'current-module', key: 'minimum_standards', revision: 7, template };
+  env.section = template.sections.find(section => section.checks.some(check => check.key === 'cooling_2027_readiness'));
+  env.check = env.section.checks.find(check => check.key === 'cooling_2027_readiness');
+  env.storedItem = env.item = { ...env.item, id: 'current-item', moduleId: env.active.id, revision: 3,
+    response: { applianceType: 'No fixed cooling', modelIdentified1: 'Not present' } };
+  env.data.correction = { id: 'correction' };
+  env.draft.response = { modelIdentified1: 'No', reverseCycle1: 'No' };
+  env.draft.photos = [];
+  const purpose = rentalApplianceCapture(env.check.key, 5, 'meets', env.draft.response).photos[0];
+  assert.match(purpose, /Controller switched on/);
+  env.evidence = [{ jobMediaId: 'overview', purpose: 'Equipment', contentType: 'image/jpeg' }];
+  env.enqueueRentalSave = async input => { env.sent = input; return { id: 'saved' }; };
+  env.advanceQuestion = () => { env.advanced = true; };
+  await mountedSaveAnswer(env)();
+  assert.equal(env.advanced, true);
+  assert.deepEqual(env.sent.photos, []);
+  assert.equal(env.sent.body.moduleId, 'current-module');
+  assert.equal(env.sent.body.expectedItemRevision, 3);
+  assert.equal(env.storedItem.response.modelIdentified1, 'Not present');
+  assert.equal(rentalObservationsComplete({ completion: { 'current-module': { blockers: [
+    { key: 'photo:cooling:' + purpose, label: purpose }] } } }, 'current-module'), false);
+});
+
+test('the correction uses only its remapped question, previews removed photos and explicitly relinks without uploading', async () => {
+  const purpose = 'Air conditioner 1 / Controller switched on or operating indicator';
+  const saved = { id: 'att', jobMediaId: 'overview', itemId: 'new-item', moduleId: 'new-module',
+    contentType: 'image/jpeg', purpose: 'Equipment', status: 'active', caption: 'Old photo caption',
+    capture: { source: 'web_file_upload', capturedAtUtc: '2026-10-20T02:00:00Z' } };
+  const env = { data: { correction: { id: 'new' }, evidence: [saved,
+    { ...saved, id: 'old', itemId: 'old-item', jobMediaId: 'old-photo' },
+    { ...saved, id: 'other', moduleId: 'old-module', jobMediaId: 'other-photo', status: 'superseded' },
+    { ...saved, id: 'unlinked', status: 'superseded', jobMediaId: 'indicator' },
+    { ...saved, id: 'pdf', status: 'superseded', contentType: 'application/pdf', jobMediaId: 'pdf' }] },
+    active: { id: 'new-module', key: 'minimum_standards', revision: 9 }, storedItem: { id: 'new-item' }, item: { id: 'new-item' },
+    draft: { photos: [] }, appliances: {photos: [purpose]}, photoRequirement: { minimumFiles: 2, minimumPhotos: 2 },
+    queuedAnswer: undefined, check: {}, presentation: undefined, photoRemovals: [], removedMedia: new Set(),
+    styles: {}, editable: true, canRemovePhotos: true, online: true, busy: '', pendingSaves: [],
+    View: 'view', Text: 'text', Image: 'image', FieldButton: 'button', openPhotoPreview(photo) { env.preview = photo; },
+    Alert: { alert(_title, _message, choices) { env.dialog = choices; } },
+    perform(_name, run) { env.promise = run(); }, persist: async () => {}, request: async body => { env.body = body; } };
+  const declarations = source.slice(source.indexOf('  const evidence = item ?'), source.indexOf('  const removalReview ='));
+  const derive = new Function('environment', 'with(environment){' + ts.transpileModule(declarations +
+    '\nreturn {evidence, visiblePhotos, removedPhotos, photosReady, missingPurposes, reusePhoto};', {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React }, fileName: 'test.tsx'
+  }).outputText + '}');
+  const select = (node, ast) => ts.isJsxElement(node) && node.openingElement.getText(ast) === '<View style={styles.photo}>';
+  Object.assign(env, derive(env));
+  assert.deepEqual(env.evidence.map(p => p.jobMediaId), ['overview']);
+  assert.deepEqual(env.removedPhotos.map(p => p.jobMediaId), ['indicator']);
+  assert.equal(env.photosReady, false);
+  const tree = renderedNativeBranch(select, env);
+  const button = label => renderedNodes(tree, node => node.type === 'button' && renderedText(node) === label)[0];
+  button('Preview removed photo').props.onPress(); assert.equal(env.preview.jobMediaId, 'indicator');
+  env.reusePhoto('old-photo', purpose); assert.equal(env.dialog, undefined);
+  for (const [media, newPurpose, expected] of [['indicator', undefined, 'Equipment'], ['overview', purpose, purpose], ['indicator', purpose, purpose]]) {
+    env.body = undefined;
+    env.reusePhoto(media, newPurpose);
+    assert.equal(env.body, undefined);
+    env.dialog.find(action => action.text === 'Use photo').onPress(); await env.promise;
+    assert.deepEqual(env.body, { action: 'link_evidence', jobMediaId: media, purpose: expected, itemId: 'new-item', expectedModuleRevision: 9 });
+  }
+  env.data.evidence[3] = { ...env.data.evidence[3], purpose, status: 'active' };
+  Object.assign(env, derive(env));
+  assert.equal(env.photosReady, true);
+  assert.deepEqual(env.removedPhotos, []);
+  const complete = renderedText(renderedNativeBranch(select, env));
+  assert.match(complete, /Evidence attached/);
+  assert.doesNotMatch(complete, /Take photo|photos required|Old photo caption|Taken /);
+  assert.match(complete, /Added from device/);
+  assert.match(complete, /Controller switched on/);
+});
+
+test('Edit saved answer merges queued photo checkpoints and keeps uploads linked to other questions', async () => {
+  const body = { action: 'save_item', sectionKey: 'cooling', checkKey: 'cooling_2027_readiness', instanceKey: 'property' };
+  const record = { id: 'queue', module: { id: 'module' }, body, draftSnapshot: { outcome: 'meets', findingDescription: '', response: {},
+    photos: [{ uri: 'a' }, { uri: 'b' }] }, photos: [{ uri: 'a', mediaId: 'linked' }, { uri: 'b', mediaId: 'other' }, { uri: 'c', mediaId: 'unlinked' }] };
+  const result = { items: [{ ...body, id: 'cooler', moduleId: 'module' }], evidence: [
+    { moduleId: 'module', itemId: 'cooler', jobMediaId: 'linked', status: 'active' },
+    { moduleId: 'module', itemId: 'other', jobMediaId: 'other', status: 'active' }] };
+  const env = { queuedAnswer: record, key: 'answer', active: record.module, page: 'answer', online: false, workOrderId: 'job',
+    cacheRef: { current: { drafts: {}, answers: {} } }, perform: (_name, run) => run(), applyResult() {}, setCache() {}, setSaves() {}, setError() {}, setPage() {},
+    restoreRentalSaveForEditing: async (_id, fn) => fn(record, result), getRentalSaveState: async () => ({ records: [], result }),
+    persist: async cache => { env.cached = cache; } };
+  await mountedHandler('reviewQueuedAnswer', 'openPhotoRemovalReview', env)();
+  assert.deepEqual(env.cached.drafts.answer.photos, record.photos.slice(1));
 });
 
 test('v5 Next checks model and each unit photo purpose independently, even with enough total photos', async () => {

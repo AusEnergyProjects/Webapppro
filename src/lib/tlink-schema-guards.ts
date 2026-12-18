@@ -1,7 +1,7 @@
 import { TRADE_CREW_SCHEMA_GUARDS } from "./trade-crews-schema-guards.ts";
 import { TRADE_MAP_PREPARATION_SCHEMA_GUARDS } from "./trade-map-preparation-schema.ts";
 import { JOB_DELETION_SCHEMA_GUARDS, upgradeJobDeletionGuards } from "./trade-job-deletion-schema-guards.ts";
-import { ensureTradeStockSchemaGuards } from "./trade-stock-schema-guards.ts";
+import { ensureTradeStockSchemaGuards, tradeStockObjectsQuery } from "./trade-stock-schema-guards.ts";
 // Sites splits migration SQL on semicolons, so trigger bodies are installed
 // through D1 prepared statements after their tables and columns exist.
 type TlinkSchemaGuardDefinition = {
@@ -161,12 +161,17 @@ async function requireTlinkSchemaMigrations(database: D1Database) {
   // or upgrade anything until every prerequisite in the batch is verified.
   const results = await database.batch<{ name: string; sql?: string | null }>([
     ...tables.map(([table]) => database.prepare(`PRAGMA table_xinfo(\`${table}\`)`)),
+    tradeStockObjectsQuery(database),
     tlinkGuardQuery(database),
   ]);
-  const guards = results.pop();
-  if (!guards?.success || !Array.isArray(guards.results)) throw new Error("TLINK_SCHEMA_VERIFICATION_UNAVAILABLE");
-  if (results.length !== tables.length || results.some((result) =>
-    !result.success || !Array.isArray(result.results))) {
+  if (!Array.isArray(results) || results.length !== tables.length + 2 || results.some(result =>
+    result?.success !== true || !Array.isArray(result.results) || result.results.some(row => typeof row?.name !== "string"))) {
+    throw new Error("TLINK_SCHEMA_VERIFICATION_UNAVAILABLE");
+  }
+  const stockObjects = results[tables.length];
+  const guards = results[tables.length + 1];
+  if (stockObjects.results.some(row => typeof row.sql !== "string" || !("type" in row) || typeof row.type !== "string")
+    || guards.results.some(row => typeof row.sql !== "string")) {
     throw new Error("TLINK_SCHEMA_VERIFICATION_UNAVAILABLE");
   }
   const missing: string[] = [];
@@ -181,7 +186,7 @@ async function requireTlinkSchemaMigrations(database: D1Database) {
     }
   }
   if (missing.length) throw new Error(`TLINK_SCHEMA_MIGRATIONS_REQUIRED:${missing.join(",")}`);
-  return new Map(guards.results.map(row => [row.name, row.sql || ""]));
+  return { installed: new Map(guards.results.map(row => [row.name, row.sql || ""])), stockObjects };
 }
 
 function tlinkGuardQuery(database: D1Database) {
@@ -196,7 +201,8 @@ async function readTlinkGuards(database: D1Database) {
 }
 
 async function installTlinkSchemaGuards(database: D1Database) {
-  let installed = await requireTlinkSchemaMigrations(database);
+  const snapshot = await requireTlinkSchemaMigrations(database);
+  let installed = snapshot.installed;
   const upgrades = JOB_DELETION_SCHEMA_GUARDS.filter(definition =>
     definition.name === "trade_crm_job_media_accepted_lead_delete_guard" &&
     canonicalTlinkSchemaGuardSql(installed.get(definition.name) || "") !== canonicalTlinkSchemaGuardSql(definition.sql));
@@ -211,18 +217,20 @@ async function installTlinkSchemaGuards(database: D1Database) {
     }
   }
   const missing = TLINK_SCHEMA_GUARD_DEFINITIONS.filter((definition) => !installed.has(definition.name));
-  if (!missing.length) return;
+  // Only carry metadata across an unchanged schema. Stock re-reads it after a trigger installation.
+  if (!missing.length) return upgrades.length ? undefined : snapshot.stockObjects;
   await database.batch(missing.map((definition) => database.prepare(definition.sql)));
   const verifiedMap = await readTlinkGuards(database);
   const unavailable = TLINK_SCHEMA_GUARD_DEFINITIONS.filter((definition) =>
     canonicalTlinkSchemaGuardSql(verifiedMap.get(definition.name) || "") !== canonicalTlinkSchemaGuardSql(definition.sql));
   if (unavailable.length) throw new Error(`TLINK_SCHEMA_GUARDS_UNAVAILABLE:${unavailable.map((item) => item.name).join(",")}`);
+  return undefined;
 }
 
 export async function ensureTlinkSchemaGuards(database: D1Database) {
   const key = database as object;
   if (readinessByDatabase.has(key)) return;
-  await installTlinkSchemaGuards(database);
-  await ensureTradeStockSchemaGuards(database);
+  const stockObjects = await installTlinkSchemaGuards(database);
+  await ensureTradeStockSchemaGuards(database, stockObjects);
   readinessByDatabase.add(key);
 }

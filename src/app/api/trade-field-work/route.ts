@@ -473,7 +473,7 @@ async function upload(request: Request, access: TeamAccess) {
   const now = new Date().toISOString();
   if (rentalPhoto && file.type.startsWith("image/")
     && !rentalEvidencePhotoCapture(evidenceEnvelope, { receivedAtUtc: now })) {
-    return adminJson({ ok: false, error: "Rental assessment photos must have been captured within the last seven days, with a non-mocked GPS position recorded within two minutes of capture and accuracy within 100 metres." }, 400);
+    return adminJson({ ok: false, error: "Use a photo taken or selected in TLink in the last seven days. A real device location accurate to 100 metres is required within two minutes of taking or selecting the photo." }, 400);
   }
   // Each attempt owns its object; a concurrent loser must never delete the winning upload.
   const objectKey = `crm-job-media/${access.ownerUid}/${workOrderId}/${crypto.randomUUID()}`;

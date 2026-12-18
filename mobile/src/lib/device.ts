@@ -12,7 +12,7 @@ const DEVICE_ID_KEY = 'aea-field-device-id-v1';
 const PUSH_TOKEN_KEY = 'aea-field-native-push-token-v1';
 const NOTIFICATIONS_MUTED_KEY = 'aea-field-notifications-muted-v1';
 const NOTIFICATION_PROMPT_KEY = 'aea-field-notification-prompt-v1';
-let notificationPermissionRequest: Promise<void> | undefined;
+let notificationPermissionRequest: Promise<boolean> | undefined;
 
 export async function getDeviceId() {
   const existing = await SecureStore.getItemAsync(DEVICE_ID_KEY);
@@ -68,14 +68,16 @@ export async function configureNotificationChannels() {
   }
 }
 
-/** Called once after approved sign-in; background sync never requests permission. */
+/** Returns true when a first permission request may have changed registration during sync. */
 export function requestNotificationPermissionOnce() {
   if (notificationPermissionRequest) return notificationPermissionRequest;
   notificationPermissionRequest = (async () => {
-    if (!Device.isDevice || await notificationsMuted() || await SecureStore.getItemAsync(NOTIFICATION_PROMPT_KEY)) return;
+    if (!Device.isDevice || await notificationsMuted() || await SecureStore.getItemAsync(NOTIFICATION_PROMPT_KEY)) return false;
     const permission = await Notifications.getPermissionsAsync();
     await SecureStore.setItemAsync(NOTIFICATION_PROMPT_KEY, 'true', { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
-    if (permission.status === 'undetermined' && permission.canAskAgain) await getNativePushToken(true);
+    if (permission.status !== 'undetermined' || !permission.canAskAgain) return false;
+    await getNativePushToken(true);
+    return true;
   })().finally(() => { notificationPermissionRequest = undefined; });
   return notificationPermissionRequest;
 }

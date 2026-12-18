@@ -257,18 +257,21 @@ export function FieldOfficialAssessmentWizard({ workOrderId, recordId, online, o
       await retainEvidence(field, prepared.uri, name.replace(/\.[^.]*$/, '') + '.jpg');
     } finally { if (prepared.exists) prepared.delete(); }
   }
-  async function capture(field: ExpandedActivityField, camera: boolean) {
+  async function capture(field: ExpandedActivityField, source: 'camera' | 'library' | 'files') {
     await save();
-    if (camera) {
+    if (source === 'camera') {
       const permission = await ImagePicker.requestCameraPermissionsAsync();
       if (!permission.granted) throw new Error('Allow camera access in your phone settings to take evidence photos.');
       const result = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 1, allowsEditing: false, exif: true, cameraType: ImagePicker.CameraType.back });
       if (!result.canceled && result.assets[0]) await retainPhoto(field, result.assets[0].uri, result.assets[0].fileName || 'Assessment-photo.jpg');
-    } else if (service === 'safety' && field.type === 'photo') {
+    } else if (source === 'library' && service === 'safety' && field.type === 'photo') {
       const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: false, allowsMultipleSelection: false, quality: 1, exif: true });
       if (!result.canceled && result.assets[0]) await retainPhoto(field, result.assets[0].uri, result.assets[0].fileName || 'Assessment-photo.jpg');
     } else {
-      const result = await DocumentPicker.getDocumentAsync({ type: field.type === 'photo' ? ['image/jpeg', 'image/png'] : service === 'safety' ? ['application/pdf'] : ['application/pdf', 'image/jpeg', 'image/png'], copyToCacheDirectory: true, multiple: false });
+      const type = field.type === 'photo'
+        ? service === 'safety' ? ['image/jpeg', 'image/png', 'image/heic', 'image/heif', 'image/webp'] : ['image/jpeg', 'image/png']
+        : service === 'safety' ? ['application/pdf'] : ['application/pdf', 'image/jpeg', 'image/png'];
+      const result = await DocumentPicker.getDocumentAsync({ type, copyToCacheDirectory: true, multiple: false });
       if (!result.canceled && result.assets[0]) {
         const file = result.assets[0];
         if (field.type === 'photo' || file.mimeType?.startsWith('image/') || /\.(jpe?g|png|heic|heif)$/i.test(file.name)) await retainPhoto(field, file.uri, file.name);
@@ -353,8 +356,10 @@ export function FieldOfficialAssessmentWizard({ workOrderId, recordId, online, o
         onChange={value => edit(field.key, field.type === 'boolean' ? value === 'yes' : value)} />
         : field.type === 'date' ? <FieldDatePicker label={label} value={String(answers[field.key] || '')} disabled={fieldsDisabled} onChange={value => edit(field.key, value)} />
           : field.type === 'photo' || field.type === 'document' ? <>
-            {field.type === 'photo' ? <FieldButton variant="secondary" disabled={fieldsDisabled || Boolean(pending)} onPress={() => void perform('camera', () => capture(field, true))}>Take evidence photo</FieldButton> : null}
-            <FieldButton variant="secondary" disabled={fieldsDisabled || Boolean(pending)} onPress={() => void perform('document', () => capture(field, false))}>Choose {field.type === 'photo' ? 'evidence photo' : 'document'}</FieldButton>
+            {field.type === 'photo' && evidence.length ? <Text style={styles.help}>Photo attached. Keep it or add more.</Text> : null}
+            {field.type === 'photo' ? <FieldButton variant="secondary" disabled={fieldsDisabled || Boolean(pending)} onPress={() => void perform('camera', () => capture(field, 'camera'))}>{evidence.length ? 'Take another photo' : 'Take evidence photo'}</FieldButton> : null}
+            <FieldButton variant="secondary" disabled={fieldsDisabled || Boolean(pending)} onPress={() => void perform('document', () => capture(field, service === 'safety' && field.type === 'photo' ? 'library' : 'files'))}>Choose {field.type === 'photo' ? 'evidence photo' : 'document'}</FieldButton>
+            {service === 'safety' && field.type === 'photo' ? <FieldButton variant="secondary" disabled={fieldsDisabled || Boolean(pending)} onPress={() => void perform('document', () => capture(field, 'files'))}>Upload from Files</FieldButton> : null}
             {evidence.map(item => <View key={item.id}>
               <FieldButton variant="quiet" disabled={Boolean(busy) || !online} onPress={() => void perform('file', () => saveFile('evidence', item.id))}>Save evidence · {item.fileName}</FieldButton>
               {service === 'safety' && answersWritable ? <FieldButton variant="quiet" disabled={Boolean(busy || pending)}

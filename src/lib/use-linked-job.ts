@@ -22,7 +22,9 @@ export type TakeLinkedJob = (id: string, user: User, request: typeof fetch, sign
 
 // Only one unclaimed request can exist per mounted list or incoming link.
 // It never crosses a business, identity, foreground session or job boundary.
-export function useJobOpening(user: User | null, request: typeof fetch) {
+export type LinkedJobStart = { request: typeof fetch; take: TakeLinkedJob };
+
+export function useJobOpening(user: User | null, request: typeof fetch, start?: LinkedJobStart) {
   const pending = useRef<Opening | null>(null);
   const discard = useCallback(() => {
     const item = pending.current;
@@ -45,11 +47,11 @@ export function useJobOpening(user: User | null, request: typeof fetch) {
     if (pending.current?.id === id) return;
     discard();
     const controller = new AbortController();
-    const response = readJob(request, user, id, controller.signal)
+    const response = (start?.take(id, user, start.request, controller.signal) ?? readJob(request, user, id, controller.signal))
       .catch(reason => reason instanceof Error ? reason : new Error("The job could not be opened."));
     const expiry = window.setTimeout(discard, lifetime);
     pending.current = { id, user, request, controller, response, expiry };
-  }, [discard, user, request]);
+  }, [discard, user, request, start]);
 
   const take = useCallback<TakeLinkedJob>((jobId, actor, businessRequest, signal) => {
     const item = pending.current;
@@ -67,8 +69,8 @@ export function useJobOpening(user: User | null, request: typeof fetch) {
   return { prepare, take, discard };
 }
 
-export function useLinkedJob(id: string, user: User | null, request: typeof fetch): TakeLinkedJob {
-  const { prepare, take, discard } = useJobOpening(user, request);
+export function useLinkedJob(id: string, user: User | null, request: typeof fetch, start?: LinkedJobStart): TakeLinkedJob {
+  const { prepare, take, discard } = useJobOpening(user, request, start);
   useEffect(() => {
     if (id) prepare(id, 15000);
     return discard;

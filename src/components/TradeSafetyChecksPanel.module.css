@@ -29,6 +29,8 @@
 .sectionPicker .navigation { padding: 0 12px 12px; }
 .guide { min-height: 44px; background: transparent; color: inherit; border: 0; text-decoration: underline; }
 .quickAnswers { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.attachment { display: flex; align-items: center; flex-wrap: wrap; }
+.attachment button { overflow-wrap: anywhere; max-width: 100%; }
 .quickAnswers button { min-height: 44px; margin: 0; font: inherit; cursor: pointer; }
 .quickAnswers button[aria-pressed="true"] { background: #086548; color: white; border-color: #086548; }
 .quickAnswers button[aria-pressed="true"]::before { content: "✓ "; }

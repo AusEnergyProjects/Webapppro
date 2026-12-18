@@ -21,13 +21,13 @@ const NOW = "2026-08-01T00:00:00.000Z";
 function installedSchemaD1(firstRead = () => {}, options = {}) {
   let reads = 0, roundTrips = 0, writes = 0;
   const guards = new Map([...CREDITEX_SCHEMA_GUARD_DEFINITIONS, ...CREDITEX_PILOT_SCHEMA_GUARD_DEFINITIONS].map(guard => [guard.name, guard.sql]));
-  async function read(sql) {
+  async function read(sql, requested) {
     reads += 1;
     if (reads === 1) await firstRead();
-    if (sql.includes("type = 'trigger'")) return { results: [...guards].map(([name, sql]) => ({ name, sql })) };
-    if (sql.includes("type = 'table'")) return { results: [...sql.matchAll(/'([^']+)'/g)].map((match) => ({ name: match[1] })).filter(row => row.name !== options.missingTable) };
-    if (sql === "PRAGMA table_xinfo(`compliance_cases`)") return { results: ['commercial_handoff_id', 'accepted_quote_version_id', 'accepted_scope_sha256', 'compliance_intent_id'].filter(name => name !== options.missingColumn).map(name => ({ name })) };
-    if (sql === "PRAGMA table_xinfo(`trade_work_order_compliance_intents`)") return { results: options.missingColumn === 'intent_key' ? [] : [{ name: 'intent_key' }] };
+    if (sql.includes("type = 'trigger'")) return { success: true, results: [...guards].filter(([name]) => !requested || requested.has(name)).map(([name, sql]) => ({ name, sql })) };
+    if (sql.includes("type = 'table'")) return { success: true, results: [...sql.matchAll(/'([^']+)'/g)].map((match) => ({ name: match[1] })).filter(row => row.name !== options.missingTable) };
+    if (sql === "PRAGMA table_xinfo(`compliance_cases`)") return { success: true, results: ['commercial_handoff_id', 'accepted_quote_version_id', 'accepted_scope_sha256', 'compliance_intent_id'].filter(name => name !== options.missingColumn).map(name => ({ name })) };
+    if (sql === "PRAGMA table_xinfo(`trade_work_order_compliance_intents`)") return { success: true, results: options.missingColumn === 'intent_key' ? [] : [{ name: 'intent_key' }] };
     throw new Error(`Unexpected schema read: ${sql}`);
   }
   return {
@@ -42,11 +42,7 @@ function installedSchemaD1(firstRead = () => {}, options = {}) {
           assert.match(sql, /type = 'trigger' AND name IN \(SELECT value FROM json_each\(\?\)\)/);
           const requested = new Set(JSON.parse(names));
           assert.ok(requested.size > 0);
-          return { async all() {
-            roundTrips++;
-            const { results } = await read(sql);
-            return { results: results.filter(row => requested.has(row.name)) };
-          } };
+          return { sql, requested, async all() { roundTrips++; return read(sql, requested); } };
         },
         async all() { roundTrips++; return read(sql); },
         async first() {
@@ -58,7 +54,7 @@ function installedSchemaD1(firstRead = () => {}, options = {}) {
     },
     async batch(statements) {
       roundTrips++;
-      if (statements.every(statement => /^(SELECT|PRAGMA)\b/.test(statement.sql))) return Promise.all(statements.map(statement => read(statement.sql)));
+      if (statements.every(statement => /^(SELECT|PRAGMA)\b/.test(statement.sql))) return Promise.all(statements.map(statement => read(statement.sql, statement.requested)));
       assert.ok(options.allowWrites, 'The complete schema must not need an installation');
       return statements.map(({ sql }) => {
         writes++;
@@ -75,11 +71,30 @@ function installedSchemaD1(firstRead = () => {}, options = {}) {
   };
 }
 
-test("fully installed Creditex guards verify identical schema and SQL in two round trips with no writes", async () => {
+test("fully installed Creditex guards verify identical schema and SQL in one round trip with no writes", async () => {
   const database = installedSchemaD1();
   await ensureCreditexSchemaGuards(database);
-  assert.equal(database.roundTrips, 2); assert.equal(database.reads, 4); assert.equal(database.writes, 0);
-  await ensureCreditexSchemaGuards(database); assert.equal(database.roundTrips, 2);
+  assert.equal(database.roundTrips, 1); assert.equal(database.reads, 4); assert.equal(database.writes, 0);
+  await ensureCreditexSchemaGuards(database); assert.equal(database.roundTrips, 1);
+});
+
+test("malformed Creditex snapshots cannot install triggers or cache readiness", async () => {
+  for (const corrupt of [
+    rows => rows.slice(0, 3),
+    rows => [...rows, rows[0]],
+    rows => rows.map((row, index) => index === 2 ? { ...row, success: false } : row),
+    rows => rows.map((row, index) => index === 3 ? { success: true } : row),
+    rows => rows.map((row, index) => index === 3 ? { success: true, results: [{ name: "unexpected", sql: null }] } : row),
+  ]) {
+    const database = installedSchemaD1();
+    const batch = database.batch;
+    database.batch = async statements => corrupt(await batch(statements));
+    await assert.rejects(ensureCreditexSchemaGuards(database), /CREDITEX_SCHEMA_VERIFICATION_UNAVAILABLE/);
+    assert.equal(database.writes, 0);
+    database.batch = batch;
+    await ensureCreditexSchemaGuards(database);
+    assert.equal(database.roundTrips, 2);
+  }
 });
 
 test("batched metadata still rejects missing migration tables and both required column groups", async () => {
@@ -101,7 +116,7 @@ test("matching snapshot fast path still rejects unexpected canonical SQL before 
   assert.equal(database.writes, 0);
   database.guards.set(guard.name, guard.sql);
   await ensureCreditexSchemaGuards(database);
-  assert.equal(database.roundTrips, 4);
+  assert.equal(database.roundTrips, 2);
 });
 
 test("known legacy deletion guards still upgrade and verify; unexpected replacements remain blocked", async () => {

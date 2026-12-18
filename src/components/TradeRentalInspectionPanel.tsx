@@ -14,6 +14,7 @@ import type { User } from "firebase/auth";
 import { rentalApplianceCapture, rentalApplianceChange, removeLastRentalAppliance, RENTAL_QUOTATION_FIELDS, rentalQuotation, rentalAssessorFields, rentalFindingDescriptionLabel, rentalSharedObservationResponse, rentalObservationNumberIsValid, rentalObservationFieldIsVisible, rentalObservationBlockers } from "@/lib/rental-quotation.mjs";
 import { RENTAL_ASSESSMENT_TEMPLATE_VERSION, rentalCheckIsReadiness } from "@/lib/trade-rental-assessment.mjs";
 import { RENTAL_SHOWER_CHOICES, rentalAssessorSections, rentalShowerChoicePatch, rentalShowerChoiceValue, rentalAssessorCheckPresentation, rentalAssessorEvidenceRequirement, rentalAssessorOutcomePatch, rentalWindowIsFixed, rentalAssessorMetadataField } from "@/lib/rental-assessor-workflow.mjs";
+import { chooseTradePhoto, prepareTradeEvidenceFile } from "./prepareTradeEvidenceFile";
 import styles from "./TradeRentalInspectionPanel.module.css";
 import { useFormTimeTracking, WorkTimeStatus } from "./TradeWorkTimeTracking";
 
@@ -253,31 +254,6 @@ function bytesLabel(bytes: number) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-async function prepareRentalEvidenceFile(file: File) {
-  if (!file.type.startsWith("image/")) return file;
-  if (typeof createImageBitmap !== "function") throw new Error("This browser cannot prepare a privacy-safe assessment photo. Use the TLink field app or a current browser.");
-  const image = await createImageBitmap(file);
-  try {
-    const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
-    const width = Math.max(1, Math.round(image.width * scale));
-    const height = Math.max(1, Math.round(image.height * scale));
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("This browser could not prepare the assessment photo.");
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, width, height);
-    context.drawImage(image, 0, 0, width, height);
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.72));
-    if (!blob) throw new Error("This browser could not prepare the assessment photo.");
-    const baseName = file.name.replace(/\.[^.]+$/, "") || "rental-evidence";
-    return new File([blob], `${baseName}.jpg`, { type: "image/jpeg", lastModified: file.lastModified });
-  } finally {
-    image.close();
-  }
-}
-
 async function browserEvidenceEnvelope(file: File) {
   const observed = new Date();
   const capture = {
@@ -441,13 +417,15 @@ function AssessmentItemCard({
   check,
   item,
   finding,
-  evidence,
+  evidence: questionFiles,
   observationCandidates,
   onObservationChange,
   busy,
   readOnly,
   onSave,
   onUpload,
+  onPreviewPhoto,
+  onUsePhoto,
   onUnlink,
   onDirtyChange,
   onRegisterDraft,
@@ -465,6 +443,8 @@ function AssessmentItemCard({
   readOnly: boolean;
   onSave: (body: Record<string, unknown>, photos: AppliancePhoto[]) => Promise<void>;
   onUpload: (item: AssessmentItem, file: File, purpose: string) => Promise<boolean>;
+  onPreviewPhoto?: (jobMediaId: string, signal: AbortSignal) => Promise<Blob>;
+  onUsePhoto?: (photo: AssessmentEvidence, purpose: string) => Promise<void>;
   onUnlink: (item: AssessmentItem, evidenceId: string) => Promise<void>;
   onDirtyChange: (itemKey: string, dirty: boolean) => void;
   onRegisterDraft: (itemKey: string, provider: AssessmentItemDraftProvider | null) => void;
@@ -491,6 +471,36 @@ function AssessmentItemCard({
     currentResponse: responseValues });
   const capture = rentalApplianceCapture(check.key, version, outcome, shared.response);
   const evidenceRequirement = rentalAssessorEvidenceRequirement(check, outcome, shared.response, version);
+  const evidence = questionFiles.filter(entry => entry.status === "active");
+  const linkedPhotos = evidence.filter(entry => entry.contentType.startsWith("image/"));
+  const attached = (purpose: string) => linkedPhotos.some(entry => entry.purpose === purpose);
+  const photosReady = linkedPhotos.length > 0 && linkedPhotos.length >= evidenceRequirement.minimumPhotos
+    && capture.photos.every(attached);
+  const photosOnly = module.key === "minimum_standards" && check.key === "ceiling_2027_readiness";
+  const [selectedNames, setSelectedNames] = useState<Record<string, string>>({});
+  const unassigned = questionFiles.filter(photo => photo.itemId === item.id && photo.jobMediaId
+    && photo.contentType.startsWith("image/") && (photo.status === "superseded"
+      || (photo.status === "active" && !capture.photos.includes(photo.purpose))));
+  const [choice, setChoice] = useState<{ id: string; purpose: string } | null>(null);
+  const [preview, setPreview] = useState<{ url: string; error: string } | null>(null);
+  const chosen = unassigned.find(photo => photo.id === choice?.id);
+  const chosenId = chosen?.jobMediaId;
+  useEffect(() => {
+    if (!onPreviewPhoto || !chosenId) return;
+    const controller = new AbortController();
+    let url = "";
+    void onPreviewPhoto(chosenId, controller.signal).then(blob => {
+      if (controller.signal.aborted) return;
+      url = URL.createObjectURL(blob);
+      setPreview({ url, error: "" });
+    }).catch(() => {
+      if (!controller.signal.aborted) setPreview({ url: "", error: "Could not open this photo. Try again." });
+    });
+    return () => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [chosenId, onPreviewPhoto, choice]);
   const equipmentFields = responseFields.filter((field) => field.shared);
   const equipmentKeys = equipmentFields.map((field) => field.key);
   if (version >= 5 && shared.response.model && !equipmentKeys.includes("model") && shared.recordedKeys.includes("model")) equipmentKeys.push("model");
@@ -534,15 +544,47 @@ function AssessmentItemCard({
     const values = new FormData(form);
     return capture.photos.flatMap((purpose) => {
       const file = values.get(purpose);
-      return file instanceof File && file.name ? [{ purpose, file }] : [];
+      return !attached(purpose) && file instanceof File && file.name ? [{ purpose, file }] : [];
     });
   }
 
   function appliancePhoto(purpose: string) {
-    const linked = evidence.some((entry) => entry.contentType.startsWith("image/") && entry.purpose === purpose);
-    return <label key={purpose}><span>{purpose}{linked ? " (attached)" : ""}</span>
-      {!linked && !readOnly && <input type="file" name={purpose} accept="image/*" capture="environment" disabled={Boolean(busy)} />}
-    </label>;
+    const linked = attached(purpose);
+    const choosePhoto = (camera: boolean) => chooseTradePhoto(formRef.current?.elements.namedItem(purpose), camera);
+    return <div className={styles.photoSlot} role="group" aria-label={purpose} key={purpose}>
+      <strong>{purpose}{linked ? " (attached)" : ""}</strong>
+      {!linked && !readOnly && <>
+        {onPreviewPhoto && onUsePhoto && unassigned.length > 0 && <div className={styles.reusePhoto}>
+          <span>Use a saved photo from this answer</span>
+          {unassigned.map((photo, index) => <button key={photo.id} type="button" className={styles.secondaryButton}
+            disabled={Boolean(busy)} onClick={() => { setPreview(null); setChoice({ id: photo.id, purpose }); }}>
+            Preview {index + 1} · {photo.fileName}{photo.status === "superseded" ? " (removed)" : ""}
+          </button>)}
+          {choice?.purpose === purpose && chosen && (!preview ? <small role="status">Opening photo...</small>
+            : preview.error ? <small role="alert">{preview.error}</small> : <>
+              {/* Authenticated object URLs are local to this browser. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={preview.url} alt={chosen.fileName} />
+              <button type="button" className={styles.primaryButton} disabled={Boolean(busy)} onClick={async () => {
+                try {
+                  await onUsePhoto(chosen, purpose);
+                  setChoice(null);
+                  setSelectedNames({ ...selectedNames, [purpose]: "" });
+                } catch (error) {
+                  setSaveError(error instanceof Error ? error.message : "This photo could not be linked.");
+                }
+              }}>Use this photo</button>
+            </>)}
+        </div>}
+        <input type="file" name={purpose} accept="image/*" hidden disabled={Boolean(busy)}
+          onChange={event => setSelectedNames({ ...selectedNames, [purpose]: event.currentTarget.files?.[0]?.name || "" })} />
+        <div className={styles.photoActions}>
+          <button type="button" className={styles.secondaryButton} disabled={Boolean(busy)} onClick={() => choosePhoto(true)}>Take photo</button>
+          <button type="button" className={styles.secondaryButton} disabled={Boolean(busy)} onClick={() => choosePhoto(false)}>Upload from device</button>
+        </div>
+        {selectedNames[purpose] && <small role="status">{selectedNames[purpose]} · Uploads on save</small>}
+      </>}
+    </div>;
   }
 
   function mutationBody(form: HTMLFormElement) {
@@ -705,8 +747,8 @@ function AssessmentItemCard({
       </fieldset>
 
       <aside className={styles.guidance}>
-        <strong>{evidenceRequirement.minimumFiles === 0 ? "Photos are optional for this answer" : "What to photograph"}</strong>
-        <p>{evidenceRequirement.reason}</p>
+        <strong>{evidenceRequirement.minimumFiles === 0 ? "Photos are optional for this answer" : photosReady && evidenceRequirement.minimumPhotos > 0 ? "Required photos attached" : "What to photograph"}</strong>
+        {(!photosReady || !evidenceRequirement.minimumPhotos) && <p>{evidenceRequirement.reason}</p>}
         <small>{presentation.help}</small>
       </aside>
 
@@ -760,7 +802,7 @@ function AssessmentItemCard({
       })}
       {capture.photos.length > 0 && <div className={styles.detailGrid}>
         {capture.photos.filter((purpose) => !capture.units.some((unit) => unit.labelPhoto === purpose)).map(appliancePhoto)}
-        {!readOnly && <small>Selected photos upload when you save. Allow location access for the GPS record.</small>}
+        {!readOnly && !capture.photos.every(attached) && <small>Photos upload when you save. TLink records the time and location of the upload.</small>}
       </div>}
       {!readOnly && capture.canAdd && <button type="button" className={styles.secondaryButton} onClick={() => {
         setResponseValues({ ...shared.response, [`modelIdentified${capture.units.length + 1}`]: "" });
@@ -815,19 +857,27 @@ function AssessmentItemCard({
     <section className={styles.evidenceArea}>
       {uploadError && <p role="alert">File not attached. Check the upload message and try again.</p>}
       <header><div><span>Evidence</span><strong>{evidenceRequirement.minimumFiles === 0 ? `${evidence.length} optional file${evidence.length === 1 ? "" : "s"}` : `${evidence.length} of ${evidenceRequirement.minimumFiles} required file${evidenceRequirement.minimumFiles === 1 ? "" : "s"}`}</strong></div></header>
-      {evidenceRequirement.minimumPhotos > 0 && <p>{evidence.filter((entry) => entry.contentType.startsWith("image/")).length} of {evidenceRequirement.minimumPhotos} required photo{evidenceRequirement.minimumPhotos === 1 ? "" : "s"}. {evidenceRequirement.reason}</p>}
-      {(evidenceRequirement.minimumFiles > 0 || evidenceRequirement.minimumPhotos > 0) && (presentation.photoGuidance || check.photoGuidance) && <p>{presentation.photoGuidance || check.photoGuidance}</p>}
-      {evidence.length > 0 && <ul>{evidence.map((entry) => <li key={entry.id}><div><strong>{entry.fileName}</strong><small>{entry.caption || entry.purpose} | {bytesLabel(entry.sizeBytes)}</small>{entry.capture && <small>{entry.capture.source === "in_app_camera" ? "Captured" : "Added"} {dateLabel(entry.capture.capturedAtUtc)}{entry.capture.locationCaptured && entry.capture.latitude !== null && entry.capture.longitude !== null && entry.capture.accuracyMetres !== null ? ` | device-reported GPS ${entry.capture.latitude.toFixed(6)}, ${entry.capture.longitude.toFixed(6)} | accuracy ${Math.round(entry.capture.accuracyMetres)} m` : ""}</small>}</div>{!readOnly && <button type="button" disabled={Boolean(busy)} onClick={() => void onUnlink(item, entry.id)}>{busy === `unlink:${entry.id}` ? "Removing..." : entry.contentType.startsWith("image/") ? "Remove photo" : "Remove file"}</button>}</li>)}</ul>}
+      {evidenceRequirement.minimumPhotos > 0 && !photosReady && <p>{linkedPhotos.length} of {evidenceRequirement.minimumPhotos} required photo{evidenceRequirement.minimumPhotos === 1 ? "" : "s"}. {evidenceRequirement.reason}</p>}
+      {!photosReady && (evidenceRequirement.minimumFiles > 0 || evidenceRequirement.minimumPhotos > 0) && (presentation.photoGuidance || check.photoGuidance) && <p>{presentation.photoGuidance || check.photoGuidance}</p>}
+      {evidence.length > 0 && <ul>{evidence.map((entry) => <li key={entry.id}><div><strong>{entry.fileName}</strong><small>{entry.caption || entry.purpose} | {bytesLabel(entry.sizeBytes)}</small>{entry.capture && <small>{entry.capture.source === "in_app_camera" ? "Captured" : "Uploaded"} {dateLabel(entry.capture.capturedAtUtc)}{entry.capture.locationCaptured && entry.capture.latitude !== null && entry.capture.longitude !== null && entry.capture.accuracyMetres !== null ? ` | GPS at ${entry.capture.source === "in_app_camera" ? "capture" : "upload"} ${entry.capture.latitude.toFixed(6)}, ${entry.capture.longitude.toFixed(6)} | accuracy ${Math.round(entry.capture.accuracyMetres)} m` : ""}</small>}</div>{!readOnly && <button type="button" disabled={Boolean(busy)} onClick={() => void onUnlink(item, entry.id)}>{busy === `unlink:${entry.id}` ? "Removing..." : entry.contentType.startsWith("image/") ? "Remove photo" : "Remove file"}</button>}</li>)}</ul>}
       {!item.id ? <p className={styles.saveFirst}>{evidenceRequirement.minimumFiles === 0 ? "Save this answer. You can add a photo later if it helps explain the observation." : "Save the answer first, then attach the required photo or document."}</p>
         : !readOnly && <form className={styles.uploadForm} onSubmit={upload}>
-          {module.key === "minimum_standards" && check.key === "ceiling_2027_readiness" ? <>
-            <input ref={cameraInput} name="cameraPhoto" type="file" accept="image/*" capture="environment" hidden onChange={event => void uploadPickedPhoto(event.currentTarget)} />
-            <input ref={galleryInput} name="galleryPhoto" type="file" accept="image/*" hidden onChange={event => void uploadPickedPhoto(event.currentTarget)} />
-            <div><button type="button" disabled={Boolean(busy)} onClick={() => cameraInput.current?.click()}>Take photo</button>{" "}<button type="button" disabled={Boolean(busy)} onClick={() => galleryInput.current?.click()}>Upload from gallery</button></div>
-          </> : <label><span>{check.requiredPdfCount ? "Professional report PDF" : "Photo or PDF"}</span><input name="file" type="file" accept={check.requiredPdfCount ? "application/pdf" : "image/jpeg,image/png,image/webp,application/pdf"} capture={check.requiredPdfCount ? undefined : "environment"} required /></label>}
-          <p>A fresh device-reported GPS position within 100 metres is required for every assessment photo. TLink records the time, coordinates and accuracy in the issued report. PDFs record the time they were added.</p>
           <label><span>What this evidence shows</span><input name="purpose" defaultValue={check.prompt} maxLength={300} /></label>
-          {module.key === "minimum_standards" && check.key === "ceiling_2027_readiness" ? uploadBusy && <p role="status">Uploading photo...</p> : <button type="submit" disabled={uploadBusy}>{uploadBusy ? "Uploading..." : check.requiredPdfCount ? "Attach professional PDF" : "Take photo or add file"}</button>}
+          {!check.requiredPdfCount && <>
+            <input ref={cameraInput} name="cameraPhoto" type="file" accept="image/*" capture="environment" hidden disabled={Boolean(busy)} onChange={event => void uploadPickedPhoto(event.currentTarget)} />
+            <input ref={galleryInput} name="galleryPhoto" type="file" accept="image/*" hidden disabled={Boolean(busy)} onChange={event => void uploadPickedPhoto(event.currentTarget)} />
+            <div className={styles.photoActions}>
+              <button type="button" disabled={Boolean(busy)} onClick={() => cameraInput.current?.click()}>Take photo</button>
+              <button type="button" disabled={Boolean(busy)} onClick={() => galleryInput.current?.click()}>Upload from device</button>
+            </div>
+            <small>A fresh device-reported GPS position within 100 metres is required for every assessment photo upload. TLink records the time, coordinates and accuracy in the issued report. These describe the upload and may differ from when and where the photo was taken.</small>
+          </>}
+          {!photosOnly && <details open={Boolean(check.requiredPdfCount)}>
+            <summary>{check.requiredPdfCount ? "Professional report PDF" : "Add a PDF"}</summary>
+            <label><span>Choose a PDF</span><input name="file" type="file" accept="application/pdf" required={Boolean(check.requiredPdfCount)} disabled={Boolean(busy)} /></label>
+            <button type="submit" disabled={Boolean(busy)}>{check.requiredPdfCount ? "Attach professional PDF" : "Attach PDF"}</button>
+          </details>}
+          {uploadBusy && <p role="status">Uploading...</p>}
         </form>}
     </section>
   </article>;
@@ -1054,7 +1104,7 @@ export function TradeRentalInspectionPanel({ moduleId, user, workOrderId, readOn
   async function linkPhotoOrDocument(current: AssessmentResult, item: AssessmentItem, file: File, purpose: string) {
     const assessmentModule = current.modules?.find((entry) => entry.id === item.moduleId);
     if (!assessmentModule) throw new Error("Reload this assessment to attach evidence.");
-    const preparedFile = await prepareRentalEvidenceFile(file);
+    const preparedFile = await prepareTradeEvidenceFile(file);
     if (preparedFile.size > 8 * 1024 * 1024) throw new Error("Each evidence file must be no larger than 8 MB.");
     const usedBytes = current.evidenceBudget?.usedBytes || 0;
     const maxBytes = current.evidenceBudget?.maxBytes || 32 * 1024 * 1024;
@@ -1096,6 +1146,20 @@ export function TradeRentalInspectionPanel({ moduleId, user, workOrderId, readOn
   async function unlinkEvidence(item: AssessmentItem, evidenceId: string) {
     if (!activeModule) return;
     await mutate({ action: "unlink_evidence", evidenceId, expectedModuleRevision: activeModule.revision }, `unlink:${evidenceId}`, "Evidence link removed. The original job file was retained.");
+  }
+
+  const previewPhoto = useCallback(async (jobMediaId: string, signal: AbortSignal) => {
+    const response = await fetch(`/api/trade-field-work?preview=${encodeURIComponent(jobMediaId)}`, {
+      headers: { Authorization: `Bearer ${await user.getIdToken()}` }, signal, cache: "no-store",
+    });
+    if (!response.ok || !response.headers.get("content-type")?.startsWith("image/")) throw new Error("Photo unavailable.");
+    return response.blob();
+  }, [fetch, user]);
+
+  async function assignPhoto(photo: AssessmentEvidence, purpose: string) {
+    if (!activeModule || photo.moduleId !== activeModule.id) throw new Error("Reopen this answer to choose a photo.");
+    await mutate({ action: "link_evidence", itemId: photo.itemId, jobMediaId: photo.jobMediaId,
+      purpose, expectedModuleRevision: activeModule.revision }, `reuse:${photo.id}`, "Saved photo linked to this question.");
   }
 
   async function changeModuleStatus() {
@@ -1352,7 +1416,7 @@ export function TradeRentalInspectionPanel({ moduleId, user, workOrderId, readOn
     {!activeSection && <>
       {!readOnly && latestReport && data.permissions?.canCorrectReport && <details>
         <summary>Edit completed assessment</summary>
-        <p>The original PDF stays on file. Review and sign the updated assessment before issuing a new PDF.</p>
+        <p>Your answers and attached photos carry over. Remove or add photos as needed. The original PDF stays on file.</p>
         <label>Reason for revision<input value={revisionReason} maxLength={1000} onChange={event => setRevisionReason(event.target.value)} /></label>
         <button type="button" className={styles.primaryButton} disabled={Boolean(busy) || !revisionReason.trim()} onClick={() => void changeRevision(false)}>Start revision</button>
       </details>}
@@ -1407,7 +1471,7 @@ export function TradeRentalInspectionPanel({ moduleId, user, workOrderId, readOn
           return <section className={styles.checkGroup} key={check.key}>
             {workingItems.map((item, instanceIndex) => {
               const finding = data.findings?.find((candidate) => candidate.itemId === item.id);
-              const evidence = (data.evidence || []).filter((entry) => entry.itemId === item.id && entry.status === "active");
+              const evidence = (data.evidence || []).filter((entry) => entry.itemId === item.id);
               const pending = pendingPhotos[item.id];
               return <div className={styles.answerGroup} key={item.id || item.instanceKey}>
                 {canEdit && activeModule.status !== "complete" && pending && pending.revision === item.revision && <div className={styles.retryPhotos}>
@@ -1420,6 +1484,7 @@ export function TradeRentalInspectionPanel({ moduleId, user, workOrderId, readOn
                 <AssessmentItemCard key={item.revision}
                 module={activeModule} section={section} check={check} item={{ ...item, sortOrder: (sections.findIndex((candidate) => candidate.key === section.key) + 1) * 100 + checkIndex * 10 + instanceIndex }}
                 finding={finding} evidence={evidence} observationCandidates={observationCandidates} onObservationChange={recordObservation} busy={busy} readOnly={!canEdit || activeModule.status === "complete"}
+                onPreviewPhoto={previewPhoto} onUsePhoto={assignPhoto}
                 onSave={(body, photos) => saveItem(item, body, photos)} onUpload={uploadEvidence} onUnlink={unlinkEvidence} onDirtyChange={markItemDirty} onRegisterDraft={registerItemDraft} />
               </div>;
             })}

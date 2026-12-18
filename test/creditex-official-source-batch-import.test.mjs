@@ -51,7 +51,7 @@ class TestD1Statement {
   }
 
   async all() {
-    return { results: this.database.prepare(this.sql).all(...this.values) };
+    return { success: true, results: this.database.prepare(this.sql).all(...this.values) };
   }
 
   runSync() {

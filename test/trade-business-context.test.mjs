@@ -246,6 +246,7 @@ test("businesses endpoint requires verified authentication and lists no private 
   const f = fixture(t); f.owner("business-a"); f.member("staff-a", "business-a");
   const response = await f.route.GET(f.request()); const result = await response.json();
   assert.equal(response.status, 200); assert.equal(response.headers.get("Cache-Control"), "no-store");
+  assert.match(response.headers.get("Server-Timing"), /^identity;dur=\d+, businesses;dur=\d+$/);
   assert.equal(result.requiresSelection, false); assert.equal(result.businesses.length, 1);
   assert.deepEqual(Object.keys(result.businesses[0]).sort(), ["businessName", "displayName", "memberId", "ownerUid", "role"]);
   f.identity.emailVerified = false;

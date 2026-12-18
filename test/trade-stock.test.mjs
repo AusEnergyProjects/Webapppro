@@ -325,7 +325,7 @@ test("runtime guards fail closed on missing or incompatible existing schema and 
   assert.equal(weakened.db.prepare("SELECT COUNT(*) n FROM sqlite_schema WHERE type='trigger'").get().n, 1);
 });
 
-test("installed stock schema verifies in three cold round trips and warm checks do no I/O", async () => {
+test("installed stock schema verifies in two cold round trips and warm checks do no I/O", async () => {
   const f = fixture();
   try {
     await stockGuards.ensureTradeStockSchemaGuards(f.d1);
@@ -337,15 +337,15 @@ test("installed stock schema verifies in three cold round trips and warm checks 
       },
       async batch(statements) {
         roundTrips++; batches++;
-        assert.equal(statements.length, 2);
+        assert.equal(statements.length, batches === 1 ? 1 : 2);
         assert.ok(statements.every(statement => /^SELECT\b/.test(statement.sql)), "An installed schema needs no writes");
         return f.d1.batch(statements);
       },
     };
     await stockGuards.ensureTradeStockSchemaGuards(database);
-    assert.equal(roundTrips, 3); assert.equal(batches, 2);
+    assert.equal(roundTrips, 2); assert.equal(batches, 2);
     await stockGuards.ensureTradeStockSchemaGuards(database);
-    assert.equal(roundTrips, 3);
+    assert.equal(roundTrips, 2);
   } finally { f.db.close(); }
 });
 
@@ -359,17 +359,18 @@ test("a missing rollout table retains the migration diagnostic before accessing 
 });
 
 test("malformed stock metadata and final verification batches fail closed and remain retryable", async () => {
-  for (const phase of [1, 2]) for (const corrupt of [
+  // Metadata, installed guards and marker, then post-install verification after mutation.
+  for (const phase of [1, 2, 4]) for (const corrupt of [
     results => results.slice(1),
     results => [...results, results[0]],
-    results => results.map((result, index) => index === 1 ? { ...result, success: false } : result),
+    results => results.map((result, index) => index === results.length - 1 ? { ...result, success: false } : result),
     results => results.map((result, index) => index === 0 ? { success: true } : result),
-    results => results.map((result, index) => index === 1 ? { ...result, results: [null] } : result),
+    results => results.map((result, index) => index === results.length - 1 ? { ...result, results: [null] } : result),
     results => results.map((result, index) => index === 0 ? { ...result, results: [{ name: 1, sql: false }] } : result),
   ]) {
     const f = fixture();
     try {
-      await stockGuards.ensureTradeStockSchemaGuards(f.d1);
+      if (phase !== 4) await stockGuards.ensureTradeStockSchemaGuards(f.d1);
       let batches = 0, broken = true;
       const database = { ...f.d1, async batch(statements) {
         batches++;
@@ -391,11 +392,10 @@ test("final stock verification requires the exact rollout marker", async () => {
   for (const results of [[], [{ id: "1" }], [{ id: 2 }]]) {
     const f = fixture();
     try {
-      await stockGuards.ensureTradeStockSchemaGuards(f.d1);
       let batches = 0, broken = true;
       const database = { ...f.d1, async batch(statements) {
         const actual = await f.d1.batch(statements);
-        return broken && ++batches === 2 ? [actual[0], { success: true, results }] : actual;
+        return broken && ++batches === 4 ? [actual[0], { success: true, results }] : actual;
       } };
       await assert.rejects(stockGuards.ensureTradeStockSchemaGuards(database), results.length
         ? /TRADE_STOCK_SCHEMA_VERIFICATION_UNAVAILABLE/ : /TRADE_STOCK_GUARD_UNAVAILABLE:location_rollout/);
@@ -442,14 +442,14 @@ test("incomplete guard installation cannot enable stock and failed verification 
   await assert.rejects(stockGuards.ensureTradeStockSchemaGuards(retry), /D1 unavailable/);
   assert.equal(other.db.prepare("SELECT COUNT(*) n FROM sqlite_schema WHERE type='trigger'").get().n, 0);
   failed = false; await stockGuards.ensureTradeStockSchemaGuards(retry); await stockGuards.ensureTradeStockSchemaGuards(retry);
-  assert.equal(batches, 4); // Failed metadata read, then metadata, installation and verification batches.
+  assert.equal(batches, 5); // Failed metadata read, then metadata, guards, installation and verification.
 });
 
 test("guard installation boundaries precede activation and accepted plan statements", () => {
   const server = read("src/lib/trade-stock-server.ts"), plan = read("src/lib/trade-job-plan-server.ts"), tlink = read("src/lib/tlink-schema-guards.ts");
   assert.ok(server.indexOf("await ensureTradeStockSchemaGuards(db)") < server.indexOf("INSERT INTO trade_stock_operations"));
   assert.ok(plan.indexOf("await ensureTradeStockSchemaGuards(db)") < plan.indexOf("INSERT INTO trade_crm_job_plans"));
-  assert.match(tlink, /await ensureTradeStockSchemaGuards\(database\);\s*readinessByDatabase.add/);
+  assert.match(tlink, /await ensureTradeStockSchemaGuards\(database, stockObjects\);\s*readinessByDatabase.add/);
 });
 
 test("Main and team-member locations retain separate counts, scoped responsibility and atomic transfers", async () => {

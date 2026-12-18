@@ -623,7 +623,7 @@ async function preparePhotoCheckpoint(owner: LocalDataOwner, record: RentalSaveR
       photo.locationPending = false;
       await persist(owner, record);
     } else if (Date.now() - Date.parse(photo.capture.captureObservedAtUtc) < 120000) {
-      throw new RentalPhotoLocationPendingError('Photo saved. Capture-time GPS is still being recorded; you can keep assessing.');
+      throw new RentalPhotoLocationPendingError('Photo saved. Location is still being recorded. You can keep assessing.');
     }
   }
   const observation = photo.location;
@@ -632,7 +632,9 @@ async function preparePhotoCheckpoint(owner: LocalDataOwner, record: RentalSaveR
   const locationTime = Date.parse(location?.observedAtUtc || '');
   if (!observation || !location || location.state !== 'captured' || location.mocked === true || location.accuracyMetres === null
     || location.accuracyMetres > 100 || !Number.isFinite(captureTime) || !Number.isFinite(locationTime)
-    || Math.abs(locationTime - captureTime) > 120000) throw conflict('The photo needs a capture-time location within 100 m accuracy. Review it and take a new photo.');
+    || Math.abs(locationTime - captureTime) > 120000) throw conflict(photo.source === 'native_file_upload'
+      ? 'The file needs a location within 100 m accuracy when added. Enable precise location and select the photo again.'
+      : 'The photo needs a capture-time location within 100 m accuracy. Review it and take a new photo.');
   if (!Number.isFinite(photo.width) || !Number.isFinite(photo.height) || photo.width <= 0 || photo.height <= 0) {
     throw conflict('The photo dimensions are unavailable. The original remains on this phone; review and retake the photo.');
   }
@@ -1065,12 +1067,21 @@ export async function requestWhenRentalSynced(workOrderId: string, body: Record<
   const snapshot = copy(body);
   const owner = await ownerNow();
   const key = jobKey(owner, workOrderId);
-  // Refuse promptly even if the worker is waiting on a slow request.
-  if ((await recordsFor(owner, workOrderId)).some((record) => record.status !== 'succeeded')) throw pendingError();
+  // A rejected Finish may itself need a photo. Keep every other pending write
+  // ahead of the link, and require fresh sign-off after changing the evidence.
+  const blocksChange = (record: RentalSaveRecord) => record.status !== 'succeeded'
+    && !(snapshot.action === 'link_evidence' && record.finish && record.status === 'conflict');
+  if ((await recordsFor(owner, workOrderId)).some(blocksChange)) throw pendingError();
   return serial(jobGates, key, async () => {
     await serial(localGates, key, async () => {
       await checkOwner(owner);
-      if ((await recordsFor(owner, workOrderId)).some((record) => record.status !== 'succeeded')) throw pendingError();
+      const records = await recordsFor(owner, workOrderId);
+      if (records.some(blocksChange)) throw pendingError();
+      if (snapshot.action === 'link_evidence') for (const record of records) {
+        if (!record.finish || record.status !== 'conflict') continue;
+        record.error = 'The assessment evidence changed after Finish was requested. Review it and finish again.';
+        await persist(owner, record);
+      }
       finalizing.add(key);
     });
     try {

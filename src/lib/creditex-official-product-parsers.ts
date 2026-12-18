@@ -325,7 +325,10 @@ function normalizeDate(
   }
   // These CKAN exports encode an expiry date as unzoned midnight.
   const text = value.trim();
-  const publishedMidnight = (source.verifiedAt === PUBLISHED_GEMS_SCHEMA_DATE && source.productKind === "electric_motor")
+  const publishedMidnight = (source.verifiedAt === PUBLISHED_GEMS_SCHEMA_DATE && (
+    source.productKind === "electric_motor"
+    || (source.productKind === "commercial_refrigerator" && source.expectedFields[0] === "_id")
+  ))
     || (source.verifiedAt === GEMS_DECEMBER_SCHEMA_DATE && (source.productKind === "television" || source.productKind === "gas_water_heater"));
   const dateOnly = publishedMidnight
     && fieldName === source.eligibleToField

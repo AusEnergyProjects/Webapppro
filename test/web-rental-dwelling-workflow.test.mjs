@@ -1,3 +1,4 @@
+import * as evidenceFiles from "../src/components/prepareTradeEvidenceFile.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
@@ -21,6 +22,7 @@ const dependencies = {
   "@/lib/trade-rental-assessment.mjs": assessment,
   "@/lib/rental-assessor-workflow.mjs": workflowHelpers,
   "./TradeWorkTimeTracking": { useFormTimeTracking: () => ({ bind: {}, markCompleted() {} }), WorkTimeStatus: () => null },
+  "./prepareTradeEvidenceFile": evidenceFiles,
   "./TradeRentalInspectionPanel.module.css": { __esModule: true, default: new Proxy({}, { get: (_target, key) => String(key) }) },
 };
 new Function("require", "module", "exports", compiled)((id) => {
@@ -79,7 +81,7 @@ test("retired shower observations and their evidence stay reachable under the ma
   const earlier = earlierObservationItems(assessmentModule(), section, check, [current, legacy]);
   assert.deepEqual(earlier.map(({ item }) => item.id), [legacy.id]);
   assert.equal(earlier[0].check.key, "shower_2027_readiness");
-  const markup = renderCard(earlier[0].check.key, legacy, { historical: true, readOnly: true, evidence: [{ id: "photo-1", itemId: legacy.id, fileName: "existing-shower.jpg", contentType: "image/jpeg", sizeBytes: 1024, capture: null }] });
+  const markup = renderCard(earlier[0].check.key, legacy, { historical: true, readOnly: true, evidence: [{ id: "photo-1", itemId: legacy.id, status: "active", fileName: "existing-shower.jpg", contentType: "image/jpeg", sizeBytes: 1024, capture: null }] });
   assert.match(markup, /Earlier observation|existing-shower.jpg/);
   assert.doesNotMatch(markup, /Save changes|Remove link/);
   const groups = assessmentGroups(assessmentModule()).groups;
@@ -99,7 +101,7 @@ test("updated switchboard observations retain the retired property answer and it
   const earlier = earlierObservationItems(frozen, section, check, [retired]);
   assert.equal(earlier.length, 1); assert.equal(earlier[0].item, retired); assert.equal(earlier[0].check, oldCheck);
   const markup = renderToStaticMarkup(React.createElement(AssessmentItemCard, { module: frozen, section: earlier[0].section, check: oldCheck, item: retired,
-    historical: true, readOnly: true, evidence: [{ id: "old-photo", itemId: retired.id, fileName: "saved-switchboard.jpg", contentType: "image/jpeg", sizeBytes: 512 }],
+    historical: true, readOnly: true, evidence: [{ id: "old-photo", itemId: retired.id, status: "active", fileName: "saved-switchboard.jpg", contentType: "image/jpeg", sizeBytes: 512 }],
     observationCandidates: [], busy: "", onSave() {}, onUpload() {}, onUnlink() {}, onDirtyChange() {}, onRegisterDraft() {}, onObservationChange() {} }));
   assert.match(markup, /Earlier observation|saved-switchboard.jpg|Old board label/); assert.doesNotMatch(markup, /Save changes|Remove link/);
 });

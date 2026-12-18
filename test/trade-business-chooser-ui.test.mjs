@@ -22,7 +22,9 @@ const nodes = (node, matches) => node == null || typeof node !== "object" ? [] :
 const text = node => node == null || typeof node === "boolean" ? "" : typeof node !== "object" ? String(node) : Array.isArray(node) ? node.map(text).join(" ").replace(/\s+/g, " ") : text(renderedChildren(node));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-function harness(initialChoices, { destination = "member", saved = "", disableNotifications = async () => {},
+const openingCode = ts.transpileModule(readFileSync(new URL("../src/lib/use-linked-job.ts", import.meta.url), "utf8"),
+  { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+function harness(initialChoices, { search = "", destination = "member", saved = "", disableNotifications = async () => {},
   reloadUser = async () => {}, verifyEmail = async () => {}, signOutUser = async () => {}, respondBusiness,
   user = { uid: "person", emailVerified: true, getIdToken: async () => "identity-token" } } = {}) {
   let cursor = 0, businesses = initialChoices, authObserver;
@@ -57,16 +59,19 @@ function harness(initialChoices, { destination = "member", saved = "", disableNo
   const exports = {};
   const addListener = (listeners, name, callback) => { if (!listeners.has(name)) listeners.set(name, new Set()); listeners.get(name).add(callback); };
   const removeListener = (listeners, name, callback) => { listeners.get(name)?.delete(callback); };
-  const window = { location: { origin: "https://tlink.test", href: "https://tlink.test/direct-trade/team", replace: url => redirects.push(url) }, history: { replaceState() {} },
+  const window = { setTimeout, clearTimeout, location: { search, origin: "https://tlink.test", href: "https://tlink.test/direct-trade/team", replace: url => redirects.push(url) }, history: { replaceState() {} },
     addEventListener: (name, callback) => addListener(windowListeners, name, callback),
     removeEventListener: (name, callback) => removeListener(windowListeners, name, callback) };
   const document = { visibilityState: "visible",
     addEventListener: (name, callback) => addListener(documentListeners, name, callback),
     removeEventListener: (name, callback) => removeListener(documentListeners, name, callback) };
+  const openings = {};
+  Function("require", "exports", "window", "document", openingCode)(() => react, openings, window, document);
+  dependencies["@/lib/use-linked-job"] = openings;
   Function("require", "exports", "fetch", "window", "document", compiled)(id => { assert.ok(dependencies[id], id); return dependencies[id]; }, exports, fetch, window, document);
   const child = jsx.jsx("article", { "data-tenant": true, children: "Tenant jobs and calls" });
   const render = () => { cursor = 0; const tree = exports.TradeBusinessGate({ destination, children: child }); for (const effect of pending.splice(0)) effect(); return tree; };
-  return { render, requests, redirects, store, authCalls, setChoices: next => { businesses = next; },
+  return { render, requests, redirects, store, authCalls, user, setChoices: next => { businesses = next; },
     authenticate: next => { firebaseAuth.currentUser = next; authObserver(next); },
     focus: () => { for (const callback of windowListeners.get("focus") || []) callback(); },
     visibility: next => { document.visibilityState = next; for (const callback of documentListeners.get("visibilitychange") || []) callback(); },
@@ -372,4 +377,37 @@ test("an unmounted business provider cannot replace the active chooser from a de
   respond(Response.json({ code: "BUSINESS_ACCESS_REQUIRED" }, { status: 403 }));
   assert.equal((await pending).status, 403);
   assert.deepEqual(lost, []);
+});
+
+test("a direct job starts during membership verification and only the current restored business can take it", async t => {
+  for (const [saved, destination] of [["person", "owner"], ["team", "member"]]) {
+    let release;
+    const h = harness([], { saved, destination, search: "?workspace=work&jobId=JOB-1",
+      respondBusiness: () => new Promise(resolve => { release = resolve; }) });
+    t.after(h.unmount);
+    const pending = await h.settle();
+    assert.equal(nodes(pending, node => node.props?.["data-tenant"]).length, 0);
+    const detail = h.requests.find(r => r.url.includes("resource=job&id=JOB-1"));
+    assert.equal(detail.init.headers.get("X-TLink-Business"), saved);
+    assert.equal(detail.init.headers.get("Authorization"), "Bearer identity-token");
+    release(Response.json({ businesses: [choice(saved, destination)] }));
+    const { linkedJob } = (await h.settle()).props;
+    const claim = () => linkedJob.take("JOB-1", h.user, linkedJob.request, new AbortController().signal);
+    assert.equal((await claim()).ok, true);
+    assert.equal(claim(), undefined);
+    assert.equal(h.requests.length, 2);
+  }
+});
+
+test("stale membership aborts an opening and an unselected tab never guesses a business", async t => {
+  for (const saved of ["old", ""]) {
+    const h = harness([choice("other")], { saved, search: "?workspace=work&jobId=JOB-1" });
+    t.after(h.unmount);
+    const tree = await h.settle();
+    assert.equal(tree.props.business.ownerUid, "other");
+    assert.equal(tree.props.linkedJob, undefined);
+    const detail = h.requests.find(r => r.url.includes("resource=job"));
+    if (saved) assert.equal(detail.init.signal.aborted, true);
+    else assert.equal(detail, undefined);
+  }
 });

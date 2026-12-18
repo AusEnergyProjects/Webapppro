@@ -412,14 +412,51 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
     const source = saves.find((save) => save.id === entry.photoRemoval?.sourceSaveId);
     return source?.photos.filter((photo) => photo.uri === entry.photoRemoval?.uri).map((photo) => photo.mediaId) || [];
   }));
-  const evidence = item ? data.evidence?.filter((e) => e.itemId === item.id && e.status === 'active'
+  const evidence = item ? data.evidence?.filter((e) => e.moduleId === active?.id && e.itemId === item.id && e.status === 'active'
     && !photoRemovals.some((entry) => entry.photoRemoval?.evidenceId === e.id) && !removedMedia.has(e.jobMediaId)) || [] : [];
-  const visiblePhotos = draft?.photos.filter((photo) => !photoRemovals.some((entry) => entry.photoRemoval?.uri === photo.uri)) || [];
+  const removedPhotos = storedItem && editable ? data.evidence?.filter((entry) =>
+    entry.moduleId === active?.id && entry.itemId === storedItem.id && entry.status === 'superseded'
+    && entry.contentType.startsWith('image/') && !evidence.some((linked) => linked.jobMediaId === entry.jobMediaId)) || [] : [];
+  const visiblePhotos = draft?.photos.map((photo) => queuedAnswer?.photos.find((checkpoint) => checkpoint.uri === photo.uri) || photo)
+    .filter((photo) => !photoRemovals.some((entry) => entry.photoRemoval?.uri === photo.uri)
+      && (!photo.mediaId || !evidence.some((entry) => entry.jobMediaId === photo.mediaId))) || [];
   const photoPurposes = new Set([...evidence.filter((entry) => entry.contentType.startsWith('image/')).map((entry) => entry.purpose),
     ...visiblePhotos.map((photo) => photo.purpose)]);
+  const photoChangesPending = pendingSaves.some((entry) => !entry.finish || entry.status !== 'conflict');
+  const missingPurposes = appliances.photos.filter((purpose) => !photoPurposes.has(purpose));
+  const photosReady = !missingPurposes.length && evidence.length + visiblePhotos.length >= photoRequirement.minimumFiles
+    && evidence.filter((entry) => entry.contentType.startsWith('image/')).length + visiblePhotos.length >= photoRequirement.minimumPhotos;
   function appliancePhoto(purpose: string) {
-    return photoPurposes.has(purpose) ? <Text key={purpose} style={styles.small}>{purpose} (attached)</Text>
-      : <FieldButton key={purpose} variant="secondary" disabled={!editable || Boolean(busy)} onPress={() => void capture(false, purpose)}>Take photo: {purpose}</FieldButton>;
+    if (photoPurposes.has(purpose)) return <Text key={purpose} style={styles.small}>{purpose} (attached)</Text>;
+    return <View key={purpose} style={styles.pendingPhoto}>
+      <Text style={styles.label}>{purpose}</Text>
+      <FieldButton variant="secondary" disabled={!editable || Boolean(busy)} onPress={() => choosePhotoSource(purpose)}>Add photo</FieldButton>
+    </View>;
+  }
+  function choosePhotoSource(purpose?: string) {
+    if (!editable || busyRef.current) return;
+    Alert.alert('Add photo', purpose || 'Select a photo source.', [
+      { text: 'Take photo', onPress: () => void capture('camera', purpose) },
+      { text: 'Upload from gallery', onPress: () => void capture('gallery', purpose) },
+      { text: 'Upload from Files', onPress: () => void capture('files', purpose) },
+      ...(Platform.OS === 'ios' ? [{ text: 'Cancel', style: 'cancel' as const }] : []),
+    ], { cancelable: true });
+  }
+  function reusePhoto(jobMediaId: string, newPurpose?: string) {
+    if (!online || !editable || !active || !storedItem || photoChangesPending) return;
+    const removed = removedPhotos.find((entry) => entry.jobMediaId === jobMediaId);
+    const attached = evidence.find((entry) => entry.jobMediaId === jobMediaId && entry.contentType.startsWith('image/'));
+    if (!removed && (!attached || appliances.photos.includes(attached.purpose) || !newPurpose)) return;
+    if (newPurpose && !missingPurposes.includes(newPurpose)) return;
+    const purpose = newPurpose || removed?.purpose || check?.prompt || '';
+    Alert.alert(newPurpose ? 'Use this photo?' : 'Restore photo?', newPurpose
+      ? 'Confirm this photo shows ' + purpose + '. The previous report stays unchanged.'
+      : 'Add this photo back to the current answer. The previous report stays unchanged.', [
+      { text: 'Cancel', style: 'cancel' }, { text: 'Use photo', onPress: () => void perform('reuse', async () => {
+        await persist();
+        await request({ action: 'link_evidence', itemId: storedItem.id, jobMediaId, purpose, expectedModuleRevision: active.revision });
+      }) },
+    ]);
   }
   const removalReview = saves.find((entry) => entry.id === photoRemovalReviewId && entry.photoRemoval);
   const removalSource = saves.find((entry) => entry.id === removalReview?.photoRemoval?.sourceSaveId);
@@ -554,11 +591,10 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
       openCheck(section, cursor.checkIndex, nextCursor.instanceKey);
     });
   }
-  async function capture(fromGallery = false, purpose?: string) {
+  async function capture(source: 'camera' | 'gallery' | 'files' = 'camera', purpose?: string) {
     if (!editable || !draft) return;
-    if (fromGallery && (active?.key !== 'minimum_standards' || check?.key !== 'ceiling_2027_readiness')) return;
-    await perform(fromGallery ? 'gallery' : 'camera', async () => {
-      if (!fromGallery) {
+    await perform(source, async () => {
+      if (source === 'camera') {
         const permission = await ImagePicker.requestCameraPermissionsAsync();
         if (!permission.granted) {
           Alert.alert('Camera access needed', 'Allow TLink to use the camera in Settings.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Open settings', onPress: () => void Linking.openSettings() }]);
@@ -566,15 +602,21 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
         }
       }
       // GPS runs alongside the camera. Weak indoor reception must never hold the Next button.
-      const locationCapture = fromGallery ? null : observeLocation(true);
-      const captured = fromGallery
-        ? await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: false, allowsMultipleSelection: false, quality: 1, exif: true })
-        : await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], allowsEditing: false, quality: 1, exif: true, cameraType: ImagePicker.CameraType.back });
-      if (captured.canceled || !captured.assets[0]) return;
-      const asset = captured.assets[0];
-      // Gallery metadata describes where and when the file was added, not where its original photo was taken.
+      const locationCapture = source === 'camera' ? observeLocation(true) : null;
+      const selected = source === 'files'
+        ? await DocumentPicker.getDocumentAsync({ type: ['image/jpeg', 'image/png', 'image/heic', 'image/heif', 'image/webp'], copyToCacheDirectory: true, multiple: false })
+        : source === 'gallery'
+          ? await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: false, allowsMultipleSelection: false, quality: 1, exif: true })
+          : await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], allowsEditing: false, quality: 1, exif: true, cameraType: ImagePicker.CameraType.back });
+      if (selected.canceled || !selected.assets[0]) return;
+      const asset = selected.assets[0];
+      // Imported photos record selection time and location only, never original capture details.
+      const captureTime = observedTime();
       const photoLocation = locationCapture || observeLocation(true);
-      const suffix = asset.mimeType === 'image/heic' ? '.heic' : asset.mimeType === 'image/png' ? '.png' : '.jpg';
+      const dimensions = 'width' in asset && asset.width > 0 && asset.height > 0 ? asset : await Image.getSize(asset.uri)
+        .catch(() => { throw new Error('This photo could not be opened. Choose a JPEG or PNG file.'); });
+      const suffix = ['image/heic', 'image/heif'].includes(asset.mimeType || '') ? '.heic'
+        : asset.mimeType === 'image/png' ? '.png' : asset.mimeType === 'image/webp' ? '.webp' : '.jpg';
       const owner = localOwner.current;
       if (!owner) throw new Error('Sign in again before taking photos.');
       assertLocalDataOwner(owner);
@@ -584,9 +626,9 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
       const retained = new File(originals, 'rental-photo-' + Crypto.randomUUID() + suffix);
       try { await new File(asset.uri).copy(retained); assertLocalDataOwner(owner); }
       catch (error) { if (retained.exists) await retained.delete(); throw error; }
-      // Retain the captured bytes before asking for location; a failed GPS fix must not lose the photo.
-      const photo: Photo = { purpose, uri: retained.uri, width: asset.width, height: asset.height, capture: observedTime(), location: null, locationPending: true,
-        ...(fromGallery ? { source: 'native_file_upload' as const } : {}) };
+      // A failed GPS fix must not lose the retained photo.
+      const photo: Photo = { purpose, uri: retained.uri, width: dimensions.width, height: dimensions.height, capture: captureTime, location: null, locationPending: true,
+        source: source === 'camera' ? 'in_app_camera' : 'native_file_upload' };
       const currentDraft = cacheRef.current.drafts[key] || draft;
       const next = { ...cacheRef.current, drafts: { ...cacheRef.current.drafts, [key]: { ...currentDraft, photos: [...currentDraft.photos, photo] } } };
       setCache(next); cacheRef.current = next; await persist(next);
@@ -640,12 +682,15 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
   async function refreshPhotoGps(index: number) {
     if (!draft) return;
     await perform('gps', async () => {
-      const photo = draft.photos[index];
-      if (!photo || Date.now() - Date.parse(photo.capture.captureObservedAtUtc) > 120000) throw new Error('This photo is too old for a fresh capture-location match. Remove it, then take a new photo with location enabled.');
+      const photo = visiblePhotos[index];
+      const stale = photo?.source === 'native_file_upload'
+        ? 'Location was unavailable when this photo was added. Remove it and select it again with precise location enabled.'
+        : 'This photo is too old for a fresh capture-location match. Remove it, then take a new photo with location enabled.';
+      if (!photo || Date.now() - Date.parse(photo.capture.captureObservedAtUtc) > 120000) throw new Error(stale);
       const location = await observeLocation(true);
       if (location.location.state !== 'captured') throw new Error('Location is still unavailable. Enable precise location in Settings.');
       // A later observation must not be represented as the location at capture.
-      if (Math.abs(Date.parse(location.location.observedAtUtc) - Date.parse(photo.capture.captureObservedAtUtc)) > 120000) throw new Error('The GPS fix was too late for this photo. Remove it and take a new photo.');
+      if (Math.abs(Date.parse(location.location.observedAtUtc) - Date.parse(photo.capture.captureObservedAtUtc)) > 120000) throw new Error(stale);
       const owner = localOwner.current;
       if (!owner) throw new Error('The assessment is still opening.');
       await rememberRentalPhotoLocation(workOrderId, photo.uri, location, owner);
@@ -686,9 +731,12 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
     if (appliances.blockers.length) throw new Error(appliances.blockers[0]);
     const missingPhoto = appliances.photos.find((purpose) => !photos.some((photo) => photo.purpose === purpose)
       && !evidence.some((entry) => entry.contentType.startsWith('image/') && entry.purpose === purpose));
-    if (missingPhoto) throw new Error('Add the required photo: ' + missingPhoto);
+    // Corrections may be edited in any order. The server checks every missing
+    // photo and purpose before allowing the revised assessment to be completed.
+    const revisiting = active.key === 'minimum_standards' && Boolean(data.correction || storedItem);
+    if (missingPhoto && !revisiting) throw new Error('Add the required photo: ' + missingPhoto);
     const requirement = rentalAssessorEvidenceRequirement(check, draft.outcome, draft.response, version);
-    if (!check.requiredPdfCount && (evidence.length + photos.length < requirement.minimumFiles || photoCount < requirement.minimumPhotos)) {
+    if (!revisiting && !check.requiredPdfCount && (evidence.length + photos.length < requirement.minimumFiles || photoCount < requirement.minimumPhotos)) {
       throw new Error(requirement.reason);
     }
     const enforceQuoteCapture = Number(active.template.templateVersion || 0) >= 4;
@@ -787,8 +835,16 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
       await restoreRentalSaveForEditing(record.id, async (latest, result) => {
         if (result) applyResult(result);
         const metadataAnswers = latest.body.action === 'save_module_answers' && latest.body.answers && typeof latest.body.answers === 'object' && !Array.isArray(latest.body.answers) ? latest.body.answers : {};
+        // The queue may have uploaded more photos since its answer snapshot.
+        // A link to a different question must never hide this question's photo.
+        const saved = result.items?.find((entry) => entry.moduleId === latest.module.id && entry.sectionKey === latest.body.sectionKey
+          && entry.checkKey === latest.body.checkKey && entry.instanceKey === latest.body.instanceKey);
+        const photos = new Map(isDraft(latest.draftSnapshot) ? latest.draftSnapshot.photos.map((photo) => [photo.uri, photo]) : []);
+        for (const checkpoint of latest.photos) photos.set(checkpoint.uri, checkpoint);
+        const retained = [...photos.values()].filter((photo) => !saved || !photo.mediaId || !result.evidence?.some((entry) =>
+          entry.moduleId === saved.moduleId && entry.itemId === saved.id && entry.jobMediaId === photo.mediaId && entry.status === 'active'));
         const restored = isDraft(latest.draftSnapshot)
-          ? { ...cacheRef.current, drafts: { ...cacheRef.current.drafts, [key]: { ...latest.draftSnapshot, photos: latest.draftSnapshot.photos.map((photo) => latest.photos.find((checkpoint) => checkpoint.uri === photo.uri) || photo).filter((photo) => !photo.mediaId || !result?.evidence?.some((entry) => entry.jobMediaId === photo.mediaId && entry.status === 'active')) } } }
+          ? { ...cacheRef.current, drafts: { ...cacheRef.current.drafts, [key]: { ...latest.draftSnapshot, photos: retained } } }
           : { ...cacheRef.current, answers: { ...cacheRef.current.answers, [active.id]: { ...cacheRef.current.answers[active.id], ...metadataAnswers } } };
         await persist(restored); cacheRef.current = restored; setCache(restored);
       });
@@ -966,7 +1022,9 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
           <FieldButton disabled={Boolean(busy) || hasDraft || earlierDrafts.length > 0 || pendingSaves.length > 0 || !online} onPress={() => void perform('scope', async () => { await request({ action: 'set_assessment_scope', moduleId: active.id, scope: 'current_minimum_standards', expectedInspectionRevision: data.inspection?.revision, expectedModuleRevision: active.revision }); })}>{active.template.assessmentScope === 'current_minimum_standards' ? 'Update assessment questions' : 'Open the complete rental assessment'}</FieldButton>
           {hasDraft || earlierDrafts.length || pendingSaves.length ? <Text style={styles.small}>Finish or sync your edited answers before updating the assessment questions.</Text> : <Text style={styles.small}>Add the appliance and photo questions. Saved answers and evidence stay attached.</Text>}
         </> : null}
-        <Text style={styles.body}>Check the whole property once in each category. Add photos and total measurements where shown.</Text>
+        <Text style={styles.body}>{data.correction
+          ? 'Saved photos stay with their answers. Edit only what changed. Review any missing photos before finishing.'
+          : 'Check the whole property once in each category. Add photos and total measurements where shown.'}</Text>
         {earlierItems.length || earlierDrafts.length ? <FieldButton variant="quiet" onPress={() => setPage('earlier')}>Earlier saved observations</FieldButton> : null}
         {sections.filter((entry) => propertySteps.some((step) => step.section.key === entry.key)).map((s) => {
           const steps = propertySteps.filter((step) => step.section.key === s.key);
@@ -1097,22 +1155,47 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
             <FieldButton variant={draft.severity === 'immediate_safety_risk' ? 'primary' : 'secondary'} disabled={!editable || Boolean(busy)} onPress={() => change({ severity: draft.severity === 'immediate_safety_risk' ? 'required' : 'immediate_safety_risk' })}>{draft.severity === 'immediate_safety_risk' ? 'Immediate danger flagged' : 'Flag an immediate danger'}</FieldButton>
           </> : null}
           <View style={styles.photo}>
-            {photoRequirement.minimumFiles || photoRequirement.minimumPhotos ? <><Text style={styles.body}>{photoRequirement.reason}</Text>{presentation?.photoGuidance || check.photoGuidance ? <Text style={styles.small}>{presentation?.photoGuidance || check.photoGuidance}</Text> : null}</> : <Text style={styles.small}>No photo required for this answer. Add one if it helps explain your observation.</Text>}
-            <FieldButton variant="secondary" disabled={!editable || Boolean(busy)} loading={busy === 'camera'} onPress={() => void capture()}>{photoRequirement.minimumFiles || photoRequirement.minimumPhotos ? 'Take photo' : 'Add optional photo'}</FieldButton>
-            {active.key === 'minimum_standards' && check.key === 'ceiling_2027_readiness' ? <FieldButton variant="secondary" disabled={!editable || Boolean(busy)} loading={busy === 'gallery'} onPress={() => void capture(true)}>Upload from gallery</FieldButton> : null}
-            {evidence.length || visiblePhotos.length || photoRequirement.minimumFiles || photoRequirement.minimumPhotos ? <Text style={styles.small}>{evidence.length} linked · {visiblePhotos.length} on this phone{photoRequirement.minimumPhotos ? ' · ' + photoRequirement.minimumPhotos + ' photos required' : photoRequirement.minimumFiles ? ' · ' + photoRequirement.minimumFiles + ' evidence file required' : ''}</Text> : null}
+            {photoRequirement.minimumFiles || photoRequirement.minimumPhotos ? photosReady
+              ? <Text style={styles.body}>Evidence attached. Keep it or add more.</Text>
+              : <><Text style={styles.body}>{photoRequirement.reason}</Text>
+                {presentation?.photoGuidance || check.photoGuidance ? <Text style={styles.small}>{presentation?.photoGuidance || check.photoGuidance}</Text> : null}
+                {editable && active.key === 'minimum_standards' && (data.correction || storedItem) ? <Text style={styles.small}>You can continue now and add missing evidence before finishing.</Text> : null}</>
+              : <Text style={styles.small}>No photo required for this answer.</Text>}
+            {photosReady ? <FieldButton variant="secondary" disabled={!editable || Boolean(busy)} onPress={() => choosePhotoSource()}>Add optional photo</FieldButton> : <>
+              <FieldButton variant="secondary" disabled={!editable || Boolean(busy)} loading={busy === 'camera'} onPress={() => void capture()}>Take photo</FieldButton>
+              <FieldButton variant="secondary" disabled={!editable || Boolean(busy)} loading={busy === 'gallery'} onPress={() => void capture('gallery')}>Upload from gallery</FieldButton>
+              <FieldButton variant="secondary" disabled={!editable || Boolean(busy)} loading={busy === 'files'} onPress={() => void capture('files')}>Upload from Files</FieldButton>
+            </>}
+            {evidence.length || visiblePhotos.length || photoRequirement.minimumFiles || photoRequirement.minimumPhotos ? <Text style={styles.small}>{evidence.length} linked · {visiblePhotos.length} on this phone{photosReady ? '' : photoRequirement.minimumPhotos ? ' · ' + photoRequirement.minimumPhotos + ' photos required' : photoRequirement.minimumFiles ? ' · ' + photoRequirement.minimumFiles + ' evidence file required' : ''}</Text> : null}
           {evidence.filter((entry) => entry.contentType.startsWith('image/')).map((entry, index) => <View key={entry.id} style={styles.pendingPhoto}>
             <Text style={styles.label}>{entry.purpose || `Saved photo ${index + 1}`}</Text>
-            {entry.capture?.capturedAtUtc ? <Text style={styles.small}>{new Date(entry.capture.capturedAtUtc).toLocaleString()}</Text> : null}
-            {entry.caption ? <Text style={styles.small}>{entry.caption}</Text> : null}
+            {entry.capture?.capturedAtUtc ? <Text style={styles.small}>{entry.capture.source === 'in_app_camera' ? 'Taken ' : 'Added from device '}{new Date(entry.capture.capturedAtUtc).toLocaleString()}</Text> : null}
+            {!entry.purpose && entry.caption ? <Text style={styles.small}>{entry.caption}</Text> : null}
             <FieldButton variant="secondary" onPress={() => openPhotoPreview({ jobMediaId: entry.jobMediaId, contentType: entry.contentType, title: `Saved photo ${index + 1}` })}>Preview photo</FieldButton>
+            {editable && missingPurposes.length > 0 && !appliances.photos.includes(entry.purpose) ? missingPurposes.map((purpose) =>
+              <FieldButton key={purpose} variant="secondary" disabled={!online || Boolean(busy) || photoChangesPending}
+                onPress={() => reusePhoto(entry.jobMediaId, purpose)}>Use this photo for {purpose}</FieldButton>) : null}
             <FieldButton variant="quiet" disabled={!canRemovePhotos || Boolean(busy)} onPress={() => removeSavedPhoto(entry.id)}>Remove photo</FieldButton>
           </View>)}
+          {removedPhotos.map((entry, index) => <View key={entry.id} style={styles.pendingPhoto}>
+            <Text style={styles.label}>Removed photo {index + 1}</Text>
+            <Text style={styles.small}>{entry.purpose || entry.caption || 'Previously attached to this answer'}</Text>
+            <FieldButton variant="secondary" onPress={() => openPhotoPreview({ jobMediaId: entry.jobMediaId, contentType: entry.contentType, title: `Removed photo ${index + 1}` })}>Preview removed photo</FieldButton>
+            <FieldButton variant="secondary" disabled={!online || Boolean(busy) || photoChangesPending} onPress={() => reusePhoto(entry.jobMediaId)}>Restore photo</FieldButton>
+            {missingPurposes.filter((purpose) => purpose !== entry.purpose).map((purpose) =>
+              <FieldButton key={purpose} variant="secondary" disabled={!online || Boolean(busy) || photoChangesPending}
+                onPress={() => reusePhoto(entry.jobMediaId, purpose)}>Use this photo for {purpose}</FieldButton>)}
+          </View>)}
+          {editable && (removedPhotos.length || missingPurposes.length && evidence.length) && (!online || photoChangesPending)
+            ? <Text style={styles.small}>Connect and sync saved answers to reuse a photo.</Text> : null}
           {visiblePhotos.map((p, index) => <View key={p.uri} style={styles.pendingPhoto}>
             {p.purpose ? <Text style={styles.label}>{p.purpose}</Text> : null}
             <Image source={{ uri: p.uri }} style={styles.thumbnail} alt={`Pending photo ${index + 1}`} accessibilityLabel={`Pending photo ${index + 1}`} />
             <FieldButton variant="secondary" onPress={() => openPhotoPreview({ jobMediaId: p.mediaId, uri: p.uri, title: `Photo on this phone ${index + 1}` })}>Preview photo</FieldButton>
-            <Text style={styles.small}>Photo {index + 1} {p.source === 'native_file_upload' ? 'added from gallery' : 'saved'} {new Date(p.capture.captureObservedAtUtc).toLocaleTimeString()} · {p.mediaId ? 'Uploaded, ready to link' : p.location?.location.state === 'captured' ? 'GPS ' + Math.round(p.location.location.accuracyMetres || 0) + ' m' : p.locationPending ? 'Recording GPS; you can press Next' : 'GPS needs review; you can keep assessing'}</Text>
+            <Text style={styles.small}>Photo {index + 1} {p.source === 'native_file_upload' ? 'added from device' : 'saved'} {new Date(p.capture.captureObservedAtUtc).toLocaleTimeString()} · {p.mediaId ? 'Uploaded, ready to link' : p.location?.location.state === 'captured' ? 'GPS ' + Math.round(p.location.location.accuracyMetres || 0) + ' m' : p.locationPending ? 'Recording GPS; you can press Next' : 'GPS needs review; you can keep assessing'}</Text>
+            {p.source === 'native_file_upload' ? <Text style={styles.small}>Time and location record when you added the file.</Text> : null}
+            {editable && missingPurposes.length > 0 && !appliances.photos.includes(p.purpose || '') ? missingPurposes.map((purpose) =>
+              <FieldButton key={purpose} variant="secondary" disabled={Boolean(busy)} onPress={() => void perform('reuse', () => updatePhoto(p.uri, { purpose }))}>Use this photo for {purpose}</FieldButton>) : null}
             {!p.mediaId && (p.location?.location.state !== 'captured' || p.location.location.accuracyMetres === null || p.location.location.accuracyMetres > 100 || p.location.location.mocked) ? <FieldButton variant="quiet" disabled={Boolean(busy)} onPress={() => void refreshPhotoGps(index)}>Retry GPS</FieldButton> : null}
             <FieldButton variant="quiet" disabled={!canRemovePhotos || Boolean(busy)} onPress={() => void removePhoto(p.uri)}>Remove pending photo</FieldButton>
           </View>)}</View>

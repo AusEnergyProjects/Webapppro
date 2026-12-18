@@ -1,4 +1,4 @@
-import NetInfo from '@react-native-community/netinfo';
+import NetInfo, { type NetInfoState } from '@react-native-community/netinfo';
 import * as Crypto from 'expo-crypto';
 import * as Notifications from 'expo-notifications';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
@@ -134,6 +134,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const localWrites = useRef(0);
   const authGeneration = useRef(0);
   const notificationRegistrations = useRef(new Set<Promise<void>>());
+  const lastNetwork = useRef<NetInfoState | null>(null);
 
   const waitForNotificationRegistrations = useCallback(async () => {
     await waitForActiveSync().catch(() => undefined);
@@ -331,11 +332,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setLoading(true);
     setBusinessError('');
     setAccess(checkingAccess);
-    await unregisterBackgroundSync().catch(() => undefined);
-    await waitForActiveSync().catch(() => undefined);
+    const generation = authGeneration.current;
+    const current = () => generation === authGeneration.current && firebaseAuth.currentUser?.uid === identity.uid;
     try {
-      const result = await apiRequest<{ businesses: BusinessChoice[] }>('/api/trade-businesses', {}, identity);
-      if (firebaseAuth.currentUser?.uid !== identity.uid) return;
+      // Discovery has no business header. Start it immediately but finish the old
+      // sync before changing tenant, touching its cache or allowing a retry.
+      const [discovery] = await Promise.allSettled([
+        apiRequest<{ businesses: BusinessChoice[] }>('/api/trade-businesses', {}, identity),
+        unregisterBackgroundSync().catch(() => undefined).then(waitForActiveSync),
+      ]);
+      if (!current()) return;
+      if (discovery.status === 'rejected') throw discovery.reason;
+      const result = discovery.value;
       setBusinesses(result.businesses);
       if (result.businesses.length === 1) await activateBusiness(identity, result.businesses[0]);
       else if (!result.businesses.length) {
@@ -344,9 +352,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
           businessName: 'Compliance work', displayName: identity.displayName || identity.email || 'Team member', role: 'member', manualOnly: true });
       } else setChoosingBusiness(true);
     } catch (error) {
+      if (!current()) return;
       setChoosingBusiness(true);
       setBusinessError(error instanceof Error ? error.message : 'Reconnect to choose your business.');
-    } finally { setLoading(false); }
+    } finally { if (current()) setLoading(false); }
   }, [activateBusiness]);
 
   const chooseBusiness = useCallback(async (choice: BusinessChoice) => {
@@ -391,8 +400,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setAccess(approvedAccess);
       setBusinessError(error instanceof Error ? error.message : 'Business could not be changed. Try again.');
       await registerBackgroundSync().catch(() => undefined);
+      // The failed switch may already have retired this business's device.
+      void syncNow();
     }
-  }, [loadBusinesses, stopNotificationRegistration, user?.authMode]);
+  }, [loadBusinesses, stopNotificationRegistration, syncNow, user?.authMode]);
 
   const cancelBusinessChooser = useCallback(() => {
     if (!user) return;
@@ -499,16 +510,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!signedIn || access.status !== 'approved') return;
     let cancelled = false;
     const generation = authGeneration.current;
-    const prepare = async () => {
+    const prepare = async (foreground: boolean) => {
       if (AppState.currentState !== 'active' || switching.current) return;
-      await requestNotificationPermissionOnce();
+      const prompted = await requestNotificationPermissionOnce();
+      // Initial sync registers the device. Only a permission prompt can change that
+      // registration on first approval. Returning from system settings always refreshes it.
+      if (!foreground && !prompted) return;
       if (!cancelled && generation === authGeneration.current && !switching.current) await registerNotificationDevice();
     };
-    const request = () => void prepare().catch(() => {
+    const request = (foreground: boolean) => void prepare(foreground).catch(() => {
       if (!cancelled) setSync(value => ({ ...value, message: 'Open Account to enable message and call notifications.' }));
     });
-    request();
-    const foreground = AppState.addEventListener('change', state => { if (state === 'active') request(); });
+    request(false);
+    const foreground = AppState.addEventListener('change', state => { if (state === 'active') request(true); });
     return () => { cancelled = true; foreground.remove(); };
   }, [access.status, registerNotificationDevice, signedIn]);
 
@@ -526,6 +540,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const network = NetInfo.addEventListener((state) => {
       const online = state.isConnected !== false && state.isInternetReachable !== false;
       setSync((value) => ({ ...value, online }));
+      // NetInfo replays its latest snapshot when sign-in or approval rebinds
+      // the listeners. Activation already starts sync with a fresh access check.
+      if (lastNetwork.current === state) return;
+      lastNetwork.current = state;
       if (online && signedIn) void syncNow();
     });
     const response = Notifications.addNotificationResponseReceivedListener(() => { void syncNow(); });

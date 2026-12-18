@@ -335,9 +335,10 @@ test("cold TLink schema checks use one read batch and completed warm checks do n
     await ensureTlinkSchemaGuards(d1);
     const schemaBatches = batches.filter(statements => statements.some(sql => /^PRAGMA\b/.test(sql)));
     assert.equal(schemaBatches.length, 1);
-    assert.equal(schemaBatches[0].length, 30);
+    assert.equal(schemaBatches[0].length, 31);
     assert.equal(schemaBatches[0].slice(0, 29).every(sql => /^PRAGMA table_xinfo/.test(sql)), true);
-    assert.match(schemaBatches[0][29], /type = 'trigger' AND name IN .*json_each/);
+    assert.match(schemaBatches[0][29], /^SELECT type,name,sql FROM sqlite_schema/);
+    assert.match(schemaBatches[0][30], /type = 'trigger' AND name IN .*json_each/);
     const completedOperations = operations;
     await ensureTlinkSchemaGuards(d1);
     assert.equal(operations, completedOperations);
@@ -351,11 +352,17 @@ test("a new worker reads only TLink triggers once when the schema is current", a
     await ensureTlinkSchemaGuards(testD1(database));
     const base = testD1(database);
     const reads = [];
-    const worker = { ...base, prepare(sql) {
+    let batches = 0;
+    const worker = { ...base, async batch(statements) {
+      batches++;
+      assert.equal(statements.length, batches === 1 ? 31 : 2);
+      return base.batch(statements);
+    }, prepare(sql) {
       if (/SELECT name, sql FROM sqlite_schema WHERE type = .trigger./.test(sql)) reads.push(sql);
       return base.prepare(sql);
     } };
     await ensureTlinkSchemaGuards(worker);
+    assert.equal(batches, 2, "TLink and stock must share the initial metadata read");
     assert.equal(reads.length, 1);
     assert.match(reads[0], /name IN .*json_each/);
     const names = TLINK_SCHEMA_GUARD_DEFINITIONS.map(entry => entry.name);
@@ -367,6 +374,9 @@ test("incomplete or failed schema batches cannot mark TLink ready or install gua
   for (const corrupt of [
     results => results.slice(1),
     results => results.map((result, index) => index === 0 ? { ...result, success: false } : result),
+    results => results.map((result, index) => index === results.length - 2 ? { ...result, success: false } : result),
+    results => results.map((result, index) => index === results.length - 2 ? { success: true, results: [{ name: "table" }] } : result),
+    results => results.map((result, index) => index === results.length - 1 ? { success: true, results: [null] } : result),
     results => results.map((result, index) => index === results.length - 1 ? { success: true } : result),
   ]) {
     const database = schemaDatabase();

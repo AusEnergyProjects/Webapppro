@@ -196,6 +196,14 @@ test("rental assessment PDF is readable, branded and excludes internal notes rec
   assert.match(content, /Device-reported GPS/);
   assert.match(content, /-37\.813629, 144\.963058/);
   assert.match(content, /7 metres/);
+  const attached = structuredClone(snapshot);
+  attached.evidence[0].capture.source = "native_file_upload";
+  attached.evidence[0].purpose = "Revised photo purpose";
+  const updated = decodedPageContent(await PDFDocument.load(await createRentalAssessmentPdfBytes(attached)));
+  assert.match(updated, /Revised photo purpose/);
+  assert.match(updated, /Photo added from device/);
+  assert.match(updated, /GPS when added/);
+  assert.doesNotMatch(updated, /Device-reported GPS/);
   assert.doesNotMatch(content, /NaN/);
   assert.doesNotMatch(content, /plumber|Responsible trade|Further information required before quoting|Ready to quote/);
   assert.match(content, /Observations for quoting/);

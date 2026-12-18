@@ -994,6 +994,26 @@ test('gallery and camera evidence share durable upload/linking while their sourc
   }
 });
 
+test('same-question reuse can repair a rejected Finish, with no stale submission, upload or pending answer bypass', async () => {
+  const h = harness(), { input } = fixture();
+  h.state.result.items.push({ ...input.baseItem, id: 'item' });
+  const record = { ...input, id: 'failed', ownerKey: h.state.owner.key, schemaVersion: 1, createdAt: 1, status: 'conflict',
+    finish: { dependencyIds: [], reviewed: clone(h.state.result), issueReport: true }, body: { action: 'complete_module' }, error: 'Photo required' };
+  const key = 'rental-save:firebase%3Aalice:failed';
+  const link = { action: 'link_evidence', itemId: 'item', jobMediaId: 'original', purpose: 'Controller', expectedModuleRevision: 1 };
+  for (const blocked of [{...record, status: 'queued'}, {...record, finish: undefined}]) {
+    h.store.set(key, JSON.stringify(blocked));
+    await assert.rejects(h.queue.requestWhenRentalSynced('job-1', link), error => error.code === 'RENTAL_SAVES_PENDING');
+  }
+  h.store.set(key, JSON.stringify(record));
+  await assert.rejects(h.queue.requestWhenRentalSynced('job-1', { action: 'complete_module' }), error => error.code === 'RENTAL_SAVES_PENDING');
+  const result = await h.queue.requestWhenRentalSynced('job-1', link);
+  assert.equal(result.evidence[0].jobMediaId, 'original');
+  await h.queue.processRentalSaveQueue('job-1');
+  assert.deepEqual(h.state.calls.filter(call => call.body).map(call => call.body.action), ['link_evidence']);
+  assert.match(JSON.parse(h.store.get(key)).error, /Review it and finish again/);
+});
+
 test('gallery cannot bypass accurate fresh GPS or the saved answer revision gate', async () => {
   for (const change of [
     value => { value.location = null; }, value => { value.location.location.mocked = true; },

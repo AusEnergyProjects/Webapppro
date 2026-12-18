@@ -9,8 +9,9 @@ import styles from "./TradeBusinessProvider.module.css";
 import { TradeWorkTimeProvider } from "./TradeWorkTimeTracking";
 import { TLinkWorkspaceBar } from "./TLinkWorkspaceBar";
 import { createAdminJobSupportFetch } from "@/lib/admin-job-support-client";
+import { useJobOpening, useLinkedJob, type LinkedJobStart } from "@/lib/use-linked-job";
 
-type BusinessContext = { business: TradeBusinessChoice; request: typeof fetch; updatePersonalName?: (name: string) => void };
+type BusinessContext = { linkedJob?: LinkedJobStart; business: TradeBusinessChoice; request: typeof fetch; updatePersonalName?: (name: string) => void };
 const Context = createContext<BusinessContext | null>(null);
 const SupportContext = createContext<typeof fetch | null>(null);
 const unscopedFetch: typeof fetch = (input, init) => fetch(input, init);
@@ -19,6 +20,10 @@ export function useTradeBusinessFetch(): typeof fetch {
   const support = useContext(SupportContext);
   const business = useContext(Context);
   return support || business?.request || unscopedFetch;
+}
+export function useTradeLinkedJob(id: string, user: User | null, request: typeof fetch) {
+  const business = useContext(Context);
+  return useLinkedJob(id, user, request, business?.request === request ? business.linkedJob : undefined);
 }
 export function useTradeSupportReadOnly() { return useContext(SupportContext) !== null; }
 export function useTradeBusiness(): TradeBusinessChoice | null { return useContext(Context)?.business || null; }
@@ -30,12 +35,12 @@ export function TradeReadOnlySupportProvider({ workOrderId, children }: { workOr
   return <SupportContext.Provider value={request}>{children}</SupportContext.Provider>;
 }
 
-export function TradeBusinessProvider({ business, children, onAccessLost, onPersonalNameChange }: { business: TradeBusinessChoice; children: ReactNode; onAccessLost?: () => void; onPersonalNameChange?: (name: string) => void }) {
+export function TradeBusinessProvider({ business, children, onAccessLost, onPersonalNameChange, linkedJob }: { linkedJob?: LinkedJobStart; business: TradeBusinessChoice; children: ReactNode; onAccessLost?: () => void; onPersonalNameChange?: (name: string) => void }) {
   const active = useRef(true);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
   const reportAccessLost = useCallback(() => { if (active.current) onAccessLost?.(); }, [onAccessLost]);
   const request = useCallback<typeof fetch>((input, init) => createTradeBusinessFetch(business.ownerUid, window.location.origin, fetch, reportAccessLost)(input, init), [business.ownerUid, reportAccessLost]);
-  const value = useMemo(() => ({ business, request, updatePersonalName: onPersonalNameChange }), [business, request, onPersonalNameChange]);
+  const value = useMemo(() => ({ business, request, linkedJob, updatePersonalName: onPersonalNameChange }), [business, request, linkedJob, onPersonalNameChange]);
   return <Context.Provider value={value}><TradeWorkTimeProvider ownerUid={business.ownerUid} request={request}>{children}</TradeWorkTimeProvider></Context.Provider>;
 }
 
@@ -67,6 +72,24 @@ export function TradeBusinessGate({ destination, children }: { destination: "own
     setUser(next); setEmailVerified(Boolean(next?.emailVerified)); setAuthReady(true); setSelected(null); setBusinesses([]); setLoading(Boolean(next)); setError("");
     setVerificationSending(false); setSigningOut(false); setAccountMessage("");
   }), []);
+
+  // A saved choice only scopes the request. CRM still verifies the actor, business
+  // and job independently, and nothing mounts before fresh membership approval.
+  const restoredOwner = useMemo(() => user?.emailVerified && !retry && destination !== "messages"
+    ? readTradeBusinessSelection(user.uid) : "", [user, retry, destination]);
+  const earlyRequest = useMemo(() => restoredOwner
+    ? createTradeBusinessFetch(restoredOwner, window.location.origin, fetch) : unscopedFetch, [restoredOwner]);
+  const { prepare, take, discard } = useJobOpening(user, earlyRequest);
+  const linkedJob = useMemo(() => ({ request: earlyRequest, take }), [earlyRequest, take]);
+  const prepareLink = useCallback(() => {
+    if (!restoredOwner || !user || (destination === "owner") !== (user.uid === restoredOwner)) return;
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get("jobId") || "";
+    if (params.get("workspace") === "work" && /^[A-Za-z0-9:_-]{1,180}$/.test(id)) prepare(id, 15000);
+  }, [restoredOwner, user, destination, prepare]);
+  useEffect(() => {
+    if (!loading && selected?.ownerUid !== restoredOwner) discard();
+  }, [loading, selected, restoredOwner, discard]);
 
   const choose = useCallback((business: TradeBusinessChoice, switching = false) => {
     if (!user?.emailVerified) return;
@@ -164,6 +187,7 @@ export function TradeBusinessGate({ destination, children }: { destination: "own
           ? current.token
           : await authenticatedUser.getIdToken(true);
         if (!identityIsCurrent()) return;
+        prepareLink();
         const response = await fetch("/api/trade-businesses", { headers: { Authorization: `Bearer ${token}` }, cache: "no-store", signal: controller.signal });
         const result = await response.json() as { businesses?: TradeBusinessChoice[]; code?: string; error?: string };
         if (!identityIsCurrent()) return;
@@ -192,7 +216,7 @@ export function TradeBusinessGate({ destination, children }: { destination: "own
       window.removeEventListener("focus", checkOnReturn);
       document.removeEventListener("visibilitychange", checkOnReturn);
     };
-  }, [choose, retry, user]);
+  }, [choose, retry, user, prepareLink]);
 
   const portalEntry = <TLinkWorkspaceBar current="trade" user={user} organisation="TLink trades" displayName={user?.displayName?.trim().split(/\s+/)[0]} businessContext />;
   const signOutButton = <button type="button" disabled={signingOut} onClick={() => void leaveAccount()}>{signingOut ? "Signing out..." : "Sign out"}</button>;
@@ -206,5 +230,5 @@ export function TradeBusinessGate({ destination, children }: { destination: "own
   if (!selected) return <>{portalEntry}<section className={styles.chooser}><h1>Which business are you working with?</h1><div className={styles.choices}>{businesses.map(business => <button type="button" key={business.ownerUid} onClick={() => choose(business, true)}><strong>{business.businessName}</strong><span>{business.role === "owner" ? "Your business" : "Team member"}</span><b aria-hidden="true">→</b></button>)}</div>{signOutButton}{accountMessage && <p role="alert">{accountMessage}</p>}</section></>;
   const personalName = selected.role === "owner" ? selected.managerName : selected.displayName;
   const firstName = personalName?.trim().split(/\s+/)[0] || "";
-  return <TradeBusinessProvider key={`${user.uid}:${selected.ownerUid}`} business={selected} onAccessLost={refreshAccess} onPersonalNameChange={updatePersonalName}><TLinkWorkspaceBar current="trade" user={user} organisation={selected.businessName} displayName={firstName} error={switchError} businessContext actions={businesses.length > 1 ? <button type="button" disabled={switching} onClick={() => void switchBusiness()}>{switching ? "Switching..." : "Switch business"}</button> : undefined} />{children}</TradeBusinessProvider>;
+  return <TradeBusinessProvider key={`${user.uid}:${selected.ownerUid}`} business={selected} linkedJob={selected.ownerUid === restoredOwner ? linkedJob : undefined} onAccessLost={refreshAccess} onPersonalNameChange={updatePersonalName}><TLinkWorkspaceBar current="trade" user={user} organisation={selected.businessName} displayName={firstName} error={switchError} businessContext actions={businesses.length > 1 ? <button type="button" disabled={switching} onClick={() => void switchBusiness()}>{switching ? "Switching..." : "Switch business"}</button> : undefined} />{children}</TradeBusinessProvider>;
 }

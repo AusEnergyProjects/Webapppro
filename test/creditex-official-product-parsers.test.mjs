@@ -850,6 +850,28 @@ test("December GEMS exports retain delivery rates, strict calendar dates and una
   }
 });
 
+test("commercial fridge DataStore timestamps are expiry dates only at unzoned midnight", () => {
+  const mirror = GEMS_DATASTORE_SOURCES.find(source => source.productKind === "commercial_refrigerator");
+  const publisher = GEMS_PRODUCT_SOURCES.find(source => source.resourceId === mirror.resourceId);
+  const row = {
+    _id: 1, Brand: "Test", "Model No": "Example", "Registration Number": "ARC1",
+    SubmitStatus: "Approved", ExpDate: "2028-02-29T00:00:00",
+  };
+  const bytes = (source, fields) => csvFixture(source, source.expectedFields.map(key => String(fields[key] ?? "")));
+  const read = (source, fields) => parseOfficialProductSource(fixtureSource(source), bytes(source, fields), "text/csv")[0];
+  assert.equal(read(mirror, row).eligibleTo, "2028-02-29");
+  for (const ExpDate of ["2029-02-29T00:00:00", "2028-02-29T00:00:00Z", "2028-02-29T00:00:01"]) {
+    assert.throws(() => read(mirror, { ...row, ExpDate }), expectedSourceError("OFFICIAL_PRODUCT_SOURCE_DATE_INVALID"));
+  }
+  assert.throws(() => read(publisher, row), expectedSourceError("OFFICIAL_PRODUCT_SOURCE_DATE_INVALID"));
+  const dated = { ...row, ExpDate: "2028-02-29" };
+  assert.equal(read(publisher, dated).eligibleTo, "2028-02-29");
+  for (const source of [publisher, mirror]) {
+    assert.throws(() => parseOfficialProductSource(source, bytes(source, dated), "text/csv"),
+      expectedSourceError("OFFICIAL_PRODUCT_SOURCE_COUNT_BELOW_MINIMUM"));
+  }
+});
+
 test("live official feeds satisfy their controlled schemas and record floors", {
   timeout: 180_000,
 }, async () => {
@@ -875,9 +897,42 @@ test("live official feeds satisfy their controlled schemas and record floors", {
   }
 });
 
+// CKAN may index only part of a published file. Require the government's explicit
+// partial-index flag and independent row count, then check against the full file.
+async function partialIndexReference(source, count) {
+  const publisher = GEMS_PRODUCT_SOURCES.find(candidate => candidate.resourceId === source.resourceId);
+  assert.ok(publisher);
+  const getMetadata = async (action) => {
+    const response = await fetch(`https://data.gov.au/data/api/3/action/${action}?id=${source.resourceId}`, {
+      signal: AbortSignal.timeout(60_000),
+    });
+    assert.ok(response.ok, `${source.sourceKey} ${action} failed`);
+    const data = await response.json();
+    assert.equal(data.success, true);
+    return data.result;
+  };
+  const [resource, { meta }, file] = await Promise.all([
+    getMetadata("resource_show"),
+    getMetadata("datastore_info"),
+    fetch(publisher.url, { signal: AbortSignal.timeout(60_000) }),
+  ]);
+  assert.equal(resource.id, source.resourceId);
+  assert.equal(resource.datastore_contains_all_records_of_source_file, false);
+  assert.equal(meta.id, source.resourceId);
+  assert.ok(Number.isSafeInteger(meta.count) && meta.count > 0);
+  assert.equal(count, meta.count);
+  assert.ok(file.ok);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  assert.equal(bytes.byteLength, resource.size);
+  const full = parseOfficialProductSource(publisher, bytes, file.headers.get("content-type") || "");
+  assert.ok(full.length >= source.minimumRecords && full.length <= source.maximumRecords);
+  assert.deepEqual(source.expectedFields, ["_id", ...publisher.expectedFields]);
+  return new Map(full.map(record => [record.sourceRecordKey, record]));
+}
+
 test("all official GEMS CSV dumps normalize identically to their CKAN JSON records", {
   timeout: 180_000,
-}, async () => {
+}, async (t) => {
   for (const source of GEMS_DATASTORE_SOURCES) {
     assert.equal(source.url, `https://data.gov.au/data/datastore/dump/${source.resourceId}?format=csv`);
     const jsonSource = {
@@ -892,22 +947,39 @@ test("all official GEMS CSV dumps normalize identically to their CKAN JSON recor
     assert.equal(jsonResponse.ok, true, `${source.sourceKey} JSON reference failed`);
     const jsonBytes = new Uint8Array(await jsonResponse.arrayBuffer());
     const rawRecordCount = JSON.parse(new TextDecoder().decode(jsonBytes)).result.total;
-    const jsonRecords = parseOfficialProductSource(
-      jsonSource,
-      jsonBytes,
-      jsonResponse.headers.get("content-type") || "",
-    );
     const csvResponse = await fetch(source.url, { signal: AbortSignal.timeout(60_000) });
     assert.equal(csvResponse.ok, true, `${source.sourceKey} CSV dump failed`);
-    const csvRecords = parseOfficialProductSource(
-      source,
-      new Uint8Array(await csvResponse.arrayBuffer()),
-      csvResponse.headers.get("content-type") || "",
-    );
+    const csvBytes = new Uint8Array(await csvResponse.arrayBuffer());
+    const full = rawRecordCount < source.minimumRecords
+      ? await partialIndexReference(source, rawRecordCount) : null;
+    const readIndex = (index, bytes, response) => {
+      const type = response.headers.get("content-type") || "";
+      if (!full) return parseOfficialProductSource(index, bytes, type);
+      // Neither partial format is importable. Compare only as an exact-size index.
+      assert.throws(() => parseOfficialProductSource(index, bytes, type),
+        expectedSourceError("OFFICIAL_PRODUCT_SOURCE_COUNT_BELOW_MINIMUM"));
+      return parseOfficialProductSource({
+        ...index, minimumRecords: rawRecordCount, maximumRecords: rawRecordCount,
+      }, bytes, type);
+    };
+    const jsonRecords = readIndex(jsonSource, jsonBytes, jsonResponse);
+    const csvRecords = readIndex(source, csvBytes, csvResponse);
     const byIdentity = (left, right) => (
       left.sourceRecordKey.localeCompare(right.sourceRecordKey)
     );
-    assert.ok(csvRecords.length >= source.minimumRecords, `${source.sourceKey} unique record floor`);
+    if (full) {
+      t.diagnostic(`${source.sourceKey} rejected partial index of ${rawRecordCount} rows, checked against ${full.size} published records`);
+      for (const record of csvRecords) {
+        const published = full.get(record.sourceRecordKey);
+        assert.ok(published, `Unmatched index record ${record.sourceRecordKey}`);
+        assert.deepEqual(record, {
+          ...published,
+          attributes: { ...published.attributes, sourceFieldCount: published.attributes.sourceFieldCount + 1 },
+        });
+      }
+    } else {
+      assert.ok(csvRecords.length >= source.minimumRecords, `${source.sourceKey} unique record floor`);
+    }
     assert.ok(csvRecords.length <= source.maximumRecords, `${source.sourceKey} unique record ceiling`);
     assert.equal(csvRecords.length, jsonRecords.length);
     for (const records of [csvRecords, jsonRecords]) {

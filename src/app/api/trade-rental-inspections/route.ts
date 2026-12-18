@@ -236,7 +236,7 @@ function inspectionError(error: unknown) {
   if (code === "RENTAL_MODULE_NOT_FOUND" || code === "RENTAL_ITEM_NOT_FOUND") return adminJson({ ok: false, error: "The assessment item could not be found." }, 404);
   if (code === "RENTAL_ASSESSMENT_SCOPE_INVALID") return adminJson({ ok: false, error: "Choose a valid rental assessment scope." }, 400);
   if (code === "RENTAL_MEDIA_MISMATCH") return adminJson({ ok: false, error: "That evidence file does not belong to this job." }, 409);
-  if (code === "RENTAL_EVIDENCE_METADATA_REQUIRED") return adminJson({ ok: false, error: "Assessment photos must include a valid TLink capture time and GPS location. Retake the photo in the field app or add it from a location-enabled browser." }, 409);
+  if (code === "RENTAL_EVIDENCE_METADATA_REQUIRED") return adminJson({ ok: false, error: "This photo has no valid TLink time and location. Turn on location, then choose the saved photo again or take a new one." }, 409);
   if (code === "RENTAL_FINDING_REQUIRED") return adminJson({ ok: false, error: "Add a short description of what was observed or could not be checked." }, 400);
   if (code === "RENTAL_MUTATION_CONFLICT" || code === "ONLINE_MUTATION_CONFLICT") return adminJson({ ok: false, error: "This assessment changed on another device. Refresh before trying again." }, 409);
   if (code === "RENTAL_RESPONSE_TOO_LARGE") return adminJson({ ok: false, error: "The assessment response is too large." }, 413);

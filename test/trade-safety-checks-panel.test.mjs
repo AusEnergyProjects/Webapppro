@@ -1,3 +1,4 @@
+import * as evidenceFiles from "../src/components/prepareTradeEvidenceFile.ts";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -95,6 +96,7 @@ function harness({ record = fixtureRecord(), canManage = true, respond, onChange
   const imports = { react, 'react/jsx-runtime': jsx, '@/lib/trade-activity-form-flow': flow,
     './TradeWorkPackSignaturePad': { TradeWorkPackSignaturePad: 'signature-pad' },
     './TradeBusinessProvider': { useTradeBusiness: () => ({ ownerUid: 'example-business' }), useTradeBusinessFetch: () => fetch },
+    "./prepareTradeEvidenceFile": evidenceFiles,
     './TradeSafetyChecksPanel.module.css': { default: new Proxy({}, { get: (_, key) => key }) } };
   const source = fs.readFileSync(new URL('../src/components/TradeSafetyChecksPanel.tsx', import.meta.url), 'utf8');
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
@@ -187,6 +189,49 @@ test('a revision remains open when launched from the completed record', async ()
   assert.match(text(tree), /ESC-REV/);
   assert.match(text(tree), /Based on V1 \(ESC-EXAMPLE\)/);
   assert.doesNotMatch(text(tree), /Opening safety check/);
+});
+
+test('safety revisions keep earlier photos until the editor adds or removes a selected file', async () => {
+  const source = fixtureRecord({ complete: true });
+  const record = fixtureRecord({ id: 'revision', evidence: source.evidence,
+    amendment: { number: 1, sourceId: source.id, sourceNumber: source.recordNumber, assessmentDate: '2026-10-13' } });
+  const field = flow.expandedActivityFields(record.form, record.answers).find(item => item.type === 'photo' && source.evidence.some(file => file.fieldKey === item.key));
+  const original = source.evidence.find(file => file.fieldKey === field.key);
+  const extra = { ...original, id: 'new-photo', fileName: 'emailed.png' };
+  const h = harness({ record, target: record.id, respond({ body, init, saved, setSaved }) {
+    if (!(init.body instanceof FormData) && body?.action !== 'remove_evidence') return;
+    const evidence = body ? saved.evidence.filter(file => file.id !== body.evidenceId) : [...saved.evidence, extra];
+    const next = presentation({ ...saved, revision: saved.revision + 1, evidence });
+    setSaved(next);
+    return Response.json({ ok: true, record: next });
+  } });
+  const group = tree => nodes(tree, node => node.props?.['aria-labelledby'] === 'question-' + field.key)[0];
+  let tree = await click(h, await h.settle(), field.section);
+  assert.ok(button(group(tree), original.fileName));
+  assert.ok(button(group(tree), 'Take photo'));
+  assert.ok(button(group(tree), 'Upload from device'));
+  const picker = nodes(group(tree), node => node.type === 'input' && node.props.type === 'file')[0];
+  const file = new File(['photo'], extra.fileName, { type: 'image/png' });
+  picker.props.onChange({ currentTarget: { files: [file], value: file.name } });
+  tree = await h.settle();
+  const data = h.requests.at(-1).init.body;
+  assert.equal(data.get('action'), 'upload');
+  assert.equal(data.get('recordId'), record.id);
+  assert.equal(data.get('fieldKey'), field.key);
+  assert.equal(data.get('file').name, extra.fileName);
+  assert.ok(button(group(tree), original.fileName));
+  assert.ok(button(group(tree), extra.fileName));
+  tree = await click(h, tree, 'Remove photo');
+  assert.equal(h.requests.at(-1).body.evidenceId, original.id);
+  assert.equal(h.requests.at(-1).body.recordId, record.id);
+  assert.equal(h.requests.at(-1).body.baseRevision, record.revision + 1);
+  assert.equal(button(group(tree), original.fileName), undefined);
+  assert.ok(button(group(tree), extra.fileName));
+  assert.ok(source.evidence.includes(original));
+  const viewer = harness({ record, target: record.id, canManage: false });
+  const readOnly = await click(viewer, await viewer.settle(), field.section);
+  assert.ok(button(group(readOnly), original.fileName));
+  for (const label of ['Remove photo', 'Take photo', 'Upload from device']) assert.equal(button(group(readOnly), label), undefined);
 });
 
 test('opening a completed row by id exposes a revision only for an authorised editor', async () => {

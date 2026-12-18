@@ -1,3 +1,4 @@
+import * as evidenceFiles from "../src/components/prepareTradeEvidenceFile.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
@@ -46,6 +47,7 @@ function mount(name, props) {
   const dependencies = { react, "react/jsx-runtime": { jsx: element, jsxs: element }, "./TradeBusinessProvider": { useTradeBusinessFetch: () => null },
     "@/lib/rental-quotation.mjs": quotation, "@/lib/trade-rental-assessment.mjs": assessment, "@/lib/rental-assessor-workflow.mjs": workflow,
     "./TradeWorkTimeTracking": { useFormTimeTracking: () => ({ bind: {}, markCompleted() {} }), WorkTimeStatus: () => null },
+    "./prepareTradeEvidenceFile": evidenceFiles,
     "./TradeRentalInspectionPanel.module.css": { default: {} } };
   const output = { exports: {} };
   new Function("require", "module", "exports", "FormData", compiled)(id => { assert.ok(id in dependencies, id); return dependencies[id]; }, output, output.exports, FormData);
@@ -80,9 +82,9 @@ const input = (tree, name) => nodes(tree, node => node.props?.name === name)[0];
 test("web removal targets the selected captured or uploaded photo and disables concurrent evidence actions", async () => {
   const calls = [];
   const evidence = [
-    { id: "captured", itemId: "item", fileName: "camera.jpg", contentType: "image/jpeg", sizeBytes: 1000, capture: null },
-    { id: "uploaded", itemId: "item", fileName: "gallery.png", contentType: "image/png", sizeBytes: 2000, capture: null },
-    { id: "document", itemId: "item", fileName: "report.pdf", contentType: "application/pdf", sizeBytes: 3000, capture: null },
+    { id: "captured", itemId: "item", status: "active", fileName: "camera.jpg", contentType: "image/jpeg", sizeBytes: 1000, capture: null },
+    { id: "uploaded", itemId: "item", status: "active", fileName: "gallery.png", contentType: "image/png", sizeBytes: 2000, capture: null },
+    { id: "document", itemId: "item", status: "active", fileName: "report.pdf", contentType: "application/pdf", sizeBytes: 3000, capture: null },
   ];
   const h = card("ceiling_2027_readiness", {}, { evidence, onUnlink: async (item, id) => { calls.push([item.id, id]); } });
   const tree = h.render();
@@ -111,7 +113,7 @@ test("web insulation offers separate camera and gallery pickers through the exis
   camera.props.ref.current = { click() { clicks.push("camera"); } };
   gallery.props.ref.current = { click() { clicks.push("gallery"); } };
   nodes(tree, node => node.type === "button" && text(node) === "Take photo")[0].props.onClick();
-  nodes(tree, node => node.type === "button" && text(node) === "Upload from gallery")[0].props.onClick();
+  nodes(tree, node => node.type === "button" && text(node) === "Upload from device")[0].props.onClick();
   assert.deepEqual(clicks, ["camera", "gallery"]);
   const selected = new File(["photo"], "insulation.jpg", { type: "image/jpeg" });
   const control = { files: [selected], value: "selected" };
@@ -119,9 +121,85 @@ test("web insulation offers separate camera and gallery pickers through the exis
   assert.equal(uploads.length, 1); assert.equal(uploads[0][0].id, "item"); assert.equal(uploads[0][1], selected);
   assert.equal(uploads[0][2], fixtures("ceiling_2027_readiness").check.prompt); assert.equal(control.value, "");
   const busy = card("ceiling_2027_readiness", {}, { busy: "upload:item" }); tree = busy.render();
-  for (const label of ["Take photo", "Upload from gallery"]) assert.equal(nodes(tree, node => node.type === "button" && text(node) === label)[0].props.disabled, true);
-  assert.equal(input(card("cooling_2027_readiness").render(), "galleryPhoto"), undefined);
+  for (const label of ["Take photo", "Upload from device"]) assert.equal(nodes(tree, node => node.type === "button" && text(node) === label)[0].props.disabled, true);
+  assert.equal(input(card("cooling_2027_readiness").render(), "galleryPhoto").props.capture, undefined);
   assert.equal(input(card("ceiling_2027_readiness", {}, { readOnly: true }).render(), "galleryPhoto"), undefined);
+});
+
+test("a non-RCAC cooling revision keeps the operating photo and allows a new camera or device selection", async t => {
+  const purpose = "Air conditioner 1 / Controller switched on or operating indicator";
+  const key = "cooling_2027_readiness";
+  const props = fixtures(key, { modelIdentified1: "No", reverseCycle1: "No" }, "meets", 5);
+  const photo = { id: "original", itemId: "item", status: "active", fileName: "controller.jpg", contentType: "image/jpeg", purpose,
+    sizeBytes: 120, capture: { source: "web_file_upload", capturedAtUtc: "2026-12-15T01:20:23Z",
+      locationCaptured: true, latitude: -37, longitude: 145, accuracyMetres: 8 } };
+  const evidence = [photo, { ...photo, id: "overview", purpose: "Overview", fileName: "overview.jpg" }];
+  const retained = card(key, {}, { ...props, evidence });
+  const tree = retained.render();
+  assert.match(text(tree), /Required photos attached/);
+  assert.match(text(tree), /controller\.jpg/);
+  assert.match(text(tree), /GPS at upload/);
+  assert.equal(input(tree, purpose), undefined);
+  assert.doesNotMatch(text(tree), /What to photograph|outside unit|inside unit/);
+  const calls = [], replacement = card(key, {}, { ...props, evidence: [evidence[1]], onSave: (_, files) => calls.push(files) });
+  const edit = replacement.render();
+  const group = nodes(edit, node => node.props?.["aria-label"] === purpose)[0];
+  assert.ok(input(group, purpose));
+  const form = nodes(edit, node => node.type === "form" && node.props.ref)[0];
+  const picks = [];
+  class Picker {
+    setAttribute(key, value) { this[key] = value; }
+    removeAttribute(key) { delete this[key]; }
+    click() { picks.push(this.capture); }
+  }
+  const picker = new Picker();
+  const original = globalThis.HTMLInputElement;
+  t.after(() => { if (original) globalThis.HTMLInputElement = original; else delete globalThis.HTMLInputElement; });
+  globalThis.HTMLInputElement = Picker;
+  form.props.ref.current.elements = { namedItem: name => name === purpose ? picker : null };
+  for (const label of ["Take photo", "Upload from device"]) {
+    nodes(group, node => node.type === "button" && text(node) === label)[0].props.onClick();
+  }
+  assert.deepEqual(picks, ["environment", undefined]);
+  const file = new File(["image"], "emailed.jpg", { type: "image/jpeg" });
+  form.props.ref.current.values.set(purpose, file);
+  await form.props.onSubmit({ preventDefault() {}, currentTarget: form.props.ref.current });
+  assert.deepEqual(calls, [[{ purpose, file }]]);
+});
+
+test("a cooling revision can preview and confirm a previously removed photo without uploading it again", async () => {
+  const key = "cooling_2027_readiness";
+  const purpose = "Air conditioner 1 / Controller switched on or operating indicator";
+  const data = fixtures(key, { modelIdentified1: "Yes", applianceModel1: "AC-1", reverseCycle1: "No" }, "meets", 5);
+  const previous = { id: "removed", itemId: "item", jobMediaId: "media-1", fileName: "previous.jpg",
+    status: "superseded", contentType: "image/jpeg", purpose, sizeBytes: 450 };
+  const current = { ...previous, status: "active", id: "generic", jobMediaId: "media-2", fileName: "room.jpg", purpose: "Room" };
+  const model = { ...current, id: "model", jobMediaId: "media-3", fileName: "model.jpg",
+    purpose: "Air conditioner 1 / Clear photo of the model number on the appliance label" };
+  const previews = [], links = [];
+  const h = card(key, {}, { ...data, evidence: [previous, current, model,
+    { ...previous, itemId: "another-item", id: "unrelated", fileName: "other.jpg" },
+    { ...previous, contentType: "application/pdf", id: "pdf", fileName: "report.pdf" }],
+    onPreviewPhoto: async (id, signal) => { previews.push({ id, signal }); return new Blob(["test"], { type: "image/jpeg" }); },
+    onUsePhoto: async (entry, role) => links.push([entry, role]),
+    onUpload: () => assert.fail("An existing link must not re-upload a file"),
+  });
+  let tree = h.render();
+  assert.doesNotMatch(text(tree), /Required photos attached/);
+  assert.match(text(tree), /2\s+of\s+3\s+required photo\s*s/);
+  const slot = nodes(tree, node => node.props?.["aria-label"] === purpose)[0];
+  assert.doesNotMatch(text(slot), /other\.jpg|model\.jpg|report\.pdf|Use this photo/);
+  assert.match(text(slot), /room\.jpg/);
+  nodes(slot, node => node.type === "button" && text(node).includes("previous.jpg"))[0].props.onClick();
+  h.render(); await new Promise(resolve => setImmediate(resolve));
+  tree = h.render();
+  assert.equal(previews[0].id, "media-1");
+  assert.equal(nodes(tree, node => node.type === "img")[0].props.alt, "previous.jpg");
+  assert.equal(links.length, 0);
+  await nodes(tree, node => node.type === "button" && text(node) === "Use this photo")[0].props.onClick();
+  assert.deepEqual(links, [[previous, purpose]]);
+  h.unmount();
+  assert.equal(previews[0].signal.aborted, true);
 });
 
 test("web changing a limitation hides its old reason without losing the stored value", () => {
@@ -265,7 +343,7 @@ test("web confirms non-IC4 count without a free-text evidence question and prese
 });
 
 test("correcting the web outcome removes required photo requests and retains attached evidence", () => {
-  const retained = { id: "photo", itemId: "item", fileName: "overview.jpg", contentType: "image/jpeg", sizeBytes: 120 };
+  const retained = { id: "photo", itemId: "item", status: "active", fileName: "overview.jpg", contentType: "image/jpeg", sizeBytes: 120 };
   const h = card("mould_damp_observation", {}, { item: fixtures("mould_damp_observation", {}, "does_not_meet").item, evidence: [retained] });
   let tree = h.render(); assert.match(text(tree), /required photo/);
   const clear = nodes(tree, node => node.props?.name === "outcome" && node.props.value === "meets")[0]; clear.props.onChange();
@@ -344,7 +422,9 @@ test("v4 web switchboard is two results and required photo without an extra mand
     assert.deepEqual(nodes(tree, node => node.props?.name === "outcome").map(node => node.props.value), ["meets", "does_not_meet"]);
     assert.equal(input(tree, "publicNotes").props.required, false);
     assert.equal(input(tree, "severity"), undefined); assert.equal(input(tree, "credentialNumber"), undefined);
-    assert.equal(nodes(tree, node => node.props?.name && node.props.name !== "outcome" && node.props.required).length, 1, 'Only the file upload is required after an answer');
+    assert.equal(nodes(tree, node => node.props?.name && node.props.name !== "outcome" && node.props.required).length, 0, 'No extra answer or PDF is needed to upload a switchboard photo');
+    assert.equal(input(tree, "cameraPhoto").props.capture, "environment");
+    assert.equal(input(tree, "galleryPhoto").props.accept, "image/*");
     assert.match(text(tree), /1\s+required photo/);
     const body = h.body(); assert.equal(body.outcome, outcome); assert.equal(body.finding, undefined);
   }

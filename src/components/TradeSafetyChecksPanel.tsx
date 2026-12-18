@@ -7,6 +7,7 @@ import type { ActivityAnswers } from '@/lib/trade-activity-form-types';
 import type { CreditexActivityWorkPackSignatureStroke } from '@/lib/creditex-activity-work-pack';
 import { activityOptionLabel, activityRepeatCount, activityRepeatItemLabel, boundActivityDeclaration, expandedActivityFields, fieldConditionMet, removeLastActivityRepeat } from '@/lib/trade-activity-form-flow';
 import { TradeWorkPackSignaturePad } from './TradeWorkPackSignaturePad';
+import { chooseTradePhoto, prepareTradeEvidenceFile } from './prepareTradeEvidenceFile';
 import { useTradeBusiness, useTradeBusinessFetch } from './TradeBusinessProvider';
 import styles from './TradeSafetyChecksPanel.module.css';
 
@@ -144,11 +145,41 @@ function SafetyChecks({ showList, target, user, workOrderId, readOnly, canManage
   }
   async function upload(fieldKey: string, file: File) {
     const selected = await saved(), data = new FormData();
+    const photo = file.type.startsWith('image/');
+    const attachment = photo && (file.size > 2 * 1024 * 1024 || !['image/jpeg', 'image/png'].includes(file.type))
+      ? await prepareTradeEvidenceFile(file) : file;
     data.set('action', 'upload'); data.set('recordId', selected.id); data.set('baseRevision', String(selected.revision));
-    data.set('requestKey', crypto.randomUUID()); data.set('fieldKey', fieldKey); data.set('file', file);
+    data.set('requestKey', crypto.randomUUID()); data.set('fieldKey', fieldKey); data.set('file', attachment);
     const result = await request('', { method: 'POST', body: data });
-    if (!result.record) throw new Error('The evidence upload could not be confirmed.');
+    if (!result.record || result.record.id !== selected.id || result.record.workOrderId !== workOrderId) throw new Error('The evidence upload could not be confirmed.');
     adopt(result.record);
+  }
+  function evidenceField(key: string, photo: boolean) {
+    if (!record) return null;
+    const id = `safety-${record.id}-${key}`;
+    const files = record.evidence.filter(item => item.fieldKey === key);
+    const choose = (camera: boolean) => chooseTradePhoto(document.getElementById(id), camera);
+    return <div role="group" aria-labelledby={'question-' + key}>
+      {files.map(item => <div className={styles.attachment} key={item.id}>
+        <button type="button" disabled={Boolean(busy)} onClick={() => void run('download', () => download('evidence', item.id))}>{item.fileName}</button>
+        {writable && <button type="button" aria-label={`Remove ${item.fileName}`} disabled={Boolean(busy)}
+          onClick={() => void run('remove', async () => {
+            await mutate('remove_evidence', { evidenceId: item.id }, await saved());
+          })}>{photo ? 'Remove photo' : 'Remove file'}</button>}
+      </div>)}
+      {writable && <>
+        <input id={id} type="file" hidden={photo} accept={photo ? 'image/*' : 'application/pdf'} disabled={Boolean(busy)}
+          onChange={event => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = '';
+            if (file) void run('upload', () => upload(key, file));
+          }} />
+        {photo && <>
+          <button type="button" disabled={Boolean(busy)} onClick={() => choose(true)}>Take photo</button>
+          <button type="button" disabled={Boolean(busy)} onClick={() => choose(false)}>Upload from device</button>
+        </>}
+      </>}
+    </div>;
   }
   async function download(view: 'pdf' | 'evidence', evidenceId?: string) {
     if (!record) return;
@@ -181,6 +212,7 @@ function SafetyChecks({ showList, target, user, workOrderId, readOnly, canManage
     {!switching && record && <div className={styles.form}>
       <header><h5 tabIndex={-1} ref={formHeading}>{record.form.title}</h5><span>{record.recordNumber} · V{(record.amendment?.number || 0) + 1} · {record.status === 'complete' ? 'Completed' : dirty ? 'Unsaved answers' : 'Saved'}</span></header>
       {record.amendment && <p>{`Based on V${record.amendment.number} (${record.amendment.sourceNumber}).`} Original assessment {record.amendment.assessmentDate.slice(0,10)}.</p>}
+      {record.amendment && writable && <p>Attached files carry over. Changes here only affect this revision.</p>}
       {record.kind === "electrical_visual" && <p>A visual inspection alone cannot certify the two-yearly electrical check.</p>}
       {record.status === "complete" && canManage && (!readOnly || canManageDelivery) && !records.some(item => item.amendment?.sourceId === record.id) &&
         <button type="button" disabled={Boolean(busy)} onClick={() => void run("revise", revise)}>Edit completed check</button>}
@@ -196,14 +228,14 @@ function SafetyChecks({ showList, target, user, workOrderId, readOnly, canManage
       {sectionFields.map(field => {
         const quick = field.type === 'select' && field.options.length <= 4 && field.options.every(value => activityOptionLabel(value, field.optionLabels?.[value]).length <= 26);
         return <div className={styles.field} key={field.key}>
-        <label id={'question-' + field.key} htmlFor={quick ? undefined : `safety-${record.id}-${field.key}`}>{field.repeatGroup && activityRepeatItemLabel(field.repeatGroup) + ' ' + (field.repeatIndex + 1) + ' · '}{field.label}{field.required ? ' *' : ''}</label>
+        <label id={'question-' + field.key} htmlFor={quick || field.type === 'photo' ? undefined : `safety-${record.id}-${field.key}`}>{field.repeatGroup && activityRepeatItemLabel(field.repeatGroup) + ' ' + (field.repeatIndex + 1) + ' · '}{field.label}{field.required ? ' *' : ''}</label>
         {quick ? <div className={styles.quickAnswers} role="group" aria-labelledby={'question-' + field.key}>
           {field.options.map(value => <button key={value} type="button" disabled={!writable || Boolean(busy)}
             aria-pressed={answers[field.key] === value}
             onClick={() => setAnswers(previous => ({ ...previous, [field.key]: value }))}>
             {activityOptionLabel(value, field.optionLabels?.[value])}
           </button>)}
-        </div> : field.type === 'photo' || field.type === 'document' ? <><input id={`safety-${record.id}-${field.key}`} type="file" accept={field.type === 'photo' ? 'image/jpeg,image/png' : 'application/pdf'} disabled={!writable || Boolean(busy)} onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void run('upload', () => upload(field.key, file)); }} />{record.evidence.filter(item => item.fieldKey === field.key).map(item => <button key={item.id} type="button" disabled={Boolean(busy)} onClick={() => void run('download', () => download('evidence', item.id))}>{item.fileName}</button>)}</>
+        </div> : field.type === 'photo' || field.type === 'document' ? evidenceField(field.key, field.type === 'photo')
           : field.type === 'boolean' || field.type === 'select' ? <select id={`safety-${record.id}-${field.key}`} disabled={!writable || Boolean(busy)} value={String(answers[field.key] ?? '')} onChange={event => setAnswers(previous => ({ ...previous, [field.key]: field.type === 'boolean' && event.target.value !== '' ? event.target.value === 'true' : event.target.value }))}><option value="">Choose an answer</option>{(field.type === 'boolean' ? ['true', 'false'] : field.options).map(value => <option key={value} value={value}>{field.type === 'boolean' ? value === 'true' ? 'Yes' : 'No' : activityOptionLabel(value, field.optionLabels?.[value])}</option>)}</select>
             : field.multiline ? <textarea id={'safety-' + record.id + '-' + field.key} rows={4} disabled={!writable || Boolean(busy)}
                 value={String(answers[field.key] ?? '')} onChange={event => setAnswers(previous => ({ ...previous, [field.key]: event.target.value }))} />
