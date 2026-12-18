@@ -1,9 +1,10 @@
-name: GEMS iPhone simulator
+name: GEMS on iPhone WebKit
 on:
   push:
     paths:
       - '.github/workflows/gems-ios.yml'
       - 'mobile/qa/gems-device.js'
+      - 'mobile/qa/ios-catalogue.mjs'
       - 'mobile/src/lib/gems-products.ts'
       - 'mobile/src/components/gems-products.tsx'
 permissions:
@@ -27,51 +28,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Boot an iPhone and install the SDK 57 Expo client
+      - name: Check live categories, models and registrations in iPhone Safari
         run: |
           device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
-          xcrun simctl boot "$device"
-          curl -fsSL https://github.com/expo/expo-go-releases/releases/download/Expo-Go-57.0.9/Expo-Go-57.0.9.tar.gz -o "$RUNNER_TEMP/go.tar.gz"
-          echo "faff18034c9f3504ea4786f07350efab604610c61cfcabd0f2191fc4416a7614  $RUNNER_TEMP/go.tar.gz" | shasum -a 256 -c -
-          # Expo publishes the bundle contents directly at the archive root.
-          app="$RUNNER_TEMP/ExpoGo.app"
-          mkdir "$app"
-          tar xzf "$RUNNER_TEMP/go.tar.gz" -C "$app"
-          plutil -lint "$app/Info.plist"
           xcrun simctl bootstatus "$device" -b
-          xcrun simctl install "$device" "$app"
-      - name: Verify live categories, models and registrations
-        env:
-          EXPO_OFFLINE: '1'
-        run: |
-          npm ci --no-audit --no-fund
-          npm pkg set main=qa/gems-device.js
-          echo '{"expo":{"name":"GEMS lookup test","slug":"gems-lookup-test","sdkVersion":"57.0.0"}}' > app.json
-          # Expo Go has no remote push module. The public API uses only the device ID.
-          cat >> metro.config.mjs <<'JS'
-          const resolve = config.resolver.resolveRequest;
-          config.resolver.resolveRequest = (context, name, platform) => name === 'expo-notifications'
-            ? { type: 'empty' } : (resolve ?? context.resolveRequest)(context, name, platform);
-          JS
-          node --dns-result-order=ipv4first node_modules/expo/bin/cli start --go --localhost --port 8895 > "$RUNNER_TEMP/metro.log" 2>&1 &
-          trap 'tail -60 "$RUNNER_TEMP/metro.log"' EXIT
-          curl --retry 20 --retry-connrefused --retry-delay 2 -fsS http://127.0.0.1:8895/status
-          node <<'JS'
-          const {execFileSync} = require('node:child_process');
-          const server = require('node:http').createServer((req, res) => {
-            if (req.method !== 'POST' || req.url !== '/result') return res.writeHead(404).end();
-            let body = '';
-            req.on('data', chunk => body += chunk);
-            req.on('end', () => {
-              res.writeHead(204).end();
-              const result = JSON.parse(body);
-              console.log(result);
-              if (result.platform !== 'ios' || Object.keys(result.counts).length !== 11) process.exitCode = 1;
-              server.close();
-            });
-          });
-          server.listen(8892, '127.0.0.1', () => {
-            execFileSync('xcrun', ['simctl', 'openurl', 'booted', 'exp://127.0.0.1:8895']);
-            setTimeout(() => { throw Error('No response from the iPhone simulator'); }, 240000).unref();
-          });
-          JS
+          node qa/ios-catalogue.mjs "$device"
