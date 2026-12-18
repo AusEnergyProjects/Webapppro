@@ -173,6 +173,11 @@ export async function GET(request: Request) {
     };
     // Filter the same authorised activities counted on Home before sorting or paginating.
     const workload = stage ? await loadCreditexAuditWorklist(database, actor, stage) : null;
+    const filters = { status, view, mode, certificateType, sort, sortDirection };
+    // An empty authorised worklist cannot gain matches from additional filters.
+    if (workload?.length === 0) {
+      return json({ ok: true, ...filters, page: 1, pageSize: PAGE_SIZE, total: 0, totalPages: 1, items: [] });
+    }
     const accessSql = workload ? "AND intent.id IN (SELECT value FROM json_each(?))" : mode === "corrections" ? CORRECTIONS_ACCESS_SQL : "";
     const requestedPage = Math.max(
       1,
@@ -279,12 +284,7 @@ export async function GET(request: Request) {
     const auditSummaries = new Map(summaries.map(summary => [summary.intentId, summary]));
     return json({
       ok: true,
-      status,
-      view,
-      mode,
-      certificateType,
-      sort,
-      sortDirection,
+      ...filters,
       page,
       pageSize: PAGE_SIZE,
       total,

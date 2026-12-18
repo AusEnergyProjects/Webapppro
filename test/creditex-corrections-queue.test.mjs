@@ -159,6 +159,10 @@ test("Home worklist filters run before pagination and cannot be combined with de
   assert.equal(result.total,55);
   assert.equal(result.items.length,5);
   assert.ok(result.items.every(item=>item.auditCompleted));
-  assert.equal((await route.get({audit:"awaiting"})).total,0);
+  const reads = route.queries.length;
+  const empty = await route.get({audit:"awaiting", page:"4", search:"test"});
+  assert.deepEqual(empty,{ok:true, status:"all", view:"active", mode:"jobs", certificateType:"all",
+    sort:"plannedStart", sortDirection:"asc", page:1, pageSize:50, total:0, totalPages:1, items:[]});
+  assert.equal(route.queries.length,reads,"empty authorised audit lists need neither a count nor a page query");
   for(const request of [{audit:"completed",view:"bin"},{audit:"completed",mode:"corrections"},{audit:"other"}])await route.get(request,400);
 });
