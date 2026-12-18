@@ -82,7 +82,7 @@ function renderJobCard(title, overrides = {}) {
   const jsx = (type, props, ...children) => ({ type, props: { ...props, children } });
   const dependencies = { React: { createElement: jsx, Fragment: 'Fragment' }, View: 'View', Text: 'Text', TextInput: 'TextInput', FieldButton: 'FieldButton', Pressable: 'Pressable',
     FieldSwmsFiles: 'FieldSwmsFiles', FieldVeuElectricalAssessmentPicker: 'FieldVeuElectricalAssessmentPicker', setElectricalAssessmentId() {},
-    FieldSafetyCheckPicker: 'FieldSafetyCheckPicker', setSafetyCheckId() {},
+    JobToolsButton: 'JobToolsButton', FieldSafetyCheckPicker: 'FieldSafetyCheckPicker', setSafetyCheckId() {},
     syncNow: async () => {}, load: async () => {}, styles: {}, job: { id: 'job', media: [] }, busy: '', syntheticManual: false, complianceCases: [], creditexManual: false,
     sync: { online: true }, duration: '', notes: '', setDuration() {}, setNotes() {}, chooseDocument() {},
     finishBlockers: [], formlessJob: false, completionState: { finish: null }, completionPending: false, completionProblem: false,
@@ -92,7 +92,7 @@ function renderJobCard(title, overrides = {}) {
   const tree = Function(...Object.keys(dependencies), code + ';return tree;')(...Object.values(dependencies));
   const flatten = value => Array.isArray(value) ? value.flatMap(flatten) : value && typeof value === 'object' ? [value, ...flatten(value.props?.children)] : [];
   const label = value => Array.isArray(value) ? value.map(label).join('') : value && typeof value === 'object' ? label(value.props?.children) : typeof value === 'string' ? value : '';
-  return { destinations, text: label(tree), button: name => flatten(tree).find(node => node.type === 'FieldButton' && label(node) === name) };
+  return { destinations, jobTools: flatten(tree).find(node => node.type === 'JobToolsButton'), text: label(tree), button: name => flatten(tree).find(node => node.type === 'FieldButton' && label(node) === name) };
 }
 
 const jobCompletionMessage = action('jobCompletionMessage', {});
@@ -264,6 +264,12 @@ test('general PDFs queue into canonical job uploads before or after completion a
     assert.match(messages.at(-1), /saved on this device.*Sync/);
     assert.match(renderJobCard('Photos and documents', { job }).text, /Energy assessment.pdf.*Final assessment/);
   }
+});
+
+test('business job tools receive the active job and stay hidden on manual Creditex jobs', () => {
+  const job = formlessFixture({ stage: 'completed' });
+  assert.equal(renderJobCard('Job actions', { job }).jobTools.props.job, job);
+  assert.equal(renderJobCard('Job actions', { job, creditexManual: true }).jobTools, undefined);
 });
 
 test('job actions prioritise Files while optional manual time lives inside Files', () => {

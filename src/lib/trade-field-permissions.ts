@@ -2,7 +2,13 @@ import type { TeamAccess } from "./trade-team-server";
 
 /** UI projection only. Every write still rechecks the current Team grant. */
 export function tradeFieldPermissions(access: TeamAccess) {
+  const viewForms = access.isOwner || access.canViewFieldEvidence;
+  const editForms = viewForms && (access.isOwner || access.canManageFieldEvidence);
   return {
+    canViewJobForms: viewForms,
+    canEditJobForms: editForms,
+    canIssueAssignedReports: editForms && (access.isOwner || access.canRunReports),
+    jobScope: access.isOwner ? "team" : access.jobScope,
     canCreateJobs: access.isOwner || access.canCreateJobs,
     canAssignJobs: access.isOwner || (access.canAssignJobs && access.canRescheduleJobs && ((access.jobScope === "team" && access.scheduleScope === "team") || access.crewLead === true)),
     canViewQuotes: access.isOwner || access.canViewQuotes,

@@ -29,12 +29,14 @@ export async function jobFormIndex(db: D1Database, access: TeamAccess, jobId: st
       WHERE f.firebase_uid=? AND f.work_order_id=? ORDER BY f.created_at,f.id`),
     db.prepare(`WITH latest AS (${latestCorrectionSql})
       SELECT 'rental' kind, m.id, i.id root, m.template_name title, m.status, m.revision,
-        COALESCE(NULLIF(m.completed_at,''),m.updated_at) updated
+        COALESCE(NULLIF(m.completed_at,''),m.updated_at) updated,
+        COALESCE((SELECT MAX(r.revision) FROM trade_rental_reports r WHERE r.inspection_id=i.id AND r.firebase_uid=i.firebase_uid AND r.status='issued'),1)-1 amendment
       FROM trade_rental_inspections i JOIN trade_rental_inspection_modules m
         ON m.inspection_id=i.id AND m.firebase_uid=i.firebase_uid
       WHERE i.firebase_uid=? AND i.work_order_id=? AND NOT EXISTS (SELECT 1 FROM latest)
       UNION ALL SELECT 'rental',m.id,c.source_inspection_id,m.template_name,m.status,m.revision,
-        COALESCE(NULLIF(m.completed_at,''),m.updated_at)
+        COALESCE(NULLIF(m.completed_at,''),m.updated_at),
+        (SELECT r.revision FROM trade_rental_reports r WHERE r.id=c.source_report_id AND r.firebase_uid=c.firebase_uid)
       FROM latest c JOIN trade_rental_correction_modules m ON m.inspection_id=c.id AND m.firebase_uid=c.firebase_uid`)
       .bind(access.ownerUid,jobId,access.ownerUid,jobId),
     scope(`SELECT 'safety' kind,kind safety_kind,id,status,revision,updated_at updated,json_extract(payload,'$.recordNumber') reference,
@@ -64,7 +66,7 @@ export async function jobFormIndex(db: D1Database, access: TeamAccess, jobId: st
       : row.status.charAt(0).toUpperCase() + row.status.slice(1).replaceAll("_", " ");
     return { key, removalKey, safetyKind: row.safety_kind, title: row.title, status, recordedAt: row.updated,
       revision: row.revision, amendmentNumber: row.amendment || 0, removed: removed.has(removalKey),
-      source: row.amendment ? source + " · Revision " + row.amendment : source };
+      versionNumber: (row.amendment || 0) + 1, source };
   });
   return { workOrderId: jobId, forms, hasActivities: activity.results.length > 0,
     canManage: access.canManageFieldEvidence && !access.supportWorkOrderId };

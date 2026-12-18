@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Alert, Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { FieldButton } from '@/components/field-button';
+import { TeamAccessDetails } from '@/components/team-access-details';
 import { DeviceNotificationSettings } from '@/components/device-notification-settings';
 import { Screen } from '@/components/screen';
 import { APP_VERSION } from '@/lib/config';
@@ -85,6 +86,12 @@ export default function SettingsScreen() {
         <Text style={styles.body}>{user?.email}</Text>
         {user && <PersonalNameCard key={user.localOwnerKey} businessKey={user.localOwnerKey} updatePersonalName={updatePersonalName} />}
         {user?.authMode === 'firebase' && businesses.length > 1 ? <FieldButton variant="quiet" onPress={() => void openBusinessChooser()}>Switch business</FieldButton> : null}
+      </View>
+      {user && <TeamAccessDetails key={user.localOwnerKey} />}
+      <View style={styles.card}>
+        <Text accessibilityRole="header" style={styles.title}>Phone permissions</Text>
+        <Text style={styles.body}>Camera and photos are for job evidence. Location records where evidence was captured. Your microphone is used for calls.</Text>
+        <FieldButton variant="secondary" onPress={() => void Linking.openSettings().catch(() => Alert.alert('Open your phone settings and select TLink.'))}>Open phone settings</FieldButton>
       </View>
       <DeviceNotificationSettings />
       <View style={styles.card}>

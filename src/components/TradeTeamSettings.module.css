@@ -563,6 +563,101 @@
   width: min(1120px, 100%);
 }
 
+.dialog {
+  grid-template-columns: minmax(0, 1fr);
+  overscroll-behavior: contain;
+}
+
+.memberTabs {
+  border-bottom: 1px solid var(--trade-line, #cfe2da);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 14px;
+}
+
+.memberTabs button {
+  background: transparent;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  color: var(--trade-ink, #173f36);
+  cursor: pointer;
+  flex: 1 1 0;
+  font: inherit;
+  font-size: .9rem;
+  font-weight: 750;
+  min-height: 44px;
+  padding: 8px 6px;
+}
+
+.memberTabs button[aria-pressed="true"] {
+  background: var(--trade-accent-soft, #e7f4ee);
+  border-bottom-color: var(--trade-accent-readable, #06664e);
+}
+.memberTabs button:disabled { cursor: wait; opacity: .65; }
+
+.memberProfile:not([hidden]),
+.permissionEditor {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.permissionEditor .hint { color: var(--trade-muted, #47625b); margin: 0; }
+.permissionEditor select { min-width: 0; }
+
+.permissionSection {
+  background: var(--trade-surface, #fff);
+  border: 1px solid var(--trade-line, #cfe2da);
+  border-radius: 10px;
+  color: var(--trade-ink, #173f36);
+  padding-inline: 12px;
+}
+
+.permissionSection summary {
+  cursor: pointer;
+  font-size: .92rem;
+  font-weight: 800;
+  line-height: 1.45;
+  min-height: 44px;
+  padding-block: 12px;
+}
+
+.permissionSection summary small {
+  color: var(--trade-muted, #47625b);
+  float: right;
+  font-size: .82rem;
+  font-weight: 600;
+  margin-left: 6px;
+}
+
+.permissionSection .check {
+  border-top: 1px solid var(--trade-line, #d6e6e0);
+  cursor: pointer;
+  min-height: 44px;
+  padding-block: 10px;
+}
+
+.permissionSection .check small { color: var(--trade-muted, #47625b); }
+.permissionSection input { cursor: pointer; margin: 0; }
+.permissionSection .check:has(input:disabled),
+.permissionSection input:disabled { cursor: not-allowed; }
+.memberTabs button:focus-visible,
+.permissionSection summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+
+.permissionActions {
+  background: var(--trade-surface, #fff);
+  border-top: 1px solid var(--trade-line, #d6e6e0);
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-block: 10px;
+  position: sticky;
+}
+
+.permissionSection :is(input, summary) { scroll-margin-bottom: 80px; }
+
 .dialogHeader {
   gap: 18px;
   margin-bottom: 18px;

@@ -238,6 +238,28 @@ test('finishing a correction issues a fresh revision despite retained issued his
   assert.equal(h.state.result.inspection.issuedReportId, 'report-1');
 });
 
+test('a confirmed correction emails only its newly issued version, never a retained report', async () => {
+  for (const stale of [false, true]) {
+    const h = harness(), input = prepareFinish(h);
+    const sourceReportId = stale ? 'report-1' : 'original-report';
+    h.state.result.correction = { id: 'correction', sourceReportId, status: 'in_progress' };
+    h.state.result.inspection = { id: 'correction', revision: 7, status: 'in_progress', issuedReportId: '' };
+    h.state.result.reports = [{ id: sourceReportId, status: 'issued' }];
+    input.reviewed = clone(h.state.result);
+    await h.queue.enqueueRentalFinish(input); await h.queue.processRentalSaveQueue('job-1');
+    const state = await h.queue.getRentalSaveState('job-1');
+    const mail = h.state.calls.filter(call => call.body?.action === 'email_report');
+    assert.equal(h.state.calls.filter(call => call.body?.action === 'issue_report').length, 1);
+    assert.equal(mail.length, stale ? 0 : 1);
+    if (stale) assert.match(state.records.find(entry => entry.status === 'conflict').error, /new report version/);
+    else {
+      assert.equal(state.pending, 0);
+      assert.equal(mail[0].body.reportId, 'report-1');
+      assert.equal(mail[0].body.expectedRecipientEmail, input.recipientEmail);
+    }
+  }
+});
+
 test('four module finishes saved offline process later module saves and issue and email only after every signed module completes', async () => {
   const h = harness(), gate = deferred(), connected = prepareModuleFinishes(h);
   h.state.handler = async () => { await gate.promise; throw new Error('Offline'); };

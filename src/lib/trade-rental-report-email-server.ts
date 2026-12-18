@@ -165,7 +165,7 @@ export async function emailRentalAssessmentReport(input: Input) {
   if ((input.access.supportWorkOrderId || input.admin) && !adminDelivery) throw new Error('REPORT_PERMISSION_REQUIRED');
   await assignedJob(input.access, input.workOrderId);
   const db = getD1();
-  const report = await db.prepare(`SELECT r.report_number, r.pdf_sha256, i.assessor_member_id
+  const report = await db.prepare(`SELECT r.report_number, r.pdf_sha256, i.assessor_member_id, r.revision
     FROM trade_rental_reports r JOIN trade_rental_inspections i ON i.id = r.inspection_id AND i.firebase_uid = r.firebase_uid
     WHERE r.id = ? AND r.firebase_uid = ? AND r.inspection_id = ? AND r.status = 'issued'
       AND i.work_order_id = ? AND i.status = 'issued' AND ${rentalCurrentIssuedReportSql('r','i')}`)
@@ -246,7 +246,7 @@ export async function emailRentalAssessmentReport(input: Input) {
     const draft = rentalReportEmailDraft({ recipientName: recipient.name, reportNumber: pdf.reportNumber,
       shareUrl: link.shareUrl, hasAttachment: attachments.length > 0 });
     const result = await sendTradeCustomerEmail(input.access.ownerUid, input.access.actorUid, { channel: 'email', recipient: recipient.email,
-      ...draft, attachments, idempotencyKey: key,
+      ...draft, subject: `${draft.subject} V${report.revision}`, attachments, idempotencyKey: key,
       messageType: 'tlink_rental_report', callbackUrl: new URL('/api/service-reminder-provider-events/twilio', input.origin).toString(),
     }, { db, previouslyAttempted: requests.length > 0 });
     await event(input, 'report_email_accepted', `${prefix}:accepted`, { recipientSha256: recipientHash, provider: result.provider, providerMessageId: result.providerMessageId });

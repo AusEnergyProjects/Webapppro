@@ -185,7 +185,7 @@ test('a revision remains open when launched from the completed record', async ()
   } });
   const tree = await click(h, await h.settle(), 'Edit completed check');
   assert.match(text(tree), /ESC-REV/);
-  assert.match(text(tree), /Revision 1 of ESC-EXAMPLE/);
+  assert.match(text(tree), /Based on V1 \(ESC-EXAMPLE\)/);
   assert.doesNotMatch(text(tree), /Opening safety check/);
 });
 

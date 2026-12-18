@@ -15,6 +15,21 @@ const read = (path) => fs.readFileSync(new URL(path, import.meta.url), "utf8");
 const attachments = loadModule(read("../src/lib/trade-job-form-attachment-server.ts"), {
   "./trade-message-media-access": {}, "./trade-form-templates-server": {}, "./trade-rental-assessment.mjs": rentalAssessment,
 });
+test("phone form access reflects the full report permission chain without widening job scope", () => {
+  const rights = { isOwner: false, jobScope: "own", canViewFieldEvidence: true, canManageFieldEvidence: true, canRunReports: true };
+  assert.equal(tradeFieldPermissions(rights).jobScope, "own");
+  assert.equal(tradeFieldPermissions(rights).canIssueAssignedReports, true);
+  for (const grant of ["canViewFieldEvidence", "canManageFieldEvidence", "canRunReports"]) {
+    const limited = tradeFieldPermissions({ ...rights, [grant]: false });
+    assert.equal(limited.canIssueAssignedReports, false);
+    assert.equal(limited.canEditJobForms, grant === "canRunReports");
+    assert.equal(limited.canViewJobForms, grant !== "canViewFieldEvidence");
+  }
+  const owner = tradeFieldPermissions({ isOwner: true });
+  assert.equal(owner.jobScope, "team");
+  assert.equal(owner.canIssueAssignedReports, true);
+});
+
 test("standalone field quotes require team scope without restricting assigned job quotes", () => {
   const team = { isOwner: false, jobScope: "team", canCreateJobs: true, canViewQuotes: true, canManageQuotes: true };
   assert.equal(tradeFieldPermissions({ isOwner: true }).canCreateQuickQuotes, true);

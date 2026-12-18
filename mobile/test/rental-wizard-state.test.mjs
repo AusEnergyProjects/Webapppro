@@ -1413,6 +1413,10 @@ test('issued report email uses current sharing access after issuance closes canI
   const declaration = source.slice(source.indexOf('  const canEmailReport ='), source.indexOf('  const finishActionLabel ='));
   const compiled = ts.transpileModule(declaration + '\nreturn canEmailReport;', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const evaluate = new Function('data', 'report', 'issueReport', compiled);
+  const revision = { correction: { id: 'update' }, deliveryRecipient: { email: 'client@example.test' }, permissions: { canIssue: true } };
+  assert.equal(evaluate(revision, undefined, true), true);
+  assert.equal(evaluate({ ...revision, deliveryReview: { status: 'held' } }, undefined, true), false);
+  assert.equal(evaluate({ ...revision, formattingRevisionPending: true }, undefined, true), false);
   assert.equal(evaluate({ deliveryRecipient: { email: 'client@example.test' }, permissions: { canIssue: false, canRevokeLink: true } }, { id: 'issued' }, true), true);
   assert.equal(evaluate({ deliveryRecipient: { email: 'client@example.test' }, permissions: { canIssue: false, canRevokeLink: false } }, { id: 'issued' }, true), false);
   assert.equal(evaluate({ deliveryRecipient: { email: 'client@example.test' }, permissions: { canIssue: true } }, undefined, false), false);

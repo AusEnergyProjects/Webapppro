@@ -14,7 +14,8 @@ function displayedDate(value: string) {
 
 type FormList = JobAnswersResult & { removed?: string[] };
 function summary(index: JobFormIndex): FormList {
-  return { forms: index.forms.map(item => ({ ...item, sections: [] })), errors: [],
+  return { forms: index.forms.map(item => ({ ...item, sections: [],
+    source: item.versionNumber && /^(business|safety|rental):/.test(item.key) ? item.source + " · V" + item.versionNumber : item.source })), errors: [],
     removed: index.forms.filter(item => item.removed).map(item => item.removalKey) };
 }
 
@@ -66,7 +67,11 @@ export function TradeJobAnswersPanel({ initialIndex, active: visiblePage, refres
         ? await loadJobAnswers(read, workOrderId) : await loadJobActivities(read, workOrderId);
       const existing = new Map(details.forms.map(item => [item.key, item]));
       publish({ ...result, errors: details.errors, forms: [
-        ...result.forms.map(item => existing.get(item.key) || item),
+        ...result.forms.map(item => {
+          const detail = existing.get(item.key);
+          if (!detail) return item;
+          return /^(business|safety|rental):/.test(item.key) ? { ...item, sections: detail.sections } : detail;
+        }),
         ...details.forms.filter(item => /^(pack|activity|planned):/.test(item.key)),
       ] });
     }

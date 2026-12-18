@@ -233,10 +233,10 @@ function JobForm({ canRevise, onDownload, focused, form, userUid, workOrderId, d
   return <details className={`crm-job-form status-${form.status}`} open={focused || open} onToggle={event => setOpen(event.currentTarget.open)} {...timing.bind}>
     <summary><span><strong>{form.templateName}</strong><small>{form.jurisdiction} | Version {form.templateVersion}</small></span><b>{form.status === "complete" ? "Complete" : readOnly ? "View only" : form.ready ? "Ready to complete" : `${form.missing.length} required`}</b></summary>
     <div>{form.status === "complete" && <div className="crm-job-form-actions">
-      <button type="button" disabled={disabled} onClick={() => onDownload(form.amendmentNumber || 0)}>Download PDF</button>
+      <button type="button" disabled={disabled} onClick={() => onDownload(form.amendmentNumber || 0)}>Download PDF V{(form.amendmentNumber || 0) + 1}</button>
       {Boolean(form.amendmentNumber) && <details><summary>Previous reports</summary>
         {Array.from({ length: form.amendmentNumber || 0 }, (_, index) => <button type="button" key={index}
-          disabled={disabled} onClick={() => onDownload(index)}>{index ? "Revision " + index : "Original PDF"}</button>)}
+          disabled={disabled} onClick={() => onDownload(index)}>V{index + 1}</button>)}
       </details>}
       {canRevise && !revising && <button type="button" disabled={disabled} onClick={() => setRevising(true)}>Edit completed form</button>}
       {revising && <button type="button" disabled={disabled} onClick={() => {

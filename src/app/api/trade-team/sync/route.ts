@@ -95,6 +95,15 @@ function syncJobTerminalSql(workAlias: string, detailAlias: string) {
     OR COALESCE(${detailAlias}.pipeline_stage, '') IN ('complete', 'invoiced', 'paid'))`;
 }
 
+// Keep current work first. Fill the remaining offline slots with the most
+// recently updated completed jobs so a return visit can find the original.
+function syncJobOrderSql(work: string, detail: string) {
+  const terminal = syncJobTerminalSql(work, detail);
+  return `CASE WHEN ${terminal} THEN 1 ELSE 0 END,
+    CASE WHEN ${terminal} THEN ${work}.updated_at END DESC,
+    ${work}.scheduled_start = '', ${work}.scheduled_start, ${work}.updated_at DESC, ${work}.id`;
+}
+
 const ACCESSIBLE_JOB_COHORT_SQL = `SELECT cohort.id
   FROM trade_work_orders cohort
   LEFT JOIN trade_crm_job_details cohort_detail
@@ -106,9 +115,7 @@ const ACCESSIBLE_JOB_COHORT_SQL = `SELECT cohort.id
     AND cohort.stage <> 'imported'
     AND (? <> 'own' OR ${jobMemberSql("cohort")})
     AND NOT ${syncJobCancelledSql("cohort", "cohort_detail")}
-  ORDER BY CASE WHEN ${syncJobTerminalSql("cohort", "cohort_detail")} THEN 1 ELSE 0 END,
-    cohort.scheduled_start = '', cohort.scheduled_start,
-    cohort.updated_at DESC
+  ORDER BY ${syncJobOrderSql("cohort", "cohort_detail")}
   LIMIT ${MAX_SYNC_JOBS}`;
 
 type OfflineAction = Record<string, unknown>;
@@ -765,8 +772,7 @@ async function reconcileMissingDerivedLifecycleChanges(
         AND w.record_status = 'active'
         AND (? <> 'own' OR ${jobMemberSql("w")})
         AND NOT ${syncJobCancelledSql("w", "d")}
-      ORDER BY CASE WHEN ${syncJobTerminalSql("w", "d")} THEN 1 ELSE 0 END,
-        w.scheduled_start = '', w.scheduled_start, w.updated_at DESC
+      ORDER BY ${syncJobOrderSql("w", "d")}
       LIMIT ${MAX_SYNC_JOBS}
     ) lifecycle_job
     WHERE COALESCE(lifecycle_job.lifecycle_changed_at, '') <> ''
@@ -844,8 +850,7 @@ async function accessibleJobs(access: TeamAccess) {
         AND w.stage <> 'imported'
         AND (? <> 'own' OR ${jobMemberSql("w")})
         AND NOT ${syncJobCancelledSql("w", "d")}
-      ORDER BY CASE WHEN ${syncJobTerminalSql("w", "d")} THEN 1 ELSE 0 END,
-        w.scheduled_start = '', w.scheduled_start, w.updated_at DESC
+      ORDER BY ${syncJobOrderSql("w", "d")}
       LIMIT ?`)
       .bind(
         access.memberId, access.isOwner ? 1 : 0, access.memberId, access.memberId,

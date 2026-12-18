@@ -145,7 +145,7 @@ export async function safetyCustomerReport(token:string):Promise<SafetyCustomerR
     const identity=record.answers[(appliance?'gas.appliance.description':'electrical.rcd.circuit_protected')+suffix];
     return `${appliance?'Appliance':'Circuit'} ${field.repeatIndex+1} · ${identity||''} · ${field.label}`;
   }
-  const report:SafetyCustomerReport={kind:link.record_kind,recordNumber:record.recordNumber,title:record.form.title,
+  const report:SafetyCustomerReport={kind:link.record_kind,recordNumber:record.recordNumber,title:'kind' in record ? `${record.form.title} V${(record.amendment?.number || 0) + 1}` : record.form.title,
     propertyAddress:String(record.answers.property_address||''),inspectionDate:String(record.answers.inspection_date||''),completedAt:record.completedAt,
     inspectorName:String(record.answers.inspector_name||record.answers.initial_electrician_name||''),
     business:{name:business.business_name,email:business.business_email,phone:business.business_phone,
@@ -164,7 +164,13 @@ export async function safetyCustomerReportFile(token:string,view:'pdf'|'evidence
     const prefix=link.record_kind==='piesa'?'piesa':'safety-checks';if(!key.startsWith(`${prefix}/${link.owner_uid}/${link.record_id}/completed/`))unavailable();}
   else if(view==='evidence') {const evidence=snapshot.record.evidence.find(item=>item.id===evidenceId&&allowedEvidence(link.record_kind,item));if(!evidence)unavailable();
     key=evidence.objectKey;size=evidence.size;hash=evidence.sha256;contentType=evidence.contentType;fileName=evidence.fileName;
-    const prefix=link.record_kind==='piesa'?'piesa':'safety-checks';if(!key.startsWith(`${prefix}/${link.owner_uid}/${link.record_id}/evidence/`))unavailable();}
+    if (link.record_kind === 'piesa') {
+      if (!key.startsWith(`piesa/${link.owner_uid}/${link.record_id}/evidence/`)) unavailable();
+    } else {
+      const { safetyEvidenceBelongsToRecord } = await import('./trade-safety-checks-server');
+      if (!('kind' in snapshot.record) || !await safetyEvidenceBelongsToRecord(snapshot.record, evidence)) unavailable();
+    }
+  }
   else {key=business.logo_object_key;contentType=business.logo_content_type;fileName='business-logo';if(!key.startsWith(`trade-branding/${link.owner_uid}/logo/`)||!['image/png','image/jpeg'].includes(contentType))unavailable();}
   const object=await bucket().get(key);if(!object)unavailable();const bytes=new Uint8Array(await object.arrayBuffer());
   if(size!==undefined&&bytes.length!==size||hash!==undefined&&activityHash(bytes)!==hash)unavailable();

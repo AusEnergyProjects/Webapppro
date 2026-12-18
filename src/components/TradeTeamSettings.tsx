@@ -196,9 +196,9 @@ const fieldPermissions: TradeTeamPermissions = {
 };
 
 const accessPresets: Array<{ id: AccessPreset; name: string; description: string; permissions: TradeTeamPermissions }> = [
-  { id: "manager", name: "Manager access", description: "Starts with leads, jobs, customers, finance, team access and reports. Form authoring is granted separately.", permissions: fullPermissions },
-  { id: "office", name: "Office access", description: "Starts with jobs, customers, quoting, accounts, reports and the team schedule.", permissions: officePermissions },
-  { id: "field", name: "Field access", description: "Starts with assigned jobs, simple self-assigned job intake, own schedule and field evidence.", permissions: fieldPermissions },
+  { id: "manager", name: "Manager access", description: "Team jobs, leads, finance, team access and reports. Choose template editing separately.", permissions: fullPermissions },
+  { id: "office", name: "Office access", description: "Team jobs, customers, quotes, invoices and reports. Job forms are read-only.", permissions: officePermissions },
+  { id: "field", name: "Field access", description: "Assigned jobs, own schedule, job forms and photos. Rental reports are off.", permissions: fieldPermissions },
 ];
 
 const scheduleColours: Array<{ id: ScheduleColour; label: string }> = [
@@ -208,38 +208,44 @@ const scheduleColours: Array<{ id: ScheduleColour; label: string }> = [
 ];
 
 const permissionGroups: Array<{ label: string; items: Array<{ key: BooleanPermissionKey; label: string; detail: string }> }> = [
-  { label: "Leads", items: [
-    { key: "canViewLeads", label: "View business leads", detail: "Open leads shared with this business. Customer sharing choices still apply." },
-    { key: "canManageLeads", label: "Respond to and manage leads", detail: "Mark interest or remove a lead for this business. Preparing and sending quotes also needs the relevant job and quote permissions." },
+  { label: "Forms and reports", items: [
+    { key: "canViewFieldEvidence", label: "View field documents and sync jobs", detail: "Required to load jobs, forms and photos in the mobile app." },
+    { key: "canManageFieldEvidence", label: "Complete and edit job forms", detail: "Add or remove forms, record answers and photos, and correct completed forms on permitted jobs." },
+    { key: "canRunReports", label: "Run whole-business reports", detail: "Grants reporting across the business. The assigned assessor also needs this and form editing to issue, correct and email rental reports." },
   ] },
-  { label: "Jobs and customers", items: [
+  { label: "Jobs and scheduling", items: [
     { key: "canCreateJobs", label: "Create jobs", detail: "Start a new customer job." },
-    { key: "canManageJobs", label: "Edit job details and status", detail: "Edit work, tasks and job progress within their job scope." },
-    { key: "canSendSms", label: "Send and receive job SMS", detail: "Use the business SMS number on jobs within their access. The business can see and reply. Provider charges apply." },
-    { key: "canReceiveCustomerQaNotifications", label: "Receive customer Q&A notifications", detail: "Receive shared customer answers for leads this business marks Interested. Requires View customer records and access to the job. This does not grant access or permission to ask questions." },
-    { key: "canAssignJobs", label: "Assign and reassign jobs", detail: "Choose who owns work within their job scope." },
-    { key: "canViewCustomers", label: "View customer records", detail: "Open standalone customer records. Assigned jobs, quotes and invoices still show the customer context needed for that work." },
+    { key: "canManageJobs", label: "Edit job details and status", detail: "Update tasks and progress on accessible jobs." },
+    { key: "canAssignJobs", label: "Assign and reassign jobs", detail: "Choose who does the work within the allowed team or crew." },
+    { key: "canRescheduleJobs", label: "Reschedule jobs", detail: "Add or move appointments on accessible schedules." },
+  ] },
+  { label: "Customers and messages", items: [
+    { key: "canViewCustomers", label: "View customer records", detail: "Open full customer profiles. Assigned jobs still show the details needed for the work." },
     { key: "canManageCustomers", label: "Update customers", detail: "Edit customer records they can access." },
-    { key: "canSearchCustomers", label: "Search every customer and directory", detail: "Sensitive: search across customers and contacts beyond assigned jobs." },
+    { key: "canSearchCustomers", label: "Search all customers and contacts", detail: "Includes people outside their assigned jobs." },
+    { key: "canSendSms", label: "Send and receive job SMS", detail: "Use the shared business number on accessible jobs. Provider charges apply." },
+    { key: "canReceiveCustomerQaNotifications", label: "Receive customer Q&A notifications", detail: "Get shared answers on leads marked Interested. Requires View customer records and access to the job. This does not grant access or permission to ask questions." },
   ] },
   { label: "Quotes and invoices", items: [
-    { key: "canViewQuotes", label: "View quotes", detail: "Open quote details and PDFs." },
-    { key: "canManageQuotes", label: "Create and edit quotes", detail: "Build and change customer quotes." },
-    { key: "canSendQuotes", label: "Send quotes", detail: "Send a finished quote to the customer." },
-    { key: "canApplyDiscounts", label: "Apply discounts", detail: "Reduce quote or invoice prices." },
-    { key: "canViewInvoices", label: "View invoices", detail: "Open invoice details and PDFs." },
+    { key: "canViewQuotes", label: "View quotes", detail: "Open quotes and PDFs." },
+    { key: "canManageQuotes", label: "Create and edit quotes", detail: "Prepare and change quotes." },
+    { key: "canSendQuotes", label: "Send quotes", detail: "Email a finished quote to the customer. Includes quote editing." },
+    { key: "canViewInvoices", label: "View invoices", detail: "Open invoices and PDFs." },
     { key: "canManageInvoices", label: "Create and edit invoices", detail: "Prepare, issue and update invoices." },
+    { key: "canApplyDiscounts", label: "Apply discounts", detail: "Reduce quote or invoice prices." },
   ] },
-  { label: "Products, team and field", items: [
+  { label: "Price book", items: [
     { key: "canViewPriceBook", label: "View price book", detail: "Use saved products and rates." },
-    { key: "canManagePriceBook", label: "Add and edit price book", detail: "Add and change products and rates." },
-    { key: "canRescheduleJobs", label: "Reschedule jobs", detail: "Add or move job appointments within their schedule scope." },
-    { key: "canManageTeam", label: "Manage team members", detail: "Add people and update member contact details or status." },
-    { key: "canEditTeamPermissions", label: "Edit access permissions", detail: "Sensitive: change what another team member can see or do. This never allows changing their own access." },
-    { key: "canViewFieldEvidence", label: "View field documents", detail: "Open job evidence and field documents." },
-    { key: "canManageFieldEvidence", label: "Complete job forms and evidence", detail: "Record answers, photos and signatures for permitted jobs." },
-    { key: "canManageForms", label: "Create and edit business forms", detail: "Explicit access to publish reusable forms for this business. Creditex compliance forms stay protected." },
-    { key: "canRunReports", label: "Run whole-business reports", detail: "Sensitive: open reporting across the whole business." },
+    { key: "canManagePriceBook", label: "Edit price book", detail: "Add or change products and rates." },
+  ] },
+  { label: "Leads in the web portal", items: [
+    { key: "canViewLeads", label: "View business leads", detail: "Open shared leads in the portal. Customer privacy and crew restrictions apply." },
+    { key: "canManageLeads", label: "Respond to and manage leads", detail: "Mark interest or remove leads for this business. Quote permissions are separate." },
+  ] },
+  { label: "Team and form templates", items: [
+    { key: "canManageTeam", label: "Manage team members", detail: "Add people, edit contact details and manage sign-in." },
+    { key: "canEditTeamPermissions", label: "Edit access permissions", detail: "Change permissions for others within their own level of access." },
+    { key: "canManageForms", label: "Create and edit business forms", detail: "Publish reusable templates for this business. Creditex compliance forms stay protected." },
   ] },
 ];
 
@@ -286,7 +292,8 @@ function filterPhoneInput(value: string) {
 function trapDialogKey(event: KeyboardEvent<HTMLElement>, close: () => void) {
   if (event.key === "Escape") { event.preventDefault(); close(); return; }
   if (event.key !== "Tab") return;
-  const focusable = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'));
+  const focusable = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:enabled, input:enabled, select:enabled, textarea:enabled, a[href], summary, [tabindex]:not([tabindex="-1"])'))
+    .filter(element => element.getClientRects().length > 0);
   if (!focusable.length) return;
   const first = focusable[0]; const last = focusable[focusable.length - 1];
   if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
@@ -313,7 +320,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
   const [onboardingLoading, setOnboardingLoading] = useState(true);
   const [onboardingError, setOnboardingError] = useState("");
   const [onboardingTarget, setOnboardingTarget] = useState<TeamOnboardingTarget>("");
-  const [memberDetailTab, setMemberDetailTab] = useState<"profile" | "engagement">("profile");
+  const [memberDetailTab, setMemberDetailTab] = useState<"profile" | "permissions" | "engagement">("profile");
   const [engagementOpened, setEngagementOpened] = useState(false);
   const [engagementDirty, setEngagementDirty] = useState(false);
   const [engagementBusy, setEngagementBusy] = useState(false);
@@ -603,6 +610,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
     try {
       const editedMember = editing !== "new" ? editing : null;
       if (!editedMember?.isOwner && memberServiceStates !== null && memberServiceStates.length === 0) {
+        setMemberDetailTab("profile");
         throw new Error("Choose at least one service region, or use all business service regions.");
       }
       const mayChangeAccess = canEditPermissions && (isNew || Boolean(editedMember && !isCurrentMember(editedMember)));
@@ -642,6 +650,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
       }
       if (savedMember) {
         setEditing(savedMember);
+        if (isNew) setMemberDetailTab("profile");
         setFieldUsernameDraft(savedMember.fieldUsername);
         setFieldUsernameDirty(false);
         setMemberServices(savedMember.capabilities || []);
@@ -885,7 +894,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
       hasOfficeLogin={editing.hasLogin} active={editing.status === "active"} unsavedServices={unsavedServices} saving={Boolean(busy)}
       onSave={() => dialogRef.current?.querySelector<HTMLFormElement>("form")?.requestSubmit()} onOpenOwnTraining={() => { if (!canLeaveMemberDialog()) return; if (onOpenOwnTraining) onOpenOwnTraining(); else window.location.assign(isOwner ? "/direct-trade/dashboard?workspace=training" : "/direct-trade/team?workspace=training"); }}
       ownTrainingHref={isOwner ? "/direct-trade/dashboard?workspace=training" : "/direct-trade/team?workspace=training"} /></div>;
-  const showAccessEditor = Boolean(editing && canEditPermissions && !editingOwnAccess);
+  const showAccessEditor = Boolean(editing && canEditPermissions && !editingOwnAccess && !editingOwner);
   const isSresCredential = uploadRentalGate === "sres_installer_accreditation" || uploadRentalGate === "sres_designer_accreditation";
   const fixedCredentialType = isSresCredential ? "accreditation"
     : uploadRentalGate === "registered_plumber" ? "registration"
@@ -943,7 +952,13 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
     {menu && <><button aria-label="Close team member menu" style={{ background: "transparent", border: 0, inset: 0, padding: 0, position: "fixed", zIndex: 1299 }} onClick={closeMenu} /><div ref={menuRef} className={styles.contextMenu} role="menu" style={{ left: menu.x, top: menu.y }} onKeyDown={handleMenuKey}><button type="button" role="menuitem" onClick={() => openEdit(menu.member)}>{menu.member.isOwner ? "Set up my TLink app" : "Open member details"}</button><button type="button" role="menuitem" onClick={() => void openFiles(menu.member)}>Open documents</button></div></>}
 
     {editing && <div className={styles.backdrop} onMouseDown={(event) => { if (event.target === event.currentTarget) closeMemberDialog(); }}><div ref={dialogRef} className={styles.dialog} role="dialog" aria-modal="true" aria-labelledby="team-member-dialog-title" tabIndex={-1} onKeyDown={(event) => trapDialogKey(event, closeMemberDialog)}><header className={styles.dialogHeader}><div><span>{editing === "new" ? "Add team member" : editing.status === "archived" ? "Archived team member" : "Edit team member"}</span><h4 id="team-member-dialog-title">Person and access</h4></div><button type="button" className={styles.iconButton} aria-label="Close" disabled={Boolean(busy)} onClick={closeMemberDialog}>X</button></header>
-      {isOwner && editing !== "new" && <nav className={styles.actions} aria-label="Member details sections"><button type="button" className={memberDetailTab === "profile" ? styles.primary : styles.secondary} aria-pressed={memberDetailTab === "profile"} disabled={Boolean(busy) || engagementBusy} onClick={() => setMemberDetailTab("profile")}>Person &amp; access</button><button type="button" className={memberDetailTab === "engagement" ? styles.primary : styles.secondary} aria-pressed={memberDetailTab === "engagement"} disabled={Boolean(busy) || engagementBusy} onClick={() => { setEngagementOpened(true); setMemberDetailTab("engagement"); }}>Pay &amp; onboarding</button></nav>}
+      {((isOwner && editing !== "new") || ((editing === "new" || editing.status !== "archived") && showAccessEditor)) &&
+        <nav className={styles.memberTabs} aria-label="Member details sections">
+          <button type="button" aria-pressed={memberDetailTab === "profile"} disabled={Boolean(busy) || engagementBusy} onClick={() => setMemberDetailTab("profile")}>Details &amp; sign-in</button>
+          {(editing === "new" || editing.status !== "archived") && showAccessEditor &&
+            <button type="button" aria-pressed={memberDetailTab === "permissions"} disabled={Boolean(busy) || engagementBusy} onClick={() => { setOnboardingTarget(""); setMemberDetailTab("permissions"); }}>Permissions</button>}
+          {isOwner && editing !== "new" && <button type="button" aria-pressed={memberDetailTab === "engagement"} disabled={Boolean(busy) || engagementBusy} onClick={() => { setEngagementOpened(true); setMemberDetailTab("engagement"); }}>Pay &amp; onboarding</button>}
+        </nav>}
       <div hidden={memberDetailTab === "engagement"}>{editing !== "new" && editing.status === "archived" ? <div className={styles.form} aria-label="Archived member details">
         {error && <p className={styles.error} role="alert">{error}</p>}
         {message && <p className={styles.status} role="status">{message}</p>}
@@ -959,10 +974,20 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
       </div> : <form className={styles.form} onSubmit={saveMember}>
         {error && <p className={styles.error} role="alert">{error}</p>}
         {message && <p className={styles.status} role="status">{message}</p>}
+        <div className={styles.memberProfile} hidden={memberDetailTab === "permissions" && showAccessEditor} onInvalidCapture={event => {
+          // Native form validation must be able to focus hidden contact fields.
+          if (!event.currentTarget.hidden) return;
+          event.preventDefault();
+          const firstInvalid = event.currentTarget.querySelector<HTMLInputElement>("input:invalid");
+          if (firstInvalid && firstInvalid === event.target) {
+            setMemberDetailTab("profile");
+            window.requestAnimationFrame(() => firstInvalid.reportValidity());
+          }
+        }}>
         {editing !== "new" && <section className={styles.memberSetup} aria-label="Member setup next step"><strong>{memberOnboarding(editing).label}</strong><p>{memberOnboarding(editing).detail}</p><small>Crew assignment is optional. Use Crews after saving if this person works under a crew lead.</small></section>}
         {editingOwner ? <><p className={styles.status}>This is your main business account. TLink will email the app username and one-time PIN to <strong>{editing.email}</strong>.</p><div className={`${styles.grid} ${styles.contactGrid}`}><label>First name<input name="firstName" autoComplete="given-name" required maxLength={60} defaultValue={editing.firstName} /></label><label>Last name<input name="lastName" autoComplete="family-name" required maxLength={60} defaultValue={editing.lastName} /></label></div><p className={styles.hint}>Your personal name is used for technician sign-off when a job is assigned to you. TLink will not use the business name as the signer.</p></> : <div className={`${styles.grid} ${styles.contactGrid}`}><label>First name<input name="firstName" autoComplete="given-name" required maxLength={60} defaultValue={editing === "new" ? "" : editing.firstName} /></label><label>Last name<input name="lastName" autoComplete="family-name" required maxLength={60} defaultValue={editing === "new" ? "" : editing.lastName} /></label><label>Email for invitation<input name="email" type="email" autoComplete="email" data-onboarding-section="contact" maxLength={180} defaultValue={editing === "new" ? "" : editing.email} /><small className={styles.hint}>Adding a person with an email sends their team invitation automatically. Leave it blank for a roster-only person.</small></label><label>Phone, optional<input name="phone" type="tel" inputMode="tel" autoComplete="tel" maxLength={30} pattern="[+0-9() .-]*" defaultValue={editing === "new" ? "" : editing.phone} onInput={(event) => { event.currentTarget.value = filterPhoneInput(event.currentTarget.value); }} /></label></div>}
         <section className={styles.portalAccessPanel} aria-label="TLink portal access" data-onboarding-section="access" tabIndex={-1}>
-          <div><strong>TLink portal access</strong><p>Use TLink in a browser with an email and password, or Google.</p></div>
+          <div><strong>Web portal sign-in</strong><p>Use email and password or Google in a browser.</p></div>
           {editing === "new" ? <p className={styles.hint}>Save with an email address to send their portal invitation automatically.</p> : <>
             <p className={styles.hint}>{editing.status !== "active" ? "Reactivate this person before they can sign in or receive a new invitation." : editing.hasLogin ? `Login ready for ${editing.email}. Use the portal link to sign in.` : editing.email ? `Send a fresh invitation to ${editing.email}. Their details and permissions stay the same.` : "Add and save their email address, then send an invitation."}</p>
             <div className={styles.actions}>
@@ -977,8 +1002,8 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
         <section className={styles.fieldAccessPanel} aria-label="TLink app access">
           <img src="/tlink-icon-192.png" alt="" />
           <div className={styles.fieldAccessBody}>
-            <div><strong>TLink app access</strong><p>The worker types this username and a one-time six-digit PIN on their phone. TLink emails the username and PIN.</p></div>
-            <label>TLink username<input name="fieldUsername" autoCapitalize="none" autoComplete="off" maxLength={60} placeholder="Uses first and last name if left blank" value={fieldUsernameDraft} onChange={(event) => { setFieldUsernameDraft(event.target.value); setFieldUsernameDirty(true); setFieldSetup(undefined); }} /><small className={styles.hint}>You control this username. It must be unique inside your team.</small></label>
+            <div><strong>Mobile app sign-in</strong><p>TLink emails the username and PIN for a one-time sign-in on iPhone or Android.</p></div>
+            <label>TLink username<input name="fieldUsername" autoCapitalize="none" autoComplete="off" maxLength={60} placeholder="Uses first and last name if left blank" value={fieldUsernameDraft} onChange={(event) => { setFieldUsernameDraft(event.target.value); setFieldUsernameDirty(true); setFieldSetup(undefined); }} /><small className={styles.hint}>Choose a unique username for this team.</small></label>
             {editing === "new" ? <p className={styles.fieldPrompt}>Save the team member first, then their PIN button appears here.</p> : <>
               <div className={styles.actions}>
                 <button type="button" className={styles.primary} disabled={editing.status !== "active" || !editing.email || fieldUsernameDirty || busy === `field-pin:${editing.id}`} onClick={() => void createFieldPin(editing)}>{busy === `field-pin:${editing.id}` ? "Generating..." : "Generate and email PIN"}</button>
@@ -1006,16 +1031,39 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
           {memberServiceStates !== null && memberServiceStates.length === 0 && <p className={styles.hint}>Select at least one region before saving.</p>}
         </fieldset>
         {trainingTodos}
-        {showAccessEditor ? <>
-          <label>Quick access preset<select value={formPreset} onChange={(event) => applyPreset(event.target.value as AccessPreset)}><option value="custom" disabled>Custom access</option>{accessPresets.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}</select><small className={styles.hint}>{editing === "new" ? accessPresets.find((item) => item.id === formPreset)?.description : "This person's saved switches are shown below."} Applying a preset only fills the switches below. You can then change any permission for this person.</small></label>
-          <fieldset className={styles.permissionGroup}><legend>Work visibility</legend><div className={styles.grid}><label>Jobs<select value={formPermissions.jobScope} onChange={(event) => setPermission("jobScope", event.target.value as Scope)}><option value="own">Assigned jobs only</option><option value="team" disabled={!isOwner && actorPermissions.jobScope !== "team"}>All team jobs</option></select><small className={styles.hint}>Assigned work includes this person&apos;s jobs and, for designated crew leads, their crew&apos;s jobs.</small></label><label>Schedule<select value={formPermissions.scheduleScope} onChange={(event) => setPermission("scheduleScope", event.target.value as Scope)}><option value="own">Own schedule only</option><option value="team" disabled={!isOwner && actorPermissions.scheduleScope !== "team"}>Whole team schedule</option></select><small className={styles.hint}>Designated crew leads can see their own crew&apos;s schedule. Assignment and rescheduling still require the relevant permissions.</small></label></div></fieldset>
-          {permissionGroups.map((group) => <fieldset className={styles.permissionGroup} key={group.label}><legend>{group.label}</legend>{group.items.map((item) => <label className={styles.check} key={item.key}><input type="checkbox" disabled={!isOwner && !actorPermissions[item.key]} checked={Boolean(formPermissions[item.key])} onChange={(event) => setPermission(item.key, event.target.checked)} /><span>{item.label}<small>{!isOwner && !actorPermissions[item.key] ? "You cannot grant access you do not have." : item.detail}</small></span></label>)}</fieldset>)}
-        </> : <p className={styles.status}>{editingOwnAccess ? "You cannot edit your own access permissions." : "You can update this person's contact details and status. Only the owner or a delegated access manager can change permissions."}</p>}</>}
-        <div className={styles.actions}><button type="submit" className={styles.primary} disabled={busy === "member"}>{busy === "member" ? "Saving..." : editing === "new" ? "Add team member" : editingOwner ? "Save my details" : "Save changes"}</button><button type="button" className={styles.secondary} disabled={Boolean(busy)} onClick={closeMemberDialog}>{editing === "new" ? "Cancel" : "Done"}</button></div>
+        {!showAccessEditor && <p className={styles.status}>{editingOwnAccess ? "You cannot edit your own access permissions." : "Only the owner or an access manager can change permissions."}</p>}</>}
+        </div>
+        {showAccessEditor && memberDetailTab === "permissions" &&
+          <section className={styles.permissionEditor} aria-label="Team and app permissions">
+          <p className={styles.hint}>These permissions apply in the web portal and mobile app where each tool is available. Set up invitations and app PINs under Details &amp; sign-in.</p>
+          <label>Quick access preset<select disabled={Boolean(busy)} value={formPreset} onChange={(event) => applyPreset(event.target.value as AccessPreset)}><option value="custom" disabled>Custom access</option>{accessPresets.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}</select><small className={styles.hint}>{formPreset === "custom" ? "Choose a preset to replace the selections below." : accessPresets.find(item => item.id === formPreset)?.description} Review before saving.</small></label>
+          <div className={styles.grid}>
+            <label>Jobs<select value={formPermissions.jobScope} disabled={Boolean(busy)} onChange={event => setPermission("jobScope", event.target.value as Scope)}>
+              <option value="own">Assigned jobs only</option><option value="team" disabled={!isOwner && actorPermissions.jobScope !== "team"}>All team jobs</option>
+            </select></label>
+            <label>Schedule<select value={formPermissions.scheduleScope} disabled={Boolean(busy)} onChange={event => setPermission("scheduleScope", event.target.value as Scope)}>
+              <option value="own">Own schedule only</option><option value="team" disabled={!isOwner && actorPermissions.scheduleScope !== "team"}>Whole team schedule</option>
+            </select></label>
+          </div>
+          <p className={styles.hint}>Crew leads can also see their crew&apos;s jobs and schedule. Assignment and rescheduling have separate permissions.</p>
+          {permissionGroups.map(group => (
+            <details className={styles.permissionSection} key={group.label} open={group.label === "Forms and reports"}>
+              <summary>{group.label}<small>{group.items.filter(item => formPermissions[item.key]).length} of {group.items.length} on</small></summary>
+              {group.items.map(item => {
+                const restricted = !isOwner && !actorPermissions[item.key];
+                return <label className={styles.check} key={item.key}>
+                  <input type="checkbox" disabled={Boolean(busy) || restricted} checked={Boolean(formPermissions[item.key])} onChange={event => setPermission(item.key, event.target.checked)} />
+                  <span>{item.label}<small>{item.detail}{restricted && " You cannot grant access you do not have."}</small></span>
+                </label>;
+              })}
+            </details>
+          ))}
+          </section>}
+        <div className={memberDetailTab === "permissions" ? styles.permissionActions : styles.actions}><button type="submit" className={styles.primary} disabled={busy === "member"}>{busy === "member" ? "Saving..." : editing === "new" ? "Add team member" : editingOwner ? "Save my details" : "Save changes"}</button><button type="button" className={styles.secondary} disabled={Boolean(busy)} onClick={closeMemberDialog}>{editing === "new" ? "Cancel" : "Done"}</button></div>
       </form>}</div>
       {isOwner && editing !== "new" && engagementOpened && <div hidden={memberDetailTab !== "engagement"}><TradeMemberEngagementPanel key={`${user.uid}:${editing.id}`} user={user} memberId={editing.id} displayName={memberLabel(editing)} onDirtyChange={setEngagementDirty} onBusyChange={setEngagementBusy} /></div>}</div></div>}
 
-    {!archivedView && <section className={styles.devices} aria-label="Field devices"><header className={styles.listHeader}><div><strong>Field devices</strong><p className={styles.hint}>Find and revoke any lost or replaced phone or tablet. Authorising again lets its active user register securely.</p></div><span>{deviceRoster.total} devices | {pendingPushEvents} alerts queued</span></header>
+    {!archivedView && <section className={styles.devices} aria-label="Field devices"><header className={styles.listHeader}><div><strong>Field devices</strong><p className={styles.hint}>Block a lost or replaced phone here. To change job permissions, open the team member and choose Permissions.</p></div><span>{deviceRoster.total} devices | {pendingPushEvents} alerts queued</span></header>
       <form className={styles.filters} onSubmit={(event) => { event.preventDefault(); setDevicePage(1); setAppliedDeviceQuery(deviceQuery.trim()); }}><label>Find a device<input type="search" value={deviceQuery} onChange={(event) => setDeviceQuery(event.target.value)} placeholder="Device, ID, member or email" /></label><label>Status<select value={deviceStatus} onChange={(event) => { setDeviceStatus(event.target.value as "" | "active" | "revoked"); setDevicePage(1); }}><option value="">All device states</option><option value="active">Active</option><option value="revoked">Revoked</option></select></label><label>Team member<select value={deviceMemberId} onChange={(event) => { setDeviceMemberId(event.target.value); setDevicePage(1); }}><option value="">Everyone</option>{members.map((member) => <option value={member.id} key={member.id}>{memberLabel(member)}</option>)}</select></label><button type="submit" className={styles.secondary} disabled={devicesLoading}>{devicesLoading ? "Searching..." : "Search"}</button></form>
       {devices.length ? <div className={styles.deviceList}>{devices.map((device) => <article key={device.id} className={styles.deviceRow}><div><strong>{device.deviceName}</strong><span>{[device.memberName, device.memberEmail].filter(Boolean).join(" | ")}</span><small>{device.platform === "ios" ? "iPhone or iPad" : "Android"} | App {device.appVersion || "unknown"} | Push {device.pushConnected ? "ready" : "not connected"} | {device.lastSeenAt ? `Last used ${new Date(device.lastSeenAt).toLocaleString("en-AU")}` : "Not used yet"}</small></div><span className={`${styles.state} ${device.status === "active" ? styles.current : styles.expired}`}>{device.status}</span>{device.memberStatus === "archived" ? <small>Archived team member. Access is revoked.</small> : device.status === "active" ? <button type="button" className={styles.danger} disabled={busy === `device:${device.id}`} onClick={() => void updateDevice(device, "revoke_device")}>{busy === `device:${device.id}` ? "Saving..." : "Revoke access"}</button> : device.memberStatus === "suspended" ? <small>Reactivate this team member before authorising a device.</small> : <button type="button" className={styles.secondary} disabled={busy === `device:${device.id}`} onClick={() => void updateDevice(device, "authorise_device")}>{busy === `device:${device.id}` ? "Saving..." : "Authorise again"}</button>}</article>)}</div> : <p className={styles.empty}>{devicesLoading ? "Loading field devices..." : "No field devices match these filters."}</p>}
       {deviceRoster.totalPages > 1 && <nav className={styles.pagination} aria-label="Field device pages"><button type="button" className={styles.secondary} disabled={devicePage <= 1 || devicesLoading} onClick={() => setDevicePage((current) => Math.max(1, current - 1))}>Previous</button><span>Page {deviceRoster.page} of {deviceRoster.totalPages}</span><button type="button" className={styles.secondary} disabled={devicePage >= deviceRoster.totalPages || devicesLoading} onClick={() => setDevicePage((current) => current + 1)}>Next</button></nav>}

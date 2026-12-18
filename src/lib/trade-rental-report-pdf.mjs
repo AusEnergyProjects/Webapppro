@@ -419,7 +419,7 @@ export async function createRentalAssessmentPdfBytes(snapshot, evidenceAssets = 
   keyValue("Prepared by", brief(snapshot.issuer?.name, 85));
   keyValue("Assessment provider", branding.issuerLabel);
   if (branding.homestar) keyValue("Commissioned by", branding.commissionerLabel);
-  keyValue("Report reference", snapshot.report.number);
+  keyValue("Report reference", `${snapshot.report.number}   /   V${snapshot.report.revision || 1}`);
   if (snapshot.report.assessmentCorrection) {
     const correction = snapshot.report.assessmentCorrection;
     const reason = safe(correction.reason).trim();

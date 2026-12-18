@@ -21,7 +21,7 @@ export async function renderBusinessForm(form: TradeJobFormProjection & { amende
     function draw(text: string) {
       if (y < (strong ? 90 : 60)) {
         page = pdf.addPage([595,842]);
-        page.drawText(`${form.id}     /     ${form.amendmentNumber ? "Revision " + form.amendmentNumber : "Original"}     /     ${pdf.getPageCount()}`,
+        page.drawText(`${form.id}     /     V${form.amendmentNumber + 1}     /     ${pdf.getPageCount()}`,
           { x: 42, y: 28, size: 8, font: regular, color: ink });
         y = 782;
       }

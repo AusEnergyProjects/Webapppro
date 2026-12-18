@@ -1,3 +1,4 @@
+import { JobToolsButton } from '@/components/trade-tools';
 import { useBusinessApi } from '@/lib/use-business-api';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { router, useFocusEffect } from 'expo-router';
@@ -10,7 +11,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import type { FieldPermissions } from '@/components/job-work-selection';
 
 import { appointmentContactLinks, appointmentSavedMessage, type AppointmentAction, type AppointmentActionResult } from '@/lib/appointment-actions';
-import { addDays, dailyAgenda, effectiveJobStart, isUnscheduledJob, isVisibleScheduleJob, localWorkDate, matchesJobSearch, startOfWeek } from '@/lib/schedule';
+import { addDays, completedJobs, dailyAgenda, effectiveJobStart, isUnscheduledJob, isVisibleScheduleJob, localWorkDate, matchesJobSearch, startOfWeek } from '@/lib/schedule';
 import { colours, radius, spacing } from '@/lib/theme';
 import type { FieldJob } from '@/lib/types';
 import { useApp } from '@/providers/app-provider';
@@ -126,8 +127,11 @@ export default function WorkScreen() {
   const selectedKey = localWorkDate(selectedDate);
   const { next, due } = useMemo(() => dailyAgenda(visibleJobs, now), [visibleJobs, now]);
   const [search, setSearch] = useState('');
+  const [completed, setCompleted] = useState(false);
+  const [shown, setShown] = useState(20);
   const searching = Boolean(search.trim());
   const searchResults = useMemo(() => visibleJobs.filter((job) => matchesJobSearch(job, search)), [visibleJobs, search]);
+  const finished = useMemo(() => completed ? completedJobs(searchResults) : [], [completed, searchResults]);
   const week = useMemo(() => {
     const start = startOfWeek(selectedDate);
     return Array.from({ length: 7 }, (_, index) => addDays(start, index));
@@ -174,7 +178,7 @@ export default function WorkScreen() {
   return (
     <SafeAreaView edges={['bottom']} style={styles.safe}>
       <KeyboardAwareScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={sync.running} onRefresh={() => void syncNow()} tintColor={colours.green} />}>
-        <View style={styles.searchRow}><MaterialCommunityIcons name="magnify" size={24} color={colours.muted} /><TextInput accessibilityLabel="Search downloaded jobs" value={search} onChangeText={setSearch} placeholder="Name, address or job number" placeholderTextColor={colours.muted} autoCorrect={false} returnKeyType="search" style={styles.searchInput} />{search ? <Pressable accessibilityRole="button" accessibilityLabel="Clear job search" onPress={() => setSearch('')} style={styles.iconButton}><MaterialCommunityIcons name="close" size={22} color={colours.ink} /></Pressable> : null}</View>
+        <View style={styles.searchRow}><MaterialCommunityIcons name="magnify" size={24} color={colours.muted} /><TextInput accessibilityLabel="Search downloaded jobs" value={search} onChangeText={value => { setSearch(value); setShown(20); }} placeholder={completed ? 'Search completed jobs' : 'Name, address or job number'} placeholderTextColor={colours.muted} autoCorrect={false} returnKeyType="search" style={styles.searchInput} />{search ? <Pressable accessibilityRole="button" accessibilityLabel="Clear job search" onPress={() => setSearch('')} style={styles.iconButton}><MaterialCommunityIcons name="close" size={22} color={colours.ink} /></Pressable> : null}</View>
         {sync.message || !sync.online ? (
           <View style={[styles.syncNote, !sync.online && styles.offline]}>
             <MaterialCommunityIcons name={sync.online ? 'cloud-outline' : 'cloud-off-outline'} size={19} color={sync.online ? colours.muted : colours.amber} />
@@ -182,7 +186,15 @@ export default function WorkScreen() {
           </View>
         ) : null}
         {appointmentMessage ? <View style={styles.syncNote}><Text accessibilityLiveRegion="polite" style={styles.syncText}>{appointmentMessage}</Text><Pressable accessibilityRole="button" accessibilityLabel="Dismiss appointment update" onPress={() => setAppointmentMessage('')} style={styles.iconButton}><MaterialCommunityIcons name="close" size={20} color={colours.ink} /></Pressable></View> : null}
-        {searching ? <>
+        <JobToolsButton completed={completed} toggleCompleted={() => { setCompleted(!completed); setShown(20); setSearch(''); }} />
+        {completed ? <>
+          <Text accessibilityRole="header" style={styles.section}>Completed jobs ({finished.length})</Text>
+          {finished.slice(0, shown).map(job => <JobCard key={job.id} job={job} onActions={setActionJob} />)}
+          {!finished.length && <Text style={styles.emptyText}>{searching ? 'No matching completed jobs.' : 'No completed jobs on this device. Pull down to sync.'}</Text>}
+          {finished.length > shown && <Pressable accessibilityRole="button" onPress={() => setShown(count => count + 20)} style={styles.scheduleToggle}>
+            <Text style={styles.toggleText}>Show more completed jobs</Text>
+          </Pressable>}
+        </> : searching ? <>
           <View><Text style={styles.section}>Search results</Text><Text style={styles.jobCount}>{searchResults.length} {searchResults.length === 1 ? 'match' : 'matches'} across downloaded jobs</Text></View>
           {searchResults.map((job) => <JobCard key={job.id} job={job} onActions={setActionJob} />)}
           {!searchResults.length ? <View style={styles.empty}><Text style={styles.emptyTitle}>No matching jobs</Text><Text style={styles.emptyText}>Search by customer, street or job number.</Text></View> : null}

@@ -1448,7 +1448,7 @@ export function TradeRentalInspectionPanel({ moduleId, user, workOrderId, readOn
     </section>
 
     <section className={styles.issueCard}>
-      <header><div><span>{revising ? "Revision in progress" : "Rental report"}</span><h4>{latestReport ? latestReport.reportNumber : "Issue the complete rental report"}</h4></div><strong>{latestReport ? "Issued" : allModulesComplete ? "Ready" : "Waiting"}</strong></header>
+      <header><div><span>{revising ? "Revision in progress" : "Rental report"}</span><h4>{latestReport ? `${latestReport.reportNumber} · V${latestReport.revision}` : "Issue the complete rental report"}</h4></div><strong>{latestReport ? "Issued" : allModulesComplete ? "Ready" : "Waiting"}</strong></header>
       {data.deliveryReview?.status === "held" && <p role="status">Email paused for owner review. The completed PDF can be saved and opened before it is emailed.</p>}
       {data.formattingRevisionPending && <p role="status">The corrected PDF is being prepared. Refresh shortly to open it. Email remains paused.</p>}
       {supportReadOnly && <><p>{data.reportDelivery?.message || "No report email delivery is recorded."}</p>{data.deliveryRecipient && <p>Customer email: {data.deliveryRecipient.email}</p>}</>}

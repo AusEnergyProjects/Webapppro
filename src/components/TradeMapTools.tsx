@@ -1,7 +1,7 @@
 "use client";
 
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { geocodeTradeMapAddress } from "@/lib/google-maps-client";
+import { bestImageryZoom, geocodeTradeMapAddress } from "@/lib/google-maps-client";
 import { createTradeMapMeasurement, EMPTY_MAP_MEASUREMENT, formatMapDistance, type TradeMapMeasureMode } from "@/lib/trade-map-measurement";
 import styles from "./TradeMapTools.module.css";
 import { TradeMapSolarTools } from "./TradeMapSolarTools";
@@ -14,16 +14,6 @@ import type { SolarMapContext } from "./TradeMapSolarTools";
 type Props = { user: User; onRegisterMapSave?: (save: (() => Promise<unknown>) | null) => void; context?: SolarMapContext; linkedDesign?: SolarDesign | null; api: typeof google.maps; map: google.maps.Map; onExplore: () => void; onMeasuring: (active: boolean) => void; onQuote?: (measurement: MapQuoteMeasurement) => void };
 const VIEWS = [["roadmap", "Map"], ["satellite", "Satellite"], ["hybrid", "Satellite + labels"], ["terrain", "Terrain"]] as const;
 const number = (value: number) => new Intl.NumberFormat("en-AU", { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(value);
-
-function bestImageryZoom(api: typeof google.maps, position: google.maps.LatLngLiteral): Promise<number | null> {
-  return new Promise((resolve) => {
-    const timer = window.setTimeout(() => resolve(null), 5000);
-    const finish = (zoom: number | null) => { window.clearTimeout(timer); resolve(zoom); };
-    void new api.MaxZoomService().getMaxZoomAtLatLng(position)
-      .then((result) => finish(Number.isFinite(result.zoom) && result.zoom > 0 ? result.zoom : null))
-      .catch(() => finish(null));
-  });
-}
 
 export function TradeMapTools({ user, onRegisterMapSave, context, linkedDesign, api, map, onExplore, onMeasuring, onQuote }: Props) {
   const [view, setView] = useState("roadmap");

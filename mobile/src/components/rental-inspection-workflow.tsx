@@ -394,6 +394,8 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
     enabled: loaded && editable && !(finishRequest?.finish?.issueReport && finishRequest.status !== 'conflict') && Boolean(active) && !['categories', 'earlier', 'photo-removal'].includes(page) });
   const queuedMetadata = pendingSaves.find((entry) => entry.draftKey === `metadata:${active?.id}:${field?.key}`);
   const report = data.reports?.find((r) => r.status === 'issued' && (!data.correction || r.id === data.inspection?.issuedReportId));
+  const sourceVersion = data.correction && data.reports?.find(entry => entry.id === data.correction?.sourceReportId)?.revision;
+  const reportVersion = report?.revision || (sourceVersion ? sourceVersion + 1 : 1);
   const allComplete = data.modules?.every((m) => m.status === 'complete') === true;
   const remainingModules = (data.modules || []).filter((entry) => entry.id !== active?.id && entry.status !== 'complete'
     && (!saves.some((save) => save.module.id === entry.id && save.finish && save.status !== 'conflict')
@@ -401,9 +403,11 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
       || unfinishedDrafts(entry, data, cache, saves).length > 0
       || unfinishedMetadata(entry, cache, saves).length > 0));
   const issueReport = remainingModules.length === 0;
-  const canEmailReport = Boolean(data.deliveryRecipient?.email) && (report ? data.permissions?.canRevokeLink === true : !data.correction && issueReport && data.permissions?.canIssue === true);
+  const canEmailReport = Boolean(data.deliveryRecipient?.email) && data.deliveryReview?.status !== 'held'
+    && !data.formattingRevisionPending && (report ? data.permissions?.canRevokeLink === true : issueReport && data.permissions?.canIssue === true);
   const finishActionLabel = canEmailReport ? 'Finish and email report' : issueReport ? 'Finish assessment' : `Finish ${active?.title || 'assessment'}`;
   const photoRemovals = saves.filter((entry) => entry.photoRemoval && entry.status !== 'conflict');
+  const revisionLabel = `Resubmit V${reportVersion}${canEmailReport ? ' and email PDF' : ''}`;
   const removedMedia = new Set(photoRemovals.flatMap((entry) => {
     const source = saves.find((save) => save.id === entry.photoRemoval?.sourceSaveId);
     return source?.photos.filter((photo) => photo.uri === entry.photoRemoval?.uri).map((photo) => photo.mediaId) || [];
@@ -873,7 +877,8 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
     if (activeHasDraft) { setError('An answer has unsaved changes. Open the saved-answer button below and press Next to save it.'); return; }
     if (unfinishedMetadata(active, cache, saves).length) { setError('Save the property details before finishing. Use Review property details below.'); return; }
     const email = canEmailReport;
-    Alert.alert(email ? 'Finish and email report?' : issueReport ? 'Finish assessment?' : `Finish ${active.title}?`,
+    Alert.alert(data.correction && issueReport && !data.inspection?.issuedReportId ? `${revisionLabel}?`
+      : email ? 'Finish and email report?' : issueReport ? 'Finish assessment?' : `Finish ${active.title}?`,
       'I have checked the property, recorded areas I could not access, and confirm this assessment is complete and accurate to the best of my knowledge.'
       + (credentialConfirmation ? `\n\n${credentialConfirmation.label}` : '')
       + (email ? `\n\nThe completed report will be emailed to ${data.deliveryRecipient!.email} after its photos sync.` : issueReport ? '\n\nYour finish request will be saved on this phone and completed after photos sync.' : '\n\nThis finishes the selected assessment only. Complete the remaining assessments before creating the report.'), [
@@ -918,9 +923,12 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
       keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled">
       {!loaded ? <Text style={styles.body}>Opening assessment...</Text> : !active ? <Text style={styles.body}>{error || (!online ? 'Reconnect once to open this assessment. Your draft is saved on this phone.' : 'This assessment is not available.')}</Text> : <>
       {!online ? <Text style={styles.small}>Working offline. Answers and photos stay on this phone and sync when reception returns.</Text> : null}
-      {data.correction ? <Text style={styles.body}>{data.correction.status === 'issued' ? 'Corrected report saved. Previous report versions remain available below.' : 'Edit this correction draft, then finish to create a new report revision. The previous report stays unchanged. The corrected report will not be emailed automatically.'}</Text> : null}
-      {data.correction && data.permissions?.canEdit ? <FieldButton variant="quiet" disabled={Boolean(busy) || !online || pendingSaves.length > 0} onPress={discardCorrectionDraft}>Discard correction draft</FieldButton> : null}
+      {report ? <Text style={styles.body}>V{reportVersion} · Completed</Text>
+        : data.correction ? <Text style={styles.body}>Editing V{reportVersion}. The previous report stays on file.</Text> : null}
+      {data.deliveryReview?.status === 'held' ? <Text style={styles.small}>The business owner has paused email for review. You can still save the report.</Text> : null}
+      {data.correction && data.permissions?.canEdit && page === 'categories' ? <FieldButton variant="quiet" disabled={Boolean(busy) || !online || pendingSaves.length > 0} onPress={discardCorrectionDraft}>Discard correction draft</FieldButton> : null}
       {report && data.permissions?.canCorrectReport ? <FieldButton variant="secondary" disabled={Boolean(busy) || !online || hasDraft || pendingSaves.length > 0} loading={busy === 'correct-report'} onPress={() => void editIssuedReport()}>Edit report</FieldButton> : null}
+      {report && !data.permissions?.canCorrectReport ? <Text style={styles.small}>Only the assigned assessor with form and report access can edit this report.</Text> : null}
       {canReopenCompleted ? <View style={styles.syncNotice}>
         <Text style={styles.body}>This assessment is complete. Edit answers to reopen it, then finish again after your changes. Saved answers and photos stay attached.</Text>
         <FieldButton variant="secondary" disabled={Boolean(busy) || !online || hasDraft || pendingSaves.length > 0} loading={busy === 'reopen'} onPress={() => void editCompletedAnswers()}>Edit answers</FieldButton>
@@ -1018,14 +1026,14 @@ export function RentalInspectionWorkflow({ workOrderId, summary, online, onChang
         {active.status !== 'complete' ? <>
           {completionBlockers.map((blocker) => <FieldButton key={blocker.key} variant="secondary" disabled={Boolean(busy)} onPress={() => openCompletionIssue(blocker.key)}>{blocker.label}</FieldButton>)}
           {pendingSaves.length ? <Text style={styles.small}>Photos are saved on this phone. You can finish and leave this screen while they upload. If the app is closed, sync resumes when it can run again.</Text> : null}
-          <FieldButton disabled={Boolean(busy)} loading={busy === 'complete'} onPress={() => void finishAssessment()}>{finishRequest && finishRequest.status !== 'conflict' ? 'Finish saved | Retry sync' : canEmailReport ? 'Finish and email report' : issueReport ? 'Finish assessment' : `Finish ${active.title}`}</FieldButton>
+          <FieldButton disabled={Boolean(busy)} loading={busy === 'complete'} onPress={() => void finishAssessment()}>{finishRequest && finishRequest.status !== 'conflict' ? 'Finish saved | Retry sync' : data.correction && issueReport ? revisionLabel : finishActionLabel}</FieldButton>
         </> : null}
-        {!report && allComplete && data.permissions?.canIssue ? <FieldButton disabled={Boolean(busy)} loading={busy === 'complete'} onPress={() => void finishAssessment()}>{data.deliveryRecipient?.email ? 'Create and email report' : 'Create report'}</FieldButton> : null}
+        {!report && allComplete && data.permissions?.canIssue ? <FieldButton disabled={Boolean(busy)} loading={busy === 'complete'} onPress={() => void finishAssessment()}>{data.correction ? revisionLabel : canEmailReport ? 'Create and email report' : 'Create report'}</FieldButton> : null}
         {report && canEmailReport && data.reportDelivery?.status !== 'accepted' ? <FieldButton disabled={Boolean(busy)} loading={busy === 'complete'} onPress={() => void finishAssessment()}>{finishRequest ? 'Retry report email' : 'Email report to client'}</FieldButton> : null}
         {data.reportDelivery?.status === 'accepted' ? <Text style={styles.body}>Report email accepted for delivery{data.reportDelivery.recipientEmail ? ` to ${data.reportDelivery.recipientEmail}` : ''}.</Text> : null}
         {finishRequest ? <><Text style={styles.body}>{finishRequest.status === 'conflict' ? finishRequest.error : finishRequest.finish?.email ? `Finish is saved. The report will be emailed to ${finishRequest.finish.recipientEmail} when sync and validation finish.` : 'Finish is saved and will complete when sync and validation finish.'}</Text><FieldButton variant="secondary" disabled={Boolean(busy)} onPress={() => void leave()}>Return to job</FieldButton></> : null}
-        {report ? <><Text style={styles.body}>{report.reportNumber}</Text>{report.link?.shareUrl ? <><FieldButton onPress={() => void Share.share({ message: report.link?.shareUrl || '', url: report.link?.shareUrl })}>Share report</FieldButton><FieldButton variant="secondary" onPress={() => void Linking.openURL(report.link?.shareUrl || '')}>Open report</FieldButton></> : <Text style={styles.body}>The report is retained in this job. Ask the owner to manage its sharing link.</Text>}</> : null}
-        {data.correction ? data.reports?.filter((entry) => entry.status === 'issued' && entry.id !== report?.id).map((entry) => <View key={entry.id}><Text style={styles.body}>Previous report: {entry.reportNumber}</Text>{entry.link?.shareUrl ? <FieldButton variant="secondary" onPress={() => void Linking.openURL(entry.link?.shareUrl || '')}>Open previous report</FieldButton> : <Text style={styles.small}>Retained in the job report history.</Text>}</View>) : null}
+        {report ? <><Text style={styles.body}>V{report.revision} · {report.reportNumber}</Text>{report.link?.shareUrl ? <><FieldButton onPress={() => void Share.share({ message: report.link?.shareUrl || '', url: report.link?.shareUrl })}>Share report</FieldButton><FieldButton variant="secondary" onPress={() => void Linking.openURL(report.link?.shareUrl || '')}>Open report</FieldButton></> : <Text style={styles.body}>The report is retained in this job. Ask the owner to manage its sharing link.</Text>}</> : null}
+        {data.correction ? data.reports?.filter((entry) => entry.status === 'issued' && entry.id !== report?.id).map((entry) => <View key={entry.id}><Text style={styles.body}>V{entry.revision} · {entry.reportNumber}</Text>{entry.link?.shareUrl ? <FieldButton variant="secondary" onPress={() => void Linking.openURL(entry.link?.shareUrl || '')}>Open previous report</FieldButton> : <Text style={styles.small}>Retained in the job report history.</Text>}</View>) : null}
       </> : draft && item && section && check ? <>
         <Text style={styles.small}>{section.title + ' | ' + (cursor.checkIndex + 1) + ' of ' + section.checks.length}</Text>
         <Text style={styles.title}>{presentation?.prompt || check.prompt}</Text>

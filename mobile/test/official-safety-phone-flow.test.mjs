@@ -99,6 +99,10 @@ async function signActualInk(h) {
 for (const kind of ['electrical', 'electrical_visual', 'gas']) test(`${kind} official phone flow saves answers and required evidence, draws ink, completes and reopens its PDF without duplicate sending`, async t => {
   const value = record(kind), target = filled(kind), h = await loaded(harness(value)); t.after(() => h.cleanup());
   assert.ok(h.texts().includes(value.form.title));
+  const outcome = target.form.fields.find(field => field.key === (kind === 'gas' ? 'gas.outcome' : 'electrical.outcome'));
+  const failing = kind === 'gas' ? 'non_compliant' : 'action_required';
+  const passing = kind === 'gas' ? 'compliant' : 'no_defects';
+  target.answers[outcome.key] = failing;
   for (const section of [...new Set(target.form.fields.map(field => field.section))]) {
     assert.equal(h.select('Assessment section').props.value, section);
     for (const field of flow.expandedActivityFields(target.form, target.answers).filter(field => field.section === section && field.required)) {
@@ -125,10 +129,70 @@ for (const kind of ['electrical', 'electrical_visual', 'gas']) test(`${kind} off
   const reopened = await loaded(harness(h.state.record)); t.after(() => reopened.cleanup());
   assert.equal(reopened.select('Assessment section').props.value, 'review'); assert.equal(reopened.button('Complete assessment and email PDF'), undefined);
   assert.equal(reopened.state.requests.some(item => item.body), false);
+  const open = [];
+  reopened.state.props.onRevision = id => open.push(id);
+  reopened.render();
+  const draft = { ...structuredClone(h.state.record), id: `${value.id}-revision`, revision: 1, status: 'draft',
+    completedAt: '', signatures: [], amendment: { sourceId: value.id, number: 1 } };
+  reopened.state.writeResponse = { record: presentation(draft), canManage: true };
+  await reopened.press('Edit V1');
+  assert.deepEqual(open, [draft.id]);
+  assert.deepEqual(reopened.state.requests.at(-1).body, { action: 'revise', recordId: value.id, baseRevision: h.state.record.revision });
+  const revised = await loaded(harness(draft)); t.after(() => revised.cleanup());
+  assert.match(revised.texts(), /return visit/);
+  const date = draft.form.fields.find(field => field.key === 'inspection_date');
+  if (revised.select('Assessment section').props.value !== date.section) await revised.press('Change inspection date');
+  revised.answer(date, '2026-10-20');
+  await revised.section(outcome.section);
+  revised.answer(outcome, passing);
+  await revised.press('Sign off');
+  assert.equal(revised.state.record.answers.inspection_date, '2026-10-20');
+  assert.equal(h.state.record.answers.inspection_date, '2026-10-13');
+  assert.equal(h.state.record.answers[outcome.key], failing);
+  assert.equal(revised.state.record.answers[outcome.key], passing);
+  assert.equal(revised.state.record.signatures.length, 0);
+  assert.equal(revised.button('Resubmit V2 and email PDF'), undefined);
+  await signActualInk(revised);
+  await revised.press('Review & finish');
+  await revised.press('Resubmit V2 and email PDF');
+  assert.equal(revised.state.record.status, 'complete');
+  assert.equal(revised.state.requests.filter(item => item.body?.action === 'complete').length, 1);
+  revised.state.props.onRevision = id => open.push(id);
+  revised.render();
+  revised.state.writeResponse = { record: presentation(draft), canManage: true };
+  await revised.press('Edit V2');
+  assert.match(revised.texts(), /could not confirm the new version/i);
+  assert.deepEqual(open, [draft.id]);
+  revised.state.writeResponse = { record: presentation({ ...draft, id: 'third', amendment: {sourceId: draft.id, number: 2} }), canManage: true };
+  await revised.press('Edit V2');
+  assert.deepEqual(open, [draft.id, 'third']);
   const files = pickerHarness({ entry: 'FieldSafetyCheckPicker', response: { records: [h.state.record], canManage: false } });
   t.after(() => files.cleanup()); files.state.props.mode = 'files'; await loaded(files);
   await pressPicker(files, `View completed ${kind === 'gas' ? 'Gas safety check' : kind === 'electrical' ? 'Electrical safety check (inspection and testing)' : 'Electrical visual inspection only'}`); assert.deepEqual(files.state.opened, [value.id]);
   assert.equal(files.state.requests.some(item => item.init.method === 'POST'), false, 'Files reopens the retained record without creating or resending it');
+});
+
+test('a revision can remove inherited evidence after confirmation, and must replace required proof before signing', async t => {
+  const value = filled('electrical_visual');
+  value.amendment = { sourceId: 'previous', number: 1 };
+  const photo = value.form.fields.find(field => field.required && field.type === 'photo');
+  value.evidence.push({ id: 'retained-photo', fieldKey: photo.key, sha256: activityHash(photo.key), size: 100,
+    contentType: 'image/jpeg', fileName: 'Old photo.jpg' });
+  const h = await loaded(harness(value)); t.after(() => h.cleanup());
+  await h.section(photo.section);
+  await h.press('Remove evidence');
+  assert.equal(h.state.requests.some(item => item.body?.action === 'remove_evidence'), false);
+  const updated = {...value, revision: 2, evidence: []};
+  h.state.writeResponse = { record: presentation(updated), canManage: true };
+  h.state.alerts.at(-1)[2].find(item => item.text === 'Remove').onPress();
+  await flush(); h.render();
+  const {requestId, ...body} = h.state.requests.at(-1).body;
+  assert.ok(requestId);
+  assert.deepEqual(body, {action: 'remove_evidence', evidenceId: 'retained-photo', recordId: value.id, baseRevision: 1});
+  assert.equal(h.button('Remove evidence'), undefined);
+  await h.press('Sign off');
+  assert.equal(h.select('Assessment section').props.value, photo.section);
+  assert.equal(value.evidence.length, 1);
 });
 
 test('official safety forms remain direct entries when unrelated activity catalogues fail; attaching verifies the exact kind and same job', async t => {

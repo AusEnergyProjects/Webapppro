@@ -210,7 +210,7 @@ async function renderSafetyLayout(record: LayoutRecord, assets: ReadonlyMap<stri
     if (record.amendment) {
       const { number, sourceNumber, assessmentDate } = record.amendment;
       const localDate = (value: string) => new Intl.DateTimeFormat('en-AU', { dateStyle: 'medium', timeZone: 'Australia/Melbourne' }).format(new Date(value));
-      line(`Revision ${number} of ${sourceNumber}`, true);
+      line(`V${number + 1}   /   Replaces V${number} (${sourceNumber})`, true);
       line(`Assessment completed   ${localDate(assessmentDate)}`);
       line(`Revision completed   ${localDate(record.completedAt)}`);
     }
@@ -307,14 +307,16 @@ async function renderSafetyLayout(record: LayoutRecord, assets: ReadonlyMap<stri
   if (gas) overview.push('gas.suburb', 'gas.postcode', 'gas.business_details');
   pages?.unshift(overview.filter(key => fields.some(field => field.key === key)));
   cover.drawRectangle({ x: 0, y: 678, width: 596, height: 164, color: navy });
-  cover.drawText('RENTAL PROPERTY    /    ' + record.recordNumber, { x: 36, y: 807, size: 10, font: bold, color: mint });
+  cover.drawText('RENTAL PROPERTY    /    ' + record.recordNumber + '    /    V' + ((record.amendment?.number || 0) + 1), { x: 36, y: 807, size: 10, font: bold, color: mint });
   cover.drawText(gas ? 'Gas safety check' : visual ? 'Electrical visual inspection only' : 'Electrical safety check',
     { x: 36, y: 768, size: 24, font: bold, color: white });
   printLines(cover, [answer('property_address'), answer('gas.suburb'), answer('gas.postcode')].filter(Boolean).join('  '), 739, 12, bodyFont, white, 2);
   const assessmentDate = date(record.amendment?.assessmentDate || answer('inspection_date'));
   const revisionDate = record.amendment ? new Intl.DateTimeFormat('en-AU', { dateStyle: 'medium', timeZone: 'Australia/Melbourne' }).format(new Date(record.completedAt)) : '';
-  cover.drawText('Assessment completed   ' + assessmentDate + (revisionDate ? '     /     Revision completed   ' + revisionDate : ''),
-    { x: 36, y: 695, font: bold, size: 10, color: mint });
+  const checked = date(answer('inspection_date'));
+  const visit = revisionDate && checked && checked !== assessmentDate ? '    /    Checked ' + checked : '';
+  const dates = 'Assessment completed   ' + assessmentDate + visit + (revisionDate ? '    /    Revision completed   ' + revisionDate : '');
+  cover.drawText(dates, { x: 36, y: 695, font: bold, size: Math.min(10, 523 / bold.widthOfTextAtSize(dates, 1)), color: mint });
   const statusInk = urgent ? rgb(.68,.07,.08) : attention ? rgb(.53,.28,.02) : accent;
   cover.drawRectangle({ x: 36, y: 562, width: 523, height: 94, color: urgent ? rgb(1,.94,.93) : attention ? rgb(1,.97,.88) : rgb(.91,.97,.95) });
   cover.drawText(result, { x: 50, y: 628, font: bold, size: 16, color: statusInk });

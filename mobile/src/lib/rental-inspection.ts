@@ -126,6 +126,8 @@ export type RentalAssessmentResult = {
   ok?: boolean;
   correction?: { id: string; sourceReportId: string; status: string } | null;
   deliveryRecipient?: { email: string; name: string } | null;
+  deliveryReview?: { status: 'held' | 'released'; message: string } | null;
+  formattingRevisionPending?: boolean;
   reportDelivery?: { status: string; reportId?: string; recipientSha256?: string; recipientEmail?: string; sentAt?: string };
   inspection?: {
     id: string;

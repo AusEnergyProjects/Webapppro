@@ -1,0 +1,50 @@
+.screen {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(160px, 1fr) auto;
+  overflow-y: auto;
+  color-scheme: dark;
+  background: #07182b;
+  color: #f3faf8;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.screen button, .screen input {
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px;
+  font: inherit;
+  font-size: 1rem;
+  border: 1px solid #426176;
+  border-radius: 10px;
+  background: #10293a;
+  color: inherit;
+}
+.screen button { font-weight: 650; cursor: pointer; }
+.screen button:disabled { opacity: .55; cursor: default; }
+.screen button:focus-visible, .screen input:focus-visible { outline: 3px solid #fbcf42; }
+.search, .modes, .actions { display: grid; gap: 8px; }
+.search { grid-template-columns: minmax(0, 1fr) auto; margin: 0; padding: 10px 12px; }
+.search input::placeholder { color: #c0cfd8; }
+.search button { padding-inline: 16px; }
+.map { grid-row: 3; position: relative; }
+.canvas { position: absolute; inset: 0; touch-action: none; }
+.loading { position: absolute; inset: 0; background: #07182b; margin: 0; padding: 20px; text-align: center; }
+.warning { grid-row: 2; padding: 0 12px 10px; margin: 0; font-size: .9rem; color: #ffe095; }
+.panel { grid-row: 4; display: grid; gap: 6px; padding: 10px 12px; }
+.panel p { margin: 0; color: #c0cfd8; font-size: .875rem; text-align: center; }
+.modes { grid-template-columns: 1fr 1fr; }
+.actions { grid-template-columns: 1fr 1fr 1.6fr; }
+.modes button[aria-pressed="true"], .actions button:last-child:enabled, .search button:enabled {
+  background: #54e3b2;
+  color: #07182b;
+  border-color: #54e3b2;
+}
+.result { user-select: text; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+@media (orientation: landscape) and (max-height: 540px) {
+  .screen { grid-template-columns: 1fr minmax(270px, 37%); grid-template-rows: auto auto 1fr; }
+  .map { grid-row: 1 / 4; grid-column: 1; }
+  .search, .warning, .panel { grid-column: 2; }
+  .panel { grid-row: 3; align-content: center; }
+}

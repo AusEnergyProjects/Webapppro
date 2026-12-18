@@ -100,6 +100,16 @@ export function loadGoogleMaps(apiKey: string): Promise<typeof google.maps> {
   return sdkPromise;
 }
 
+export function bestImageryZoom(api: typeof google.maps, position: google.maps.LatLngLiteral): Promise<number | null> {
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => resolve(null), 5000);
+    const finish = (zoom: number | null) => { window.clearTimeout(timer); resolve(zoom); };
+    void new api.MaxZoomService().getMaxZoomAtLatLng(position)
+      .then((result) => finish(Number.isFinite(result.zoom) && result.zoom > 0 ? result.zoom : null))
+      .catch(() => finish(null));
+  });
+}
+
 /** No record identifiers, names, notes or contacts are included in the Google request. */
 export function geocodeTradeMapAddress(geocoder: google.maps.Geocoder, address: string): Promise<TradeMapGeocodeResult> {
   return new Promise((resolve) => {

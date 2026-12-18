@@ -40,8 +40,9 @@ export function FieldVeuElectricalAssessmentWizard(props: WizardProps) {
   return <FieldOfficialAssessmentWizard {...props} service="piesa" />;
 }
 
-export function FieldOfficialAssessmentWizard({ workOrderId, recordId, online, onReturnToJob, onChanged, service }: WizardProps & {
+export function FieldOfficialAssessmentWizard({ workOrderId, recordId, online, onReturnToJob, onChanged, service, onRevision }: WizardProps & {
   service: 'piesa' | 'safety';
+  onRevision?: (recordId: string) => void;
 }) {
   const endpoint = service === 'piesa' ? '/api/trade-veu-electrical-assessments' : '/api/trade-safety-checks';
   const apiRequest = useBusinessApi(), { user } = useApp(), navigation = useNavigation();
@@ -137,6 +138,20 @@ export function FieldOfficialAssessmentWizard({ workOrderId, recordId, online, o
       : caught instanceof Error ? caught.message : 'The assessment request failed. Refresh its saved state before trying again.'); }
     finally { current.current.busy = ''; if (current.current.alive) setBusy(''); }
   }
+  async function editCompleted() {
+    const source = current.current.record;
+    if (!online || !canManage || !onRevision || !source || !('kind' in source) || source.status !== 'complete') return;
+    const { record: draft } = await apiRequest<Result>(endpoint, { method: 'POST',
+      body: JSON.stringify({ action: 'revise', recordId: source.id, baseRevision: source.revision }) });
+    if (!current.current.alive) return;
+    if (!draft?.id || draft.id === source.id || draft.workOrderId !== workOrderId || draft.status !== 'draft'
+      || !('kind' in draft) || draft.kind !== source.kind || draft.amendment?.sourceId !== source.id
+      || draft.amendment.number !== (source.amendment?.number ?? 0) + 1) {
+      throw new Error('Could not confirm the new version. Open Forms and choose the latest check.');
+    }
+    onRevision(draft.id);
+  }
+
   async function mutate(action: string, payload: object, method = 'POST') {
     const previous = current.current.record;
     if (!online || !canManage || !previous || previous.status !== 'draft' && !['retry_delivery', 'recover_progress'].includes(action)) throw new Error('Connect with assessment access to save this form.');
@@ -149,6 +164,10 @@ export function FieldOfficialAssessmentWizard({ workOrderId, recordId, online, o
     if (!current.current.alive) return;
     if (['save', 'sign', 'attest_initial'].includes(action) && (!result.record || result.record.revision <= previous.revision)) {
       throw new Error('Saving was not confirmed. Your unsaved work remains here. Refresh the saved assessment before trying again.');
+    }
+    if (action === 'remove_evidence' && (!('evidenceId' in payload) || !result.record
+      || result.record.revision <= previous.revision || result.record.evidence.some(file => file.id === payload.evidenceId))) {
+      throw new Error('Could not confirm removal. Refresh this check before signing.');
     }
     if (action === 'sign' && (!('declarationKey' in payload) || !('scopeSha256' in payload) || !('signerName' in payload)
       || !result.record.signatures.some(signature => signature.declarationKey === payload.declarationKey
@@ -284,7 +303,23 @@ export function FieldOfficialAssessmentWizard({ workOrderId, recordId, online, o
     setNotice(`Saved ${file.name} in the folder you selected.`);
   }
 
+  function removeEvidence(id: string, fileName: string) {
+    if (!answersWritable || service !== 'safety' || pending || busy) return;
+    Alert.alert('Remove evidence?', `Remove ${fileName} from this draft? Saved reports stay unchanged.`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Remove', style: 'destructive', onPress: () => void perform('remove', async () => {
+        await save();
+        const saved = current.current.record;
+        if (!current.current.alive || !saved || saved.signatures.length || !saved.evidence.some(file => file.id === id)) return;
+        await mutate('remove_evidence', { action: 'remove_evidence', evidenceId: id });
+      }) },
+    ]);
+  }
+
+  const amendment = record && 'kind' in record ? record.amendment : undefined;
+  const version = 1 + (amendment?.number ?? 0);
   const fields = record ? expandedActivityFields(record.form, answers) : [];
+  const inspectionDate = amendment && fields.find(field => field.key === 'inspection_date' && field.type === 'date');
   const sections = record ? [...new Set((service === 'safety' ? fields : record.form.fields).map(field => field.section))] : [];
   const pages = [...sections, 'signatures', 'review'];
   const sectionFields = fields.filter(field => field.section === page);
@@ -307,7 +342,11 @@ export function FieldOfficialAssessmentWizard({ workOrderId, recordId, online, o
           : field.type === 'photo' || field.type === 'document' ? <>
             {field.type === 'photo' ? <FieldButton variant="secondary" disabled={fieldsDisabled || Boolean(pending)} onPress={() => void perform('camera', () => capture(field, true))}>Take evidence photo</FieldButton> : null}
             <FieldButton variant="secondary" disabled={fieldsDisabled || Boolean(pending)} onPress={() => void perform('document', () => capture(field, false))}>Choose {field.type === 'photo' ? 'evidence photo' : 'document'}</FieldButton>
-            {evidence.map(item => <FieldButton key={item.id} variant="quiet" disabled={Boolean(busy) || !online} onPress={() => void perform('file', () => saveFile('evidence', item.id))}>Save evidence · {item.fileName}</FieldButton>)}
+            {evidence.map(item => <View key={item.id}>
+              <FieldButton variant="quiet" disabled={Boolean(busy) || !online} onPress={() => void perform('file', () => saveFile('evidence', item.id))}>Save evidence · {item.fileName}</FieldButton>
+              {service === 'safety' && answersWritable ? <FieldButton variant="quiet" disabled={Boolean(busy || pending)}
+                onPress={() => removeEvidence(item.id, item.fileName)}>Remove evidence</FieldButton> : null}
+            </View>)}
           </> : <TextInput accessibilityLabel={field.label} value={String(answers[field.key] ?? '')} editable={!fieldsDisabled} multiline={field.multiline || field.key.includes('notes')} keyboardType={field.type === 'number' ? 'decimal-pad' : 'default'} style={styles.input}
             onChangeText={value => edit(field.key, field.type === 'number' && value !== '' && Number.isFinite(Number(value)) ? Number(value) : value)} />}
       {field.repeatGroup && field.repeatIndex === activityRepeatCount(record!.form, answers, field.repeatGroup) - 1 && fields.filter(item => item.repeatGroup === field.repeatGroup && item.repeatIndex === field.repeatIndex).at(-1)?.key === field.key ? <>
@@ -353,18 +392,31 @@ export function FieldOfficialAssessmentWizard({ workOrderId, recordId, online, o
       else confirmLeave(onReturnToJob);
     }}>Back to job</FieldButton>
     <Text style={styles.title}>{record?.form.title || (service === 'piesa' ? 'Pre-installation electrical safety assessment (Insulation)' : 'Official safety check')}</Text>
-    {record ? <Text style={styles.help}>{record.recordNumber} · {record.status === 'complete' ? 'Completed' : dirty ? 'Unsaved answers' : 'Saved'}</Text> : null}
+    {record ? <Text style={styles.help}>V{version} · {record.recordNumber} · {record.status === 'complete' ? 'Completed' : dirty ? 'Unsaved answers' : 'Saved'}</Text> : null}
     {!online ? <Text style={styles.error}>Connect to save answers, upload evidence, sign or complete this assessment. Unsaved answers stay here while this screen remains open.</Text> : null}
     {loading ? <Text style={styles.help}>Loading the official assessment...</Text> : null}
     {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}{notice ? <Text accessibilityLiveRegion="polite" style={styles.success}>{notice}</Text> : null}
     {!loading && online ? <FieldButton variant="quiet" disabled={Boolean(busy)} onPress={() => void perform('refresh', () => refresh())}>Refresh saved assessment</FieldButton> : null}
     {record ? <>
       {!canManage && record.status === 'draft' ? <Text style={styles.help}>This assessment is view only for your current access.</Text> : null}
+      {record.status === 'complete' ? <>
+        {canManage && onRevision && 'kind' in record ? <>
+          <FieldButton disabled={!!busy || !online || loading} loading={busy === 'revise'}
+            onPress={() => void perform('revise', editCompleted)}>Edit V{version}</FieldButton>
+          <Text style={styles.help}>Changes go into V{version + 1}. V{version} stays on file.</Text>
+        </> : <Text style={styles.help}>This signed report is read only.</Text>}
+      </> : <>
+      {amendment && answersWritable ? <>
+        <Text style={styles.help}>Editing V{version} from V{version - 1}. For a return visit, update the inspection date, findings and photos. Sign again before sending.</Text>
+        {inspectionDate && inspectionDate.section !== page ? <FieldButton variant="secondary" disabled={Boolean(busy)}
+          onPress={() => void perform('section', () => moveTo(inspectionDate.section))}>Change inspection date</FieldButton> : null}
+      </> : null}
       <View style={styles.navigation}>
         <FieldButton style={styles.shortcut} disabled={Boolean(busy)} onPress={() => void perform('section', () => moveTo('signatures'))}>Sign off</FieldButton>
         <FieldButton style={styles.shortcut} variant="secondary" disabled={Boolean(busy)} onPress={() => void perform('section', () => moveTo('review'))}>Finish &amp; email PDF</FieldButton>
       </View>
-      <Text style={styles.help}>{service === 'piesa' ? 'Sign the declarations, then review and complete the PIESA to prepare and email its PDF. Any missing answers are shown before you can finish.' : 'Complete the checks, attach evidence and sign the declarations. Finish to save the official PDF and request email delivery. Provider status is shown after completion.'}</Text>
+      {!amendment ? <Text style={styles.help}>{service === 'piesa' ? 'Sign the declarations, then review and complete the PIESA to prepare and email its PDF. Any missing answers are shown before you can finish.' : 'Complete the checks, attach evidence and sign before sending the PDF.'}</Text> : null}
+      </>}
       {service === 'safety' && record.signatures.length && record.status === 'draft' ? <Text style={styles.help}>Signed answers and evidence are locked. Save the remaining signatures and finish this check.</Text> : null}
       <FieldSelect label="Assessment section" value={page} disabled={Boolean(busy)} options={pages.map(section => ({ value: section, label: section === 'signatures' ? 'Sign off' : section === 'review' ? 'Review & finish' : section }))} onChange={next => void perform('section', () => moveTo(next))} />
       {sections.includes(page) ? <>{service === 'piesa' ? <Text style={styles.title}>{page}</Text> : <>
@@ -386,7 +438,7 @@ export function FieldOfficialAssessmentWizard({ workOrderId, recordId, online, o
         {record.status === 'draft' ? <FieldButton disabled={disabled || dirty || Boolean(pending) || !record.ready} onPress={() => void perform('complete', async () => {
           await mutate('complete', { action: 'complete' });
           if (current.current.record?.status === 'complete') { try { await onChanged(); } catch { setNotice('Assessment completed and PDF retained. Refresh the job to update its progress.'); } }
-        })}>{busy === 'complete' ? 'Completing and preparing PDF...' : 'Complete assessment and email PDF'}</FieldButton> : <>
+        })}>{busy === 'complete' ? 'Preparing PDF...' : amendment ? `Resubmit V${version} and email PDF` : 'Complete assessment and email PDF'}</FieldButton> : <>
           <View style={styles.question}>
             <Text style={styles.title}>Job progress</Text>
             <Text style={styles.help}>{record.jobProgress?.stage === 'completed' ? 'Job completed in TLink.'

@@ -440,6 +440,11 @@ async function processFinish(owner: LocalDataOwner, record: RentalSaveRecord, in
     }
     if (finish.email) {
       if (!reportId) throw conflict('The other required assessment modules must be completed before the report can be emailed.');
+      const correction = finish.reviewed.correction;
+      if (correction && (result.inspection?.id !== correction.id || result.inspection.issuedReportId !== reportId
+        || reportId === correction.sourceReportId)) {
+        throw conflict('The new report version could not be confirmed. Review it before emailing.');
+      }
       // Issuance closes canIssue. Existing report-sharing access remains current;
       // the email endpoint independently checks the report, assessor and recipient.
       if (!result.permissions?.canRevokeLink) throw new ApiError('Your current Team access does not allow report delivery.', 403, 'REPORT_PERMISSION_REQUIRED');

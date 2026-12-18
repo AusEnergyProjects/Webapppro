@@ -535,6 +535,61 @@ function textContent(node) {
   return typeof node === "object" ? node.children.map(textContent).join("") : String(node);
 }
 
+function permissionFixture(overrides = {}) {
+  const source = settings.slice(settings.indexOf("const fullPermissions"), settings.indexOf("function normalizePermissions"));
+  const definitions = runInNewContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+    + "; ({accessPresets, permissionGroups, fieldPermissions, fullPermissions})");
+  return {
+    ...definitions, editing: archiveMember, editingOwner: false, editingOwnAccess: false, showAccessEditor: true,
+    fieldUsernameDraft: archiveMember.fieldUsername, fieldUsernameDirty: false, fieldSetup: null,
+    trainingTodos: null, memberServices: [], memberServiceStates: null, businessServiceStates: [],
+    formPermissions: definitions.fieldPermissions, actorPermissions: definitions.fullPermissions,
+    formPreset: "field", saveMember() {}, setOnboardingTarget() {}, ...overrides,
+  };
+}
+
+test("Permissions opens form and report controls without changing the person's sign-in or template rights", () => {
+  const changes = [];
+  const context = permissionFixture({
+    setMemberDetailTab: tab => { context.memberDetailTab = tab; },
+    setPermission: (key, enabled) => changes.push([key, enabled]),
+  });
+  const profile = elements(renderTeam(context));
+  assert.ok(profile.some(node => node.props["aria-label"] === "TLink app access"));
+  assert.ok(profile.some(node => node.props["aria-label"] === "TLink portal access"));
+  assert.ok(!profile.some(node => node.props["aria-label"] === "Team and app permissions"));
+  profile.find(node => node.type === "button" && textContent(node) === "Permissions").props.onClick();
+  const editor = elements(renderTeam(context)).find(node => node.props["aria-label"] === "Team and app permissions");
+  const groups = elements(editor).filter(node => node.type === "details");
+  assert.ok(groups.length > 1);
+  assert.equal(groups.filter(group => group.props.open).length, 1);
+  const forms = groups.find(group => group.props.open);
+  assert.match(textContent(forms), /Forms and reports.*2 of 3 on/);
+  assert.match(textContent(forms), /sync jobs.*Complete and edit job forms.*Run whole-business reports.*issue, correct and email rental reports/);
+  assert.doesNotMatch(textContent(forms), /Create and edit business forms/);
+  const toggles = elements(forms).filter(node => node.type === "input");
+  assert.deepEqual(Array.from(toggles, node => node.props.checked), [true, true, false]);
+  assert.deepEqual(changes, []);
+  toggles[2].props.onChange({ target: { checked: true } });
+  assert.deepEqual(changes, [["canRunReports", true]]);
+  const rendered = Array.from(context.permissionGroups).flatMap(group => Array.from(group.items, item => item.key));
+  assert.deepEqual(rendered.sort(), Object.keys(context.fullPermissions).filter(key => key.startsWith("can")).sort());
+});
+
+test("app permission groups preserve delegated, read-only and self-edit limits", () => {
+  const context = permissionFixture({ memberDetailTab: "permissions", isOwner: false });
+  context.actorPermissions = context.fieldPermissions;
+  const editor = elements(renderTeam(context)).find(node => node.props["aria-label"] === "Team and app permissions");
+  const reports = elements(editor).find(node => node.type === "label" && textContent(node).includes("Run whole-business reports"));
+  assert.equal(elements(reports).find(node => node.type === "input").props.disabled, true);
+  assert.match(textContent(reports), /cannot grant access/);
+  for (const editingOwnAccess of [false, true]) {
+    const restricted = elements(renderTeam({ ...context, editingOwnAccess, showAccessEditor: false }));
+    assert.ok(!restricted.some(node => node.props["aria-label"] === "Team and app permissions"));
+    assert.ok(!restricted.some(node => node.type === "button" && textContent(node) === "Permissions"));
+  }
+});
+
 test("team onboarding offers optional crews and a permitted schedule handoff without sending invitations", () => {
   const calls = [];
   const tree = renderTeam({ canOpenSchedule: true, onOpenSchedule: () => calls.push("schedule"), setTeamView: view => calls.push(view) });

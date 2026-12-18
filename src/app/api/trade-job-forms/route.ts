@@ -88,7 +88,15 @@ export async function GET(request: Request) {
     const workOrderId = cleanAdminText(parameters.get("workOrderId"), 180);
     const { access } = await accessAndJob(request, workOrderId);
     if (!access.canViewFieldEvidence) throw new Error("FIELD_EVIDENCE_VIEW_REQUIRED");
-    if (parameters.get("mode") === "index") return adminJson(await (await import("@/lib/trade-job-form-index")).jobFormIndex(getD1(), access, workOrderId));
+    if (parameters.get("mode") === "index") {
+      const index = await (await import("@/lib/trade-job-form-index")).jobFormIndex(getD1(), access, workOrderId);
+      if (parameters.get("includeReportRecipient") === "1" && index.canManage && access.canRunReports
+        && index.forms.some(form => form.key.startsWith("business:") && !form.removed && form.status === "Complete")) {
+        const { businessReportRecipient } = await import("@/lib/trade-business-report-email");
+        index.businessReportRecipient = await businessReportRecipient(access, workOrderId);
+      }
+      return adminJson(index);
+    }
     if (parameters.get("mode") === "history") {
       const removed = await getD1().prepare("SELECT form_key FROM trade_job_form_removals WHERE owner_uid=? AND work_order_id=?")
         .bind(access.ownerUid, workOrderId).all<{ form_key: string }>();
@@ -204,12 +212,31 @@ export async function PATCH(request: Request) {
     const body = await request.json() as Record<string, unknown>;
     const workOrderId = cleanAdminText(body.workOrderId, 180);
     const { access, job } = await accessAndJob(request, workOrderId);
-    if (body.action === "remove" || body.action === "restore" || body.action === "revise") {
+    if (body.action === "remove" || body.action === "restore" || body.action === "revise" || body.action === "email_revision") {
       if (access.supportWorkOrderId || !access.canManageFieldEvidence) throw new Error("FIELD_EVIDENCE_MANAGEMENT_REQUIRED");
       await assertTradeFormAttachmentAccess(access, getD1());
       const { changeJobForm } = await import("@/lib/trade-job-form-history");
-      await changeJobForm(getD1(), access, job, body);
-      if (body.action !== "revise") return adminJson({ ok: true });
+      const retry = body.action === "email_revision";
+      const send = retry || (body.action === "revise" && body.expectedRecipientEmail !== undefined);
+      const recipient = cleanAdminText(body.expectedRecipientEmail, 254).toLowerCase();
+      const formId = typeof body.formKey === "string" && /^business:([A-Za-z0-9_:-]{1,180})$/.exec(body.formKey)?.[1];
+      const version = typeof body.version === "number" && Number.isSafeInteger(body.version)
+        ? body.version + (retry ? 0 : 1) : 0;
+      if (send && (!formId || !recipient || !access.canRunReports || version < 1 || !access.canViewFieldEvidence))
+        throw new TradeJobFormError(403, "Confirm your report access, version and client email.");
+      if (!retry) await changeJobForm(getD1(), access, job, body);
+      if (!retry && body.action !== "revise") return adminJson({ ok: true });
+      if (send && formId) {
+        const { emailBusinessRevision } = await import("@/lib/trade-business-report-email");
+        const { waitUntil } = await import("cloudflare:workers");
+        const delivery = emailBusinessRevision(getD1(), access, workOrderId, formId, version, recipient)
+          .catch((error: unknown) => ({
+            status: "failed", message: error instanceof TradeJobFormError ? error.message
+              : "Email failed. Check the latest version and client details before retrying.",
+          }));
+        waitUntil(delivery);
+        return adminJson({ ok: true, delivery: await delivery, ...(await formPayload(access.ownerUid, workOrderId)) });
+      }
       return adminJson({ ok: true, ...(await formPayload(access.ownerUid, workOrderId)) });
     }
     const result = await saveTradeJobForm(access, job, { workOrderId, formId: cleanAdminText(body.formId, 180),

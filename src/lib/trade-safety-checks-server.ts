@@ -414,12 +414,28 @@ export async function saveSafetyCheckAnswers(access:TeamAccess,id:string,baseRev
   expected(previous,baseRevision);
   const activeFields = new Set(expandedActivityFields(previous.form,answers).map(field => field.key));
   if(previous.evidence.some(item => !activeFields.has(item.fieldKey))) {
-    fail("SAFETY_CHECK_EVIDENCE_ATTACHED","An appliance or circuit with saved evidence cannot be removed. Keep it in the report and correct its details.",400);
+    fail("SAFETY_CHECK_EVIDENCE_ATTACHED","Remove the attached evidence from this draft before removing the appliance or circuit.",400);
   }
   const next={...previous,answers};
   signedScope(previous,next);
   return commit(access,previous,next,"save",key,requestHash);
 }
+// A removal is a draft save. Its distinct digest prevents replay as an answer save.
+// The immutable evidence object may still belong to an issued version.
+export async function removeSafetyCheckEvidence(access: TeamAccess, id: string, baseRevision: number, evidenceId: string, requestId: string) {
+  const key = requestKey(requestId);
+  const hash = activityHash({ operation: "remove_evidence", baseRevision, evidenceId });
+  const duplicate = await replay(access, id, key, "save", baseRevision, hash);
+  if (duplicate) return duplicate;
+  const previous = await readSafetyCheckRecord(access, id);
+  expected(previous, baseRevision);
+  const evidence = previous.evidence.filter(item => item.id !== evidenceId);
+  if (evidence.length === previous.evidence.length) fail("SAFETY_CHECK_EVIDENCE_NOT_FOUND", "This attachment was not found.", 404);
+  const next = { ...previous, evidence };
+  signedScope(previous, next);
+  return commit(access, previous, next, "save", key, hash);
+}
+
 export async function signSafetyCheckDeclaration(access:TeamAccess,id:string,baseRevision:number,input:{declarationKey:string;signerName:string;strokes:unknown;scopeSha256:string;accepted:unknown},keyInput?:string) {
   const key=requestKey(keyInput),hash=activityHash({operation:"sign",baseRevision,...input}),duplicate=await replay(access,id,key,"sign",baseRevision,hash);if(duplicate)return duplicate;
   const previous=await readSafetyCheckRecord(access,id);expected(previous,baseRevision);
@@ -436,14 +452,28 @@ export async function signSafetyCheckDeclaration(access:TeamAccess,id:string,bas
     role:declaration.role,phase:declaration.phase,declarationText,declarationSha256:activityHash(declarationText),scopeSha256:input.scopeSha256,signedAt:stamp(),actorUid:access.actorUid,strokes:validateActivityStrokes(input.strokes)};
   return commit(access,previous,{...previous,signatures:[...previous.signatures,signature]},"sign",key,hash,undefined,undefined,credential);
 }
+// Both private customer links and team downloads must trace inherited files to
+// the upload on this same job. Each step must be the preceding signed version.
+export async function safetyEvidenceBelongsToRecord(record: SafetyCheckRecord, item: ActivityEvidence) {
+  let current = record;
+  while (!item.objectKey.startsWith(`safety-checks/${record.ownerUid}/${current.id}/evidence/`)) {
+    const amendment = current.amendment;
+    if (!amendment) return false;
+    const row = await getD1().prepare(`SELECT * FROM trade_safety_checks WHERE id=? AND owner_uid=?
+      AND work_order_id=? AND kind=? AND status='complete'`)
+      .bind(amendment.sourceId, record.ownerUid, record.workOrderId, record.kind).first<Row>();
+    if (!row) return false;
+    current = await parse(row);
+    if ((current.amendment?.number || 0) + 1 !== amendment.number
+      || !current.evidence.some(source => source.id === item.id && source.objectKey === item.objectKey
+        && source.sha256 === item.sha256 && source.fieldKey === item.fieldKey && source.size === item.size)) return false;
+  }
+  return true;
+}
+
 export async function readSafetyCheckEvidence(access:TeamAccess,id:string,evidenceId:string) {
   const record=await readSafetyCheckRecord(access,id),item=record.evidence.find(item=>item.id===evidenceId);
-  // Inherited files must match the immutable parent on this job.
-  const own=item?.objectKey.startsWith(`safety-checks/${access.ownerUid}/${id}/evidence/`);
-  const parent=item && record.amendment && !own ? await readSafetyCheckRecord(access,record.amendment.sourceId) : null;
-  const inherited=item && parent && parent.status==="complete" && parent.workOrderId===record.workOrderId
-    && parent.evidence.some(source=>source.id===item.id && source.objectKey===item.objectKey && source.sha256===item.sha256);
-  if(!item||(!inherited&&!own))fail("SAFETY_CHECK_EVIDENCE_NOT_FOUND","This attachment was not found.",404);
+  if(!item || !await safetyEvidenceBelongsToRecord(record,item))fail("SAFETY_CHECK_EVIDENCE_NOT_FOUND","This attachment was not found.",404);
   const object=await bucket().get(item.objectKey);if(!object)fail("SAFETY_CHECK_EVIDENCE_UNAVAILABLE","This attachment is unavailable.",503);
   const bytes=new Uint8Array(await object.arrayBuffer());if(bytes.length!==item.size||activityHash(bytes)!==item.sha256)fail("SAFETY_CHECK_EVIDENCE_INTEGRITY","This attachment failed its integrity check.");
   return {bytes,contentType:item.contentType,fileName:item.fileName};
@@ -570,7 +600,7 @@ export async function retrySafetyCheckDelivery(access:TeamAccess,id:string,baseR
     reportUrl=await safetyCustomerReportUrl(access,record,record.kind,activityHash(pdf.bytes));
     const outcomeKey=record.kind==="gas"?"gas.outcome":"electrical.outcome";
     const result=String(record.answers[outcomeKey]||"");
-    draft=safetyCheckEmailDraft({businessName:business.businessName,recordNumber:record.recordNumber,title:record.form.title,
+    draft=safetyCheckEmailDraft({businessName:business.businessName,recordNumber:record.recordNumber,title:`${record.form.title} V${(record.amendment?.number || 0) + 1}`,
     reportUrl,
     propertyAddress:String(record.answers.property_address||""),inspectionDate:String(record.answers.inspection_date||""),inspectorName:String(record.answers.inspector_name||""),
     photoCount:record.evidence.filter(item=>item.contentType.startsWith("image/")).length,supportingDocumentCount:record.evidence.filter(item=>item.contentType==="application/pdf").length,

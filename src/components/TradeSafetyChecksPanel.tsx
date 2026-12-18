@@ -166,7 +166,7 @@ function SafetyChecks({ showList, target, user, workOrderId, readOnly, canManage
     {readOnly && !records.length && !busy && <p>No safety checks have been added to this job.</p>}
     <div className={styles.choices}>
       {records.map(item => <button key={item.id} type="button" aria-pressed={record?.id === item.id} disabled={Boolean(busy)} onClick={() => void run(item.id, () => open(item.id))}>
-        <strong>{item.form.title}</strong><span>{item.status === 'complete' ? 'Completed PDF' : 'Continue form'} · {item.recordNumber}</span>
+        <strong>{item.form.title}</strong><span>{item.status === 'complete' ? 'Completed PDF' : 'Continue form'} · V{(item.amendment?.number || 0) + 1} · {item.recordNumber}</span>
       </button>)}
       {!readOnly && canManage && safetyKinds.map(kind =>
         <button key={kind} type="button" disabled={Boolean(busy)} onClick={() => void run(kind, () => start(kind))}>
@@ -179,8 +179,8 @@ function SafetyChecks({ showList, target, user, workOrderId, readOnly, canManage
       ? <button type="button" onClick={() => target && void run(target, () => open(target))}>Try again</button>
       : <p role="status">Opening safety check…</p>)}
     {!switching && record && <div className={styles.form}>
-      <header><h5 tabIndex={-1} ref={formHeading}>{record.form.title}</h5><span>{record.recordNumber} · {record.status === 'complete' ? 'Completed' : dirty ? 'Unsaved answers' : 'Saved'}</span></header>
-      {record.amendment && <p>Revision {record.amendment.number} of {record.amendment.sourceNumber}. Original assessment {record.amendment.assessmentDate.slice(0,10)}.</p>}
+      <header><h5 tabIndex={-1} ref={formHeading}>{record.form.title}</h5><span>{record.recordNumber} · V{(record.amendment?.number || 0) + 1} · {record.status === 'complete' ? 'Completed' : dirty ? 'Unsaved answers' : 'Saved'}</span></header>
+      {record.amendment && <p>{`Based on V${record.amendment.number} (${record.amendment.sourceNumber}).`} Original assessment {record.amendment.assessmentDate.slice(0,10)}.</p>}
       {record.kind === "electrical_visual" && <p>A visual inspection alone cannot certify the two-yearly electrical check.</p>}
       {record.status === "complete" && canManage && (!readOnly || canManageDelivery) && !records.some(item => item.amendment?.sourceId === record.id) &&
         <button type="button" disabled={Boolean(busy)} onClick={() => void run("revise", revise)}>Edit completed check</button>}

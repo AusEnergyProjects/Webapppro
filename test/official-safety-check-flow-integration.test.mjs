@@ -217,15 +217,20 @@ function fixture(t) {
     }
     return record;
   }
-  async function signed(kind, repeats = 1, answerPatch = {}) {
-    let record = await answersAndEvidence(kind, repeats, answerPatch);
+  async function signDraft(record) {
     for (const declaration of record.form.declarations) record = await service.signSafetyCheckDeclaration(worker, record.id, record.revision, {
       declarationKey: declaration.key, signerName: worker.displayName, strokes: ink, accepted: true,
       scopeSha256: activity.activitySigningScope(record, declaration.phase),
     }, `synthetic-sign-${declaration.key}`);
-    assert.equal(service.safetyCheckCompletion(record).ready, true); assert.equal(providerRequests.length, 0); return record;
+    assert.equal(service.safetyCheckCompletion(record).ready, true);
+    return record;
   }
-  return { sqlite, db, service, reportBackend, progress, sync, fonts, objects, providerRequests, state, signed, answersAndEvidence, insert,
+  async function signed(kind, repeats = 1, answerPatch = {}) {
+    const record = await signDraft(await answersAndEvidence(kind, repeats, answerPatch));
+    assert.equal(providerRequests.length, 0);
+    return record;
+  }
+  return { sqlite, db, service, reportBackend, progress, sync, fonts, objects, providerRequests, state, signed, signDraft, answersAndEvidence, insert,
     loseCommitOnce() { loseCommit = true; }, failProgressOnce() { failProgressRead = true; }, provider(mode) { providerMode = mode; },
     onObjectWrite(callback) { beforeObjectWrite = callback; },onObjectRead(callback){beforeObjectRead=callback;},onQuery(callback){beforeQuery=callback;} };
 }
@@ -377,6 +382,96 @@ test('removed forms restore in scope and completed business revisions preserve o
   }
 });
 
+for (const [kind, check, failed, passed] of [
+  ['electrical_visual', 'electrical.visual.switchboards', 'defect', 'verified'],
+  ['electrical', 'electrical.rcd.time_test', 'fail', 'pass'],
+  ['gas', 'gas.installation_leakage_test', 'fail', 'pass'],
+]) test(`${kind} signed V1 to V3 corrections on a completed job keep each report, date and photo with its own delivery`, async t => {
+  const h = fixture(t), { service, reportBackend } = h;
+  const outcome = kind === 'gas' ? 'gas.outcome' : 'electrical.outcome';
+  const signed = await h.signed(kind, kind === 'gas' ? 2 : 1, { [check]: failed, [outcome]: 'unsafe' });
+  const first = await service.completeSafetyCheckRecord(worker, signed.id, signed.revision);
+  const { final: originalPdf } = await assertCompleted(h, first);
+  const original = first.evidence.find(item => item.contentType === 'image/png');
+  await assert.rejects(service.removeSafetyCheckEvidence(worker, first.id, first.revision, original.id, 'remove-issued'),
+    { code: 'SAFETY_CHECK_COMPLETE_LOCKED' });
+
+  let draft = await service.reviseSafetyCheck(worker, first.id, first.revision);
+  const base = draft.revision;
+  h.loseCommitOnce();
+  draft = await service.removeSafetyCheckEvidence(worker, draft.id, base, original.id, 'remove-photo');
+  assert.equal(draft.revision, base + 1);
+  assert.deepEqual(draft.evidence, first.evidence.filter(item => item.id !== original.id));
+  assert.deepEqual(await service.removeSafetyCheckEvidence(worker, draft.id, base, original.id, 'remove-photo'), draft);
+  await assert.rejects(service.removeSafetyCheckEvidence(worker, draft.id, base, 'another-photo', 'remove-photo'),
+    { code: 'SAFETY_CHECK_REQUEST_CONFLICT' });
+  await assert.rejects(service.saveSafetyCheckAnswers(worker, draft.id, base, draft.answers, 'remove-photo'),
+    { code: 'SAFETY_CHECK_REQUEST_CONFLICT' });
+  await assert.rejects(service.removeSafetyCheckEvidence(worker, draft.id, base, original.id, 'stale-remove'),
+    { code: 'SAFETY_CHECK_REVISION_CONFLICT' });
+  await assert.rejects(service.removeSafetyCheckEvidence(worker, draft.id, draft.revision, original.id, 'missing-photo'),
+    { code: 'SAFETY_CHECK_EVIDENCE_NOT_FOUND' });
+  assert.ok(service.safetyCheckCompletion(draft).missing.some(item => item.kind === 'evidence' && item.key === original.fieldKey));
+  await assert.rejects(h.signDraft(draft), { code: 'SAFETY_CHECK_SIGNING_NOT_READY' });
+
+  const replacement = read('../public/tlink-icon-512.png');
+  draft = await service.uploadSafetyCheckEvidence(worker, draft.id, draft.revision, original.fieldKey,
+    new File([replacement], 'corrected.png', { type: 'image/png' }), 'replace-photo');
+  draft = await service.saveSafetyCheckAnswers(worker, draft.id, draft.revision, { ...draft.answers,
+    inspection_date: '2026-10-14', [outcome]: kind === 'gas' ? 'compliant' : 'no_defects' });
+  assert.ok(service.safetyCheckCompletion(draft).missing.some(item => item.kind === 'policy' && item.key === outcome));
+  await assert.rejects(h.signDraft(draft), { code: 'SAFETY_CHECK_SIGNING_NOT_READY' });
+  draft = await service.saveSafetyCheckAnswers(worker, draft.id, draft.revision, { ...draft.answers, [check]: passed });
+  draft = await h.signDraft(draft);
+  await assert.rejects(service.removeSafetyCheckEvidence(worker, draft.id, draft.revision, draft.evidence[0].id, 'remove-signed'),
+    { code: 'SAFETY_CHECK_SIGNED_SCOPE_LOCKED' });
+  const second = await service.completeSafetyCheckRecord(worker, draft.id, draft.revision);
+  const secondPdf = await service.readSafetyCheckPdf(worker, second.id);
+  draft = await service.reviseSafetyCheck(worker, second.id, second.revision);
+  assert.deepEqual(draft.signatures, []);
+  draft = await service.saveSafetyCheckAnswers(worker, draft.id, draft.revision, { ...draft.answers, inspection_date: '2026-10-15' });
+  draft = await h.signDraft(draft);
+  const third = await service.completeSafetyCheckRecord(worker, draft.id, draft.revision);
+  await service.retrySafetyCheckDelivery(worker, third.id, third.revision);
+
+  const { jobFormIndex } = load('../src/lib/trade-job-form-index.ts');
+  const index = await jobFormIndex({ prepare: h.db.prepare, batch: statements => Promise.all(statements.map(s => s.all())) }, worker, jobId);
+  const versions = [first, second, third];
+  assert.deepEqual(versions.map(record => index.forms.find(item => item.key === 'safety:' + record.id).versionNumber), [1, 2, 3]);
+  assert.equal(h.state(third.id).job.stage, 'completed');
+  assert.equal(h.state(third.id).events.length, 1);
+  assert.equal(h.providerRequests.length, 6);
+  assert.deepEqual((await service.readSafetyCheckPdf(worker, first.id)).bytes, originalPdf.bytes);
+  assert.deepEqual((await service.readSafetyCheckPdf(worker, second.id)).bytes, secondPdf.bytes);
+  for (const [i, record] of versions.entries()) {
+    const messages = h.providerRequests.slice(i * 2, i * 2 + 2).map(request => request.body);
+    assert.deepEqual(messages.map(message => message.to).sort(), [['customer@example.test'], ['office@example.test']]);
+    const token = await customerToken(h, record);
+    const report = await reportBackend.safetyCustomerReport(token);
+    assert.equal(report.inspectionDate, ['2026-10-13', '2026-10-14', '2026-10-15'][i]);
+    assert.equal(report.outcome.attention, i ? 'normal' : 'urgent');
+    if (i) {
+      assert.equal(record.amendment.assessmentDate, '2026-10-13');
+      await assert.rejects(reportBackend.safetyCustomerReportFile(token, 'evidence', original.id), { status: 404 });
+    }
+    const evidence = record.evidence.find(item => item.fieldKey === original.fieldKey);
+    const expected = i ? replacement : photo;
+    const pdf = await reportBackend.safetyCustomerReportFile(token, 'pdf');
+    for (const message of messages) {
+      assert.ok(message.html.includes('/reports/safety/' + encodeURIComponent(token)));
+      assert.equal(message.attachments.length, record.evidence.length + 1);
+      assert.equal(message.attachments[0].content, Buffer.from(pdf.bytes).toString('base64'));
+      assert.equal(message.attachments.find(item => item.filename === evidence.fileName).content, expected.toString('base64'));
+    }
+    assert.deepEqual((await reportBackend.safetyCustomerReportFile(token, 'evidence', evidence.id)).bytes, new Uint8Array(expected));
+    if (kind === 'gas') {
+      const otherAppliance = first.evidence.find(item => item.fieldKey === 'gas.appliance.identifying_photo[1]');
+      const inherited = await reportBackend.safetyCustomerReportFile(token, 'evidence', otherAppliance.id);
+      assert.deepEqual(inherited.bytes, new Uint8Array(photo));
+    }
+  }
+});
+
 test('corrections on a finished job require fresh consent, keep the assessment date and leave the original PDF untouched', async t => {
   const h = fixture(t), service = h.service, signed = await h.signed('gas');
   const original = await service.completeSafetyCheckRecord(worker, signed.id, signed.revision);
@@ -400,10 +495,7 @@ test('corrections on a finished job require fresh consent, keep the assessment d
   assert.equal('answers' in latest,false);
   await assert.rejects(service.completeSafetyCheckRecord(worker, draft.id, draft.revision), /required/);
   draft = await service.saveSafetyCheckAnswers(worker, draft.id, draft.revision, {...draft.answers, property_address:'Corrected synthetic address'});
-  for (const declaration of draft.form.declarations) draft = await service.signSafetyCheckDeclaration(worker, draft.id, draft.revision, {
-    declarationKey: declaration.key, signerName: worker.displayName, strokes: ink, accepted: true,
-    scopeSha256: activity.activitySigningScope(draft, declaration.phase),
-  });
+  draft = await h.signDraft(draft);
   const revised = await service.completeSafetyCheckRecord(worker, draft.id, draft.revision);
   const revisedPdf = await service.readSafetyCheckPdf(worker, revised.id);
   if (process.env.SAFETY_REVISION_PDF_QA_PATH) fs.writeFileSync(process.env.SAFETY_REVISION_PDF_QA_PATH, revisedPdf.bytes);

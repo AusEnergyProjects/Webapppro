@@ -5,7 +5,7 @@ import { AppState, StyleSheet, Text, View } from 'react-native';
 import { colours, spacing } from '@/lib/theme';
 import { FieldButton } from './field-button';
 
-type Check = { id: string; workOrderId: string; kind: SafetyCheckKind; recordNumber: string; status: 'draft' | 'complete' };
+type Check = { id: string; workOrderId: string; kind: SafetyCheckKind; recordNumber: string; versionNumber?: number; amendment?: { number: number }; status: 'draft' | 'complete' };
 type Result = { records: Check[]; canManage: boolean };
 export type FieldSafetyCheckState = { workOrderId: string; state: 'loading' | 'attached' | 'empty' | 'unavailable' };
 const endpoint = '/api/trade-safety-checks';
@@ -34,7 +34,7 @@ export function FieldSafetyCheckPicker({ workOrderId, online, onChanged, onOpen,
         if (!item.key.startsWith('safety:') || item.removed || item.status === 'Previous report') return [];
         const kind = kinds.find(kind => kind === item.safetyKind);
         if (!kind) throw new Error('Unknown safety check type.');
-        return [{ id:item.key.slice(7), workOrderId:index.workOrderId, kind, recordNumber:item.source,
+        return [{ id:item.key.slice(7), workOrderId:index.workOrderId, kind, recordNumber:item.source, versionNumber:item.versionNumber ?? item.amendmentNumber + 1,
           status:item.status === 'Complete' ? 'complete' : 'draft' }];
       })} : await apiRequest<Result>(`${endpoint}?workOrderId=${encodeURIComponent(workOrderId)}`, { signal });
       if (signal.aborted) return;
@@ -81,8 +81,8 @@ export function FieldSafetyCheckPicker({ workOrderId, online, onChanged, onOpen,
     {mode !== "attached" && <Text style={styles.title}>Official safety checks</Text>}
     {mode === 'library' ? <Text style={styles.help}>For the two-yearly electrical check, choose inspection and testing.</Text> : null}
     {loading ? <Text style={styles.help}>Loading this job&apos;s safety checks...</Text> : null}
-    {visible.map(record => mode === "attached" ? <FieldButton key={record.id} variant="secondary" disabled={!online || Boolean(busy)} onPress={() => onOpen(record.id)}>{`${title(record.kind)} · ${record.status === "complete" ? "Complete" : "Draft"}\n${record.recordNumber}`}</FieldButton> : <View key={record.id} style={styles.section}>
-      <Text style={styles.title}>{title(record.kind)}</Text><Text style={styles.help}>{record.recordNumber} · {record.status === 'complete' ? 'Completed safety check PDF' : 'Saved draft'}</Text>
+    {visible.map(record => mode === "attached" ? <FieldButton key={record.id} variant="secondary" disabled={!online || Boolean(busy)} onPress={() => onOpen(record.id)}>{`${title(record.kind)} · ${record.status === "complete" ? "Complete" : "Draft"}\nV${record.versionNumber ?? 1} · ${record.recordNumber}`}</FieldButton> : <View key={record.id} style={styles.section}>
+      <Text style={styles.title}>{title(record.kind)}</Text><Text style={styles.help}>V{(record.amendment?.number ?? 0) + 1} · {record.recordNumber} · {record.status === 'complete' ? 'Completed safety check PDF' : 'Saved draft'}</Text>
       <FieldButton variant="secondary" disabled={!online || Boolean(busy)} onPress={() => onOpen(record.id)}>{`${record.status === 'complete' ? 'View completed' : 'Open'} ${title(record.kind)}`}</FieldButton>
     </View>)}
     {mode === 'library' && !loading && canManage ? kinds.map(kind => <FieldButton key={kind} disabled={!online || Boolean(busy)} onPress={() => void add(kind)}>{busy === kind ? `Adding ${title(kind)}...` : `Add ${records.some(record => record.kind === kind) ? 'another ' : ''}${title(kind)} to this job`}</FieldButton>) : null}

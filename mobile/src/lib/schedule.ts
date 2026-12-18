@@ -41,6 +41,12 @@ export function isVisibleScheduleJob(job: ScheduledJob): boolean {
   return job.stage !== 'cancelled' && job.lifecycleStatus !== 'cancelled';
 }
 
+export function completedJobs<T extends ScheduledJob & { completedAt: string; updatedAt: string }>(jobs: readonly T[]) {
+  return jobs.filter(job => isVisibleScheduleJob(job) && (job.stage === 'completed'
+    || job.lifecycleStatus === 'completed' || job.lifecycleStatus === 'audited'))
+    .sort((a, b) => (b.completedAt || b.updatedAt).localeCompare(a.completedAt || a.updatedAt));
+}
+
 type AgendaJob = Pick<FieldJob, 'stage' | 'lifecycleStatus' | 'appointmentStatus' | 'scheduledStart'
   | 'appointmentStartsAt' | 'appointmentEndsAt' | 'scheduledEnd' | 'tasks'>;
 
