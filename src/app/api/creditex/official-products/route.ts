@@ -56,6 +56,7 @@ import {
   hasDueCreditexProductRegistryRefreshRequest,
   hasQueuedCreditexProductRegistryRefreshRequest,
   maintainNextCreditexProductRegistry,
+  seedDueCreditexProductRegistryRefreshRequests,
   withCreditexProductRegistryFleetLease,
 } from
   "@/lib/creditex-product-registry-maintenance";
@@ -205,20 +206,28 @@ export async function GET(request: Request) {
       const importWaitSeconds = CREDITEX_COMPLETE_REGISTER_TIMEOUT_MS / 1000;
       const waitForImport = waitPreference !== null && Number(waitPreference[1]) >= importWaitSeconds
         && creditexRequiresCompleteRegisterImport(continuationRegistryCode);
-      if (waitForImport && await hasDueCreditexProductRegistryRefreshRequest(database, requestedRegistryCodes)) {
-        await maintainNextCreditexProductRegistry({
-          database,
-          preferredRegistryCode: continuationRegistryCode,
-          queuedOnly: true,
-          returnScheduledFailures: true,
-          scheduledOperationTimeoutMs: CREDITEX_COMPLETE_REGISTER_TIMEOUT_MS,
-          targets: creditexAutomaticProductRegistryMaintenanceTargets({
-            artifactStore: (env as unknown as {
-              EVIDENCE?: CreditexOfficialProductArtifactStore & CreditexSresArtifactStore;
-            }).EVIDENCE,
-            environment: runtimeEnvironment,
-          }),
-        });
+      if (waitForImport) {
+        const targets = creditexAutomaticProductRegistryMaintenanceTargets({
+          artifactStore: (env as unknown as {
+            EVIDENCE?: CreditexOfficialProductArtifactStore & CreditexSresArtifactStore;
+          }).EVIDENCE,
+          environment: runtimeEnvironment,
+        }).filter(target => target.registryCode === continuationRegistryCode);
+        // The daily check can arrive before cron, or while the site is idle.
+        if (continuationRegistryCode === "gems-products"
+          && !await hasQueuedCreditexProductRegistryRefreshRequest(database, requestedRegistryCodes)) {
+          await seedDueCreditexProductRegistryRefreshRequests({ database, targets });
+        }
+        if (await hasDueCreditexProductRegistryRefreshRequest(database, requestedRegistryCodes)) {
+          await maintainNextCreditexProductRegistry({
+            database,
+            preferredRegistryCode: continuationRegistryCode,
+            queuedOnly: true,
+            returnScheduledFailures: true,
+            scheduledOperationTimeoutMs: CREDITEX_COMPLETE_REGISTER_TIMEOUT_MS,
+            targets,
+          });
+        }
       }
       const [refreshQueued, continuationDue] = await Promise.all([
         hasQueuedCreditexProductRegistryRefreshRequest(

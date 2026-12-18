@@ -5,6 +5,7 @@ import { ActivityIndicator, Linking, Modal, Pressable, ScrollView, Text, TextInp
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { FieldButton } from '@/components/field-button';
+import { GemsProductsButton } from '@/components/gems-products';
 import { Screen } from '@/components/screen';
 import { CreditexSignIn } from '@/components/creditex-sign-in';
 import { CreditexConnect, CreditexTasks } from '@/components/creditex-team';
@@ -83,7 +84,7 @@ export function WebWorkspaceButton({ label = 'Open web workspace' }: { label?: s
 }
 function Home({ api, access, onNavigate }: { api: CreditexApi; access: CreditexAppAccess; onNavigate: (target: Target) => void }) {
   const remote = useCreditexRemote<{ dashboard: Dashboard }>(api, '/api/creditex/job-audit?view=dashboard', access.capabilities.jobs);
-  return <Screen><Text style={styles.title}>Home dashboard</Text><Text style={styles.body}>Your compliance work, ready to move.</Text>{access.capabilities.jobs ? <>{remote.error ? <Text style={styles.error}>{remote.error}</Text> : null}<View style={styles.row}>{([{ key: 'awaitingAudit', label: 'Awaiting audit' }, { key: 'correctionsRequired', label: 'Corrections required' }, { key: 'auditCompleted', label: 'Audits completed' }, { key: 'readyForSubmission', label: 'Ready for submission' }] as const).map(metric => <Pressable key={metric.key} accessibilityRole="button" onPress={() => onNavigate({ tab: 'jobs' })} style={styles.metric}><Text style={styles.label}>{metric.label}</Text><Text style={styles.metricNumber}>{remote.data?.dashboard[metric.key] ?? '…'}</Text></Pressable>)}</View><Text style={styles.body}>Counts are per job activity.</Text><FieldButton variant="quiet" onPress={remote.refresh}>Refresh workload</FieldButton></> : null}
+  return <Screen><View style={styles.row}><Text style={[styles.title, styles.grow]}>Home</Text><GemsProductsButton /></View>{access.capabilities.jobs ? <>{remote.error ? <Text style={styles.error}>{remote.error}</Text> : null}<View style={styles.row}>{([{ key: 'awaitingAudit', label: 'Awaiting audit' }, { key: 'correctionsRequired', label: 'Corrections required' }, { key: 'auditCompleted', label: 'Audits completed' }, { key: 'readyForSubmission', label: 'Ready for submission' }] as const).map(metric => <Pressable key={metric.key} accessibilityRole="button" onPress={() => onNavigate({ tab: 'jobs' })} style={styles.metric}><Text style={styles.label}>{metric.label}</Text><Text style={styles.metricNumber}>{remote.data?.dashboard[metric.key] ?? '…'}</Text></Pressable>)}</View><Text style={styles.body}>Counts are per job activity.</Text><FieldButton variant="quiet" onPress={remote.refresh}>Refresh workload</FieldButton></> : null}
     {access.capabilities.messages ? <FieldButton onPress={() => onNavigate({ tab: 'connect' })}>Connect with your team</FieldButton> : null}{access.capabilities.tasks ? <FieldButton variant="secondary" onPress={() => onNavigate({ tab: 'tasks' })}>My tasks</FieldButton> : null}<View style={styles.card}><Text style={styles.heading}>Full workspace tools</Text><Text style={styles.body}>Use the calculator, customer and job map, full audit desk and settings in your web workspace. Sign in there with {access.member.email}.</Text><WebWorkspaceButton/></View>
   </Screen>;
 }

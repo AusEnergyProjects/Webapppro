@@ -21,6 +21,8 @@ import {
   type CreditexLocalProgramDefinition,
 } from "@/lib/creditex-local-program-catalogue";
 import {
+  CREDITEX_COMPLETE_REGISTER_TIMEOUT_MS,
+  GEMS_CONTINUATION_TIMEOUT_MS,
   officialProductKindLabel,
   officialProductKindsForLocalActivity,
   type CreditexOfficialProductKind,
@@ -922,8 +924,15 @@ export function CreditexAllProgramCalculator({
               registryCode,
               result: await api(
                 `/api/creditex/official-products?continueRegistry=${encodeURIComponent(registryCode)}`,
-                { signal: controller?.signal },
-                { requestTimeoutMs: registryStatusPoll.requestTimeoutMs },
+                {
+                  signal: controller?.signal,
+                  headers: registryCode === "gems-products"
+                    ? { Prefer: `wait=${CREDITEX_COMPLETE_REGISTER_TIMEOUT_MS / 1000}` }
+                    : undefined,
+                },
+                { requestTimeoutMs: registryCode === "gems-products"
+                  ? GEMS_CONTINUATION_TIMEOUT_MS
+                  : registryStatusPoll.requestTimeoutMs },
               ),
             }),
           )),

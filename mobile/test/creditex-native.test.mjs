@@ -76,11 +76,19 @@ function uiHarness(path, remote) {
     '@/components/field-button': { FieldButton: 'FieldButton' }, '@/components/field-select': { FieldSelect: 'FieldSelect' }, '@/components/field-date-picker': { FieldDatePicker: 'FieldDatePicker' }, '@/components/screen': { Screen: 'Screen' },
     '@/components/creditex-styles': { creditexStyles: {} }, '@/components/creditex-remote': { useCreditexRemote: (_api, path) => ({ data: remote(path), loading: false, error: '', refresh: () => {} }) }, '@/lib/theme': { colours: {} },
     '@expo/vector-icons/MaterialCommunityIcons': { default: 'Icon' }, 'firebase/auth': {}, 'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' }, 'expo-status-bar': { StatusBar: 'StatusBar' },
+    '@/components/gems-products': { GemsProductsButton: 'GemsProductsButton' },
     '@/components/creditex-sign-in': { CreditexSignIn: 'CreditexSignIn' }, '@/components/creditex-team': { CreditexConnect: 'CreditexConnect', CreditexTasks: 'CreditexTasks' }, '@/lib/creditex-api': {}, '@/lib/auth': {}, '@/lib/config': { API_BASE_URL: 'https://tlink.test' }, '@/providers/native-workspace-provider': {},
   };
   const exports = module(path, deps); return { ...exports, render: (component, props) => { cursor = 0; return component(props); } };
 }
 const access = { member: { id: 'me', uid: 'uid', name: 'Alex', email: 'alex@example.test', organisationName: 'Creditex' }, capabilities: { jobs: true, messages: true, sendMessages: true, tasks: true, createTasks: true, assignTasks: true, editTasks: true, completeTasks: true } };
+test('Creditex Home offers the public product search without requiring job access', () => {
+  const h = uiHarness('../src/components/creditex-native-app.tsx', () => null);
+  const tree = h.render(h.CreditexWorkspace, { access: { ...access, capabilities: {} } });
+  const home = nodes(tree, node => node.type?.name === 'Home')[0];
+  const dashboard = h.render(home.type, home.props);
+  assert.equal(nodes(dashboard, node => node.type === 'GemsProductsButton').length, 1);
+});
 test('native bell is a popover above the current tab and message notification opens that teammate', async () => {
   const calls = [], api = async (...args) => { calls.push(args); return { ok: true }; };
   const h = uiHarness('../src/components/creditex-native-app.tsx', () => ({ items: [{ id: 'notice', title: 'New team message', detail: 'Alex', createdAt: '2026-10-02T00:00:00Z', read: false, target: { kind: 'message', peerId: 'peer' } }], unreadCount: 1, totalPages: 1 }));

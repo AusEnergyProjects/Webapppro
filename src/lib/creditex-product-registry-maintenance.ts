@@ -1,4 +1,6 @@
+import { australianRegulatorDate, australianRegulatorHour } from "./creditex-australian-regulator-date.ts";
 import {
+  CREDITEX_COMPLETE_REGISTER_TIMEOUT_MS,
   CREDITEX_OFFICIAL_PRODUCT_BACKGROUND_TIMEOUT_REASON,
   CREDITEX_PRODUCT_REGISTRY_FLEET_LEASE_CODE,
   CreditexOfficialProductError,
@@ -33,9 +35,7 @@ export const CREDITEX_PRODUCT_REGISTRY_FLEET_HEARTBEAT_MS = 30 * 1000;
 export const CREDITEX_PRODUCT_REGISTRY_BACKGROUND_DRAIN_MS = 22_000;
 export const CREDITEX_PRODUCT_REGISTRY_BACKGROUND_DRAIN_MAX_STEPS = 64;
 export const CREDITEX_PRODUCT_REGISTRY_BACKGROUND_SOURCE_TIMEOUT_MS = 18_000;
-// Cron and a waiting client can keep the invocation alive during source I/O.
-// A changed GEMS register then stages one verified file per invocation.
-export const CREDITEX_COMPLETE_REGISTER_TIMEOUT_MS = 120_000;
+export { CREDITEX_COMPLETE_REGISTER_TIMEOUT_MS };
 export function creditexRequiresCompleteRegisterImport(registryCode: string) {
   return registryCode === "gems-products" || registryCode === "cer_sres_swh";
 }
@@ -236,6 +236,14 @@ export function creditexProductRegistryRefreshDue(
   const currentTime = now.getTime();
   if (!Number.isFinite(checkedAt) || !Number.isFinite(currentTime)) return true;
   if (checkedAt > currentTime) return true;
+  if (status.registryCode === "gems-products") {
+    // Anchor to the Sydney morning even after a late import or a clock change.
+    const lastCheck = new Date(checkedAt);
+    return australianRegulatorHour(now) >= 7 && (
+      australianRegulatorDate(lastCheck) !== australianRegulatorDate(now)
+      || australianRegulatorHour(lastCheck) < 7
+    );
+  }
   return currentTime - checkedAt >= CREDITEX_PRODUCT_REGISTRY_PROACTIVE_REFRESH_MS;
 }
 
@@ -868,6 +876,15 @@ export async function drainCreditexProductRegistryMaintenance({
       targets,
     });
   }
+  // An HTTP background task expires before GEMS can download or stage a file.
+  // Leave its durable request for cron or an explicitly waiting client.
+  const runnableTargets = scheduled ? targets : targets.filter(
+    target => target.registryCode !== "gems-products",
+  );
+  if (!scheduled && (preferredRegistryCode === "gems-products"
+    || (targets.length > 0 && runnableTargets.length === 0))) {
+    return { outcome: "no_targets" as const, continuationRequired: false, continuationDelayMs: 0, steps: 0 };
+  }
   let nextPreferredRegistryCode = preferredRegistryCode;
   while (steps < stepLimit) {
     const elapsedMs = now().getTime() - startedAt;
@@ -899,7 +916,7 @@ export async function drainCreditexProductRegistryMaintenance({
       scheduledOperationTimeoutMs: scheduled
         ? CREDITEX_COMPLETE_REGISTER_TIMEOUT_MS
         : Math.min(operationBudgetMs, remainingMs),
-      targets,
+      targets: runnableTargets,
     });
     steps += 1;
     if (lastResult.outcome === "retry_scheduled") {

@@ -2,6 +2,10 @@ export const CREDITEX_OFFICIAL_PRODUCT_REGISTRY_CONTRACT =
   "creditex-official-products/v1" as const;
 export const CREDITEX_OFFICIAL_PRODUCT_REGISTRY_REVIEWED_ON = "2026-08-09";
 
+// A scheduled or foreground import handles one verified file per step.
+export const CREDITEX_COMPLETE_REGISTER_TIMEOUT_MS = 120_000;
+export const GEMS_CONTINUATION_TIMEOUT_MS = CREDITEX_COMPLETE_REGISTER_TIMEOUT_MS + 15_000;
+
 export const CREDITEX_OFFICIAL_PRODUCT_KINDS = [
   "pv_module",
   "inverter",

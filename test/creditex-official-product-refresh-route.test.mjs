@@ -74,6 +74,11 @@ function fixture({ reviewer, status = "stale", failed = true, queued = true, due
       creditexRequiresCompleteRegisterImport,
       withCreditexProductRegistryFleetLease: async (_, fn) => fn({ leaseId: "test-only" }),
       creditexAutomaticProductRegistryMaintenanceTargets: () => targets,
+      seedDueCreditexProductRegistryRefreshRequests: async options => {
+        assert.deepEqual(options, { database, targets });
+        calls.push("seed");
+        if (status === "stale") { queued = true; due = true; }
+      },
       maintainNextCreditexProductRegistry: async (options) => {
         assert.deepEqual(options, { database, preferredRegistryCode: continuationCode, queuedOnly: true,
           returnScheduledFailures: true, scheduledOperationTimeoutMs: 120_000, targets });
@@ -186,7 +191,7 @@ test("ordinary picker continuation polls stay asynchronous and only dispatch due
 test("waiting for an exact whole-register import returns current queue state without a second dispatch", async () => {
   for (const continuationCode of ["gems-products", "cer_sres_swh"]) {
     for (const [queued, due, finishDuringWait] of [[true, true, true], [true, true, false], [true, false, false], [false, false, false]]) {
-      const h = fixture({ continuationCode, queued, due, finishDuringWait });
+      const h = fixture({ continuationCode, queued, due, finishDuringWait, status: "current", failed: false });
       const response = await h.continueRefresh("wait=120");
       const stillDue = due && !finishDuringWait;
       assert.equal(response.status, stillDue ? 202 : 200);
@@ -194,7 +199,9 @@ test("waiting for an exact whole-register import returns current queue state wit
       assert.equal(response.headers.get("Retry-After"), stillDue ? "3" : null);
       assert.equal(response.headers.get(dispatchHeader), null);
       assert.deepEqual(await response.json(), { ok: true, refreshQueued: queued && !finishDuringWait, continuationDue: stillDue });
-      assert.deepEqual(h.calls, due && queued ? ["due", "maintain", "queued", "due"] : ["due", "queued", "due"]);
+      const expected = due && queued ? ["due", "maintain", "queued", "due"] : ["due", "queued", "due"];
+      if (continuationCode === "gems-products") expected.unshift("queued", ...queued ? [] : ["seed"]);
+      assert.deepEqual(h.calls, expected);
     }
   }
 });
@@ -207,6 +214,13 @@ test("stale picker searches dispatch a due durable retry during failed-attempt b
   assert.equal(response.headers.get(dispatchHeader), registryCode);
   assert.deepEqual(await response.json(), { ok: true, ...h.result });
   assert.deepEqual(h.calls, ["due"]);
+});
+
+test("a waiting GEMS check can start due work without traffic or a health request", async () => {
+  const h = fixture({ continuationCode: "gems-products", queued: false, due: false, failed: false });
+  const response = await h.continueRefresh("wait=120");
+  assert.equal(response.status, 202);
+  assert.deepEqual(h.calls, ["queued", "seed", "due", "maintain", "queued", "due"]);
 });
 
 test("future retries remain deferred without repeated enqueue writes", async () => {

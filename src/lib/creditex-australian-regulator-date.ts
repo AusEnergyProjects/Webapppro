@@ -38,6 +38,11 @@ export function australianRegulatorDate(value: Date | string) {
   return `${year}-${month}-${day}`;
 }
 
+export function australianRegulatorHour(instant: Date) {
+  return Number(regulatorClockFormatter.formatToParts(instant)
+    .find(part => part.type === "hour")?.value);
+}
+
 export function matchesAustralianRegulatorClock(
   value: Date | string | number,
   hour: number,

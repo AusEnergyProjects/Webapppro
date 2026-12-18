@@ -57,6 +57,7 @@ const CreditexCustomerDirectory = dynamic(() => import("./CreditexCustomerDirect
 import { CreditexNotifications } from './CreditexNotifications';
 import { hasCreditexPermission, type CreditexPermission } from '@/lib/creditex-permissions';
 import { CreditexGemsCountReview } from './CreditexGemsCountReview';
+import { GEMS_CONTINUATION_TIMEOUT_MS } from "@/lib/creditex-official-product-registry";
 import { GEMS_REVIEW_ENDPOINT, GEMS_REVIEW_TIMEOUT_MS } from "@/lib/creditex-gems-count-review";
 import type { CreditexNotificationTarget } from '@/lib/creditex-notifications';
 const CreditexCustomerMap = dynamic(() => import('./CreditexCustomerMap').then(module => module.CreditexCustomerMap), { loading: () => <p role="status">Loading map...</p> });
@@ -432,7 +433,9 @@ export function CreditexCompliancePortal() {
     const activeUid = activeUser.uid;
     const requestTimeoutMs = Math.min(
       Math.max(options.requestTimeoutMs ?? 20_000, 1_000),
-      path === GEMS_REVIEW_ENDPOINT && init.method === "POST" ? GEMS_REVIEW_TIMEOUT_MS : 120_000,
+      path === GEMS_REVIEW_ENDPOINT && init.method === "POST" ? GEMS_REVIEW_TIMEOUT_MS
+        : path === `${GEMS_REVIEW_ENDPOINT}?continueRegistry=gems-products` ? GEMS_CONTINUATION_TIMEOUT_MS
+        : 120_000,
     );
     const headers = new Headers(init.headers);
     if (

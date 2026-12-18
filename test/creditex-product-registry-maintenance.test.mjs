@@ -259,6 +259,23 @@ test("official product maintenance becomes due at 24 hours but not before", () =
   );
 });
 
+test("GEMS runs from 7 am Sydney even after a late check, in daylight and standard time", () => {
+  const due = (lastCheckedAt, instant) => creditexProductRegistryRefreshDue(
+    registryStatus({ registryCode: "gems-products", lastCheckedAt }), new Date(instant),
+  );
+  for (const [previous, seven] of [
+    ["2026-12-18T00:34:20.432Z", "2026-12-18T20:00:00Z"],
+    ["2027-04-02T20:00:00Z", "2027-04-03T21:00:00Z"],
+    ["2027-10-01T21:00:00Z", "2027-10-02T20:00:00Z"],
+  ]) {
+    const at = Date.parse(seven);
+    assert.equal(due(previous, at - 1), false);
+    assert.equal(due(previous, at), true);
+    assert.equal(due(new Date(at - 1).toISOString(), at), true);
+    assert.equal(due(seven, at + 60_000), false);
+  }
+});
+
 test("queued status remains true while a deferred retry is not due", async () => {
   const database = fleetDatabase();
   const registryCode = "veu-approved-products";
@@ -489,8 +506,8 @@ test("a fresh fleet root seeds stale GEMS and NSW work then advances only the ol
       },
     },
   ];
-  const result = await drainCreditexProductRegistryMaintenance({
-    database,
+  const run = (database, scheduled) => drainCreditexProductRegistryMaintenance({
+    database, scheduled,
     now: () => NOW,
     seedRefreshes: seedWithoutSchema,
     targets,
@@ -499,12 +516,19 @@ test("a fresh fleet root seeds stale GEMS and NSW work then advances only the ol
       withFleetLease: realFleetLease,
     }),
   });
+  const result = await run(database, true);
   assert.deepEqual(refreshed, ["gems-products"]);
   assert.equal(result.outcome, "refreshed");
   assert.equal(result.steps, 1);
   assert.equal(database.state.refreshRequests.has("gems-products"), false);
   assert.equal(database.state.refreshRequests.has("nsw-tessa-products"), true);
   assert.equal(database.state.refreshRequests.has("veu-approved-products"), false);
+
+  const background = fleetDatabase();
+  await run(background, false);
+  assert.deepEqual(refreshed, ["gems-products", "nsw-tessa-products"]);
+  assert.equal(background.state.refreshRequests.get("gems-products").attemptCount, 0);
+  assert.equal(background.state.refreshRequests.has("nsw-tessa-products"), false);
 });
 
 test("a healthy current registry is not seeded or refreshed", async () => {
@@ -1135,7 +1159,7 @@ test("whole-register cron has time to finish while picker and streaming operatio
   });
   for (const [registryCode, scheduled, expected] of [
     ["gems-products", true, 120_000], ["cer_sres_swh", true, 120_000],
-    ["gems-products", false, 18_000], ["veu-approved-products", true, 18_000],
+    ["gems-products", false, null], ["veu-approved-products", true, 18_000],
   ]) {
     const database = fleetDatabase();
     await enqueueCreditexProductRegistryRefresh(database, registryCode, NOW, { ensureSchema: withoutSchemaInstall });
@@ -1145,8 +1169,14 @@ test("whole-register cron has time to finish while picker and streaming operatio
       targets: [{ registryCode, loadStatus: async () => registryStatus({ registryCode, status: "stale" }),
         refresh: async () => ({ changed: true }) }],
     });
-    assert.equal(result.outcome, "refreshed");
-    assert.equal(scheduledDelays.at(-1), expected);
+    if (expected === null) {
+      assert.equal(result.outcome, "no_targets");
+      assert.equal(result.steps, 0);
+      assert.equal(database.state.refreshRequests.get(registryCode).attemptCount, 0);
+    } else {
+      assert.equal(result.outcome, "refreshed");
+      assert.equal(scheduledDelays.at(-1), expected);
+    }
   }
 });
 
@@ -1226,7 +1256,7 @@ function automaticGemsFixture(t) {
   return {
     db,
     database,
-    run: () => drainCreditexProductRegistryMaintenance({ database, targets, scheduled: true }),
+    run: (scheduled = true) => drainCreditexProductRegistryMaintenance({ database, targets, scheduled }),
     status: () => targets[0].loadStatus(database, new Date()),
   };
 }
@@ -1318,6 +1348,9 @@ test("minute cron imports all 11 GEMS files, recovers an outage and holds decrea
     return current.snapshotId;
   };
   assert.equal((await status()).status, "unavailable");
+  assert.equal((await run(false)).steps, 0);
+  assert.equal((await status()).refreshProgress.phase, "queued");
+  assert.equal(requests.length, 0);
   const firstId = await importFiles(null, totals);
   await run();
   assert.equal(requests.length, 11, "fresh files are not polled on each tick");
