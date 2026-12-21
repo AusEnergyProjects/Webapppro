@@ -87,13 +87,14 @@ test("post-PIN access verification cannot stall before the secure API", () => {
   const syncNow = provider.slice(provider.indexOf('const syncNow = useCallback'), provider.indexOf('const activateBusiness = useCallback'));
   const networkCheck = syncNow.indexOf('await networkAvailable()');
   const verifyAccess = syncNow.indexOf('await verifyFieldAccess(principal.localOwnerKey)');
-  const approveAccess = syncNow.indexOf('setAccess(approvedAccess)', verifyAccess);
   const prepareCache = syncNow.indexOf('await prepareLocalDataOwner(localOwnerKey)', verifyAccess);
-  const syncWork = syncNow.indexOf('await runSync(verified.modes)', verifyAccess);
+  const approveAccess = syncNow.indexOf('setAccess(approvedAccess)');
+  const syncWork = syncNow.indexOf('await runSync(verified.modes)');
   assert.ok(networkCheck >= 0 && verifyAccess > networkCheck, 'The bounded network check precedes secure access verification');
-  assert.ok(approveAccess > verifyAccess && prepareCache > approveAccess && syncWork > prepareCache,
-    'Authoritative access must succeed before approving access, preparing the selected cache and syncing');
-  const accessGate = syncNow.slice(verifyAccess, approveAccess);
+  assert.ok(prepareCache > verifyAccess && approveAccess > prepareCache && syncWork > approveAccess,
+    'Verify access and prepare the selected cache before mounting field screens, then sync');
+  const accessGate = syncNow.slice(verifyAccess, prepareCache);
+  assert.match(syncNow.slice(prepareCache, approveAccess), /if \(generation !== authGeneration\.current \|\| switching\.current\) return;/);
   assert.match(accessGate, /generation !== authGeneration\.current \|\| switching\.current/);
   assert.match(accessGate, /verified\.ownerUid !== principal\.ownerId/);
   assert.match(accessGate, /updateFieldPrincipalDisplayName\(verified\.displayName, localOwnerKey,\s*\(\) => generation === authGeneration\.current && !switching\.current\)/);
