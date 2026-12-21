@@ -220,6 +220,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return;
     }
     setSync((value) => ({ ...value, running: true, online: true, message: 'Syncing secure field work...' }));
+    let storageReady = false;
     try {
       const verified = await verifyFieldAccess(principal.localOwnerKey);
       if (generation !== authGeneration.current || switching.current) return;
@@ -242,13 +243,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (generation !== authGeneration.current || switching.current) return;
         setUser(updated);
       }
-      setAccess(approvedAccess);
+      // Approval mounts screens and notification handlers that immediately use SQLite.
       await prepareLocalDataOwner(localOwnerKey);
+      if (generation !== authGeneration.current || switching.current) return;
+      storageReady = true;
+      setAccess(approvedAccess);
       const result = await runSync(verified.modes);
       if (generation !== authGeneration.current || switching.current) return;
       setSync((value) => ({ ...value, ...result, running: false, online: true }));
-      setJobs(await listJobs());
-      setAccess(approvedAccess);
+      const refreshed = await listJobs();
+      if (generation !== authGeneration.current || switching.current) return;
+      setJobs(refreshed);
     } catch (error) {
       if (generation !== authGeneration.current || switching.current) return;
       if (error instanceof ApiError && error.code.startsWith('BUSINESS_')) {
@@ -264,14 +269,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       if (await handleAccessError(error)) return;
       const message = error instanceof Error ? error.message : 'Sync paused. Saved work remains on this device.';
-      const counts = await queueCounts().catch(() => ({ actions: 0, uploads: 0, conflicts: 0 }));
+      // Reading counts would create a database while the next sign-in is trying to purge it.
+      const counts = storageReady ? await queueCounts().catch(() => null) : null;
+      if (generation !== authGeneration.current || switching.current) return;
       setSync((value) => ({
         ...value,
         running: false,
         online: true,
-        queuedActions: counts.actions,
-        queuedUploads: counts.uploads,
-        conflicts: counts.conflicts,
+        queuedActions: counts ? counts.actions : value.queuedActions,
+        queuedUploads: counts ? counts.uploads : value.queuedUploads,
+        conflicts: counts ? counts.conflicts : value.conflicts,
         message,
       }));
       setAccess((value) => value.status === 'approved' ? value : networkVerificationRequired);

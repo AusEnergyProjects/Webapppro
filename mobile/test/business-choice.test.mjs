@@ -153,13 +153,16 @@ test('saved-work callback captures the original business and refuses the replace
   await assert.rejects(callback(), /Choose your business/);
 });
 
-function prepareHarness(counts) {
+function prepareHarness(counts, onPurge = async () => {}) {
   const source = ts.createSourceFile('database.ts', read('../src/lib/database.ts'), ts.ScriptTarget.Latest, true);
-  const fn = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'prepareLocalDataOwner');
+  const setup = source.statements.filter(node =>
+    (ts.isFunctionDeclaration(node) && ['prepareLocalDataOwner', 'prepareOwnerStorage'].includes(node.name?.text)) ||
+    (ts.isVariableStatement(node) && node.declarationList.declarations.some(decl => decl.name.getText(source) === 'preparingOwner'))
+  ).map(node => node.getText(source)).join('\n');
   const state = { owner: 'firebase:alex:business-a:member-1', purged: false };
   const secure = { getItemAsync: async () => state.owner, setItemAsync: async (_key, value) => { state.owner = value; }, WHEN_UNLOCKED_THIS_DEVICE_ONLY: '' };
   const prepare = new Function('SecureStore', 'DATABASE_OWNER_KEY', 'queueCounts', 'purgeLocalData', 'exports',
-    `${compile(fn.getText(source))}; return prepareLocalDataOwner;`)(secure, 'owner', async () => counts, async () => { state.purged = true; }, {});
+    `${compile(setup)}; return prepareLocalDataOwner;`)(secure, 'owner', async () => counts, async () => { state.purged = true; await onPurge(); }, {});
   return { prepare, state };
 }
 
@@ -176,6 +179,35 @@ test('fully synced cache is cleared before the new business owns the device data
   const h = prepareHarness({ actions: 0, uploads: 0, conflicts: 0 });
   await h.prepare('firebase:alex:business-b:member-2');
   assert.equal(h.state.purged, true); assert.equal(h.state.owner, 'firebase:alex:business-b:member-2');
+});
+
+test('overlapping sync and sign-in share one database transition and reject a competing owner', async () => {
+  let purges = 0;
+  const gate = Promise.withResolvers();
+  const h = prepareHarness({ actions: 0, uploads: 0, conflicts: 0 }, async () => { purges++; await gate.promise; });
+  const owner = 'field:business:worker';
+  h.state.owner = '';
+  const first = h.prepare(owner), second = h.prepare(owner);
+  await assert.rejects(h.prepare('field:other:worker'), /account is changing/);
+  assert.equal(h.state.owner, '');
+  gate.resolve();
+  await Promise.all([first, second]);
+  assert.equal(purges, 1);
+  assert.equal(h.state.owner, owner);
+  await h.prepare(owner);
+  assert.equal(purges, 1);
+});
+
+test('a failed local switch releases the guard without claiming the database', async () => {
+  let attempts = 0;
+  const h = prepareHarness({ actions: 0, uploads: 0, conflicts: 0 }, async () => {
+    if (++attempts === 1) throw new Error('storage locked');
+  });
+  h.state.owner = '';
+  await assert.rejects(h.prepare('field:business:worker'), /storage locked/);
+  assert.equal(h.state.owner, '');
+  await h.prepare('field:business:worker');
+  assert.equal(h.state.owner, 'field:business:worker');
 });
 
 function legacyHarness() {
@@ -243,4 +275,74 @@ test('interrupted legacy owner write can resume without duplicating or deleting 
     assert.equal(h.state.owner, next);
     assert.equal(h.db.prepare('SELECT COUNT(*) count FROM settings').get().count, 1);
   } finally { h.db.close(); }
+});
+
+function purgeHarness(deleteFailure, iosFiles) {
+  const source = ts.createSourceFile('database.ts', read('../src/lib/database.ts'), ts.ScriptTarget.Latest, true);
+  const body = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'purgeLocalData').getText(source);
+  const events = [];
+  const deps = {
+    Platform: { OS: iosFiles === undefined ? 'android' : 'ios' },
+    Directory: class {
+      constructor(uri) { assert.equal(uri, 'file:///Documents/SQLite'); }
+      create(options) { assert.equal(options.idempotent, true); }
+      list() {
+        if (iosFiles instanceof Error) throw iosFiles;
+        return iosFiles.map(name => ({ name }));
+      }
+    },
+    DATABASE_NAME: 'aea-field.db', DATABASE_KEY_NAME: 'key', DATABASE_OWNER_KEY: 'owner',
+    SQLite: { defaultDatabaseDirectory: '/Documents/SQLite',
+      deleteDatabaseAsync: async name => { events.push(name); if (deleteFailure) throw deleteFailure; } },
+    SecureStore: { deleteItemAsync: async name => events.push(name) },
+    purgeRentalLocalPhotos: () => {}, purgeEncryptedFiles: () => events.push('files'),
+    purgeFieldWorkPackReferenceDocuments: () => {}, purgeEncryptionKey: async () => events.push('evidence key'),
+  };
+  const api = {};
+  new Function('exports', ...Object.keys(deps),
+    `let databasePromise = null, purgePromise = null, localOwnerEpoch = 0;
+     const localOwnerListeners = new Set(); ${compile(body)}`)(api, ...Object.values(deps));
+  return { events, purge: api.purgeLocalData };
+}
+
+test('first login with no SQLite file completes cleanup before claiming the new owner', async () => {
+  const h = purgeHarness(Object.assign(new Error('missing database'), { code: 'ERR_DATABASE_NOT_FOUND' }));
+  await h.purge();
+  assert.deepEqual(h.events, ['aea-field.db', 'key', 'owner', 'files', 'evidence key']);
+});
+
+test('iOS first login accepts the missing local file but preserves keys for other SQLite delete failures', async () => {
+  const path = '/private/var/mobile/Containers/Data/Application/test/Documents/SQLite/aea-field.db';
+  const failure = reason => Object.assign(new Error("Calling the 'deleteDatabaseAsync' function has failed\n→ Caused by: " + reason),
+    { code: 'E_SQLITE_DELETE_DATABASE' });
+  const h = purgeHarness(failure(`Database ${path} not found`), ['other.db']);
+  await h.purge();
+  assert.deepEqual(h.events, ['key', 'owner', 'files', 'evidence key']);
+  const locked = new Error('Protected directory is locked');
+  const inaccessible = purgeHarness(undefined, locked);
+  await assert.rejects(inaccessible.purge(), error => error === locked);
+  assert.deepEqual(inaccessible.events, []);
+  const existing = purgeHarness(undefined, ['aea-field.db', 'other.db']);
+  await existing.purge();
+  assert.deepEqual(existing.events, ['aea-field.db', 'key', 'owner', 'files', 'evidence key']);
+  for (const reason of [
+    `Unable to delete database ${path} that is currently open. Close it prior to deletion`,
+    `Unable to delete the database file for ${path} database`,
+    'Database /Documents/SQLite/other.db not found',
+    'Unknown storage error',
+  ]) {
+    const error = failure(reason);
+    const other = purgeHarness(error, ['aea-field.db']);
+    await assert.rejects(other.purge(), caught => caught === error);
+    assert.deepEqual(other.events, ['aea-field.db']);
+  }
+});
+
+test('an open database, failed deletion or unknown storage error retains ownership and keys', async () => {
+  for (const code of ['ERR_DELETE_DATABASE', 'ERR_DELETE_DATABASE_FILE', undefined]) {
+    const failure = Object.assign(new Error('delete failed'), { code });
+    const h = purgeHarness(failure);
+    await assert.rejects(h.purge(), error => error === failure);
+    assert.deepEqual(h.events, ['aea-field.db']);
+  }
 });

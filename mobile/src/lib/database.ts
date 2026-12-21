@@ -2,6 +2,7 @@ import * as Crypto from 'expo-crypto';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
 import * as SQLite from 'expo-sqlite';
+import { Platform } from 'react-native';
 import { normalizeTradeFormAnswers, tradeFormCompletion } from '../../../src/lib/trade-form-library.mjs';
 
 import { ADDRESS_MAX_AGE_MS } from '@/lib/config';
@@ -1393,9 +1394,26 @@ export async function getJobCompletionQueueState(workOrderId: string): Promise<J
   };
 }
 
+// Sign-in, connectivity and background sync can request the same owner concurrently.
+let preparingOwner: { key: string; ready: Promise<void> } | null = null;
+
 export async function prepareLocalDataOwner(firebaseUid: string) {
   const ownerUid = firebaseUid.trim();
   if (!ownerUid) throw new Error('A signed-in account is required before opening local field data.');
+  if (preparingOwner) {
+    if (preparingOwner.key !== ownerUid) throw new Error('The local account is changing. Try again when it is ready.');
+    return preparingOwner.ready;
+  }
+  const ready = prepareOwnerStorage(ownerUid);
+  preparingOwner = { key: ownerUid, ready };
+  try {
+    await ready;
+  } finally {
+    preparingOwner = null;
+  }
+}
+
+async function prepareOwnerStorage(ownerUid: string) {
   const currentOwnerUid = await SecureStore.getItemAsync(DATABASE_OWNER_KEY);
   if (currentOwnerUid === ownerUid) return;
   if (currentOwnerUid) {
@@ -1489,7 +1507,23 @@ export async function purgeLocalData() {
       await db.closeAsync();
     }
     purgeRentalLocalPhotos();
-    await SQLite.deleteDatabaseAsync(DATABASE_NAME);
+    if (Platform.OS === 'ios') {
+      // iOS gives missing, open and undeletable files the same error code.
+      // A failed listing or deletion must leave ownership and keys intact.
+      const path = SQLite.defaultDatabaseDirectory;
+      if (!path) throw new Error('The local database directory is unavailable.');
+      const directory = new Directory(path.startsWith('/') ? `file://${path}` : path);
+      directory.create({ idempotent: true, intermediates: true });
+      if (directory.list().some(entry => entry.name === DATABASE_NAME)) {
+        await SQLite.deleteDatabaseAsync(DATABASE_NAME);
+      }
+    } else {
+      try {
+        await SQLite.deleteDatabaseAsync(DATABASE_NAME);
+      } catch (error) {
+        if (!(error instanceof Error && 'code' in error && error.code === 'ERR_DATABASE_NOT_FOUND')) throw error;
+      }
+    }
     await SecureStore.deleteItemAsync(DATABASE_KEY_NAME);
     await SecureStore.deleteItemAsync(DATABASE_OWNER_KEY);
     purgeEncryptedFiles();

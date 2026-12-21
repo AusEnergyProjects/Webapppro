@@ -298,3 +298,17 @@ test('permission preparation never registers after its approved screen is dispos
   const cleanup = h.api.permissionEffect(); cleanup(); permission.resolve(true); await settle();
   assert.equal(h.state.registrations.length, 0); assert.equal(h.state.requests.length, 0);
 });
+
+test('a failed first owner preparation cannot open SQLite from the sync error handler', async () => {
+  let reads = 0;
+  const h = harness({
+    networkAvailable: async () => true,
+    verifyFieldAccess: async () => ({ ownerUid: principal.ownerId, modes: ['trade_team'] }),
+    prepareLocalDataOwner: async () => { throw new Error('secure storage locked'); },
+    queueCounts: async () => { reads++; return { actions: 0, uploads: 0, conflicts: 0 }; },
+  });
+  const sync = new Function(...Object.keys(h.dependencies), compile(`return ${callbacks.get('syncNow')};`))(...Object.values(h.dependencies));
+  await sync();
+  assert.equal(h.state.sync.message, 'secure storage locked');
+  assert.equal(reads, 0);
+});
