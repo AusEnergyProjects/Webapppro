@@ -60,6 +60,17 @@ test('review service isolates devices and runs real field, job, form and chat AP
   const job = sync.changes[0].entity;
   assert.equal(job.title,'Sample home energy assessment');
   assert.match(JSON.stringify(job),/Pre-start risk and site readiness/);
+  const formList='trade-job-forms?mode=index&includeReportRecipient=1&workOrderId='+encodeURIComponent(job.id);
+  const index=await read(await call(formList));
+  assert.equal(index.workOrderId,job.id);
+  assert.equal(index.canManage,true);
+  assert.equal(index.forms.length,1);
+  assert.equal(index.forms[0].title,'Pre-start risk and site readiness');
+  assert.equal(index.forms[0].key,'business:'+job.forms[0].id);
+  assert.equal(index.forms[0].removalKey,index.forms[0].key);
+  assert.equal(index.forms[0].removed,false);
+  assert.ok(!('businessReportRecipient' in index));
+  assert.ok(!('answers' in index.forms[0]) && !('templateSnapshot' in index.forms[0]));
   const inbox = await read(await call('trade-messages'));
   assert.equal(inbox.threads.length,1);
   assert.match(inbox.threads[0].latest,/Welcome to the review workspace/);
@@ -76,6 +87,7 @@ test('review service isolates devices and runs real field, job, form and chat AP
   const otherSync=await read(await call('trade-team/sync',other,secondDevice));
   assert.equal(otherSync.changes.length,1);
   assert.notEqual(otherSync.changes[0].entity.id,job.id);
+  assert.equal((await call(formList,other,secondDevice)).status,404);
   const otherChat=await read(await call('trade-messages',other,secondDevice));
   assert.equal(otherChat.threads.length,1);
   assert.notEqual(otherChat.threads[0].id,inbox.threads[0].id);

@@ -88,6 +88,10 @@ export async function GET(request: Request) {
     const workOrderId = cleanAdminText(parameters.get("workOrderId"), 180);
     const { access } = await accessAndJob(request, workOrderId);
     if (!access.canViewFieldEvidence) throw new Error("FIELD_EVIDENCE_VIEW_REQUIRED");
+    if (parameters.get("mode") === "index") {
+      const { jobFormIndex } = await import("@/lib/trade-job-form-index");
+      return adminJson(await jobFormIndex(getD1(), access, workOrderId));
+    }
     if (parameters.get("mode") === "history") {
       const removed = await getD1().prepare("SELECT form_key FROM trade_job_form_removals WHERE owner_uid=? AND work_order_id=?")
         .bind(access.ownerUid, workOrderId).all<{ form_key: string }>();
