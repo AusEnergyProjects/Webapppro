@@ -51,6 +51,7 @@
     "plugins": [
       "expo-router",
       "expo-updates",
+      "./plugins/with-android-release-optimisation",
       [
         "expo-splash-screen",
         {
