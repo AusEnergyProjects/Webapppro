@@ -18,6 +18,10 @@ module.exports = function withAndroidReleaseOptimisation(config) {
       throw new Error('Check the Android release rules in the new Expo Gradle template before publishing.');
     }
     gradle.contents = gradle.contents.replace(defaultRules, 'getDefaultProguardFile("proguard-android-optimize.txt")');
+    const expoRules = '"../../plugins/android-release.pro"';
+    if (!gradle.contents.includes(expoRules)) {
+      gradle.contents = gradle.contents.replace(defaultRules, `$&, ${expoRules}`);
+    }
     return mod;
   });
 };

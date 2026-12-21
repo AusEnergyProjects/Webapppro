@@ -25,6 +25,12 @@ test('release rules allow optimisation without removing app keep rules on repeat
   const contents = 'proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"';
   const first = await apply('appBuildGradle', { language: 'groovy', contents });
   const second = await apply('appBuildGradle', first);
-  assert.equal(second.contents, 'proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"');
+  assert.equal(second.contents, 'proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "../../plugins/android-release.pro", "proguard-rules.pro"');
   await assert.rejects(apply('appBuildGradle', { contents: 'unexpected release template' }), /Android release rules/);
+});
+
+test('optimised releases preserve Expo error codes and the manifest-loaded background worker', () => {
+  const rules = readFileSync(new URL('../plugins/android-release.pro', import.meta.url), 'utf8');
+  assert.match(rules, /^-keep class expo\.modules\.\*\* extends expo\.modules\.kotlin\.exception\.CodedException$/m);
+  assert.match(rules, /-keep class expo\.modules\.adapters\.react\.apploader\.RNHeadlessAppLoader\s*\{\s*public <init>\(\);\s*\}/);
 });
