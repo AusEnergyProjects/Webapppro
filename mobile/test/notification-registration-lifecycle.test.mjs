@@ -39,6 +39,7 @@ function harness(overrides = {}) {
       return { ok: true };
     },
     disableNativeCalls: async () => { state.events.push('native-disabled'); state.nativeEnabled = false; },
+    stopShiftOutside: async () => {},
     handleAccessError: async () => false,
     unregisterBackgroundSync: async () => {}, registerBackgroundSync: async () => {}, waitForActiveSync: async () => {},
     getFieldSessionToken: async () => '', getFieldPrincipal: async () => null,
@@ -84,6 +85,37 @@ function harness(overrides = {}) {
     ...Object.values(dependencies), api.activateBusiness);
   return { state, ...refs, api, dependencies };
 }
+
+test('sign-out and business switching retire the shift before identity or device changes', async () => {
+  for (const action of ['signOut', 'openBusinessChooser']) {
+    const stopping = deferred();
+    const h = harness({ stopShiftOutside: async keep => {
+      assert.equal(keep, undefined);
+      h.state.events.push('shift-stopping');
+      await stopping.promise;
+      h.state.events.push('shift-stopped');
+    } });
+    const switching = h.api[action]();
+    await settle();
+    assert.deepEqual(h.state.events, ['shift-stopping']);
+    assert.equal(h.state.requests.length, 0);
+    stopping.resolve();
+    await switching;
+    assert.deepEqual(h.state.events.slice(0, 2), ['shift-stopping', 'shift-stopped']);
+    assert.ok(h.state.events.includes(action === 'signOut' ? 'session-cleared' : 'businesses-loaded'));
+  }
+});
+
+test('business activation retains only a shift owned by the selected principal', async () => {
+  const order = [];
+  const h = harness({
+    stopShiftOutside: async key => { order.push(key); },
+    prepareLocalDataOwner: async () => { order.push('prepared'); },
+    saveBusinessSession: async () => { order.push('activated'); },
+  });
+  await h.api.activateBusiness(identity, business);
+  assert.deepEqual(order, [principal.localOwnerKey, 'prepared', 'activated']);
+});
 
 test('sign-out drains an already sent registration before disabling native calls and clearing server tokens', async () => {
   const request = deferred(); let h;

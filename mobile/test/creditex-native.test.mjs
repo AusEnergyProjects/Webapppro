@@ -55,15 +55,18 @@ test('TOTP challenge only accepts one of this resolver’s enrolled authenticato
 });
 
 test('background field work never runs under the Creditex office workspace', async () => {
-  let task, runs = 0, mode = 'creditex';
+  let task, runs = 0, checks = 0, mode = 'creditex';
   module('../src/lib/background.ts', {
     'expo-background-task': { BackgroundTaskResult: { Success: 'ok', Failed: 'failed' } },
     'expo-task-manager': { defineTask: (_id, run) => { task = run; } },
     '@/lib/auth': { firebaseAuth: { currentUser: { uid: 'person' } } }, '@/lib/field-session': { getFieldPrincipal: async () => null },
     '@/lib/sync': { runSync: async () => { runs++; } }, '@/lib/rental-save-queue': { processRentalSaveQueue: async () => { runs++; } },
     '@/lib/native-workspace': { readNativeWorkspace: async () => mode },
+    '@/lib/shift-location': { expireShift: async () => { checks++; if (checks === 2) throw new Error('locked'); } },
   });
-  assert.equal(await task(), 'ok'); assert.equal(runs, 0); mode = 'trade'; assert.equal(await task(), 'ok'); assert.equal(runs, 2);
+  assert.equal(await task(), 'ok'); assert.equal(runs, 0); assert.equal(checks, 0);
+  mode = 'trade'; assert.equal(await task(), 'ok'); assert.equal(runs, 2); assert.equal(checks, 1);
+  assert.equal(await task(), 'failed'); assert.equal(runs, 4, 'a failed expiry check must not block job sync');
 });
 
 const text = node => !node || typeof node === 'boolean' ? '' : typeof node !== 'object' ? String(node) : Array.isArray(node) ? node.map(text).join(' ') : text(node.props?.children);

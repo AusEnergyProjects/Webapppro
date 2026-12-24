@@ -18,6 +18,7 @@ import {
 } from '@/lib/access';
 import { firebaseAuth, firebaseSignOut } from '@/lib/auth';
 import { registerBackgroundSync, unregisterBackgroundSync } from '@/lib/background';
+import { stopShiftOutside } from '@/lib/shift-location';
 import {
   addUpload,
   assertLocalDataOwner,
@@ -170,6 +171,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     switching.current = true;
     authGeneration.current++;
+    await stopShiftOutside();
     await stopNotificationRegistration();
     await purgeLocalData();
     await forgetPushToken().catch(() => undefined);
@@ -258,6 +260,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (generation !== authGeneration.current || switching.current) return;
       if (error instanceof ApiError && error.code.startsWith('BUSINESS_')) {
         switching.current = true;
+        await stopShiftOutside();
         await stopNotificationRegistration();
         pauseBusinessSession(true);
         await unregisterBackgroundSync().catch(() => undefined);
@@ -287,6 +290,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const activateBusiness = useCallback(async (identity: FirebaseUser, choice: BusinessChoice) => {
     const principal = businessPrincipal(identity.uid, identity.email || '', choice);
+    await stopShiftOutside(principal.localOwnerKey);
     const legacy = await legacyLocalWork(identity.uid);
     if (legacy) {
       if (legacy.lanes.some(lane => lane !== (choice.manualOnly ? 'creditex_manual' : 'trade_team'))) {
@@ -357,7 +361,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         // Existing assigned compliance-only accounts retain their separate field lane.
         await activateBusiness(identity, { ownerUid: `compliance:${identity.uid}`, memberId: identity.uid,
           businessName: 'Compliance work', displayName: identity.displayName || identity.email || 'Team member', role: 'member', manualOnly: true });
-      } else setChoosingBusiness(true);
+      } else {
+        await stopShiftOutside();
+        if (current()) setChoosingBusiness(true);
+      }
     } catch (error) {
       if (!current()) return;
       setChoosingBusiness(true);
@@ -387,6 +394,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       await waitForActiveSync();
       const counts = await queueCounts();
       if (counts.actions || counts.uploads || counts.conflicts) throw new Error('Open Sync and finish or resolve your saved work before changing business.');
+      await stopShiftOutside();
       await stopNotificationRegistration();
       await apiRequest('/api/trade-team/devices', { method: 'POST', body: JSON.stringify({
         deviceId: await getDeviceId(), platform: MOBILE_PLATFORM, appVersion: APP_VERSION,
@@ -436,6 +444,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (AppState.currentState !== 'active') { restoreOnUnlock = true; return; }
     restoreOnUnlock = false;
     const fieldPrincipal = await getFieldPrincipal();
+    if (disposed || generation !== authGeneration.current) return;
+    const previous = !fieldPrincipal && nextUser ? await getBusinessSession(nextUser.uid, true) : null;
+    if (disposed || generation !== authGeneration.current) return;
+    await stopShiftOutside(fieldPrincipal?.localOwnerKey || previous?.principal.localOwnerKey);
     if (disposed || generation !== authGeneration.current) return;
     if (!fieldPrincipal && nextUser) {
       setUser(null);
@@ -646,6 +658,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         deviceName: getDeviceName(),
       }),
     });
+    await stopShiftOutside();
     const principal = await saveFieldSession(response.token, response.principal);
     switching.current = false;
     pauseBusinessSession(false);
@@ -661,6 +674,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     DeviceEventEmitter.emit('tlink:call-identity-invalidated');
     switching.current = true;
     authGeneration.current++;
+    await stopShiftOutside();
     await unregisterBackgroundSync().catch(() => undefined);
     await waitForActiveSync().catch(() => undefined);
     await stopNotificationRegistration();

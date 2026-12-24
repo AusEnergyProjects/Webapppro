@@ -1,10 +1,11 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { colours, spacing } from '@/lib/theme';
 import { useApp } from '@/providers/app-provider';
 import { TeamPresence } from '@/components/team-presence';
+import { ShiftSharing } from '@/components/shift-sharing';
 
 export function BusinessBanner() {
   const { user, access, businesses, businessError, openBusinessChooser } = useApp();
@@ -23,6 +24,8 @@ export function BusinessBanner() {
         style={styles.switch} onPress={() => void openBusinessChooser()}><Text style={styles.switchText}>Switch</Text></Pressable> : null}
     </View>
     {businessError ? <Text accessibilityLiveRegion="polite" style={styles.error}>{businessError}</Text> : null}
+    {Platform.OS !== 'web' && !user.ownerId.startsWith('compliance:') &&
+      <ShiftSharing key={user.localOwnerKey} owner={user.localOwnerKey} />}
   </SafeAreaView>;
 }
 

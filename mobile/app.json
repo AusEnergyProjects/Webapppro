@@ -2,7 +2,7 @@
   "expo": {
     "name": "TLink",
     "slug": "aea-field",
-    "version": "1.3.4",
+    "version": "1.3.5",
     "runtimeVersion": {
       "policy": "appVersion"
     },
@@ -27,7 +27,6 @@
     },
     "android": {
       "package": "au.com.australianenergyassessments.field",
-      "runtimeVersion": "1.3.3",
       "googleServicesFile": "./google-services.json",
       "versionCode": 3,
       "adaptiveIcon": {
@@ -85,10 +84,12 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Allow TLink to record the installation location with field evidence.",
-          "isIosBackgroundLocationEnabled": false,
+          "locationWhenInUsePermission": "Allow TLink to record the installation location with field evidence or share your location with managers when you start shift sharing.",
+          "locationAlwaysAndWhenInUsePermission": "Allow TLink to share your latest location with your business managers in the background, even when your phone is locked, during shifts you choose to share.",
+          "locationAlwaysPermission": false,
+          "isIosBackgroundLocationEnabled": true,
           "isAndroidBackgroundLocationEnabled": false,
-          "isAndroidForegroundServiceEnabled": false
+          "isAndroidForegroundServiceEnabled": true
         }
       ],
       "expo-document-picker",

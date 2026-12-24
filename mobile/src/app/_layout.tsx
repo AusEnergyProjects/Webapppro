@@ -1,4 +1,5 @@
 import '@/lib/background';
+import '@/lib/shift-location';
 import '@/lib/notifications';
 
 import { Stack } from 'expo-router';

@@ -107,12 +107,12 @@ test('resumable upload initiation sends the persisted evidence envelope', () => 
   assert.match(jobScreen, /PENDING_PHOTO_SETTING/);
 });
 
-test('location is foreground-only and uses an explicit evidence permission message', () => {
+test('evidence capture remains foreground-only with an explicit evidence permission message', () => {
   const locationPlugin = app.expo.plugins.find((entry) => Array.isArray(entry) && entry[0] === 'expo-location');
   assert.ok(locationPlugin);
-  assert.equal(locationPlugin[1].isIosBackgroundLocationEnabled, false);
+  assert.equal(locationPlugin[1].isIosBackgroundLocationEnabled, true);
   assert.equal(locationPlugin[1].isAndroidBackgroundLocationEnabled, false);
-  assert.equal(locationPlugin[1].isAndroidForegroundServiceEnabled, false);
+  assert.equal(locationPlugin[1].isAndroidForegroundServiceEnabled, true);
   assert.match(locationPlugin[1].locationWhenInUsePermission, /installation location.*field evidence/i);
   assert.match(evidence, /requestForegroundPermissionsAsync/);
   assert.doesNotMatch(evidence, /requestBackgroundPermissionsAsync/);

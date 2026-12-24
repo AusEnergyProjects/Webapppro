@@ -65,9 +65,15 @@ Customer texts retain the business's shared number, recorded consent and assigne
 
 Camera capture disables editing, requests the highest picker quality and available EXIF, then preserves and encrypts the exact file returned by the platform picker. The picker or operating system may still determine the camera output format. On iOS, Expo ImagePicker does not return GPS tags in EXIF for camera captures, so TLink records a separate foreground location observation with its timestamp, permission state, accuracy, altitude and heading when available.
 
-`expo-location` is configured for foreground use only. The app never requests background location. A new native development or distribution build is required after adding this module. If location permission is denied, location services are off or no fix is available, the envelope records that state. A governed requirement marked as GPS-required is blocked until a current location is available.
+Evidence capture requests foreground location only. If location permission is denied, location services are off or no fix is available, the envelope records that state. A governed requirement marked as GPS-required is blocked until a current location is available.
 
 The capture envelope and hash support Creditex review. They do not prove that evidence is accepted by a government, registry or scheme administrator. Exact activity rules, device testing, server-side hash verification and reviewer approval remain separate controls.
+
+## Shift location
+
+Install the 1.3.5 native build on each platform. Older installations cannot acquire this capability through an over-the-air update. In a trade business, open Work and choose **Share location for a shift**. Check the business, pick 1, 4, 8 or 12 hours and tap **Start sharing**. Android uses a visible location foreground service with a notification. On iOS, allow location while using the app, then Always for background updates. The optional shift is independent of evidence capture and time records.
+
+While sharing, the app sends the newest fresh location to the business map about every 30 seconds when the operating system supplies fixes. It keeps no route or offline location queue. The protected shift credential works with the screen locked after the first unlock. Tap **Stop** in the banner to end sharing early. Signing out or changing business also stops the service. The client enforces expiry on each update, foreground return and scheduled sync. If the OS suspends or terminates TLink, updates and notification removal can be delayed. Test screen lock, unlock, stop and expiry on signed builds with sample accounts before distribution.
 
 ## Privacy boundary
 

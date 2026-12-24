@@ -1,0 +1,262 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import ts from 'typescript';
+
+const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+const source = ts.transpileModule(read('src/lib/shift-location.ts'), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+}).outputText;
+const field = 'field:business:member';
+const office = 'firebase:manager:business:owner';
+const time = 1_800_000_000_000;
+const fix = (timestamp, accuracy = 6) => ({ timestamp, coords: { latitude: -37.81, longitude: 144.96, accuracy } });
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+function harness(platform = 'android') {
+  const state = {
+    clock: time, foreground: true, background: true, notifications: true, status: 200, registered: false,
+    calls: [], sends: [], permissions: [], writes: [], events: [], starts: 0, store: null, app: { currentState: 'active' },
+  };
+  const grant = async key => { state.permissions.push(key); return { granted: state[key] }; };
+  const dependencies = {
+    'expo-task-manager': { defineTask: (name, task) => { state.task = task; state.name = name; } },
+    'expo-location': {
+      Accuracy: { High: 4 },
+      hasServicesEnabledAsync: async () => true,
+      requestForegroundPermissionsAsync: () => grant('foreground'),
+      requestBackgroundPermissionsAsync: () => grant('background'),
+      getForegroundPermissionsAsync: async () => ({ granted: state.foreground }),
+      getBackgroundPermissionsAsync: async () => ({ granted: state.background }),
+      startLocationUpdatesAsync: async (name, options) => {
+        assert.equal(name, state.name);
+        state.options = options;
+        state.registered = true;
+        if (state.failRegistration) throw new Error('native failure');
+      },
+      hasStartedLocationUpdatesAsync: async name => name === state.name && state.registered,
+      stopLocationUpdatesAsync: async name => { assert.equal(name, state.name); state.registered = false; },
+      getCurrentPositionAsync: async () => state.firstFix,
+    },
+    'expo-notifications': {
+      getPermissionsAsync: async () => ({ granted: state.notifications }),
+      requestPermissionsAsync: () => grant('notifications'),
+    },
+    'expo-secure-store': {
+      AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 9,
+      getItemAsync: async () => state.store,
+      setItemAsync: async (_key, value, options) => {
+        assert.deepEqual(options, { keychainAccessible: 9 });
+        state.store = value; state.writes.push(JSON.parse(value));
+      },
+      deleteItemAsync: async () => { state.store = null; },
+    },
+    'react-native': { AppState: state.app, Platform: { OS: platform }, DeviceEventEmitter: { emit: (...args) => state.events.push(args) } },
+    '@/lib/config': { API_BASE_URL: 'https://example.test' },
+    '@/lib/api': { apiRequest: async (url, init, user, options) => {
+      const body = init.body ? JSON.parse(init.body) : null;
+      state.calls.push({ url, body, user, options });
+      if (!body) return { ok: true, business: 'Sample company', mine: state.remote ?? null };
+      if (body.action === 'stop') return { ok: true };
+      state.starts++;
+      if (state.holdStart) await state.holdStart;
+      return { ok: true, id: 'shift-' + state.starts, token: 'private-token-' + state.starts,
+        endsAt: state.clock + body.hours * 3_600_000 + 500 };
+    } },
+  };
+  const api = {};
+  const send = async (url, options) => {
+    const body = JSON.parse(options.body);
+    state.sends.push({ url, headers: options.headers, credentials: options.credentials, body });
+    if (state.offline) throw new Error('offline');
+    if (body.action === 'point' && state.holdPoint) return state.holdPoint;
+    return { status: state.status, ok: state.status === 200, json: async () => ({ ok: true }) };
+  };
+  new Function('require', 'exports', 'Date', 'fetch', source)(key => {
+    assert.ok(key in dependencies, 'Unexpected dependency ' + key);
+    return dependencies[key];
+  }, api, { now: () => state.clock }, send);
+  const deliver = (...locations) => state.task({ data: { locations }, error: null });
+  return { state, api, deliver };
+}
+
+test('native location is isolated to the new runtime and configured before the router mounts', () => {
+  const { expo } = JSON.parse(read('app.json'));
+  assert.equal(expo.version, '1.3.5');
+  assert.deepEqual(expo.runtimeVersion, { policy: 'appVersion' });
+  assert.equal(expo.android.runtimeVersion, undefined);
+  const [, plugin] = expo.plugins.find(item => item[0] === 'expo-location');
+  assert.equal(plugin.isIosBackgroundLocationEnabled, true);
+  assert.match(plugin.locationAlwaysAndWhenInUsePermission, /managers.*background.*locked/);
+  assert.equal(plugin.isAndroidBackgroundLocationEnabled, false);
+  assert.equal(plugin.isAndroidForegroundServiceEnabled, true);
+  assert.match(read('src/app/_layout.tsx'), /^import '@\/lib\/shift-location';/m);
+});
+
+test('Android starts visibly on consent, then posts a fresh fix while locked with only the restricted token', async () => {
+  const { api, state, deliver } = harness();
+  assert.deepEqual(await api.localShift(field), null);
+  assert.equal((await api.getShiftStatus(field)).business, 'Sample company');
+  assert.equal(state.registered, false);
+  assert.deepEqual(state.permissions, []);
+  const active = await api.startShift(field, 12);
+  assert.deepEqual(active, { id: 'shift-1', endsAt: time + 12 * 3_600_000 });
+  assert.deepEqual(state.calls[1], { url: '/api/trade-fleet/mobile', body: { action: 'start', consent: true, hours: 12 },
+    user: undefined, options: { expectedBusinessKey: field } });
+  assert.deepEqual(state.permissions, ['foreground']);
+  assert.match(state.options.foregroundService.notificationTitle, /sharing your location/);
+  assert.equal(state.options.foregroundService.killServiceOnDestroy, true);
+  assert.equal(state.options.timeInterval, 30_000);
+  assert.equal(state.registered, true);
+  state.app.currentState = 'background';
+  state.clock += 65_000;
+  await deliver(fix(time - 1), fix(time), fix(state.clock + 1), fix(state.clock, 0), fix(state.clock, null),
+    { timestamp: state.clock, coords: { latitude: -91, longitude: 114, accuracy: 10 } });
+  assert.equal(state.sends.length, 0);
+  await deliver(fix(time + 10_000), fix(state.clock), fix(time + 60_000));
+  await deliver(fix(state.clock));
+  assert.deepEqual(state.sends, [{
+    url: 'https://example.test/api/trade-fleet/mobile/fix', credentials: 'omit',
+    headers: { Authorization: 'Bearer private-token-1', 'Content-Type': 'application/json' },
+    body: { action: 'point', id: active.id, lat: -37.81, lng: 144.96, accuracy: 6, capturedAt: state.clock },
+  }]);
+  state.app.currentState = 'active';
+  assert.deepEqual(await api.localShift(field), active);
+  assert.deepEqual(state.writes, [{ ...active, owner: field, token: 'private-token-1', startedAt: time }]);
+  assert.equal(state.calls.length, 2, 'no business credentials while locked');
+});
+
+test('iOS asks incrementally, keeps a visible indicator and forwards the first fresh result once', async () => {
+  const { api, state, deliver } = harness('ios');
+  state.firstFix = fix(time);
+  await api.startShift(office, 8);
+  await settle();
+  assert.deepEqual(state.permissions, ['foreground', 'background']);
+  assert.equal(state.options.showsBackgroundLocationIndicator, true);
+  assert.equal(state.options.pausesUpdatesAutomatically, false);
+  assert.equal(state.options.foregroundService, undefined);
+  await deliver(fix(time));
+  assert.equal(state.sends.length, 1);
+  assert.equal(state.calls[0].options.expectedBusinessKey, office);
+  state.background = false;
+  assert.equal(await api.localShift(office), null);
+  assert.equal(state.registered, false);
+  assert.equal(state.store, null);
+  assert.equal(state.sends.at(-1).body.action, 'stop');
+});
+
+test('denied permission or a hidden start never contacts the server or registers a task', async () => {
+  for (const [platform, permission] of [['ios', 'foreground'], ['ios', 'background'], ['android', 'notifications'], ['android', null]]) {
+    const { api, state } = harness(platform);
+    if (permission) state[permission] = false;
+    else state.app.currentState = 'background';
+    await assert.rejects(api.startShift(office, 4));
+    assert.equal(state.calls.length, 0);
+    assert.equal(state.store, null);
+    assert.equal(state.registered, false);
+  }
+});
+
+test('a failed native registration rolls back the token and server shift', async () => {
+  const { api, state } = harness();
+  state.failRegistration = true;
+  await assert.rejects(api.startShift(field, 4), /native failure/);
+  assert.equal(state.registered, false);
+  assert.equal(state.store, null);
+  assert.deepEqual(state.sends[0].body, { action: 'stop', id: 'shift-1' });
+});
+
+test('expiry is enforced at every wake-up even while offline or stationary', async () => {
+  for (const path of ['locked', 'foreground', 'stationary']) {
+    const { api, state, deliver } = harness();
+    await api.startShift(field, 1);
+    state.clock += 3_600_000;
+    state.offline = true;
+    if (path === 'locked') { state.app.currentState = 'background'; await deliver(fix(state.clock)); }
+    else if (path === 'stationary') await api.expireShift();
+    else assert.equal(await api.localShift(field), null);
+    assert.equal(state.registered, false);
+    assert.equal(state.store, null);
+    assert.equal(state.sends.length, 0);
+  }
+});
+
+test('terminal responses revoke immediately, bad or disconnected points are discarded without replay', async () => {
+  for (const status of [401, 403, 409, 410, 400, 503, 0]) {
+    const { api, state, deliver } = harness();
+    await api.startShift(field, 1);
+    state.status = status;
+    state.offline = !status;
+    await deliver(fix(time));
+    const retry = [400, 503, 0].includes(status);
+    assert.equal(state.registered, retry);
+    assert.equal(Boolean(state.store), retry);
+    state.clock += 30_000;
+    state.status = 200;
+    state.offline = false;
+    await deliver(fix(state.clock, 11));
+    assert.equal(state.sends.length, retry ? 2 : 1);
+    if (retry) assert.equal(state.sends.at(-1).body.accuracy, 11);
+  }
+});
+
+test('stop removes the local token even offline, with scoped recovery for a remote shift', async () => {
+  const { api, state, deliver } = harness();
+  const active = await api.startShift(field, 1);
+  state.offline = true;
+  await api.stopShift(field, active.id);
+  assert.equal(state.registered, false);
+  assert.equal(state.store, null);
+  await deliver(fix(time));
+  assert.equal(state.sends.length, 1);
+  assert.deepEqual(state.calls.at(-1).body, { action: 'stop', id: active.id });
+  assert.equal(state.calls.at(-1).options.expectedBusinessKey, field);
+  await api.stopShift(office, 'remote-shift');
+  assert.deepEqual(state.calls.at(-1).body, { action: 'stop', id: 'remote-shift' });
+  assert.equal(state.calls.at(-1).options.expectedBusinessKey, office);
+});
+
+test('a late start is cancelled by logout and a late rejection cannot invalidate another business', async () => {
+  const { api, state, deliver } = harness();
+  let ready;
+  state.holdStart = new Promise(resolve => { ready = resolve; });
+  const starting = api.startShift(field, 1);
+  await settle();
+  await api.stopShiftOutside();
+  ready();
+  await assert.rejects(starting, /Keep this business open/);
+  assert.deepEqual(state.sends[0].body, { action: 'stop', id: 'shift-1' });
+  assert.equal(state.registered, false);
+
+  await api.startShift(field, 4);
+  await api.stopShiftOutside(field);
+  assert.equal(state.registered, true);
+  state.holdPoint = new Promise(resolve => { ready = resolve; });
+  const old = deliver(fix(time));
+  await settle();
+  await api.stopShiftOutside(office);
+  assert.equal(state.registered, false);
+  const next = await api.startShift(office, 8);
+  ready({ status: 403 });
+  await old;
+  assert.deepEqual(await api.localShift(office), next);
+});
+
+test('transient location errors do not fabricate fixes, revoked access and interrupted native tasks end sharing', async () => {
+  for (const mode of ['revoked', 'interrupted']) {
+    const { state, api } = harness('ios');
+    await api.startShift(field, 4);
+    await state.task({ error: { code: 'unavailable' } });
+    assert.equal(state.sends.length, 0);
+    if (mode === 'revoked') {
+      state.foreground = false;
+      await state.task({ error: { code: 'denied' } });
+    } else {
+      state.registered = false;
+      assert.equal(await api.localShift(field), null);
+    }
+    assert.equal(state.registered, false);
+    assert.equal(state.store, null);
+    assert.deepEqual(state.sends[0].body, { action: 'stop', id: 'shift-1' });
+  }
+});

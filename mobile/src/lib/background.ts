@@ -6,19 +6,21 @@ import { getFieldPrincipal } from '@/lib/field-session';
 import { runSync } from '@/lib/sync';
 import { processRentalSaveQueue } from '@/lib/rental-save-queue';
 import { readNativeWorkspace } from '@/lib/native-workspace';
+import { expireShift } from '@/lib/shift-location';
 
 export const FIELD_SYNC_TASK = 'aea-field-secure-sync-v1';
 
 TaskManager.defineTask(FIELD_SYNC_TASK, async () => {
   if (await readNativeWorkspace() === 'creditex') return BackgroundTask.BackgroundTaskResult.Success;
+  const expiry = await expireShift().then(() => BackgroundTask.BackgroundTaskResult.Success, () => BackgroundTask.BackgroundTaskResult.Failed);
   if (!firebaseAuth.currentUser && !await getFieldPrincipal()) {
-    return BackgroundTask.BackgroundTaskResult.Success;
+    return expiry;
   }
   try {
     await runSync();
     // Keep the OS task alive for rental photos and the durable finish request.
     await processRentalSaveQueue();
-    return BackgroundTask.BackgroundTaskResult.Success;
+    return expiry;
   } catch {
     return BackgroundTask.BackgroundTaskResult.Failed;
   }
