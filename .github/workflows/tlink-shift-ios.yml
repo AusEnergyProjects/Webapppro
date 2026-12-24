@@ -7,19 +7,18 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    working-directory: mobile
+env:
+  EXPO_PUBLIC_API_BASE_URL: http://localhost:39172
+  EXPO_NO_DOTENV: '1'
+  EXPO_NO_TELEMETRY: '1'
+
 jobs:
-  locked-shift:
+  compile:
     runs-on: macos-26-intel
-    timeout-minutes: 50
-    defaults:
-      run:
-        working-directory: mobile
-    env:
-      EXPO_PUBLIC_API_BASE_URL: http://localhost:39172
-      EXPO_NO_DOTENV: '1'
-      EXPO_NO_TELEMETRY: '1'
-      MAESTRO_CLI_NO_ANALYTICS: '1'
-      MAESTRO_DRIVER_STARTUP_TIMEOUT: '180000'
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,14 +26,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install locked dependencies and simulator driver
-        run: |
-          npm ci --no-audit --no-fund
-          cd "$RUNNER_TEMP"
-          curl -fsSL https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.14.0/maestro.zip -o maestro.zip
-          echo "8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500  maestro.zip" | shasum -a 256 -c -
-          unzip -q maestro.zip
-          chmod +x maestro/bin/maestro
+      - run: npm ci --no-audit --no-fund
       - name: Compile checkout for the iOS simulator
         run: |
           xcodebuild -version
@@ -45,7 +37,44 @@ jobs:
           printf '\nexport EXPO_PUBLIC_API_BASE_URL="%s"\n' "$EXPO_PUBLIC_API_BASE_URL" >> ios/.xcode.env.local
           xcodebuild -workspace ios/TLink.xcworkspace -scheme TLink -configuration Release \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" -jobs 2 -quiet build
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" -jobs 3 -quiet build
+          cd "$RUNNER_TEMP/DerivedData/Build/Products/Release-iphonesimulator"
+          LC_ALL=C grep -aFq http://localhost:39172 TLink.app/main.jsbundle
+          tar -czf "$RUNNER_TEMP/simulator.tgz" TLink.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: local-fixture-simulator
+          path: ${{ runner.temp }}/simulator.tgz
+          retention-days: 1
+          if-no-files-found: error
+
+  locked-shift:
+    needs: compile
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    env:
+      MAESTRO_CLI_NO_ANALYTICS: '1'
+      MAESTRO_DRIVER_STARTUP_TIMEOUT: '360000'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: local-fixture-simulator
+          path: ${{ runner.temp }}
+      - name: Prepare simulator app and test driver
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          cd "$RUNNER_TEMP"
+          tar -xzf simulator.tgz
+          curl -fsSL https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.14.0/maestro.zip -o maestro.zip
+          echo "8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500  maestro.zip" | shasum -a 256 -c -
+          unzip -q maestro.zip
+          chmod +x maestro/bin/maestro
       - name: Verify movement while locked and end of sharing
         run: bash qa/shift-location/run.sh
       - uses: actions/upload-artifact@v4

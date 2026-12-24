@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 out="$RUNNER_TEMP/shift-proof"
-app="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphonesimulator/TLink.app"
+app="$RUNNER_TEMP/TLink.app"
 bundle=au.com.australianenergyassessments.field
 mkdir -p "$out"
 [[ "$EXPO_PUBLIC_API_BASE_URL" == http://localhost:39172 ]]
