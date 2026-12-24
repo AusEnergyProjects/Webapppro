@@ -1,0 +1,59 @@
+name: TLink iPhone shift location
+on:
+  push:
+    paths:
+      - '.github/workflows/tlink-shift-ios.yml'
+      - 'mobile/qa/shift-location/**'
+permissions:
+  contents: read
+
+jobs:
+  locked-shift:
+    runs-on: macos-26
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: mobile
+    env:
+      EXPO_PUBLIC_API_BASE_URL: http://localhost:39172
+      EXPO_NO_DOTENV: '1'
+      EXPO_NO_TELEMETRY: '1'
+      MAESTRO_CLI_NO_ANALYTICS: '1'
+      MAESTRO_DRIVER_STARTUP_TIMEOUT: '180000'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install locked dependencies and simulator driver
+        run: |
+          npm ci --no-audit --no-fund
+          cd "$RUNNER_TEMP"
+          curl -fsSL https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.14.0/maestro.zip -o maestro.zip
+          echo "8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500  maestro.zip" | shasum -a 256 -c -
+          unzip -q maestro.zip
+          chmod +x maestro/bin/maestro
+      - name: Compile checkout for the iOS simulator
+        run: |
+          xcodebuild -version
+          node_modules/.bin/expo prebuild --platform ios --no-install
+          # Keep over-the-air code out of this simulator build.
+          /usr/libexec/PlistBuddy -c 'Set :EXUpdatesEnabled false' ios/TLink/Supporting/Expo.plist
+          pod install --project-directory=ios
+          printf '\nexport EXPO_PUBLIC_API_BASE_URL="%s"\n' "$EXPO_PUBLIC_API_BASE_URL" >> ios/.xcode.env.local
+          xcodebuild -workspace ios/TLink.xcworkspace -scheme TLink -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' ARCHS=arm64 \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" -jobs 2 -quiet build
+      - name: Verify movement while locked and end of sharing
+        run: bash qa/shift-location/run.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iPhone-shift-observations
+          retention-days: 3
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/shift-proof/*.png
+            ${{ runner.temp }}/shift-proof/*.json

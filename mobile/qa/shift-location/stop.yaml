@@ -1,0 +1,20 @@
+appId: au.com.australianenergyassessments.field
+---
+- extendedWaitUntil:
+    visible: "Stop sharing location"
+    timeout: 20000
+- tapOn: "Stop sharing location"
+- extendedWaitUntil:
+    visible: ".*Share location for a shift.*"
+    timeout: 15000
+- tapOn: ".*Share location for a shift.*"
+- extendedWaitUntil:
+    visible: ".*TLink collects your precise location.*"
+    timeout: 10000
+- scrollUntilVisible:
+    element: "Cancel"
+    direction: DOWN
+- tapOn: "Cancel"
+- waitForAnimationToEnd
+- assertVisible: ".*Share location for a shift.*"
+- assertNotVisible: "Stop sharing location"

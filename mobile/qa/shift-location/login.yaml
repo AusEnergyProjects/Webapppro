@@ -1,0 +1,77 @@
+appId: au.com.australianenergyassessments.field
+---
+- launchApp:
+    permissions:
+      all: deny
+      location: allow
+- extendedWaitUntil:
+    visible: ".*(Open your field schedule|TLink username).*"
+    timeout: 45000
+# Scroll the whole card above the keyboard before entering either field.
+- scrollUntilVisible:
+    element: "Creditex team sign-in"
+    direction: DOWN
+    visibilityPercentage: 100
+- tapOn: "For example, John Smith"
+- waitForAnimationToEnd
+- runFlow:
+    when:
+      visible: "Continue"
+    commands:
+      - tapOn: "Continue"
+      - waitForAnimationToEnd
+      - tapOn: "For example, John Smith"
+- inputText: "Fixture"
+- pressKey: enter
+- waitForAnimationToEnd
+- scrollUntilVisible:
+    element: "Creditex team sign-in"
+    direction: DOWN
+    visibilityPercentage: 100
+- assertVisible: "^Fixture$"
+- tapOn:
+    text: "^000000$"
+    below: "Six-digit PIN"
+    above: "Open my schedule"
+- waitForAnimationToEnd
+# Prove the first digit reached the secure field before typing the rest.
+- inputText: "0"
+- assertNotVisible: "^000000$"
+- assertVisible: "^Fixture$"
+- inputText: "00000"
+- waitForAnimationToEnd
+# Drag outside both inputs to dismiss the number pad, which has no Return key.
+- swipe:
+    start: "4%,48%"
+    end: "4%,18%"
+    duration: 640
+- waitForAnimationToEnd
+- scrollUntilVisible:
+    element: "Open my schedule"
+    direction: DOWN
+    centerElement: true
+- assertVisible: "^Fixture$"
+- assertVisible:
+    text: "Open my schedule"
+    enabled: true
+- tapOn: "Open my schedule"
+- runFlow:
+    when:
+      visible: ".*Save Password.*"
+    commands:
+      - tapOn: "Not Now"
+- extendedWaitUntil:
+    visible: ".*Share location for a shift.*"
+    timeout: 45000
+- tapOn: ".*Share location for a shift.*"
+- extendedWaitUntil:
+    visible: ".*TLink collects your precise location.*"
+    timeout: 12000
+- scrollUntilVisible:
+    element: "1 hour"
+    direction: DOWN
+- tapOn: "1 hour"
+- scrollUntilVisible:
+    element: "Start sharing for 1 hour"
+    direction: DOWN
+- waitForAnimationToEnd
