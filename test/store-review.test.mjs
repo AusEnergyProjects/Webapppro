@@ -15,6 +15,22 @@ const headers = {
   'X-TLink-Review-Approver':'c'.repeat(64),
 };
 const path = 'https://review.example.invalid/api/';
+const mobile = 'trade-fleet/mobile';
+const startShift = { action:'start', consent:true, hours:1 };
+const sampleFix = (f,shift,body={},extra={}) => f.dispatch(path+mobile+'/fix',{
+  method:'POST', headers:{'X-TLink-Review-Key':key,'X-TLink-Review-Reference':ref,
+    Authorization:'Bearer '+shift.token,'Content-Type':'application/json',...extra},
+  body:JSON.stringify({action:'point',id:shift.id,lat:-37.81,lng:144.96,accuracy:14,capturedAt:Date.now(),...body}),
+});
+async function verifyDiscardedFix(f,shift) {
+  assert.match(shift.token,/^review\.[a-f0-9-]{72}$/);
+  assert.equal((await sampleFix(f,shift,{lat:91})).status,400);
+  const capturedAt=Date.now();
+  assert.equal((await sampleFix(f,shift,{capturedAt})).status,200);
+  const stored=await f.db.prepare('SELECT lat,lng,accuracy,captured_at FROM trade_fleet_shares WHERE id=?')
+    .bind(shift.id).first();
+  assert.deepEqual(stored,{lat:null,lng:null,accuracy:null,captured_at:capturedAt});
+}
 const bundle = async (entry,plugins=[]) => (await build({
   plugins,
   ...(typeof entry === "string" ? {entryPoints:[entry]} : {stdin:entry}),bundle:true,format:'esm',platform:'neutral',mainFields:['module','main'],
@@ -81,6 +97,34 @@ test('review service isolates devices and runs real field, job, form and chat AP
   assert.equal(inbox.canUseSms,false);
   const secondDevice='device-other-review-02';
   const other=await read(await login(secondDevice));
+  const shiftAction=body=>call(mobile,first,device,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  assert.equal((await call('trade-fleet')).status,403);
+  assert.equal((await shiftAction({...startShift,consent:false})).status,400);
+  const shift=await read(await shiftAction(startShift));
+  assert.equal((await read(await call(mobile,other,secondDevice))).mine,null);
+  const mine=await read(await call(mobile));
+  assert.equal(mine.mine.id,shift.id);
+  assert.equal(mine.mine.background,true);
+  assert.equal('shares' in mine || 'token' in mine.mine,false);
+  for (const extra of [
+    {'X-TLink-Review-Key':'wrong'},{'X-TLink-Review-Reference':'e'.repeat(64)},
+    {'X-TLink-Business':'store-review'},{Authorization:'Bearer '+shift.token.replace('review.','mobile.')},
+    {Authorization:'Bearer '+shift.token.slice(0,-1)},{Authorization:'TLinkField '+first.token.slice(7)},
+  ]) assert.equal((await sampleFix(f,shift,{},extra)).status,403);
+  for (const route of [mobile,mobile+'/fix','field/access']) {
+    assert.equal((await call(route,first,device,{headers:{Authorization:'Bearer '+shift.token}})).status,403);
+  }
+  await verifyDiscardedFix(f,shift);
+  await f.db.prepare("UPDATE trade_team_members SET status='suspended' WHERE id=?").bind(first.principal.memberId).run();
+  assert.equal((await sampleFix(f,shift)).status,410);
+  await f.db.prepare("UPDATE trade_team_members SET status='active' WHERE id=?").bind(first.principal.memberId).run();
+  const session=await f.db.prepare('SELECT id,expires_at FROM trade_field_sessions WHERE team_member_id=?').bind(first.principal.memberId).first();
+  await f.db.prepare("UPDATE trade_field_sessions SET expires_at='2000-01-01T00:00:00.000Z' WHERE id=?").bind(session.id).run();
+  assert.equal((await sampleFix(f,shift)).status,410);
+  await f.db.prepare('UPDATE trade_field_sessions SET expires_at=? WHERE id=?').bind(session.expires_at,session.id).run();
+  await f.db.prepare('UPDATE trade_fleet_shares SET expires_at=0 WHERE id=?').bind(shift.id).run();
+  assert.equal((await sampleFix(f,shift)).status,410);
+  assert.equal(await f.db.prepare('SELECT 1 FROM trade_fleet_shares WHERE id=?').bind(shift.id).first(),null);
   assert.equal((await call('trade-sms?customerId=office-customer&workOrderId=office-job',other,secondDevice)).status,403);
   assert.notEqual(other.principal.memberId,first.principal.memberId);
   assert.ok([401,403].includes((await call('field/access',other,device)).status));
@@ -117,7 +161,9 @@ test('review service isolates devices and runs real field, job, form and chat AP
   assert.equal((await change('unblock')).status,200);
   assert.equal((await read(await call('trade-messages'))).threads.length,1);
   assert.equal((await call('trade-messages?view=thread&threadId='+inbox.threads[0].id,other,secondDevice)).status,403);
+  const loggedOut=await read(await shiftAction(startShift));
   assert.equal((await call('field/session',first,device,{method:'DELETE'})).status,200);
+  assert.equal((await sampleFix(f,loggedOut)).status,410);
   assert.ok([401,403].includes((await call('field/access')).status));
   const again=await read(await login(device));
   assert.notEqual(again.token,first.token);
@@ -278,6 +324,18 @@ test('verified named login supports assigned office drafts and a separate Credit
     pushToken:'',pushProvider:'fcm',nativeCallCapable:false,voipPushToken:''};
   assert.equal((await office('trade-team/devices',{...registration,deviceId:device})).status,403);
   assert.equal((await read(await office('trade-team/devices',registration),201)).registered,true);
+  const sharing=(body)=>office(mobile,body,auth,{'x-tlink-business':'store-review'});
+  assert.equal((await office('trade-fleet')).status,403);
+  assert.equal((await office(mobile+'/fix',{action:'point'})).status,403);
+  const shift=await read(await sharing(startShift));
+  assert.equal((await read(await sharing())).mine.id,shift.id);
+  await verifyDiscardedFix(f,shift);
+  await f.db.prepare("UPDATE trade_accounts SET account_status='suspended'").run();
+  assert.equal((await sampleFix(f,shift)).status,410);
+  await f.db.prepare("UPDATE trade_accounts SET account_status='active'").run();
+  assert.equal((await sampleFix(f,shift,{action:'stop'})).status,200);
+  assert.equal((await sampleFix(f,shift)).status,410);
+  assert.equal((await read(await sharing())).mine,null);
   const settings=await read(await office('trade-push?deviceId='+registration.deviceId));
   assert.equal(settings.native.registered,false);
   assert.equal((await office('trade-push?deviceId=unrelated')).status,403);

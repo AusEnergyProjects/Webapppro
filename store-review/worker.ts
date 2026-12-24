@@ -1,5 +1,6 @@
 import { getD1 } from "../db";
 import { revokeCurrentFieldSession } from "../src/lib/trade-field-session-server";
+import { clearExpiredFleetShares } from "../src/lib/trade-fleet-server";
 import { startReview } from "./workspace";
 import { namedReviewRequest } from "./named";
 import * as fieldAccess from "../src/app/api/field/access/route";
@@ -25,6 +26,8 @@ import { sampleCall } from "./sample-calls";
 import * as tradePersonalProfile from "../src/app/api/trade-personal-profile/route";
 import * as tradeTraining from "../src/app/api/trade-training/route";
 import * as tradeWorkTime from "../src/app/api/trade-work-time/route";
+import * as tradeFleetMobile from "../src/app/api/trade-fleet/mobile/route";
+import * as tradeFleetFix from "../src/app/api/trade-fleet/mobile/fix/route";
 import * as tradeRentalInspections from "../src/app/api/trade-rental-inspections/route";
 import * as tradeSafetyChecks from "../src/app/api/trade-safety-checks/route";
 import * as tradeSwms from "../src/app/api/trade-swms/route";
@@ -33,6 +36,13 @@ import * as tradeVeuElectricalAssessments from "../src/app/api/trade-veu-electri
 
 type Handler = (request: Request) => Promise<Response>;
 export type Route = Partial<Record<"GET" | "POST" | "PUT" | "DELETE" | "PATCH", Handler>>;
+
+// The private sample service has no scheduled maintenance worker.
+async function reviewShift(request: Request) {
+  await clearExpiredFleetShares(getD1(), Date.now());
+  return request.method === "GET" ? tradeFleetMobile.GET(request) : tradeFleetMobile.POST(request);
+}
+
 // No general app router, admin APIs, live customer communications, billing or account management.
 const routes = new Map<string, Route>([
   ["/api/field/access", fieldAccess],
@@ -57,6 +67,7 @@ const routes = new Map<string, Route>([
   ["/api/trade-personal-profile", tradePersonalProfile],
   ["/api/trade-training", tradeTraining],
   ["/api/trade-work-time", tradeWorkTime],
+  ["/api/trade-fleet/mobile", { GET: reviewShift, POST: reviewShift }],
   ["/api/trade-rental-inspections", tradeRentalInspections],
   ["/api/trade-safety-checks", tradeSafetyChecks],
   ["/api/trade-swms", tradeSwms],
@@ -72,11 +83,17 @@ export default {
     const reference = request.headers.get("X-TLink-Review-Reference") || "";
     if (!key || key.length < 43 || request.headers.get("X-TLink-Review-Key") !== key
       || !/^[a-f0-9]{64}$/.test(reference) || request.headers.has("cookie")) return deny();
-    const named = request.headers.get("authorization")?.startsWith("Bearer ");
-    const business = request.headers.get("x-tlink-business");
-    if (business !== null && (!named || business !== "store-review")) return deny();
     const path = new URL(request.url).pathname;
     const { method } = request;
+    const authorization = request.headers.get("authorization") || "";
+    const fix = path === "/api/trade-fleet/mobile/fix";
+    // A shift credential can only submit fixes. It is never a Firebase or field session.
+    if (fix) {
+      if (method !== "POST" || !/^Bearer review\.[a-f0-9-]{72}$/.test(authorization)) return deny();
+    } else if (authorization.startsWith("Bearer review.")) return deny();
+    const named = !fix && authorization.startsWith("Bearer ");
+    const business = request.headers.get("x-tlink-business");
+    if (business !== null && (!named || business !== "store-review")) return deny();
     if (path === "/api/trade-push" && (!request.headers.get("x-aea-device-id")
       || new URL(request.url).searchParams.get("deviceId") !== request.headers.get("x-aea-device-id"))) return deny();
     if (path === "/api/field/session" && method === "POST" && !request.headers.has("authorization")) {
@@ -85,7 +102,7 @@ export default {
     if (named) {
       return namedReviewRequest(request, reference, routes);
     }
-    if (!/^TLinkField [A-Za-z0-9_-]{43}$/.test(request.headers.get("authorization") || "")) return deny();
+    if (!fix && !/^TLinkField [A-Za-z0-9_-]{43}$/.test(authorization)) return deny();
     const current = await getD1().prepare("SELECT 1 FROM trade_accounts WHERE firebase_uid='store-review' AND verification_review_id=?")
       .bind(reference).first();
     if (!current) return deny();
@@ -93,6 +110,11 @@ export default {
     headers.delete("X-TLink-Review-Key");
     headers.delete("X-TLink-Review-Reference");
     const fieldRequest = new Request(request, { headers });
+    if (fix) {
+      const response = await tradeFleetFix.POST(fieldRequest);
+      if (response.status === 410) await clearExpiredFleetShares(getD1(), Date.now());
+      return response;
+    }
     if (path === "/api/field/session" && method === "DELETE") {
       await revokeCurrentFieldSession(fieldRequest);
       return Response.json({ ok: true });

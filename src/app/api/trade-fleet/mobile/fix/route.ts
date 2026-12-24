@@ -1,0 +1,5 @@
+import { fleetRequest } from "@/lib/trade-fleet-api";
+
+export const runtime = "edge";
+
+export function POST(request: Request) { return fleetRequest(request, "fix"); }

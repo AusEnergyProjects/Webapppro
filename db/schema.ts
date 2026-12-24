@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { check, foreignKey, index, integer, primaryKey, real, sqliteTable, sqliteView, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 export * from "./trade-work-time-schema";
 export * from "./trade-crews-schema";
+export * from "./trade-fleet-schema";
 export * from "./trade-swms-schema";
 export * from "./trade-business-tasks-schema";
 export * from "./trade-member-engagement-schema";

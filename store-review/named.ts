@@ -40,7 +40,8 @@ const namedRoutes = new Map<string, Route>([
 ]);
 const officePaths = new Set(["/api/field/access","/api/field/job-options","/api/field/job-activities",
   "/api/trade-team/devices","/api/trade-team/sync","/api/trade-job-form-library","/api/trade-job-forms",
-  "/api/trade-training","/api/trade-personal-profile","/api/trade-push","/api/trade-messages"]);
+  "/api/trade-training","/api/trade-personal-profile","/api/trade-push","/api/trade-messages",
+  "/api/trade-fleet/mobile"]);
 const allowedActions = new Map<string, string[]>([
   ["/api/trade-quotes",["save_draft"]],
   ["/api/trade-price-book",["create"]],
@@ -76,14 +77,15 @@ export async function namedReviewRequest(request: Request, reference: string, fi
     for (const name of Array.from(headers.keys())) if (name.startsWith("x-tlink-review-")) headers.delete(name);
     // A phone can test both sign-in flows. A real device record belongs to one team member,
     // so give named sign-in a distinct device identity inside this isolated database.
-    if (path === "/api/trade-team/devices" || path === "/api/trade-team/sync" || path === "/api/trade-push" || messages) {
+    const mobileFleet = path === "/api/trade-fleet/mobile";
+    if (path === "/api/trade-team/devices" || path === "/api/trade-team/sync" || path === "/api/trade-push" || messages || mobileFleet) {
       const id = headers.get("x-aea-device-id") || "";
       if (!MOBILE_CLIENT_ID_PATTERN.test(id) || (url.searchParams.has("deviceId") && url.searchParams.get("deviceId") !== id)) return deny();
       const bytes = await crypto.subtle.digest("SHA-256",new TextEncoder().encode("office:"+id));
       const deviceId = "office-" + Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2,"0")).join("");
       headers.set("x-aea-device-id",deviceId);
       if (url.searchParams.has("deviceId")) url.searchParams.set("deviceId",deviceId);
-      if (messages) return handler(new Request(request,{headers}));
+      if (messages || mobileFleet) return handler(new Request(request,{headers}));
       if (method === "GET") return handler(new Request(url,{headers}));
       const packet: unknown = await readBoundedJsonRequest(request, 1024 * 1024);
       if (!packet || typeof packet !== "object" || !("deviceId" in packet) || packet.deviceId !== id) return deny();
