@@ -282,7 +282,7 @@ test('verified named login supports assigned office drafts and a separate Credit
   assert.ok(seed);
   await f.db.prepare(seed).run();
   const auth=await token();
-  const office=(route,body,bearer=auth,extra={})=>f.dispatch(path+route,{method:body?'POST':'GET',
+  const office=(route,body,bearer=auth,extra={},method=body?'POST':'GET')=>f.dispatch(path+route,{method,
     headers:{...headers,Authorization:'Bearer '+bearer,'content-type':'application/json',
       'x-aea-platform':'android','x-aea-app-version':'1.3.4','x-aea-device-id':'device-review-office-01',...extra},
     body:body?JSON.stringify(body):undefined});
@@ -311,7 +311,11 @@ test('verified named login supports assigned office drafts and a separate Credit
   ]);
   const access=await read(await office('field/access'));
   assert.equal(access.permissions.canManageInvoices,true);
+  assert.equal(access.permissions.canViewQuotes,true);
   assert.equal(access.permissions.canManageQuotes,true);
+  assert.notEqual(access.permissions.canCreateQuickQuotes,true);
+  assert.deepEqual(await f.db.prepare("SELECT role,job_scope,schedule_scope FROM trade_team_members WHERE id='office-review'").first(),
+    {role:'member',job_scope:'own',schedule_scope:'own'});
   assert.equal(access.permissions.canCreateJobs,true);
   assert.equal(access.permissions.canManagePriceBook,true);
   const item={action:'create',itemType:'labour',name:'Sample visit',description:'Sample visit',
@@ -324,6 +328,36 @@ test('verified named login supports assigned office drafts and a separate Credit
     pushToken:'',pushProvider:'fcm',nativeCallCapable:false,voipPushToken:''};
   assert.equal((await office('trade-team/devices',{...registration,deviceId:device})).status,403);
   assert.equal((await read(await office('trade-team/devices',registration),201)).registered,true);
+  const selected={'x-tlink-business':'store-review'};
+  const presence=(body,extra={})=>office('trade-team-presence',body,auth,{...selected,...extra},body?'PATCH':'GET');
+  assert.equal((await read(await presence())).status,'online');
+  assert.equal((await read(await presence({status:'busy'}))).status,'busy');
+  assert.equal((await read(await presence())).status,'busy');
+  assert.equal((await office('trade-team-presence')).status,403);
+  assert.equal((await office('trade-team-presence',{status:'online'},auth,selected)).status,403);
+  assert.equal((await office('trade-team/devices',registration,auth,selected,'PATCH')).status,403);
+  assert.equal((await presence({status:'offline'},{'x-tlink-business':'live'})).status,403);
+  assert.equal((await presence({status:'offline'},{'x-aea-device-id':'device-unregistered'})).status,401);
+  assert.equal((await presence({status:'offline',memberId:'somebody-else'})).status,400);
+  assert.deepEqual(await f.db.prepare('SELECT owner_uid,member_id,status FROM trade_team_presence').first(),
+    {owner_uid:'store-review',member_id:'office-review',status:'busy'});
+  assert.equal((await read(await presence({status:'online'}))).status,'online');
+  const time=(sessions,extra={})=>office('trade-work-time',{sessions},auth,{...selected,...extra});
+  const heartbeat={id:crypto.randomUUID(),kind:'app',source:'native',formKind:'',formId:'',workOrderId:'',
+    pageKey:'',pageTitle:'',startedAt:new Date(Date.now()-30000).toISOString(),endedAt:new Date().toISOString()};
+  const visit={...heartbeat,id:crypto.randomUUID(),workOrderId:'office-job'};
+  assert.equal((await office('trade-work-time',null,auth,selected)).status,403);
+  assert.equal((await office('trade-work-time',{sessions:[visit]})).status,403);
+  assert.equal((await time([visit],{'x-aea-device-id':'device-unregistered'})).status,403);
+  assert.equal((await time([visit],{'x-tlink-business':'live'})).status,403);
+  assert.equal((await time([{...visit,source:'web'}])).status,403);
+  assert.equal((await time([{...visit,workOrderId:'different-job'}])).status,403);
+  assert.equal((await time([{...visit,kind:'form',formKind:'job_form',formId:'missing-form',pageKey:'one',pageTitle:'Sample'}])).status,409);
+  assert.equal((await f.db.prepare('SELECT count(*) n FROM trade_work_time_sessions').first()).n,0);
+  assert.deepEqual((await read(await time([heartbeat,visit]))).accepted,[heartbeat.id,visit.id]);
+  assert.deepEqual((await read(await time([visit]))).accepted,[visit.id]);
+  assert.deepEqual((await f.db.prepare('SELECT owner_uid,member_id,work_order_id FROM trade_work_time_sessions ORDER BY work_order_id').all()).results,
+    [heartbeat,visit].map(row=>({owner_uid:'store-review',member_id:'office-review',work_order_id:row.workOrderId})));
   const sharing=(body)=>office(mobile,body,auth,{'x-tlink-business':'store-review'});
   assert.equal((await office('trade-fleet')).status,403);
   assert.equal((await office(mobile+'/fix',{action:'point'})).status,403);
@@ -386,6 +420,11 @@ test('verified named login supports assigned office drafts and a separate Credit
     assert.equal((await office(path)).status,403);
   }
   assert.equal((await office('trade-crm',{action:'delete_job'})).status,403);
+  for (const action of ['find_quick_quote_customers','create_quick_quote_job']) {
+    assert.equal((await office('trade-crm',{action},auth,selected)).status,403);
+  }
+  const quoteEditor=await read(await office('trade-quotes?workOrderId=office-job',null,auth,selected));
+  assert.equal(quoteEditor.access.canManageQuotes,true);
   const commercial=(route,body)=>office(route,{workOrderId:'office-job',...body});
   for (const route of ['trade-quotes','trade-quick-invoices']) {
     await read(await office(route+'?workOrderId=office-job'));

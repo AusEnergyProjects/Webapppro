@@ -38,7 +38,9 @@ const namedRoutes = new Map<string, Route>([
   ["/api/address-localities",localities],
   ["/api/trade-address-suggestions",suggestions],
 ]);
-const officePaths = new Set(["/api/field/access","/api/field/job-options","/api/field/job-activities",
+const presencePath = "/api/trade-team-presence";
+const workTimePath = "/api/trade-work-time";
+const officePaths = new Set([presencePath,workTimePath,"/api/field/access","/api/field/job-options","/api/field/job-activities",
   "/api/trade-team/devices","/api/trade-team/sync","/api/trade-job-form-library","/api/trade-job-forms",
   "/api/trade-training","/api/trade-personal-profile","/api/trade-push","/api/trade-messages",
   "/api/trade-fleet/mobile"]);
@@ -56,12 +58,14 @@ export async function namedReviewRequest(request: Request, reference: string, fi
   const url = new URL(request.url);
   const path = url.pathname;
   const method = request.method;
-  if (method !== "GET" && method !== "POST") return deny();
+  if (method !== "GET" && method !== (path === presencePath ? "PATCH" : "POST")) return deny();
+  const workTime = path === workTimePath;
+  if (workTime && method !== "POST") return deny();
   if (path === "/api/portal-team-workspace" && url.searchParams.get("workspace") !== "creditex") return deny();
   if (path === "/api/trade-crm" && method === "GET"
     && (url.searchParams.get("mode") !== "index" || url.searchParams.get("resource") !== "jobs")) return deny();
-  const messages = path === "/api/trade-messages" || path === "/api/trade-sms";
-  if (messages && request.headers.get("x-tlink-business") !== "store-review") return deny();
+  const communication = path === "/api/trade-messages" || path === "/api/trade-sms" || path === presencePath;
+  if ((communication || workTime) && request.headers.get("x-tlink-business") !== "store-review") return deny();
   if (path === "/api/trade-messages" && (method !== "GET" || url.searchParams.has("threadId")
     || !["","unread","customers"].includes(url.searchParams.get("view") || ""))) return deny();
   const handler = (officePaths.has(path) ? fieldRoutes : namedRoutes).get(path)?.[method];
@@ -78,14 +82,27 @@ export async function namedReviewRequest(request: Request, reference: string, fi
     // A phone can test both sign-in flows. A real device record belongs to one team member,
     // so give named sign-in a distinct device identity inside this isolated database.
     const mobileFleet = path === "/api/trade-fleet/mobile";
-    if (path === "/api/trade-team/devices" || path === "/api/trade-team/sync" || path === "/api/trade-push" || messages || mobileFleet) {
+    if (path === "/api/trade-team/devices" || path === "/api/trade-team/sync" || path === "/api/trade-push" || communication || mobileFleet || workTime) {
       const id = headers.get("x-aea-device-id") || "";
       if (!MOBILE_CLIENT_ID_PATTERN.test(id) || (url.searchParams.has("deviceId") && url.searchParams.get("deviceId") !== id)) return deny();
       const bytes = await crypto.subtle.digest("SHA-256",new TextEncoder().encode("office:"+id));
       const deviceId = "office-" + Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2,"0")).join("");
       headers.set("x-aea-device-id",deviceId);
       if (url.searchParams.has("deviceId")) url.searchParams.set("deviceId",deviceId);
-      if (messages || mobileFleet) return handler(new Request(request,{headers}));
+      if (workTime) {
+        // The shared handler also serves web users. Require this sample's registered
+        // native device here, then let the handler verify each job and form link.
+        const registered = await workspace.db.prepare(`SELECT 1 FROM trade_mobile_devices d
+          JOIN trade_team_members m ON m.owner_uid=d.owner_uid AND m.id=d.member_id
+          WHERE d.owner_uid='store-review' AND d.member_id='office-review' AND d.device_id=? AND d.status='active'
+            AND m.member_uid=? AND m.status='active' AND m.role='member' AND m.job_scope='own'`)
+          .bind(deviceId,identity.uid).first();
+        if (!registered) return deny();
+        const batch = await readBoundedJsonRequest(request.clone(),48_000);
+        if (!batch || typeof batch !== "object" || !("sessions" in batch) || !Array.isArray(batch.sessions)
+          || batch.sessions.some((row: unknown) => !row || typeof row !== "object" || !("source" in row) || row.source !== "native")) return deny();
+      }
+      if (communication || mobileFleet || workTime) return handler(new Request(request,{headers}));
       if (method === "GET") return handler(new Request(url,{headers}));
       const packet: unknown = await readBoundedJsonRequest(request, 1024 * 1024);
       if (!packet || typeof packet !== "object" || !("deviceId" in packet) || packet.deviceId !== id) return deny();
