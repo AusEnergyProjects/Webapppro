@@ -1,8 +1,0 @@
-appId: au.com.australianenergyassessments.field
----
-- tapOn: "Start sharing for 1 hour"
-- extendedWaitUntil:
-    visible: ".*Sharing location until.*"
-    timeout: 48000
-- assertVisible: "Stop sharing location"
-- waitForAnimationToEnd

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Alert, Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { FieldButton } from '@/components/field-button';
+import { confirmSignOut } from '@/lib/confirm-sign-out';
 import { TeamAccessDetails } from '@/components/team-access-details';
 import { DeviceNotificationSettings } from '@/components/device-notification-settings';
 import { Screen } from '@/components/screen';
@@ -110,7 +111,7 @@ export default function SettingsScreen() {
         </>}
       </View>
       <View style={styles.privacy}><MaterialCommunityIcons name="shield-lock-outline" size={26} color={colours.green} /><View style={styles.flex}><Text style={styles.title}>Device privacy</Text><Text style={styles.body}>Offline records are encrypted. Signing out or remote revocation removes cached jobs, queued files and addresses from this device.</Text></View></View>
-      <FieldButton variant="danger" onPress={() => Alert.alert('Sign out of TLink?', 'All offline work on this device will be removed. Sync saved changes first if possible.', [{ text: 'Stay signed in', style: 'cancel' }, { text: 'Sign out', style: 'destructive', onPress: () => void signOut() }])}>Sign out and remove local work</FieldButton>
+      <FieldButton variant="danger" onPress={() => confirmSignOut(user, signOut)}>Sign out and remove local work</FieldButton>
     </Screen>
   );
 }

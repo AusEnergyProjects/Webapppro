@@ -12,18 +12,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import type { FieldPermissions } from '@/components/job-work-selection';
 
 import { appointmentContactLinks, appointmentSavedMessage, type AppointmentAction, type AppointmentActionResult } from '@/lib/appointment-actions';
-import { addDays, completedJobs, dailyAgenda, effectiveJobStart, isUnscheduledJob, isVisibleScheduleJob, localWorkDate, matchesJobSearch, startOfWeek } from '@/lib/schedule';
+import { addDays, completedJobs, dailyAgenda, dayLabel, effectiveJobStart, isUnscheduledJob, isVisibleScheduleJob, localWorkDate, matchesJobSearch, scheduledJobsByDay, startOfWeek } from '@/lib/schedule';
 import { colours, radius, spacing } from '@/lib/theme';
 import type { FieldJob } from '@/lib/types';
 import { useApp } from '@/providers/app-provider';
-
-function dayLabel(value: string) {
-  if (!value) return 'Date to be arranged';
-  const date = new Date(value);
-  const today = new Date();
-  if (date.toDateString() === today.toDateString()) return `Today, ${date.toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' })}`;
-  return date.toLocaleString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-}
 
 const JOB_STAGE_LABELS: Record<string, string> = {
   backlog: 'Unscheduled',
@@ -148,21 +140,7 @@ export default function WorkScreen() {
     const start = startOfWeek(selectedDate);
     return Array.from({ length: 7 }, (_, index) => addDays(start, index));
   }, [selectedDate]);
-  const scheduled = useMemo(() => {
-    const days = new Map<string, FieldJob[]>();
-    for (const job of visibleJobs) {
-      const start = effectiveJobStart(job);
-      if (!start) continue;
-      const key = localWorkDate(new Date(start));
-      const day = days.get(key) ?? [];
-      day.push(job);
-      days.set(key, day);
-    }
-    for (const day of days.values()) {
-      day.sort((a, b) => Date.parse(effectiveJobStart(a)) - Date.parse(effectiveJobStart(b)));
-    }
-    return days;
-  }, [visibleJobs]);
+  const scheduled = useMemo(() => scheduledJobsByDay(visibleJobs), [visibleJobs]);
   const unscheduledJobs = useMemo(() => visibleJobs.filter(isUnscheduledJob), [visibleJobs]);
   const showingBacklog = filter === 'unscheduled' && unscheduledJobs.length > 0;
   const showingTasks = filter === 'todo' && due.length > 0;

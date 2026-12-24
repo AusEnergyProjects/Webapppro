@@ -71,14 +71,14 @@ async function clearLocal() {
     await SecureStore.deleteItemAsync(KEY, STORE);
   } finally {
     await unregister();
-    DeviceEventEmitter.emit(SHIFT_CHANGED);
   }
+  DeviceEventEmitter.emit(SHIFT_CHANGED);
 }
 
 async function endSession(keepOwner?: string, onlyId?: string) {
   const stopped = await serial(async () => {
     const current = await readSession();
-    if (onlyId && current?.id !== onlyId) return null;
+    if (onlyId && current && current.id !== onlyId) return null;
     if (current && current.owner === keepOwner && current.endsAt > Date.now()) return null;
     if (current) await clearLocal();
     else await unregister();
@@ -101,14 +101,18 @@ export function expireShift() {
   });
 }
 
-export async function stopShift(owner: string, id: string) {
+export async function stopShift(owner: string | null, id: string) {
   generation++;
   const result = await endSession(undefined, id);
+  // The locked workspace may end this device's shift using its narrow token.
+  // Never try a business request until an approved owner is available.
+  if (owner === null) return result === 'sent' ? 'confirmed' : result === null ? 'changed' : 'device-only';
   if (result !== 'sent' && result !== 'ended') {
     const response = await apiRequest<{ ok: boolean }>(PATH,
       { method: 'POST', body: JSON.stringify({ action: 'stop', id }) }, undefined, { expectedBusinessKey: owner });
     if (!response.ok) throw new Error('The business map did not confirm the stop. Try again.');
   }
+  return 'confirmed';
 }
 
 export async function getShiftStatus(owner: string) {
@@ -128,10 +132,10 @@ async function hasShiftPermission() {
 }
 
 // On launch or resume, never silently restart a service the user or OS stopped.
-export async function localShift(owner: string): Promise<Shift | null> {
+export async function localShift(owner: string | null): Promise<Shift | null> {
   const session = await serial(readSession);
   if (!session) return null;
-  if (session.owner !== owner || session.endsAt <= Date.now()
+  if ((owner !== null && session.owner !== owner) || session.endsAt <= Date.now()
     || !await Location.hasStartedLocationUpdatesAsync(TASK) || !await hasShiftPermission()) {
     await endSession(undefined, session.id);
     return null;

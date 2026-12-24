@@ -5,7 +5,7 @@ import ts from 'typescript';
 const code = ts.transpileModule(fs.readFileSync(new URL('../src/lib/schedule.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
 const exports = {};
 new Function('exports', code)(exports);
-const { dailyAgenda, addDays, startOfWeek, effectiveJobStart, isUnscheduledJob, isVisibleScheduleJob, matchesJobSearch, localWorkDate } = exports;
+const { dailyAgenda, dayLabel, scheduledJobsByDay, addDays, startOfWeek, effectiveJobStart, isUnscheduledJob, isVisibleScheduleJob, matchesJobSearch, localWorkDate } = exports;
 
 test('moving a week keeps the selected weekday and local calendar day across month and year boundaries', () => {
   for (const date of [new Date(2026, 11, 31, 15), new Date(2026, 9, 4), new Date(2027, 3, 4)]) {
@@ -66,6 +66,33 @@ const visit = (id, patch = {}) => ({
   appointmentStartsAt: '', appointmentEndsAt: '', appointmentStatus: '', tasks: [], ...patch,
 });
 const pending = dueAt => ({ status: 'pending', dueAt });
+
+test('date-only jobs stay on the booked day without inventing a next visit or finish time', () => {
+  const morning = new Date(2026, 11, 18, 0);
+  const date = '2026-12-18';
+  const fallback = visit('date', { appointmentStartsAt: 'bad', scheduledStart: date, scheduledEnd: date });
+  const dateVisit = visit('partial', { appointmentStartsAt: date, appointmentEndsAt: date });
+  const confirmed = visit('booked', { appointmentStartsAt: at(18, 15), appointmentEndsAt: at(18, 16), scheduledStart: date });
+  assert.equal(isUnscheduledJob(fallback), false);
+  assert.equal(dayLabel(effectiveJobStart(fallback), morning), 'Today · Time to confirm');
+  assert.match(dayLabel(effectiveJobStart(dateVisit), new Date(2026, 11, 17)), /18 Dec · Time to confirm$/);
+  assert.deepEqual(dailyAgenda([fallback, dateVisit], morning), { next: undefined, due: [] });
+  assert.deepEqual(dailyAgenda([fallback, dateVisit], new Date(2026, 11, 18, 23)), { next: undefined, due: [] });
+  assert.equal(dailyAgenda([fallback, dateVisit, confirmed], morning).next, confirmed);
+  assert.match(dayLabel(effectiveJobStart(confirmed), morning), /^Today, /);
+  const days = scheduledJobsByDay([fallback, dateVisit, confirmed, visit('undated', { scheduledStart: '' })]);
+  assert.deepEqual([...days.keys()], [date]);
+  assert.deepEqual(days.get(date), [confirmed, fallback, dateVisit]);
+});
+
+test('a date-only end cannot close a timed visit early, and an invalid date falls back to a real time', () => {
+  const booked = visit('early', { appointmentStartsAt: at(18, 8), appointmentEndsAt: '2026-12-18' });
+  assert.deepEqual(dailyAgenda([booked], new Date(2026, 11, 18, 18)).due, []);
+  assert.equal(dailyAgenda([booked], new Date(2026, 11, 19)).due[0].job, booked);
+  const fallback = visit('timed', { appointmentStartsAt: '2026-02-30', scheduledStart: at(18, 17) });
+  assert.equal(effectiveJobStart(fallback), fallback.scheduledStart);
+  assert.equal(dailyAgenda([fallback], today).next, fallback);
+});
 
 test('the next visit follows appointment time across days without changing the schedule order', () => {
   const tomorrow = visit('later', { scheduledStart: at(19, 9), scheduledEnd: at(19, 10) });

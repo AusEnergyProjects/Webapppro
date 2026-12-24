@@ -1,8 +1,8 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import * as Application from 'expo-application';
 import { Redirect } from 'expo-router';
-import { useState } from 'react';
-import { ActivityIndicator, Alert, Image, Linking, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Image, Keyboard, Linking, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { FieldButton } from '@/components/field-button';
 import { Screen } from '@/components/screen';
@@ -13,6 +13,7 @@ import { checkForAppUpdate, restartIntoUpdate } from '@/lib/updates';
 import { readableAuthError, useApp } from '@/providers/app-provider';
 import tlinkIcon from '../../assets/images/icon.png';
 import { useNativeWorkspace } from '@/providers/native-workspace-provider';
+import { confirmSignOut } from '@/lib/confirm-sign-out';
 
 function StartupSettings() {
   const [open, setOpen] = useState(false);
@@ -104,6 +105,7 @@ export default function SignInScreen() {
   const [displayName, setDisplayName] = useState('');
   const [pin, setPin] = useState('');
   const [officeMode, setOfficeMode] = useState(false);
+  const secretInput = useRef<TextInput>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -127,9 +129,7 @@ export default function SignInScreen() {
     {businessError ? <Text accessibilityLiveRegion="polite" style={styles.message}>{businessError}</Text> : null}
     {businessError ? <FieldButton onPress={() => void retryBusinesses()}>Try again</FieldButton> : null}
     {user ? <FieldButton variant="quiet" onPress={cancelBusinessChooser}>Back to {user.businessName}</FieldButton> : null}
-    <FieldButton variant="quiet" onPress={() => Alert.alert('Sign out?', 'Saved offline work will be removed. Stay signed in if you still need to sync it.', [
-      { text: 'Stay signed in', style: 'cancel' }, { text: 'Sign out', style: 'destructive', onPress: () => void signOut() },
-    ])}>Sign out</FieldButton>
+    <FieldButton variant="quiet" onPress={() => confirmSignOut(user, signOut)}>Sign out</FieldButton>
   </Screen>;
   if (user && access.status === 'approved') return <Redirect href="/(tabs)/work" />;
   if (user) {
@@ -149,7 +149,7 @@ export default function SignInScreen() {
           <FieldButton loading={sync.running || access.status === 'checking'} onPress={() => void syncNow()}>
             Check access again
           </FieldButton>
-          <FieldButton variant="danger" onPress={() => void signOut()}>Sign out and remove local work</FieldButton>
+          <FieldButton variant="danger" onPress={() => confirmSignOut(user, signOut)}>Sign out and remove local work</FieldButton>
         </View>
         <Text style={styles.privacy}>Protected jobs remain locked and cached work is removed when the server rejects access.</Text>
       </Screen>
@@ -181,36 +181,45 @@ export default function SignInScreen() {
   return (
     <View style={styles.flex}>
       <Screen>
-        <StartupSettings />
-        <View style={styles.brand}>
-          <Image accessibilityLabel="TLink" alt="TLink" source={tlinkIcon} style={styles.mark} />
-          <Text style={styles.eyebrow}>SECURE FIELD SERVICE</Text>
-          <Text style={styles.title}>Your workday, clear and ready</Text>
+        <View style={styles.signInHeader}>
+          <Image alt="" source={tlinkIcon} style={styles.signInMark} />
+          <Text accessibilityRole="header" style={styles.signInTitle}>Sign in to TLink</Text>
+          <StartupSettings />
         </View>
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>{officeMode ? 'Office account sign-in' : 'Open your field schedule'}</Text>
+        <View style={styles.methods}>
+          {['Field PIN', 'Business email'].map((name, i) => {
+            const selected = officeMode === (i === 1);
+            return <Pressable key={name} accessibilityRole="tab" accessibilityState={{ selected }} disabled={busy}
+              onPress={() => {
+                if (selected) return;
+                Keyboard.dismiss();
+                setPassword(''); setPin(''); setMessage(''); setOfficeMode(i === 1);
+              }} style={[styles.method, selected && styles.activeMethod]}>
+              <Text style={[styles.methodText, selected && styles.activeMethodText]}>{name}</Text>
+            </Pressable>;
+          })}
+        </View>
+        <View key={officeMode ? 'email' : 'pin'} style={[styles.card, styles.signInCard]}>
           {officeMode ? <>
+            <Text style={styles.help}>For sole traders, owners and team members with a TLink email login.</Text>
             <Text style={styles.label}>Work email</Text>
-            <TextInput style={styles.input} autoCapitalize="none" autoComplete="email" keyboardType="email-address" value={email} onChangeText={setEmail} placeholder="name@business.com.au" placeholderTextColor={colours.muted} />
+            <TextInput accessibilityLabel="Work email" style={styles.input} autoCapitalize="none" autoCorrect={false} autoComplete="email" keyboardType="email-address" returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => secretInput.current?.focus()} value={email} onChangeText={setEmail} placeholder="name@business.com.au" placeholderTextColor={colours.muted} />
             <Text style={styles.label}>Password</Text>
-            <TextInput style={styles.input} autoCapitalize="none" autoComplete="current-password" secureTextEntry value={password} onChangeText={setPassword} placeholder="Password" placeholderTextColor={colours.muted} />
+            <TextInput ref={secretInput} accessibilityLabel="Password" style={styles.input} autoCapitalize="none" autoComplete="current-password" secureTextEntry value={password} onChangeText={setPassword} placeholder="Password" placeholderTextColor={colours.muted} />
           </> : <>
-            <Text style={styles.help}>Enter the username and six-digit PIN your TLink administrator sent you.</Text>
+            <Text style={styles.help}>Use the username and six-digit PIN your team sent you. Have a work email login? Choose Business email.</Text>
             <Text style={styles.label}>TLink username</Text>
-            <TextInput style={styles.input} autoCapitalize="none" autoComplete="username" value={displayName} onChangeText={setDisplayName} placeholder="For example, John Smith" placeholderTextColor={colours.muted} />
+            <TextInput testID="field-name" accessibilityLabel="TLink username" style={styles.input} autoCapitalize="none" autoCorrect={false} autoComplete="username" returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => secretInput.current?.focus()} value={displayName} onChangeText={setDisplayName} placeholder="For example, John Smith" placeholderTextColor={colours.muted} />
             <Text style={styles.label}>Six-digit PIN</Text>
-            <TextInput style={[styles.input, styles.pin]} keyboardType="number-pad" secureTextEntry maxLength={6} value={pin} onChangeText={(value) => setPin(value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" placeholderTextColor={colours.muted} />
+            <TextInput ref={secretInput} testID="field-pin" accessibilityLabel="Six-digit PIN" style={[styles.input, styles.pin]} keyboardType="number-pad" secureTextEntry maxLength={6} value={pin} onChangeText={(value) => setPin(value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" placeholderTextColor={colours.muted} />
           </>}
           {message ? <Text accessibilityLiveRegion="polite" style={styles.message}>{message}</Text> : null}
           {officeMode ? <>
             <FieldButton loading={busy} disabled={!email.trim() || !password} onPress={() => void signIn()}>Sign in</FieldButton>
             <FieldButton variant="quiet" disabled={busy} onPress={() => void reset()}>Forgot password</FieldButton>
           </> : <FieldButton loading={busy} disabled={!displayName.trim() || pin.length !== 6} onPress={() => void signInWithPin()}>Open my schedule</FieldButton>}
-          <FieldButton variant="quiet" disabled={busy} onPress={() => { setOfficeMode((value) => !value); setMessage(''); }}>
-            {officeMode ? 'Use name and PIN' : 'Use an office account instead'}
-          </FieldButton>
         </View>
-        <Text style={styles.privacy}>Your PIN works once on this phone. Only jobs assigned to your TLink access are downloaded.</Text>
+        {!officeMode && <Text style={styles.privacy}>Your PIN works once on this phone. Only jobs assigned to your TLink access are downloaded.</Text>}
         <FieldButton variant="secondary" disabled={busy} onPress={() => void workspace.choose('creditex').catch(() => setMessage('The workspace could not be changed. Try again.'))}>Creditex team sign-in</FieldButton>
       </Screen>
     </View>
@@ -219,6 +228,15 @@ export default function SignInScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  signInHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  signInMark: { width: 48, height: 48, borderRadius: radius.md },
+  signInTitle: { flex: 1, color: colours.ink, fontSize: 24, fontWeight: '800' },
+  methods: { flexDirection: 'row', gap: 4, padding: 4, borderRadius: radius.md, backgroundColor: colours.surfaceRaised },
+  method: { flex: 1, minHeight: 48, padding: spacing.xs, justifyContent: 'center', borderRadius: radius.sm },
+  methodText: { textAlign: 'center', color: colours.ink, fontSize: 15, fontWeight: '700' },
+  activeMethod: { backgroundColor: colours.green },
+  activeMethodText: { color: colours.forest },
+  signInCard: { padding: spacing.md },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md, backgroundColor: colours.cream },
   topActions: { minHeight: 44, alignItems: 'flex-end', justifyContent: 'center' },
   settingsButton: { width: 44, height: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: colours.forest, borderWidth: 1, borderColor: colours.line },

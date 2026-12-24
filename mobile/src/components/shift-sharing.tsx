@@ -2,6 +2,7 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useCallback, useEffect, useState } from 'react';
 import { AppState, DeviceEventEmitter, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { usePathname } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { FieldButton } from '@/components/field-button';
 import {
@@ -14,7 +15,7 @@ function finishTime(shift: Shift) {
   return new Date(shift.endsAt).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' });
 }
 
-export function ShiftSharing({ owner }: { owner: string }) {
+export function ShiftSharing({ owner }: { owner: string | null }) {
   const home = usePathname() === '/work';
   const [local, setLocal] = useState<Shift | null>(null);
   const [delivery, setDelivery] = useState<{ id: string; result: 'sent' | 'missed' } | null>(null);
@@ -26,8 +27,10 @@ export function ShiftSharing({ owner }: { owner: string }) {
   const [settings, setSettings] = useState(false);
 
   const restore = useCallback(async () => {
-    try { setLocal(await localShift(owner)); }
-    catch { setError('Unlock this phone and check your location sharing in TLink.'); }
+    try {
+      setLocal(await localShift(owner));
+      if (owner === null) setError('');
+    } catch { setError('Could not check location sharing. Unlock this phone and try again.'); }
   }, [owner]);
 
   useEffect(() => {
@@ -47,6 +50,7 @@ export function ShiftSharing({ owner }: { owner: string }) {
   }, [local, restore]);
 
   async function inspect() {
+    if (!owner) return;
     setBusy(true);
     setDetails(null);
     setError('');
@@ -58,7 +62,7 @@ export function ShiftSharing({ owner }: { owner: string }) {
   }
 
   async function start() {
-    if (busy || !details || details.mine || local) return;
+    if (!owner || busy || !details || details.mine || local) return;
     setBusy(true);
     setError('');
     setSettings(false);
@@ -75,17 +79,39 @@ export function ShiftSharing({ owner }: { owner: string }) {
     setBusy(true);
     setError('');
     try {
-      await stopShift(owner, shift.id);
+      const outcome = await stopShift(owner, shift.id);
+      if (outcome === 'changed') { await restore(); return; }
+      if (outcome === 'device-only') {
+        setError('Sharing stopped on this phone. The business map may still show the last location until the shift ends.');
+      }
       setLocal(null);
       setDetails(null);
       setOpen(false);
     } catch {
+      if (owner === null) {
+        setError('Could not verify the stop on this phone. Unlock it and tap Stop again.');
+        return;
+      }
       setError('Could not confirm the stop on the business map. Reconnect and check sharing again.');
       setDetails(null);
       setOpen(true);
     } finally { setBusy(false); }
   }
 
+  if (owner === null) {
+    if (!local && !error) return null;
+    return <SafeAreaView edges={['top']} style={styles.locked}>
+      <View style={styles.bar}>
+        <Text style={styles.active} accessibilityLiveRegion="polite">{error || 'Shift location sharing is on'}</Text>
+        {local ? <Pressable accessibilityRole="button" accessibilityLabel="Stop sharing location" style={styles.stop}
+          disabled={busy} onPress={() => void stop(local)}>
+          <Text style={styles.stopText}>{busy ? 'Stopping...' : 'Stop'}</Text>
+        </Pressable> : <Pressable accessibilityRole="button" style={styles.stop} onPress={() => void restore()}>
+          <Text style={styles.stopText}>Check phone</Text>
+        </Pressable>}
+      </View>
+    </SafeAreaView>;
+  }
   if (!home && !local && !open && !error) return null;
   const label = local
     ? delivery?.id !== local.id ? 'Waiting for location' : delivery.result === 'sent' ? 'Sharing location' : 'Waiting to send'
@@ -141,6 +167,7 @@ export function ShiftSharing({ owner }: { owner: string }) {
 }
 
 const styles = StyleSheet.create({
+  locked: { backgroundColor: colours.forest },
   bar: { minHeight: 44, paddingHorizontal: spacing.md, gap: spacing.sm, flexDirection: 'row', alignItems: 'center', backgroundColor: colours.mint },
   trigger: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   prompt: { flex: 1, color: colours.green, fontWeight: '700' },

@@ -49,7 +49,10 @@ function harness(platform = 'android') {
         assert.deepEqual(options, { keychainAccessible: 9 });
         state.store = value; state.writes.push(JSON.parse(value));
       },
-      deleteItemAsync: async () => { state.store = null; },
+      deleteItemAsync: async () => {
+        if (state.failDelete) throw new Error('locked');
+        state.store = null;
+      },
     },
     'react-native': { AppState: state.app, Platform: { OS: platform }, DeviceEventEmitter: { emit: (...args) => state.events.push(args) } },
     '@/lib/config': { API_BASE_URL: 'https://example.test' },
@@ -214,6 +217,104 @@ test('stop removes the local token even offline, with scoped recovery for a remo
   await api.stopShift(office, 'remote-shift');
   assert.deepEqual(state.calls.at(-1).body, { action: 'stop', id: 'remote-shift' });
   assert.equal(state.calls.at(-1).options.expectedBusinessKey, office);
+});
+
+test('an offline pending workspace can stop only the current device shift without account requests', async () => {
+  for (const [platform, scope] of [['android', field], ['ios', office]]) {
+    const { api, state, deliver } = harness(platform);
+    const active = await api.startShift(scope, 4);
+    await settle();
+    const requests = state.calls.length;
+    const permissions = [...state.permissions];
+    state.offline = true;
+    assert.deepEqual(await api.localShift(null), active);
+    assert.equal(await api.stopShift(null, 'previous-shift'), 'changed');
+    assert.equal(state.registered, true);
+    assert.equal(state.sends.length, 0);
+    assert.equal(await api.stopShift(null, active.id), 'device-only');
+    assert.equal(state.registered, false);
+    assert.equal(state.store, null);
+    assert.equal(await api.localShift(null), null);
+    await deliver(fix(time));
+    assert.deepEqual(state.sends.map(item => item.body), [{ action: 'stop', id: active.id }]);
+    assert.equal(state.calls.length, requests);
+    assert.deepEqual(state.permissions, permissions);
+  }
+});
+
+test('loading, business chooser and pending verification expose only a local stop control', async () => {
+  const { api, state } = harness();
+  await api.startShift(field, 1);
+  await settle();
+  let workspace;
+  const slots = [];
+  let position = 0, mounted = false;
+  const jsx = (type, props) => ({ type, props });
+  const dependencies = {
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    react: {
+      useCallback: callback => callback,
+      useEffect: effect => { if (!mounted) effect(); },
+      useState(initial) {
+        const i = position++;
+        if (!(i in slots)) slots[i] = initial;
+        return [slots[i], next => { slots[i] = next; }];
+      },
+    },
+    'react-native': {
+      StyleSheet: { create: styles => styles }, Platform: { OS: 'android' },
+      AppState: { currentState: 'active', addEventListener: () => ({}) },
+      DeviceEventEmitter: { addListener: () => ({}) }, Text: 'Text', View: 'View', Pressable: 'Pressable',
+    },
+    'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' }, 'expo-router': { usePathname: () => '/work' },
+    '@expo/vector-icons/MaterialCommunityIcons': {}, '@/lib/theme': { colours: {}, radius: {}, spacing: {} },
+    '@/providers/app-provider': { useApp: () => workspace }, '@/components/team-presence': {},
+    '@/components/field-button': {}, '@/lib/shift-location': api,
+  };
+  function component(name) {
+    const compiled = ts.transpileModule(read('src/components/' + name + '.tsx'), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+    }).outputText;
+    const exports = {};
+    new Function('require', 'exports', 'requestAnimationFrame', compiled)(id => dependencies[id], exports, fn => fn());
+    return exports;
+  }
+  const sharing = component('shift-sharing');
+  dependencies['@/components/shift-sharing'] = sharing;
+  const { BusinessBanner } = component('business-banner');
+  function render() {
+    position = 0;
+    const wrapper = BusinessBanner();
+    assert.equal(wrapper.type, sharing.ShiftSharing);
+    assert.equal(wrapper.props.owner, null);
+    const tree = wrapper.type(wrapper.props);
+    mounted = true;
+    return tree;
+  }
+  workspace = { user: null, loading: true, access: { status: 'checking' } };
+  render(); await settle();
+  const user = { localOwnerKey: field, businessName: 'Private company' };
+  for (workspace of [
+    { user, access: { status: 'pending' } },
+    { user, choosingBusiness: true, access: { status: 'approved' } },
+    { user: null, access: { status: 'signed_out' } },
+  ]) {
+    const tree = render();
+    assert.doesNotMatch(JSON.stringify(tree), /Private company|private-token|Start sharing|Share location for/);
+    assert.match(JSON.stringify(tree), /Stop sharing location/);
+  }
+  state.failDelete = true;
+  render().props.children.props.children[1].props.onPress();
+  await settle();
+  assert.match(JSON.stringify(render()), /Could not verify the stop/);
+  assert.equal(state.registered, false, 'native updates stop even if key deletion failed');
+  state.failDelete = false;
+  state.offline = true;
+  render().props.children.props.children[1].props.onPress();
+  await settle();
+  assert.match(JSON.stringify(render()), /Sharing stopped on this phone/);
+  assert.equal(state.calls.length, 1, 'only the initial approved start used the business API');
+  assert.equal(state.store, null);
 });
 
 test('a late start is cancelled by logout and a late rejection cannot invalidate another business', async () => {

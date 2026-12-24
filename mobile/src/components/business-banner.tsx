@@ -8,8 +8,10 @@ import { TeamPresence } from '@/components/team-presence';
 import { ShiftSharing } from '@/components/shift-sharing';
 
 export function BusinessBanner() {
-  const { user, access, businesses, businessError, openBusinessChooser } = useApp();
-  if (!user || access.status !== 'approved') return null;
+  const { user, access, loading, choosingBusiness, businesses, businessError, openBusinessChooser } = useApp();
+  if (!user || loading || choosingBusiness || access.status !== 'approved') {
+    return Platform.OS === 'web' ? null : <ShiftSharing owner={null} />;
+  }
   const canSwitch = user.authMode === 'firebase' && businesses.length > 1;
   const own = businesses.find(choice => choice.ownerUid === user.ownerId)?.role === 'owner';
   return <SafeAreaView edges={['top']} style={styles.safe}>

@@ -52,9 +52,6 @@ jobs:
     needs: compile
     runs-on: macos-26-intel
     timeout-minutes: 45
-    env:
-      MAESTRO_CLI_NO_ANALYTICS: '1'
-      MAESTRO_DRIVER_STARTUP_TIMEOUT: '360000'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -66,15 +63,16 @@ jobs:
         with:
           name: local-fixture-simulator
           path: ${{ runner.temp }}
-      - name: Prepare simulator app and test driver
+      - name: Prepare simulator app and native UI tests
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
-          cd "$RUNNER_TEMP"
-          tar -xzf simulator.tgz
-          curl -fsSL https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.14.0/maestro.zip -o maestro.zip
-          echo "8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500  maestro.zip" | shasum -a 256 -c -
-          unzip -q maestro.zip
-          chmod +x maestro/bin/maestro
+          tar -xzf "$RUNNER_TEMP/simulator.tgz" -C "$RUNNER_TEMP"
+          cd qa/shift-location
+          # CocoaPods on the hosted image already includes Xcodeproj.
+          if ! ruby -rxcodeproj -e '' 2>/dev/null; then
+            export GEM_PATH="$(brew --prefix cocoapods)/libexec:$(gem env gempath)"
+          fi
+          ruby project.rb
       - name: Verify movement while locked and end of sharing
         run: bash qa/shift-location/run.sh
       - uses: actions/upload-artifact@v4

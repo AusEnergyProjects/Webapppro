@@ -23,10 +23,6 @@ cleanup() {
   xcrun simctl delete "$id"
 }
 trap cleanup EXIT
-flow() {
-  echo "iPhone step: $1"
-  "$RUNNER_TEMP/maestro/bin/maestro" --device "$id" test --test-output-dir "$RUNNER_TEMP/maestro-$1" "$1.yaml"
-}
 
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
 xcrun simctl boot "$id"
@@ -37,34 +33,15 @@ done
 xcrun simctl spawn "$id" defaults write com.apple.keyboard.preferences KeyboardAutocorrection 0
 xcrun simctl spawn "$id" defaults write com.apple.keyboard.preferences KeyboardPrediction 0
 xcrun simctl install "$id" "$app"
-node fixture.mjs &
+xcrun simctl privacy "$id" grant location-always "$bundle"
+node fixture.mjs "$id" "$out" &
 pid=$!
 curl --retry 5 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:39172/observe
 kill -0 "$pid"
 xcrun simctl location "$id" set 37.331,-122.031
-flow login
-capture 01-disclosure
-flow start
-capture 02-sharing
-flow lock
-sleep 3
-capture 03-lock-before
-curl -fsS --max-time 3 -X POST http://127.0.0.1:39172/arm
-# Exceed the app's 30-second throttle before injecting simulated movement.
-sleep 32
-for position in 37.361,-122.051 37.362,-122.052 37.360,-122.050; do
-  xcrun simctl location "$id" set "$position"
-  sleep 5
-  if observe | grep -q '"background":true'; then break; fi
-done
-capture 04-lock-after
-observe > "$out/pre-resume.json"
-flow home
-xcrun simctl launch "$id" "$bundle" >/dev/null
-flow stop
-capture 05-stopped
-sleep 32
-xcrun simctl location "$id" set 37.410,-122.156
-sleep 8
-observe > "$out/final.json"
+echo "Starting one native UI test on the prepared iPhone"
+xcodebuild test -project Shift.xcodeproj -scheme ShiftUITests \
+  -destination "platform=iOS Simulator,id=$id" -destination-timeout 180 \
+  -derivedDataPath "$RUNNER_TEMP/ShiftTests" -parallel-testing-enabled NO \
+  -only-testing:ShiftUITests/ShiftUITests/testLockedShift
 node check.mjs "$out"

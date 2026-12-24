@@ -30,11 +30,47 @@ export function localWorkDate(date = new Date()): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
+// A work order can carry a calendar date without a visit time. Parsing it as
+// midnight UTC would move the day or invent a local time on the worker's phone.
+const dateOnly = /^\d{4}-\d{2}-\d{2}$/;
+
+function scheduleDate(value: string) {
+  return new Date(dateOnly.test(value) ? `${value}T12:00:00` : value);
+}
+
 export function effectiveJobStart(job: ScheduledJob): string {
   if (['no_show', 'cancelled'].includes(job.lifecycleStatus || job.stage)
     || ['no_show', 'cancelled'].includes(job.stage)) return '';
   return [job.appointmentStartsAt, job.scheduledStart]
-    .find((value) => Boolean(value) && Number.isFinite(Date.parse(value!))) || '';
+    .find((value) => value && (dateOnly.test(value)
+      ? localWorkDate(scheduleDate(value)) === value : Number.isFinite(Date.parse(value)))) || '';
+}
+
+export function dayLabel(value: string, now = new Date()) {
+  if (!value) return 'Date to be arranged';
+  const date = scheduleDate(value);
+  const today = date.toDateString() === now.toDateString();
+  if (dateOnly.test(value)) {
+    const day = today ? 'Today' : date.toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' });
+    return `${day} · Time to confirm`;
+  }
+  if (today) return `Today, ${date.toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' })}`;
+  return date.toLocaleString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+}
+
+export function scheduledJobsByDay<T extends ScheduledJob>(jobs: readonly T[]) {
+  const days = new Map<string, T[]>();
+  for (const job of jobs) {
+    const start = effectiveJobStart(job);
+    if (!start) continue;
+    const key = dateOnly.test(start) ? start : localWorkDate(new Date(start));
+    const day = days.get(key) ?? [];
+    day.push(job);
+    days.set(key, day);
+  }
+  const order = (start: string) => dateOnly.test(start) ? Number.MAX_SAFE_INTEGER : Date.parse(start);
+  days.forEach(day => day.sort((a, b) => order(effectiveJobStart(a)) - order(effectiveJobStart(b))));
+  return days;
 }
 
 export function isVisibleScheduleJob(job: ScheduledJob): boolean {
@@ -60,11 +96,14 @@ export function dailyAgenda<T extends AgendaJob>(jobs: readonly T[], now: Date) 
       || job.lifecycleStatus === 'completed' || job.lifecycleStatus === 'audited') continue;
     const missed = job.stage === 'no_show' || job.lifecycleStatus === 'no_show';
     const activeVisit = !['completed', 'cancelled', 'no_show'].includes(job.appointmentStatus);
-    const start = Date.parse(effectiveJobStart(job));
-    const end = Date.parse(Number.isFinite(Date.parse(job.appointmentStartsAt)) ? job.appointmentEndsAt : job.scheduledEnd);
+    const value = effectiveJobStart(job);
+    const start = scheduleDate(value).getTime();
+    const endValue = value === job.appointmentStartsAt ? job.appointmentEndsAt : job.scheduledEnd;
+    const timed = !dateOnly.test(value);
+    const end = timed && !dateOnly.test(endValue) ? Date.parse(endValue) : NaN;
     const unfinished = activeVisit && Number.isFinite(start) && (end > start
       ? end <= now.getTime() : localWorkDate(new Date(start)) < today);
-    if (activeVisit && start >= now.getTime() && start < nextTime) {
+    if (activeVisit && timed && start >= now.getTime() && start < nextTime) {
       nextTime = start;
       next = job;
     }
