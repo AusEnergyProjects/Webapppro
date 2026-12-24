@@ -3,7 +3,7 @@ appId: au.com.australianenergyassessments.field
 - launchApp:
     permissions:
       all: deny
-      location: allow
+      location: always
 - extendedWaitUntil:
     visible: ".*(Open your field schedule|TLink username).*"
     timeout: 45000
