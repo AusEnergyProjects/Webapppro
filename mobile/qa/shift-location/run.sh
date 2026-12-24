@@ -10,7 +10,8 @@ LC_ALL=C grep -aFq http://localhost:39172 "$app/main.jsbundle"
 /usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes' "$app/Info.plist" | grep -qw location
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :EXUpdatesEnabled' "$app/Expo.plist")" == false ]]
 
-id=$(xcrun simctl create TLink-Shift com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro)
+# Use the standard model. The Pro lock screen can keep the clock lit during the screen-off test.
+id=$(xcrun simctl create TLink-Shift com.apple.CoreSimulator.SimDeviceType.iPhone-16)
 capture() { xcrun simctl io "$id" screenshot "$out/$1.png"; }
 observe() { curl -fsS --max-time 3 http://127.0.0.1:39172/observe; }
 cleanup() {
