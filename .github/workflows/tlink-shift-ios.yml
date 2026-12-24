@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   locked-shift:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 50
     defaults:
       run:
@@ -44,7 +44,7 @@ jobs:
           pod install --project-directory=ios
           printf '\nexport EXPO_PUBLIC_API_BASE_URL="%s"\n' "$EXPO_PUBLIC_API_BASE_URL" >> ios/.xcode.env.local
           xcodebuild -workspace ios/TLink.xcworkspace -scheme TLink -configuration Release \
-            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' ARCHS=arm64 \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" -jobs 2 -quiet build
       - name: Verify movement while locked and end of sharing
         run: bash qa/shift-location/run.sh
