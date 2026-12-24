@@ -214,7 +214,8 @@ export default function TradeFleetDialog({ user, close, target, onOpenJob }: {
             <button type="button" onClick={() => void refresh()}>Refresh</button>
           </div>
           {!rows.length ? <div className={styles.empty}><strong>No active shifts</strong>
-            <p>Ask drivers to sign in to the TLink web portal, open Specialist tools and select Share location. Team managers can use Locate team.</p>
+            <p>In the TLink app (1.3.5 or later), drivers open Schedule and tap Share location for a shift. Sharing can continue with the screen locked. Drivers can stop at any time.</p>
+            <p>In a browser, open Specialist tools and select Share location. Keep the sharing window visible for phone updates.</p>
             <p>Select a job pin on the customer and job map to find the nearest team.</p></div>
             : <TradeFleetMap user={user} rows={rows} target={target} />}
           <details className={styles.block}>
