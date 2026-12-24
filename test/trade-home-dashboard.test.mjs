@@ -76,6 +76,17 @@ function fixture() {
     home: (permissions = {}, query = {}, date = now) => loadHomeDashboard(db, "owner", { ...defaultAccess, ...permissions }, new URLSearchParams(query), "VIC", date) };
 }
 
+test("dispatch attention uses the appointment assignment and respects own schedule visibility", async t => {
+  const f = fixture(); t.after(() => f.database.close());
+  f.job("booked");
+  f.visit("empty", "booked", undefined, { assignee_member_id: "", assignee_label: "" });
+  f.visit("label", "booked", undefined, { assignee_member_id: "", assignee_label: "Contractor" });
+  f.visit("id", "booked", undefined, { assignee_member_id: "me", assignee_label: "" });
+  const all = await f.home({ scheduleScope: "team", jobScope: "team" });
+  assert.deepEqual(all.upcomingAppointments.filter(row => row.unassigned).map(row => row.id), ["empty"]);
+  assert.deepEqual((await f.home()).upcomingAppointments.map(row => row.id), ["id"]);
+});
+
 test("operational Home is available without reports and scopes counts, previews and collaborator assignments", async t => {
   const f = fixture(); t.after(() => f.database.close());
   f.job("lead"); f.visit("lead-mine", "lead"); f.visit("lead-other", "lead", undefined, { assignee_member_id: "other" });

@@ -2,6 +2,7 @@
 import { TradeLeadFilters, TradeLeadList, type TradeLeadOpportunity as DashboardOpportunity } from "./TradeLeadInbox";
 
 import TradeTeamPresence from "./TradeTeamPresence";
+import { TradeFleetButton } from "./TradeFleetButton";
 
 import { TradeBusinessGate, useTradeLinkedJob, useTradeBusiness, useTradeBusinessFetch } from "./TradeBusinessProvider";
 
@@ -2499,6 +2500,7 @@ function DirectTradeDashboardContent() {
                   <button type="button" title="Map locations and find nearby work" aria-current={workspace === "map" ? "page" : undefined} className={workspace === "map" ? "active" : ""} onClick={() => {
                     setWorkspace("map", () => { setCommandTarget(null); setMapNavigationNonce((current) => current + 1); });
                   }}><TLinkNavigationIcon name="map" /><span>Customer &amp; job map</span></button>
+                  <TradeFleetButton user={user} />
                   <button type="button" title="Solar drafts, saved designs and insulation" aria-current={workspace === "design" ? "page" : undefined} className={workspace === "design" ? "active" : ""} onClick={() => {
                     setWorkspace("design", () => setCommandTarget(null));
                   }}><TLinkNavigationIcon name="design" /><span>Design &amp; Measure</span></button>

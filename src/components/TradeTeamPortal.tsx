@@ -1,6 +1,7 @@
 "use client";
 
 import TradeTeamPresence from "./TradeTeamPresence";
+import { TradeFleetButton } from "./TradeFleetButton";
 import { WattzunToolsWorkspace } from "./WattzunToolsWorkspace";
 import { TradeTeamTimeWorkspace } from "./TradeTeamTimeWorkspace";
 import { TradeCrewWorkspace } from "./TradeCrewWorkspace";
@@ -76,7 +77,8 @@ function canUseTeamSales(permissions: TradeTeamPermissions | undefined, crewId?:
     && (permissions.jobScope === "own" || permissions.jobScope === "team"));
 }
 
-function TeamWorkspaceNavigation({ permissions, view, crmView, onView, onCrm, crewId, jobMenuRef }: {
+function TeamWorkspaceNavigation({ user, permissions, view, crmView, onView, onCrm, crewId, jobMenuRef }: {
+  user: User;
   jobMenuRef: (node: HTMLDivElement | null) => void;
   permissions: TradeTeamPermissions; view: PortalView; crmView: string; crewId?: string;
   onView: (view: PortalView) => void; onCrm: (view: CrmShortcut) => void;
@@ -104,6 +106,7 @@ function TeamWorkspaceNavigation({ permissions, view, crmView, onView, onCrm, cr
     </div>
     <div className="tlink-nav-group" role="group" aria-labelledby="staff-nav-specialist">
       <h2 id="staff-nav-specialist" className="tlink-nav-heading">Specialist tools</h2>
+      <TradeFleetButton user={user} staff={!permissions.canManageTeam} />
       <button type="button" className={view === "wattzun" ? "active" : ""} aria-current={view === "wattzun" ? "page" : undefined} onClick={() => onView("wattzun")}><TLinkNavigationIcon name="wattzun" /><span>Wattzun</span></button>
       {permissions.canViewQuotes && permissions.canManageQuotes && <button type="button" className={view === "map" ? "active" : ""} aria-current={view === "map" ? "page" : undefined} onClick={() => onView("map")}><TLinkNavigationIcon name="map" /><span>Map &amp; quote</span></button>}
     </div>
@@ -507,7 +510,7 @@ function TradeTeamPortalContent({ onInvitationAccepted }: { onInvitationAccepted
       : loading ? <section className="dashboard-state-card"><p>Opening your workspace...</p></section>
       : !data.access ? <section className="dashboard-state-card"><span>Team access</span><h1>Opening your team</h1><p>{status || "Checking your saved access..."}</p><button className="btn" type="button" onClick={() => void leaveAccount()}>Use another account</button></section> : <>
       <TeamWorkspaceHeader key={user.uid} businessName={data.access.businessName} colourMode={colourMode} onToggleColourMode={toggleColourMode} onProfile={() => setPortalView("profile")} onSignOut={() => void leaveAccount()} getAuthHeaders={async () => ({ Authorization: "Bearer " + await user.getIdToken() })} headerRef={observePortalHeader} />
-      <TeamWorkspaceNavigation jobMenuRef={setJobMenu} permissions={data.access.permissions} crewId={data.access.crewId} view={portalView} crmView={crmView} onView={setPortalView} onCrm={openCrm} />
+      <TeamWorkspaceNavigation user={user} jobMenuRef={setJobMenu} permissions={data.access.permissions} crewId={data.access.crewId} view={portalView} crmView={crmView} onView={setPortalView} onCrm={openCrm} />
       <div className="tlink-team-content">
       {portalView === "leads" && leadsAllowed && permissions && <TradeTeamLeadsWorkspace key={salesScopeKey} user={user} permissions={permissions} onOpenJob={openSalesJob} />}
       {portalView === "leads" && !leadsAllowed && <section className="dashboard-state-card"><p role="alert">Your business owner needs to give you View business leads access. Leads are available to business staff outside crew-only access.</p><button type="button" onClick={() => openCrm("jobs")}>Open jobs</button></section>}

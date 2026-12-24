@@ -25,6 +25,10 @@ const sections = [
     googleAddressSearch: true,
   },
   {
+    title: "Optional team location sharing",
+    body: "When you choose to share a shift in the trade web portal, your business owner and staff with team management access can see your name, crew, selected vehicle and latest GPS position, time and available accuracy. Phone updates need the sharing window open and visible. Closing it stops updates. Phone shares lapse within two minutes without an update. A paired vehicle can report until you stop sharing or your shift expires. TLink replaces the previous position and removes the share on stop or expiry. We keep vehicle connection details and the latest connection time until unpaired. Your tracker provider may collect data independently. The map provider receives requests for the displayed area. Businesses must tell drivers how tracking works and obtain the required permissions.",
+  },
+  {
     title: "Customer and job maps",
     body: "When an authorised business user opens a customer or job map, addresses for the displayed records are sent from their browser to Google Maps to locate pins. Customer names, contact details, job notes and job descriptions are not included in those address lookups. Google also receives the browser and network information needed to deliver its map. TLink keeps lookup results in memory while the map is open and does not save those coordinates in customer or job records. Existing account permissions continue to control which records and addresses are available. Users can keep working in the list view without opening a map.",
     googleAddressSearch: true,

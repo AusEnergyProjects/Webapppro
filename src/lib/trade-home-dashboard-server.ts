@@ -77,7 +77,7 @@ export async function loadHomeDashboard(db: Pick<D1Database, "prepare" | "batch"
       FROM visits WHERE substr(starts_at,1,10)=?`).bind(...visitArgs, today),
     db.prepare(`${base} SELECT stage,COUNT(*) count FROM jobs WHERE stage NOT IN ${activeStages} GROUP BY stage`).bind(...args),
     db.prepare(`${base}${visits} SELECT id,work_order_id,work_number,job_title,source_type,customer_source,
-      appointment_type,title,starts_at,ends_at,assignee_label,status
+      appointment_type,title,starts_at,ends_at,assignee_member_id,assignee_label,status
       FROM visits WHERE status IN ${activeVisits} AND substr(starts_at,1,10)>=?
       ORDER BY starts_at,id LIMIT 6`).bind(...visitArgs, today),
     db.prepare(`${base} SELECT t.id,t.work_order_id,t.title,t.due_at,t.status,j.work_number,j.job_title,j.source_type,j.customer_source
@@ -107,6 +107,7 @@ export async function loadHomeDashboard(db: Pick<D1Database, "prepare" | "batch"
       const job = jobReference(row);
       return { id: String(row.id), appointmentType: String(row.appointment_type || ""),
         title: job.protected ? "Scheduled work" : String(row.title || ""), startsAt: String(row.starts_at), endsAt: String(row.ends_at || ""),
+        unassigned: !job.protected && row.status === "scheduled" && !row.assignee_member_id && !String(row.assignee_label || "").trim(),
         assigneeLabel: String(row.assignee_label || ""), status: String(row.status), job };
     }),
     overdueTasks: results[5].results.map(row => {

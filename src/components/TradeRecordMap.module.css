@@ -10,11 +10,13 @@
 .header {
   align-items: center;
   display: flex;
+  flex-wrap: wrap;
   gap: 16px;
   justify-content: space-between;
   padding: 20px 22px 14px;
 }
 
+.header > div { flex: 1 1 260px; }
 .header h3 { color: var(--trade-ink, #16372f); font-size: 1.05rem; margin: 0; }
 .header p { color: var(--trade-muted, #5b716a); font-size: .8rem; line-height: 1.5; margin: 5px 0 0; }
 

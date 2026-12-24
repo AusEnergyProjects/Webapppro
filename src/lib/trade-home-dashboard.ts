@@ -15,7 +15,7 @@ export type HomeRevenuePeriod = typeof HOME_REVENUE_PERIODS[number]["value"];
 export type HomeJobReference = { id: string; workNumber: string; title: string; protected: boolean };
 export type HomeAppointment = {
   id: string; appointmentType: string; title: string; startsAt: string; endsAt: string;
-  assigneeLabel: string; status: string; job: HomeJobReference;
+  assigneeLabel: string; unassigned: boolean; status: string; job: HomeJobReference;
 };
 export type HomeTask = { id: string; title: string; dueAt: string; status: string; job: HomeJobReference };
 export type HomeIssue = { id: string; body: string; createdAt: string; job: HomeJobReference };

@@ -220,6 +220,22 @@ test("week chart exposes real counts, dates and missing-duration limitations", a
   assert.equal(columns.length, 4); assert.match(columns[0].props["aria-label"], /4 jobs, 5 visits, 4 h booked, 2 visits without a duration/); assert.match(text(tree), /excluded from booked time/); h.cleanup();
 });
 
+test("Today links unassigned visits straight to the schedule for dispatchers only", async () => {
+  const data = fixture();
+  data.upcomingAppointments[0].unassigned = true;
+  data.upcomingAppointments[0].assigneeLabel = "";
+  for (const staffPermissions of [undefined, { canAssignJobs: false }, { canAssignJobs: true, canRescheduleJobs: true, scheduleScope: "team" }]) {
+    const h = harness(async () => response(data), { staffPermissions });
+    const tree = await h.mount();
+    const [entry] = nodes(tree, node => node.type === "button" && node.props.className === "scheduleItem");
+    const dispatch = !staffPermissions || staffPermissions.canAssignJobs;
+    assert.equal(text(entry).includes("Assign worker"), dispatch);
+    entry.props.onClick();
+    assert.deepEqual(h.calls, [dispatch ? ["job", job.id, "schedule"] : ["job", job.id]]);
+    h.cleanup();
+  }
+});
+
 test("Today opens the next call and permitted quote without duplicating visits or revealing protected labels", async () => {
   const data = fixture();
   const visit = data.upcomingAppointments[0];

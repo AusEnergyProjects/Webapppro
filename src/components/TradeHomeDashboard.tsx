@@ -128,15 +128,21 @@ export function TradeHomeDashboard({ user, staffPermissions, onOpenJob, onOpenSc
               : `${new Intl.DateTimeFormat("en-AU", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(wallTime)} · ${startTime}`;
             const reviewQuote = !visit.job.protected && visit.appointmentType === "quote_review" && (!staffPermissions || staffPermissions.canViewQuotes);
             const call = !visit.job.protected && visit.appointmentType === "phone_call";
+            const dispatch = visit.unassigned && !visit.job.protected && !call && visit.appointmentType !== "quote_review"
+              && (!staffPermissions || (staffPermissions.canAssignJobs && staffPermissions.canRescheduleJobs && staffPermissions.scheduleScope === "team"));
             const title = visit.job.protected ? "Protected job" : visit.job.title || visit.title;
             return <li key={visit.id}>
-              <button type="button" className={styles.scheduleItem} onClick={() => reviewQuote ? onOpenJob(visit.job.id, "quote") : onOpenJob(visit.job.id)}>
+              <button type="button" className={styles.scheduleItem} onClick={() => {
+                if (dispatch) onOpenJob(visit.job.id, "schedule");
+                else if (reviewQuote) onOpenJob(visit.job.id, "quote");
+                else onOpenJob(visit.job.id);
+              }}>
                 <span className={styles.dateBadge}>
                   <b>{label}</b>
                   <time dateTime={visit.startsAt}>{when}</time>
                 </span>
                 <span className={styles.scheduleCopy}>
-                  <strong>{reviewQuote ? "Review quote · " : call ? "Phone call · " : ""}{title}</strong>
+                  <strong>{dispatch ? "Assign worker · " : reviewQuote ? "Review quote · " : call ? "Phone call · " : ""}{title}</strong>
                   <span>{visit.job.workNumber}{!visit.job.protected && visit.assigneeLabel ? ` · ${visit.assigneeLabel}` : ""}</span>
                 </span>
               </button>

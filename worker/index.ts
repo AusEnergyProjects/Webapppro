@@ -54,6 +54,7 @@ import { cleanupUnreferencedTradeIssuedDocuments } from "../src/lib/trade-issued
 import { cleanupExpiredTradeMapLocations } from "../src/lib/trade-map-location-cache";
 import { drainTradeMapPreparation, queueTradeMapPreparation } from "../src/lib/trade-map-preparation";
 import { queueTradeMapMaintenance } from "../src/lib/trade-map-maintenance";
+import { clearExpiredFleetShares } from "../src/lib/trade-fleet-server";
 import { getGnafDirectory } from "../src/lib/gnaf-directory-server";
 import { drainTradeCrmJobMediaCleanup } from "../src/lib/trade-crm-job-media-cleanup";
 import {
@@ -596,6 +597,8 @@ const worker = {
   async scheduled(controller: ScheduledController, workerEnv: unknown, ctx: ExecutionContext) {
     const tasks: Promise<unknown>[] = [];
     if (controller.cron === NOTIFICATION_DELIVERY_CRON) {
+      tasks.push(clearExpiredFleetShares(getD1(), Date.now())
+        .catch(() => console.error("Expired location shares could not be cleared.")));
       const councilArtifactStore = (workerEnv as { EVIDENCE?: CouncilMonthlyArtifactStore }).EVIDENCE;
       if (councilArtifactStore) tasks.push(drainCouncilMonthlyReportEmails({ db: getD1(), artifactStore: councilArtifactStore })
         .catch(() => console.error("Council monthly report email queue could not be processed.")));
