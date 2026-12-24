@@ -120,7 +120,7 @@ test('gateway requires active ABR evidence and never forwards a live login or co
       export default {async fetch(request){
         // Production ingress can expose a zero-byte stream on a GET.
         if (request.method==='GET') Object.defineProperty(request,'body',{get(){return new ReadableStream({start(c){c.close()}})}});
-        return routeStoreReview(request,request.method==='POST'?await request.json():undefined);
+        return routeStoreReview(request,request.method==='POST' && new URL(request.url).pathname==='/api/field/session'?await request.json():undefined);
       }}`},[pinFixture]),
     bindings:{TLINK_REVIEW_KEY:key,TLINK_REVIEW_LOGIN_SHA256:credential,TLINK_REVIEW_SERVICE_TOKEN:'private-test'},
     compatibilityFlags:['nodejs_compat','nodejs_compat_populate_process_env'],
@@ -175,11 +175,18 @@ test('gateway requires active ABR evidence and never forwards a live login or co
   assert.equal(outbound[3].headers.get('authorization'),named);
   assert.equal(outbound[3].headers.get('x-tlink-business'),'store-review');
   assert.equal(outbound[3].headers.has('cookie'),false);
+  const shift='Bearer review.'+'a'.repeat(72);
+  const sendFix=()=>f.dispatch(path+'trade-fleet/mobile/fix',{method:'POST',headers:{authorization:shift},body:'{}'});
+  assert.equal((await request(shift)).status,403);
+  assert.equal((await sendFix()).status,200);
+  assert.equal(outbound[4].headers.get('authorization'),shift);
+  assert.equal(outbound[4].headers.has('x-tlink-review-business'),false);
   await db.prepare("UPDATE trade_accounts SET account_status='suspended'").run();
+  assert.equal((await sendFix()).status,403);
   assert.equal((await request(review)).status,403);
   assert.equal((await login()).status,403);
   assert.equal((await request(named)).status,403);
-  assert.equal(outbound.length,4);
+  assert.equal(outbound.length,5);
 });
 
 test('verified named login supports assigned office drafts and a separate Creditex sample membership', {timeout:120000}, async t => {

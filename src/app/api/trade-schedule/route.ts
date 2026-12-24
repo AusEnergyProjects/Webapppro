@@ -167,7 +167,7 @@ async function schedulePayload(access: TeamAccess, rangeStart: string, rangeWeek
         a.assignee_label, a.status, a.notes, a.revision, w.work_number, w.service_category, w.site_area, w.source_type,
         d.customer_source, d.quote_status, d.quoted_value_cents, c.first_name customer_first_name, c.last_name customer_last_name,
         c.business_name customer_business_name, c.email customer_email, c.phone customer_phone,
-        s.site_label, s.address_line_1, s.address_line_2, s.suburb, s.address_state, s.postcode
+        s.id service_site_id, s.site_label, s.address_line_1, s.address_line_2, s.suburb, s.address_state, s.postcode
       FROM trade_crm_appointments a JOIN trade_work_orders w ON w.id = a.work_order_id AND w.firebase_uid = a.firebase_uid
       LEFT JOIN trade_crm_job_details d ON d.work_order_id = w.id AND d.firebase_uid = w.firebase_uid
       LEFT JOIN trade_crm_customers c ON c.id = d.crm_customer_id AND c.firebase_uid = w.firebase_uid AND c.record_status = 'active'
@@ -180,7 +180,7 @@ async function schedulePayload(access: TeamAccess, rangeStart: string, rangeWeek
     (!access.canAssignJobs || ownOnly) ? Promise.resolve({ results: [] as Record<string, unknown>[] }) : db.prepare(`SELECT w.id, w.work_number, w.title, w.service_category, w.site_area, w.priority, w.stage, w.revision, w.source_type,
         w.assignee_member_id, w.assignee_label,
         d.customer_source, c.first_name customer_first_name, c.last_name customer_last_name,
-        c.business_name customer_business_name, s.site_label, s.suburb, s.address_state, s.postcode
+        c.business_name customer_business_name, s.id service_site_id, s.site_label, s.suburb, s.address_state, s.postcode
       FROM trade_work_orders w LEFT JOIN trade_crm_job_details d ON d.work_order_id = w.id AND d.firebase_uid = w.firebase_uid
       LEFT JOIN trade_crm_customers c ON c.id = d.crm_customer_id AND c.firebase_uid = w.firebase_uid AND c.record_status = 'active'
       LEFT JOIN trade_crm_service_sites s ON s.id = d.service_site_id AND s.firebase_uid = w.firebase_uid
@@ -235,6 +235,7 @@ async function schedulePayload(access: TeamAccess, rangeStart: string, rangeWeek
       status: row.status, revision: Number(row.revision || 1), serviceCategory: row.service_category, customerDisplayName, suburbLabel,
       siteLabel: protectedJob ? row.site_area || "Protected service region" : row.site_label || "Site not selected",
       siteSummary: protectedJob ? "Australian Energy Assessments protected job" : [row.suburb, row.address_state, row.postcode].filter(Boolean).join(" "),
+      serviceSiteId: canSeeOperationalDetails ? String(row.service_site_id || "") : "",
       addressLine1: canSeeOperationalDetails ? String(row.address_line_1 || "") : "",
       addressLine2: canSeeOperationalDetails ? String(row.address_line_2 || "") : "",
       addressSuburb: canSeeOperationalDetails ? String(row.suburb || "") : "",
@@ -272,6 +273,7 @@ async function schedulePayload(access: TeamAccess, rangeStart: string, rangeWeek
       currentAssigneeMemberId: row.current_assignee_member_id, currentAssigneeLabel: row.current_assignee_label,
       appointmentRevision: Number(row.appointment_revision) }); }),
     unassignedJobs: (ownOnly ? [] : unassignedJobs.results).map((row) => { const protectedJob = row.source_type === "opportunity" || row.customer_source === "platform_private";
+      const canSeeSite = !protectedJob && (access.isOwner || access.jobScope === "team" || row.assignee_member_id === access.memberId);
       const customerDisplayName = protectedJob ? "Australian Energy Assessments protected customer"
         : ["trade_owned", "public_lead_released"].includes(String(row.customer_source || ""))
           ? String(row.customer_business_name || "").trim() || [row.customer_first_name, row.customer_last_name].map((value) => String(value || "").trim()).filter(Boolean).join(" ") || "Customer"
@@ -281,6 +283,8 @@ async function schedulePayload(access: TeamAccess, rangeStart: string, rangeWeek
       title: protectedJob ? `${String(row.service_category || "Service")} job` : row.title, serviceCategory: row.service_category, customerDisplayName, suburbLabel,
       siteLabel: protectedJob ? row.site_area || "Protected service region" : row.site_label || "Site not selected",
       siteSummary: protectedJob ? "Australian Energy Assessments protected job" : [row.suburb, row.address_state, row.postcode].filter(Boolean).join(" "),
+      protectedJob, serviceSiteId: canSeeSite ? String(row.service_site_id || "") : "",
+      addressPostcode: canSeeSite ? String(row.postcode || "") : "",
       priority: row.priority, stage: row.stage, revision: Number(row.revision || 1), assigneeMemberId: row.assignee_member_id, assigneeLabel: row.assignee_label }; }) };
 }
 

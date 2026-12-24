@@ -13,12 +13,14 @@ export const tradeFleetVehicles = sqliteTable("trade_fleet_vehicles", {
   uniqueIndex("fleet_vehicle_name").on(table.ownerUid, table.name),
 ]);
 
-// A phone lease lapses after missed updates. A tracker may report only during its driver's shift.
+// Browser leases lapse after missed updates. Native and vehicle shares last at most one shift.
 export const tradeFleetShares = sqliteTable("trade_fleet_shares", {
   id: text("id").primaryKey().notNull(),
   ownerUid: text("owner_uid").notNull(),
   memberId: text("member_id").notNull(),
   actorUid: text("actor_uid").notNull(),
+  backgroundTokenHash: text("background_token_hash"),
+  fieldSessionId: text("field_session_id"),
   vehicleId: text("vehicle_id"),
   startedAt: integer("started_at").notNull(),
   endsAt: integer("ends_at").notNull(),

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { fleetState, updateFleet, receiveBolt, boltFix, clearExpiredFleetShares } from "../src/lib/trade-fleet-server.ts";
+import { fleetState, updateFleet, receiveBolt, boltFix, clearExpiredFleetShares, mobileShift, mobileFix } from "../src/lib/trade-fleet-server.ts";
 import { rankFleet, phoneLeaseMs } from "../src/lib/trade-fleet.ts";
 
 const now = Date.UTC(2026, 10, 7, 1);
@@ -19,12 +19,21 @@ function setup(t) {
   t.after(() => sql.close());
   sql.exec(`PRAGMA foreign_keys = ON;
     CREATE TABLE trade_team_members(owner_uid, id, member_uid, display_name, status);
+    CREATE TABLE trade_field_sessions(id, owner_uid, team_member_id, status, expires_at);
+    INSERT INTO trade_field_sessions VALUES ('session','a','driver','active','2030-01-01T00:00:00.000Z');
+    CREATE TABLE trade_accounts(firebase_uid, business_name, partner_type, account_status, verification_status,
+      abn, verified_abn, verification_review_id, verification_reviewed_by_uid, verification_reviewed_at);
+    INSERT INTO trade_accounts VALUES ('a','Test','installer','active','approved','51824753556','51824753556','r','approver','2026');
+    CREATE TABLE trade_account_verification_reviews (id, firebase_uid, abn, business_name, partner_type, decision,
+      review_method, reviewed_by_uid, reviewed_at);
+    INSERT INTO trade_account_verification_reviews VALUES ('r','a','51824753556','Test','installer','approved','official_abr_lookup','approver','2026');
     CREATE TABLE trade_crew_members(owner_uid, crew_id, member_id);
     CREATE TABLE trade_crews(owner_uid, id, name);
     INSERT INTO trade_team_members VALUES ('a','driver','user','Driver','active'), ('a','staff','other','Other','active');
     INSERT INTO trade_crew_members VALUES ('a','1','driver'), ('b','1','driver');
     INSERT INTO trade_crews VALUES ('a','1','Installers'), ('b','1','Private');`);
   sql.exec(readFileSync(new URL("../drizzle/0267_trade_fleet.sql", import.meta.url), "utf8"));
+  sql.exec(readFileSync(new URL("../drizzle/0268_trade_fleet_mobile.sql", import.meta.url), "utf8"));
   const db = {
     prepare(query) {
       const stmt = sql.prepare(query);
@@ -41,6 +50,61 @@ function setup(t) {
     send: (token, payload, at = now) => receiveBolt(db, "Bearer " + token, async () => payload, at),
   };
 }
+
+const field = { ...driver, actorUid: "field-member:driver", fieldSessionId: "session" };
+
+test("a locked phone has one bounded, self-only shift with no history and no account credential", async t => {
+  const { db, sql, state, write } = setup(t);
+  for (const invalid of [{ consent: false }, { hours: 48 }, { action: "pair" }])
+    await assert.rejects(mobileShift(db, field, now, { ...start, ...invalid }), { status: 400 });
+  await assert.rejects(mobileShift(db, { ...field, supportWorkOrderId: "support" }, now, start), { status: 403 });
+  const { id, token, endsAt } = await mobileShift(db, field, now, start);
+  const auth = "Bearer " + token;
+  const send = (at, values = {}) => mobileFix(db, auth, { ...fix, id, capturedAt: at, ...values }, at);
+  assert.equal(endsAt, now + 8 * 3600_000);
+  assert.match(token, /^mobile\.[a-f0-9-]{72}$/);
+  assert.equal(JSON.stringify(sql.prepare("SELECT * FROM trade_fleet_shares").get()).includes(token), false);
+  assert.deepEqual(await mobileShift(db, field, now), { ok: true, business: "Dispatch", mine: { id, endsAt, vehicle: null, background: true } });
+  await assert.rejects(mobileShift(db, driver, now, start), { status: 409 });
+  await assert.rejects(write(driver, { ...fix, id }), { status: 409 });
+  await assert.rejects(mobileFix(db, "Bearer bogus", { ...fix, id }, now), { status: 401 });
+  await assert.rejects(send(now, { id: "someone-else" }), { status: 410 });
+  for (const invalid of [{ accuracy: -1 }, { lng: 181 }, { capturedAt: now - 60001 }, { capturedAt: now + 15001 }])
+    await assert.rejects(send(now, invalid), { status: 400 });
+  for (const other of [coworker, { ...field, ownerUid: "b" }, manager]) {
+    await mobileShift(db, other, now, { action: "stop", id });
+    assert.equal((await mobileShift(db, other, now)).mine, null);
+  }
+  await send(now);
+  await send(now + 500, { lat: -38 });
+  await send(now + 600, { capturedAt: now + 100 });
+  assert.equal((await state(manager)).shares[0].point.lat, -38);
+  assert.equal((await state({ ...manager, ownerUid: "other" })).shares.length, 0);
+  const later = now + 600_000;
+  assert.equal((await state(manager, later)).shares[0].point, null);
+  await clearExpiredFleetShares(db, later);
+  assert.equal(sql.prepare("SELECT lat FROM trade_fleet_shares").get().lat, null);
+  await send(later);
+  assert.equal((await state(manager, later)).shares[0].point.lat, fix.lat);
+  await assert.rejects(send(endsAt), { status: 410 });
+  const next = await mobileShift(db, driver, endsAt, start);
+  await mobileFix(db, auth, { action: "stop", id: next.id }, endsAt);
+  await mobileFix(db, "Bearer " + next.token, { ...fix, id: next.id, capturedAt: endsAt }, endsAt);
+  await mobileFix(db, "Bearer " + next.token, { action: "stop", id: next.id }, endsAt);
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM trade_fleet_shares").get().n, 0);
+});
+
+test("stopping on the web, withdrawing approval or revoking a field session disables the shift token", async t => {
+  for (const revoke of ["manager", "UPDATE trade_accounts SET account_status='suspended'",
+    "DELETE FROM trade_account_verification_reviews", "UPDATE trade_team_members SET status='inactive'",
+    "UPDATE trade_field_sessions SET status='revoked'", "UPDATE trade_field_sessions SET expires_at='2025'"]) {
+    const { db, sql, write } = setup(t);
+    const { id, token } = await mobileShift(db, field, now, start);
+    if (revoke === "manager") await write(manager, { action: "stop", id });
+    else sql.exec(revoke);
+    await assert.rejects(mobileFix(db, "Bearer " + token, { ...fix, id }, now), { status: 410 });
+  }
+});
 
 test("no silent starts, cross-tenant visibility, support, field or ordinary staff manager access", async t => {
   const { write, state } = setup(t);

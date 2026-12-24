@@ -3,6 +3,8 @@
 import { useTradeBusinessFetch } from "./TradeBusinessProvider";
 import { externalCalendarEventOnDay, externalCalendarLastDay, type ExternalCalendarResult } from "@/lib/trade-calendar-events";
 import calendarStyles from "./TradeCalendarEvents.module.css";
+import { previewTravelLegs, scheduleTravelLegs, TRAVEL_PLANNING_KMH, type TravelLeg, type TravelSite } from "@/lib/trade-schedule-travel";
+import travelStyles from "./TradeScheduleTravel.module.css";
 
 import { BookingTrainingLinks, type BookingTrainingModule } from "./BookingTrainingLinks";
 import { TradeCustomerEmailComposer } from "./TradeCustomerEmailComposer";
@@ -12,6 +14,7 @@ import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerE
 import type { User } from "firebase/auth";
 import type { TradeTeamPermissions } from "./TradeTeamSettings";
 import {
+  APPOINTMENT_DURATION_STEP_MINUTES,
   APPOINTMENT_MAX_DURATION_MINUTES,
   APPOINTMENT_MIN_DURATION_MINUTES,
   adjacentScheduleWeek,
@@ -52,20 +55,20 @@ type ScheduleColour = "emerald" | "teal" | "blue" | "violet" | "amber" | "rose";
 type Member = { id: string; displayName: string; status: string; isOwner: boolean; scheduleColour: ScheduleColour };
 type WorkingHours = { id?: string; teamMemberId: string; weekday: number; startMinute: number; endMinute: number; isAvailable: boolean };
 type Unavailability = { id: string; teamMemberId: string; startsAt: string; endsAt: string; reason: string };
-type Appointment = { id: string; workOrderId: string; workNumber: string; title: string; appointmentType: string; startsAt: string; endsAt: string; assigneeMemberId: string; assigneeLabel: string; status: string; revision: number; serviceCategory: string; customerDisplayName: string; suburbLabel: string; siteLabel: string; siteSummary: string; siteAddress?: string; addressLine1?: string; addressLine2?: string; addressSuburb?: string; addressState?: string; addressPostcode?: string; customerPhone: string; customerEmail: string; notes: string; quoteStatus: string; quotedValueCents: number; protectedJob: boolean; conflicts: boolean; outsideWorkingHours: boolean; scheduleDraft?: boolean };
+type Appointment = TravelSite & { id: string; workOrderId: string; workNumber: string; title: string; appointmentType: string; startsAt: string; endsAt: string; assigneeMemberId: string; assigneeLabel: string; status: string; revision: number; serviceCategory: string; customerDisplayName: string; suburbLabel: string; siteLabel: string; siteSummary: string; siteAddress?: string; addressState?: string; customerPhone: string; customerEmail: string; notes: string; quoteStatus: string; quotedValueCents: number; protectedJob: boolean; conflicts: boolean; outsideWorkingHours: boolean; scheduleDraft?: boolean };
 type RescheduleRequest = { id: string; appointmentId: string; workOrderId: string; workNumber: string; title: string; status: string;
   preferredWindows: Array<{ startsAt: string; endsAt: string }>; reason: string; accessNotes: string;
   originalStartsAt: string; originalEndsAt: string; proposedStartsAt: string; proposedEndsAt: string;
   proposedAssigneeMemberId: string; proposedAssigneeLabel: string; decisionNote: string; revision: number;
   requestedAt: string; decidedAt: string; currentStartsAt: string; currentEndsAt: string;
   currentAssigneeMemberId: string; currentAssigneeLabel: string; appointmentRevision: number };
-type Job = { id: string; workNumber: string; title: string; serviceCategory: string; customerDisplayName: string; suburbLabel: string; siteLabel: string; siteSummary: string; priority: string; stage: string; revision: number; assigneeMemberId: string; assigneeLabel: string };
+type Job = TravelSite & { id: string; workNumber: string; title: string; serviceCategory: string; customerDisplayName: string; suburbLabel: string; siteLabel: string; siteSummary: string; priority: string; stage: string; revision: number; assigneeMemberId: string; assigneeLabel: string };
 type AppointmentCalendarSync = { connected: number; attempted: number; created: number; updated: number; unchanged: number; synced: number; failed: number };
 type ScheduleResult = { trainingModules?: BookingTrainingModule[]; ok?: boolean; error?: string; weekStart?: string; weekEnd?: string; rangeStart?: string; rangeEnd?: string; rangeWeeks?: number; calendarSync?: AppointmentCalendarSync; access?: { memberId: string; isOwner: boolean; permissions?: Pick<TradeTeamPermissions, "canAssignJobs" | "canRescheduleJobs" | "canManageTeam" | "jobScope" | "scheduleScope" | "crewLead"> }; members?: Member[]; availabilityMembers?: Member[]; workingHours?: WorkingHours[]; unavailability?: Unavailability[]; appointments?: Appointment[]; rescheduleRequests?: RescheduleRequest[]; unassignedJobs?: Job[] };
 type Edit = { memberId: string; date: string; time: string; durationMinutes: number };
 type CalendarConnection = { provider: "google_calendar" | "microsoft_calendar"; label: string; configured: boolean; status: "connected" | "not_connected"; lastSyncAt: string; lastError: string };
 type CalendarResult = { ok?: boolean; error?: string; providers?: CalendarConnection[]; attempted?: number; created?: number; updated?: number; unchanged?: number; synced?: number; failed?: number };
-type ScheduleProposal = { startsAt: string; durationMinutes: number; assigneeMemberId: string; assigneeLabel: string; title: string };
+type ScheduleProposal = TravelSite & { startsAt: string; durationMinutes: number; assigneeMemberId: string; assigneeLabel: string; title: string; appointmentType: string; workOrderId?: string };
 type ScheduleProposalChange = { startsAt: string; durationMinutes: number };
 type PendingScheduleChange = ScheduleChangeDraft & { appointment: Appointment };
 type TradeScheduleWorkspaceProps = {
@@ -118,6 +121,34 @@ function formatDay(value: string) { return new Date(`${value}T12:00:00`).toLocal
 function appointmentSiteAddress(appointment: Appointment) {
   return appointment.siteAddress || [appointment.addressLine1, appointment.addressLine2, appointment.addressSuburb, appointment.addressState, appointment.addressPostcode].filter(Boolean).join(", ");
 }
+
+function TravelTimes({ trips, onReview }: { trips: TravelLeg[]; onReview?: (id: string, trigger: HTMLElement) => void }) {
+  if (!trips.length) return null;
+  const tight = trips.filter((trip) => trip.shortfallMinutes).length;
+  const unknown = trips.filter((trip) => trip.allowanceMinutes === null).length;
+  return <details className={travelStyles.panel} open={!onReview}>
+    <summary>Travel time · {trips.length} {trips.length === 1 ? "trip" : "trips"}
+      {tight > 0 && <b> · {tight} short on time</b>}{unknown > 0 && <b> · {unknown} to check manually</b>}
+    </summary>
+    <ol>
+      {trips.map(({ from, to, allowanceMinutes, shortfallMinutes, gapMinutes, freeMinutes }) => (
+        <li key={to.id}>
+          <div>
+            {formatDay(to.startsAt.slice(0, 10))} · {to.assigneeLabel} · {from.workNumber} ({formatTime(from.endsAt)}) to {to.workNumber} ({formatTime(to.startsAt)})
+            <br />
+            {gapMinutes < 0 ? `${-gapMinutes} min overlap` : `${gapMinutes} min gap`}
+            {gapMinutes > freeMinutes && ` · ${freeMinutes} min free`}
+            {allowanceMinutes === null ? <b> · Site unavailable for estimate</b> : ` · Allow about ${allowanceMinutes} min`}
+            {Boolean(shortfallMinutes) && <b> · {shortfallMinutes} min short</b>}
+          </div>
+          {onReview && <button type="button" onClick={(event) => onReview(to.id, event.currentTarget)}>Review {to.workNumber}</button>}
+        </li>
+      ))}
+    </ol>
+    <p>Planning only. Uses {TRAVEL_PLANNING_KMH} km/h in a straight line between postcode centres, rounded up to {APPOINTMENT_DURATION_STEP_MINUTES} min with a {APPOINTMENT_DURATION_STEP_MINUTES} min minimum. Free time excludes other TLink bookings and unavailability. Check roads and traffic before dispatch.</p>
+  </details>;
+}
+
 function initialEdit(weekStart: string, localNow: string, memberId: string): Edit {
   let date = weekStart < localNow.slice(0, 10) ? localNow.slice(0, 10) : weekStart;
   let time = "09:00";
@@ -513,6 +544,21 @@ export function TradeScheduleWorkspace({ user, permissions, onOpenJob = () => un
         startsAt: item.startsAt > dayStart ? item.startsAt : dayStart,
         endsAt: item.endsAt < dayEnd ? item.endsAt : dayEnd }));
   }), [activeWeekStart, visibleUnavailability]);
+  const weekTrips = useMemo(() => {
+    if (loading || loadError) return [];
+    if (proposal) {
+      if (!proposalEndsAt || proposalValidation.status !== "clear") return [];
+      return previewTravelLegs(appointments, data.unavailability || [], {
+        ...proposal, id: "job-schedule-proposal", workOrderId: proposal.workOrderId || "",
+        workNumber: "Proposed visit", status: "scheduled", endsAt: proposalEndsAt,
+      });
+    }
+    // Pair before filtering so a hidden job never creates a false gap.
+    const visible = new Set(activeWeekAppointments.map((item) => item.id));
+    return scheduleTravelLegs(appointments, data.unavailability || []).filter(({ from, to }) => visible.has(from.id) || visible.has(to.id));
+  }, [activeWeekAppointments, appointments, data.unavailability, loadError, loading, proposal, proposalEndsAt, proposalValidation.status]);
+  const travelWarnings = useMemo(() => new Map(weekTrips.filter((trip) => trip.shortfallMinutes !== 0)
+    .map((trip) => [trip.to.id, trip.shortfallMinutes === null ? "Check travel" : `Travel ${trip.shortfallMinutes} min short`])), [weekTrips]);
   const activeWeekDisplayAppointments = useMemo(() => {
     const displayItems = [...activeWeekAppointments, ...activeWeekUnavailability];
     if (!proposal?.startsAt || !proposalEndsAt || (memberFilter && memberFilter !== proposal.assigneeMemberId) || proposal.startsAt.slice(0, 10) < activeWeekStart || proposal.startsAt.slice(0, 10) >= addDays(activeWeekStart, 7)) return displayItems;
@@ -713,6 +759,20 @@ export function TradeScheduleWorkspace({ user, permissions, onOpenJob = () => un
     if (suppressCardClickRef.current) return;
     selectedTriggerRef.current = trigger;
     setSelectedAppointmentId(appointmentId);
+  }
+
+  function travelForEdit(item: Appointment | Job, edit: Edit) {
+    if (!edit.memberId || !edit.date || loading || loadError) return null;
+    if (!data.rangeStart || !data.rangeEnd || edit.date < data.rangeStart || edit.date >= data.rangeEnd) {
+      return <p className="crm-form-note">Load this week in the schedule to check travel time.</p>;
+    }
+    const startsAt = editStart(edit);
+    const visit = "appointmentType" in item ? item : { ...item, appointmentType: "work", status: "scheduled", workOrderId: item.id };
+    const trips = previewTravelLegs(appointments, data.unavailability || [], {
+      ...visit, startsAt, endsAt: appointmentEndsAt(startsAt, edit.durationMinutes),
+      assigneeMemberId: edit.memberId, assigneeLabel: members.find((member) => member.id === edit.memberId)?.displayName || item.assigneeLabel,
+    });
+    return <TravelTimes trips={trips} />;
   }
 
   function closeAppointment() {
@@ -959,6 +1019,7 @@ export function TradeScheduleWorkspace({ user, permissions, onOpenJob = () => un
       const edit = edits[request.id] || editFromRange(request.proposedAssigneeMemberId || request.currentAssigneeMemberId, baseStart, baseEnd); const startsAt = editStart(edit); const invalidTime = startsAt <= minimumStart;
       return <article key={request.id}><header><div><span>{request.workNumber} | {readable(request.status)}</span><strong>{request.title}</strong><small>Current: {request.currentStartsAt} | {durationLabel(appointmentDurationMinutes(request.currentStartsAt, request.currentEndsAt))}</small></div></header><p><strong>Reason</strong>{request.reason}</p>{request.accessNotes && <p><strong>Access notes</strong>{request.accessNotes}</p>}{canRescheduleJobs && <><div className="schedule-request-decision">{canAssignJobs ? <select aria-label={`Assigned staff for request ${request.workNumber}`} value={edit.memberId} onChange={(event) => setEdits((current) => ({ ...current, [request.id]: { ...edit, memberId: event.target.value } }))}><option value="">Choose person</option>{members.map((member) => <option key={member.id} value={member.id}>{memberLabel(member)}</option>)}</select> : <span>{request.currentAssigneeLabel || "Assigned worker"}</span>}<input type="datetime-local" min={minimumStart} step="900" aria-label={`Reviewed start for ${request.workNumber}`} value={startsAt} onChange={(event) => setEdits((current) => ({ ...current, [request.id]: { ...edit, date: event.target.value.slice(0, 10), time: event.target.value.slice(11, 16) } }))} /><DurationControl id={`request-duration-${request.id}`} value={edit.durationMinutes} onChange={(durationMinutes) => setEdits((current) => ({ ...current, [request.id]: { ...edit, durationMinutes } }))} /><input maxLength={500} value={decisionNotes[request.id] || ""} onChange={(event) => setDecisionNotes((current) => ({ ...current, [request.id]: event.target.value }))} placeholder="Optional customer-facing response" /></div><div className="schedule-request-actions"><button type="button" disabled={busy === `reject:${request.id}`} onClick={() => void update({ action: "review_reschedule_request", requestId: request.id, decision: "rejected", expectedRequestRevision: request.revision, expectedAppointmentRevision: request.appointmentRevision, decisionNote: decisionNotes[request.id] || "" }, `reject:${request.id}`, `${request.workNumber} request rejected without changing the schedule.`)}>Reject</button><button type="button" disabled={!edit.memberId || invalidTime || busy === `alternative:${request.id}`} onClick={() => void update({ action: "review_reschedule_request", requestId: request.id, decision: "alternative_proposed", expectedRequestRevision: request.revision, expectedAppointmentRevision: request.appointmentRevision, decisionNote: decisionNotes[request.id] || "", memberId: edit.memberId, startsAt, durationMinutes: edit.durationMinutes }, `alternative:${request.id}`, `${request.workNumber} alternative proposed without changing the schedule.`)}>Propose alternative</button><button className="primary" type="button" disabled={!edit.memberId || invalidTime || busy === `accept:${request.id}`} onClick={() => void update({ action: "review_reschedule_request", requestId: request.id, decision: "accepted", expectedRequestRevision: request.revision, expectedAppointmentRevision: request.appointmentRevision, decisionNote: decisionNotes[request.id] || "", memberId: edit.memberId, startsAt, durationMinutes: edit.durationMinutes }, `accept:${request.id}`, `${request.workNumber} appointment change accepted.`)}>Accept and reschedule</button></div></>}</article>;
     })}</div></details>}
+    <TravelTimes trips={weekTrips} onReview={proposal ? undefined : openAppointment} />
     {pendingScheduleChangeCount > 0 && <section className={`schedule-pending-actions${pendingScheduleHasConflict ? " conflict" : ""}`} aria-label="Unsaved schedule changes"><div><strong>{pendingScheduleChangeCount} unsaved {pendingScheduleChangeCount === 1 ? "schedule change" : "schedule changes"}</strong><span>{pendingScheduleHasConflict ? "Resolve the highlighted unavailable time before saving." : "Review every moved appointment, then save them together."}</span></div><button type="button" onClick={discardScheduleChanges} disabled={busy === "schedule-batch"}>Discard</button><button type="button" className="primary" onClick={() => void saveScheduleChanges()} disabled={pendingScheduleHasConflict || loading || Boolean(loadError) || busy === "schedule-batch"}>{busy === "schedule-batch" ? "Saving..." : "Save schedule changes"}</button></section>}
     <p className="schedule-drag-note" id={jobCalendar ? proposalStatusId : undefined} role={jobCalendar ? "status" : undefined} aria-live={jobCalendar ? "polite" : undefined}>{jobCalendar ? proposalGuidance : canRescheduleJobs ? "Drag appointments into the best order, then save all schedule changes together." : "This schedule is read only for your access."} {!jobCalendar && "Tap or press Enter for exact details."} {jobCalendar && onProposalChange && "Double-click an open time to select one hour. Drag the proposed booking to move it, or drag its bottom edge to change its length in 15 minute steps."} {calendarCanReschedule && " On a phone, tap a job to change its day, start time, worker or duration."} {jobCalendar && proposalValidation.status === "not_visible" && proposal?.startsAt && <button type="button" onClick={showProposal}>Show selected booking</button>} {jobCalendar && proposalValidation.status === "load_error" && <button type="button" onClick={retryProposalWeek}>Retry selected week</button>}</p>
     {calendarOwner && <label className="schedule-personal-toggle"><input type="checkbox" checked={showPersonalEvents} onChange={event => setShowPersonalEvents(event.target.checked)} /> Show personal events</label>}
@@ -1026,7 +1087,8 @@ export function TradeScheduleWorkspace({ user, permissions, onOpenJob = () => un
               {dayAppointments.map((item) => {
                 const startMinute = minuteValue(item.startsAt.slice(11, 16)); const duration = appointmentDurationMinutes(item.startsAt, item.endsAt); const top = Math.max(0, ((startMinute - gridStartMinute) / 15) * GRID_QUARTER_HEIGHT); const height = scheduleAppointmentBlockHeight(duration, GRID_QUARTER_HEIGHT);
                 const lane = appointmentLanes.get(item.id) || { lane: 0, laneCount: 1 };
-                const cardLabel = `${item.customerDisplayName}, ${item.assigneeLabel || "Unassigned"}, ${item.suburbLabel}, ${formatTime(item.startsAt)}`;
+                const travelWarning = travelWarnings.get(item.id);
+                const cardLabel = `${item.customerDisplayName}, ${item.assigneeLabel || "Unassigned"}, ${item.suburbLabel}, ${formatTime(item.startsAt)}${travelWarning ? `, ${travelWarning}` : ""}`;
                 const pendingConflict = pendingConflictIds.has(item.id) || pendingUnavailableIds.has(item.id);
                 const effectiveConflict = item.scheduleDraft ? pendingConflict : item.conflicts || pendingConflict;
                 const maximumDuration = scheduleProposalDurationFromEndMinute(startMinute, gridEndMinute, gridEndMinute);
@@ -1041,7 +1103,7 @@ export function TradeScheduleWorkspace({ user, permissions, onOpenJob = () => un
                   onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openAppointment(item.id, event.currentTarget); } }}
                   onDragStart={(event) => { suppressCardClickRef.current = true; draggedAppointmentRef.current = item; dragDropCommittedRef.current = false; dragEdgeLockRef.current = 0; event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", item.id); setDraggingId(item.id); setDropMinute(startMinute); }}
                   onDragEnd={() => { const dragged = draggedAppointmentRef.current; clearDragEdge(true); if (dragged && !dragDropCommittedRef.current) { const sourceWeek = monday(new Date(`${dragged.startsAt.slice(0, 10)}T12:00:00`)); setActiveWeekStart(sourceWeek); if (!scheduleRangeContainsWeek(displayRangeStart, SCHEDULE_BUFFER_WEEKS, sourceWeek)) setRangeStart(addDays(sourceWeek, -SCHEDULE_BUFFER_LEADING_WEEKS * 7)); } draggedAppointmentRef.current = null; dragDropCommittedRef.current = false; setDraggingId(""); setDropTarget(""); setDropMinute(gridStartMinute); window.setTimeout(() => { suppressCardClickRef.current = false; }, 0); }}>
-                  <strong>{item.customerDisplayName}</strong><small>{item.assigneeLabel || "Unassigned"}</small><em>{item.suburbLabel}</em><span>{formatTime(item.startsAt)} | {durationLabel(duration)}</span>{item.status === "completed" && <b>Completed</b>}{item.scheduleDraft && <b>Unsaved</b>}{item.outsideWorkingHours && <b>Outside hours</b>}{effectiveConflict && <b>Unavailable</b>}
+                  <strong>{item.customerDisplayName}</strong><small>{item.assigneeLabel || "Unassigned"}</small><em>{item.suburbLabel}</em><span>{formatTime(item.startsAt)} | {durationLabel(duration)}</span>{item.status === "completed" && <b>Completed</b>}{item.scheduleDraft && <b>Unsaved</b>}{item.outsideWorkingHours && <b>Outside hours</b>}{effectiveConflict && <b>Unavailable</b>}{travelWarning && <b>{travelWarning}</b>}
                 </article>{canEditAppointment && !busy && !loading && <span
                   data-schedule-appointment data-schedule-appointment-resize className="schedule-appointment-resize"
                   style={{ top: `${top + height - 16}px`, left: resizeLeft, right: "auto", width: resizeWidth }}
@@ -1106,6 +1168,7 @@ export function TradeScheduleWorkspace({ user, permissions, onOpenJob = () => un
             {selectedAppointment.notes && <p className="schedule-appointment-notes"><strong>Visit notes</strong><span>{selectedAppointment.notes}</span></p>}
             <div className="schedule-quote-summary"><span><small>Quote</small><strong>{readable(selectedAppointment.quoteStatus || "not_started")}</strong></span><b>{money(selectedAppointment.quotedValueCents || 0)}</b></div>
             {calendarCanReschedule && selectedAppointment.status !== "completed" && <div className="schedule-selection-fields">{canAssignJobs ? <label><span>Person</span><select value={edit.memberId} onChange={(event) => setEdits((current) => ({ ...current, [selectedAppointment.id]: { ...edit, memberId: event.target.value } }))}><option value="">Choose person</option>{members.map((member) => <option key={member.id} value={member.id}>{memberLabel(member)}</option>)}</select></label> : <span>{selectedAppointment.assigneeLabel || "Assigned worker"}</span>}<label><span>Day</span><input type="date" min={minimumStart.slice(0, 10)} value={edit.date} onChange={(event) => setEdits((current) => ({ ...current, [selectedAppointment.id]: { ...edit, date: event.target.value } }))} /></label><label><span>Start</span><select value={edit.time} onChange={(event) => setEdits((current) => ({ ...current, [selectedAppointment.id]: { ...edit, time: event.target.value } }))}>{timeChoices.map((time) => <option key={time}>{time}</option>)}</select></label><DurationControl id={`appointment-duration-${selectedAppointment.id}`} value={edit.durationMinutes} onChange={(durationMinutes) => setEdits((current) => ({ ...current, [selectedAppointment.id]: { ...edit, durationMinutes } }))} /></div>}
+            {travelForEdit(selectedAppointment, edit)}
             <BookingTrainingLinks modules={bookingTraining} teamPortal={data?.access?.isOwner === false} />
             {status && <p className="crm-status schedule-dialog-status" role="status">{status}</p>}
           </div>
@@ -1115,7 +1178,9 @@ export function TradeScheduleWorkspace({ user, permissions, onOpenJob = () => un
     })()}
     {!jobCalendar && <details className="schedule-capacity"><summary><span>Team capacity</span><strong>Week of {activeWeekStart} | {unassignedCount} jobs waiting</strong></summary><div>{capacity.map(({ member, available, booked, percent }) => <article key={member.id}><span><i className={`schedule-person-dot ${colourFor(member.id)}`} />{memberLabel(member)}<small>{member.isOwner ? "Owner" : "Team member"}</small></span><strong>{Math.round(booked / 60)}h booked of {Math.round(available / 60)}h</strong><div><i style={{ width: `${percent}%` }} /></div></article>)}</div></details>}
     {!jobCalendar && !permissions && <details className="schedule-calendar-links"><summary><span>Calendar apps</span><strong>Google Calendar and Outlook</strong></summary><div><p>TLink stays authoritative. Connected calendars receive this week&apos;s job blocks and never control the TLink schedule.</p>{calendars.map((provider) => <article key={provider.provider}><div><strong>{provider.label}</strong><span>{provider.status === "connected" ? provider.lastError ? "Connected, last sync needs attention" : "Connected" : provider.configured ? "Available to connect" : "TLink setup in progress"}</span></div><button type="button" disabled={!provider.configured || provider.status === "connected" || Boolean(busy)} onClick={() => void connectCalendar(provider)}>{provider.status === "connected" ? "Connected" : provider.configured ? `Connect ${provider.label}` : "TLink setup in progress"}</button></article>)}<button className="primary" type="button" disabled={!calendars.some((item) => item.status === "connected") || Boolean(busy)} onClick={() => void syncCalendars()}>{busy === "calendar-sync" ? "Syncing..." : "Sync this week"}</button></div></details>}
-    {!jobCalendar && (canRescheduleJobs || canManageAvailability) && <div className="schedule-lower-grid">{canRescheduleJobs && <section className="schedule-unassigned"><header><div><span>Ready to schedule</span><h3>Choose a start and job length</h3></div><strong>{visibleJobs.length}</strong></header>{visibleJobs.map((job) => { const edit = edits[job.id] || initialEdit(activeWeekStart, minimumStart, job.assigneeMemberId || ownerMemberId); const startsAt = editStart(edit); return <article key={job.id}><div><span>{job.customerDisplayName} | {readable(job.priority)}</span><strong>{job.title}</strong><small>{job.suburbLabel} | {readable(job.serviceCategory)}</small></div>{canAssignJobs ? <label><span>Person</span><select value={edit.memberId} onChange={(event) => setEdits((current) => ({ ...current, [job.id]: { ...edit, memberId: event.target.value } }))}><option value="">Choose person</option>{members.map((member) => <option key={member.id} value={member.id}>{memberLabel(member)}</option>)}</select></label> : <span>{job.assigneeLabel || "Assigned worker"}</span>}<label><span>Day</span><input type="date" min={minimumStart.slice(0, 10)} value={edit.date} onChange={(event) => setEdits((current) => ({ ...current, [job.id]: { ...edit, date: event.target.value } }))} /></label><label><span>Start</span><select value={edit.time} onChange={(event) => setEdits((current) => ({ ...current, [job.id]: { ...edit, time: event.target.value } }))}>{timeChoices.map((time) => <option key={time}>{time}</option>)}</select></label><DurationControl id={`job-duration-${job.id}`} value={edit.durationMinutes} onChange={(durationMinutes) => setEdits((current) => ({ ...current, [job.id]: { ...edit, durationMinutes } }))} /><button type="button" disabled={!edit.memberId || startsAt <= minimumStart || busy === `job:${job.id}`} onClick={() => void update({ action: "schedule_job", workOrderId: job.id, expectedRevision: job.revision, memberId: edit.memberId, startsAt, durationMinutes: edit.durationMinutes }, `job:${job.id}`, `${job.customerDisplayName} added to the schedule.`)}>Add to schedule</button></article>; })}{!visibleJobs.length && <div className="crm-empty"><strong>No work waiting</strong><span>Every visible active job already has a scheduled appointment.</span></div>}</section>}
+    {!jobCalendar && (canRescheduleJobs || canManageAvailability) && <div className="schedule-lower-grid">{canRescheduleJobs && <section className="schedule-unassigned"><header><div><span>Ready to schedule</span><h3>Choose a start and job length</h3></div><strong>{visibleJobs.length}</strong></header>{visibleJobs.map((job) => { const edit = edits[job.id] || initialEdit(activeWeekStart, minimumStart, job.assigneeMemberId || ownerMemberId); const startsAt = editStart(edit); return <article key={job.id}><div><span>{job.customerDisplayName} | {readable(job.priority)}</span><strong>{job.title}</strong><small>{job.suburbLabel} | {readable(job.serviceCategory)}</small></div>{canAssignJobs ? <label><span>Person</span><select value={edit.memberId} onChange={(event) => setEdits((current) => ({ ...current, [job.id]: { ...edit, memberId: event.target.value } }))}><option value="">Choose person</option>{members.map((member) => <option key={member.id} value={member.id}>{memberLabel(member)}</option>)}</select></label> : <span>{job.assigneeLabel || "Assigned worker"}</span>}<label><span>Day</span><input type="date" min={minimumStart.slice(0, 10)} value={edit.date} onChange={(event) => setEdits((current) => ({ ...current, [job.id]: { ...edit, date: event.target.value } }))} /></label><label><span>Start</span><select value={edit.time} onChange={(event) => setEdits((current) => ({ ...current, [job.id]: { ...edit, time: event.target.value } }))}>{timeChoices.map((time) => <option key={time}>{time}</option>)}</select></label><DurationControl id={`job-duration-${job.id}`} value={edit.durationMinutes} onChange={(durationMinutes) => setEdits((current) => ({ ...current, [job.id]: { ...edit, durationMinutes } }))} /><button type="button" disabled={!edit.memberId || startsAt <= minimumStart || busy === `job:${job.id}`} onClick={() => void update({ action: "schedule_job", workOrderId: job.id, expectedRevision: job.revision, memberId: edit.memberId, startsAt, durationMinutes: edit.durationMinutes }, `job:${job.id}`, `${job.customerDisplayName} added to the schedule.`)}>Add to schedule</button>
+        {edits[job.id] && travelForEdit(job, edit)}
+      </article>; })}{!visibleJobs.length && <div className="crm-empty"><strong>No work waiting</strong><span>Every visible active job already has a scheduled appointment.</span></div>}</section>}
       {canManageAvailability && <details className="schedule-availability"><summary><span>Availability</span><strong>Set working hours and time off</strong></summary><div className="schedule-availability-content"><p>{canManageTeamAvailability ? "Manage availability for any team member." : "Manage your own availability."}</p><label><span>Person</span><select value={hoursMember} onChange={(event) => setHoursMember(event.target.value)}><option value="">Choose person</option>{availabilityMembers.map((member) => <option key={member.id} value={member.id}>{memberLabel(member)}</option>)}</select></label>{hoursMember && <div className="schedule-hours-grid">{dayNames.map((day, weekday) => { const row = hourEdits[weekday] || { ...defaultHours(weekday), teamMemberId: hoursMember }; return <article key={day}><label><input type="checkbox" checked={row.isAvailable} onChange={(event) => setHourEdits((current) => ({ ...current, [weekday]: { ...row, isAvailable: event.target.checked } }))} />{day}</label><input type="time" value={minuteLabel(row.startMinute)} disabled={!row.isAvailable} onChange={(event) => setHourEdits((current) => ({ ...current, [weekday]: { ...row, startMinute: minuteValue(event.target.value) } }))} /><input type="time" value={minuteLabel(row.endMinute)} disabled={!row.isAvailable} onChange={(event) => setHourEdits((current) => ({ ...current, [weekday]: { ...row, endMinute: minuteValue(event.target.value) } }))} /><button type="button" disabled={busy === `hours:${weekday}`} onClick={() => void update({ action: "save_working_hours", memberId: hoursMember, weekday, startMinute: row.startMinute, endMinute: row.endMinute, isAvailable: row.isAvailable }, `hours:${weekday}`, `${day} hours saved.`)}>Save</button></article>; })}</div>}
         {hoursMember && <form className="schedule-unavailable-form" onSubmit={(event) => { event.preventDefault(); const form = new FormData(event.currentTarget); void update({ action: "add_unavailability", memberId: hoursMember, startsAt: form.get("startsAt"), endsAt: form.get("endsAt"), reason: form.get("reason") }, "unavailable", "Unavailable time recorded."); event.currentTarget.reset(); }}><strong>Add unavailable time</strong><input name="startsAt" type="datetime-local" required /><input name="endsAt" type="datetime-local" required /><input name="reason" maxLength={200} placeholder="Leave, training or other reason" /><button disabled={busy === "unavailable"}>Add</button></form>}
         <div className="schedule-unavailable-list">{(data.unavailability || []).filter((item) => !hoursMember || item.teamMemberId === hoursMember).map((item) => <article key={item.id}><div><strong>{item.reason}</strong><span>{item.startsAt} to {item.endsAt}</span></div><button type="button" onClick={() => void update({ action: "remove_unavailability", id: item.id }, `remove:${item.id}`, "Unavailable time removed.")}>Remove</button></article>)}</div></div></details>}</div>}

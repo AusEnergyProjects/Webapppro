@@ -9,9 +9,15 @@ export async function isReviewUid(uid: string) {
   return Array.from(new Uint8Array(bytes), value => value.toString(16).padStart(2, "0")).join("") === accountHash;
 }
 
-export async function isNamedReviewRequest(request: Request) {
+export function isReviewShiftFix(request: Request) {
+  return request.method === "POST" && new URL(request.url).pathname === "/api/trade-fleet/mobile/fix"
+    && /^Bearer review\.[a-f0-9-]{72}$/.test(request.headers.get("authorization") || "");
+}
+
+export async function isReviewBearerRequest(request: Request) {
   const auth = request.headers.get("authorization");
   if (!auth?.startsWith("Bearer ")) return false;
+  if (isReviewShiftFix(request)) return true;
   let sub: string | undefined;
   try {
     sub = decodeJwt(auth.slice(7).trim()).sub;

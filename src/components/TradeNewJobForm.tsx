@@ -671,6 +671,7 @@ export function TradeNewJobForm({
     setSelectedSafetyChecks(safetyChecks);
     setHighestStep(current => Math.min(current, 3));
   }
+  const appointmentSite = customerMode === "new" || newSite ? newAddress : selectedSite;
   const reviewAddress = customerMode === "new" || newSite
     ? [newAddress.addressLine2, newAddress.addressLine1, newAddress.suburb, newAddress.addressState, newAddress.postcode].filter(Boolean).join(", ")
     : selectedSite
@@ -963,6 +964,12 @@ export function TradeNewJobForm({
           focusedMemberId={effectiveAssigneeMemberId}
           proposal={{
             startsAt: scheduledStart,
+            appointmentType,
+            serviceSiteId: appointmentSite && "id" in appointmentSite ? appointmentSite.id : undefined,
+            addressLine1: appointmentSite?.addressLine1,
+            addressLine2: appointmentSite?.addressLine2,
+            addressSuburb: appointmentSite?.suburb,
+            addressPostcode: appointmentSite?.postcode,
             durationMinutes: duration,
             assigneeMemberId: effectiveAssigneeMemberId,
             assigneeLabel: selectedTeamMember?.displayName || "Selected worker",

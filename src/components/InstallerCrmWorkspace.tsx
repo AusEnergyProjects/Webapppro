@@ -1841,6 +1841,7 @@ export function JobDetail({ jobMenu, backButton, job, customer, sites, user, bus
   const rentalAttached = indexedRentalCount === undefined
     ? discoveredRental : indexedRentalCount > 0 || formTarget.startsWith("rental:");
   const [appointmentDuration, setAppointmentDuration] = useState(60);
+  const [appointmentType, setAppointmentType] = useState("phone_call");
   const [appointmentStartsAt, setAppointmentStartsAt] = useState(() => nextAppointmentSlot());
   const [bookingDraftState, setBookingDraftState] = useState(() => ({ appointmentKey: activeJobAppointmentKey, open: !hasActiveJobAppointment }));
   const [appointmentScheduleValidation, setAppointmentScheduleValidation] = useState<ScheduleProposalValidation>({ key: "", status: "loading", conflict: false });
@@ -1859,6 +1860,7 @@ export function JobDetail({ jobMenu, backButton, job, customer, sites, user, bus
   const isLost = job.pipelineStage === "lost";
   const isReleasedLead = job.customerSource === "public_lead_released";
   const jobSite = sites.find((site) => site.id === job.serviceSiteId) || sites[0];
+  const appointmentSite = !isProtected && job.sourceType !== "opportunity" && jobSite?.id === job.serviceSiteId ? jobSite : undefined;
   const jobCustomerName = customer?.displayName || job.customerDisplayName || (isReleasedLead ? "Customer enquiry" : "No customer linked");
   const customerContactSummary = customer ? [customer.phone, customer.email].filter(Boolean).join(" | ") : "";
   const siteAddressSummary = jobSite
@@ -1914,7 +1916,7 @@ export function JobDetail({ jobMenu, backButton, job, customer, sites, user, bus
       appointmentType: data.get("appointmentType"), startsAt: appointmentStartsAt,
       durationMinutes: appointmentDuration, assigneeMemberId: jobAssigneeId,
       notes: data.get("notes") }, `appointment-new:${job.id}`, "Appointment added.")) {
-      form.reset(); setAppointmentDuration(60); setAppointmentStartsAt(nextAppointmentSlot());
+      form.reset(); setAppointmentType("phone_call"); setAppointmentDuration(60); setAppointmentStartsAt(nextAppointmentSlot());
       setBookingDraftOpen(false);
       setJobScheduleRefreshNonce((value) => value + 1);
     }
@@ -2204,6 +2206,13 @@ export function JobDetail({ jobMenu, backButton, job, customer, sites, user, bus
           focusedMemberId={jobAssigneeId}
           proposal={bookingDraftOpen && canAddJobAppointment ? {
             startsAt: appointmentStartsAt,
+            appointmentType,
+            workOrderId: job.id,
+            serviceSiteId: appointmentSite?.id,
+            addressLine1: appointmentSite?.addressLine1,
+            addressLine2: appointmentSite?.addressLine2,
+            addressSuburb: appointmentSite?.suburb,
+            addressPostcode: appointmentSite?.postcode,
             durationMinutes: appointmentDuration,
             assigneeMemberId: jobAssigneeId,
             assigneeLabel: selectedJobAssigneeLabel,
@@ -2218,7 +2227,7 @@ export function JobDetail({ jobMenu, backButton, job, customer, sites, user, bus
         />}
         <div className="crm-job-schedule-controls">
           <section className="crm-job-schedule-panel"><div className="crm-section-heading"><div><h4>Appointments</h4></div></div>{visibleJobAppointments.length ? <ol className="crm-job-appointments">{visibleJobAppointments.map((item) => <li key={item.id}><div><span>{appointmentLabels[item.appointmentType] || item.appointmentType}</span><strong>{item.title}</strong><small>{dateLabel(item.startsAt, true)} | {item.endsAt ? durationLabel(appointmentDurationMinutes(item.startsAt, item.endsAt)) : "Duration not supplied"}{item.assigneeLabel ? ` | ${item.assigneeLabel}` : ""}</small>{item.notes && <p>{item.notes}</p>}</div>{item.status === "imported" && <span>Imported</span>}{canCompleteAppointment(item) && <button type="button" disabled={item.status !== "scheduled" || busy === `appointment:${item.id}`} onClick={() => void completeAppointment(item.id)}>{item.status === "scheduled" ? "Complete" : item.status.replaceAll("_", " ")}</button>}</li>)}</ol> : <div className="crm-empty"><strong>No appointments in your schedule</strong><span>{permissions?.scheduleScope === "own" ? "Only appointments assigned to you appear here." : "Choose the worker and time below."}</span></div>}
-            {bookingDraftOpen && canPrepareJobAppointment && <form className="crm-job-booking-form" onSubmit={addAppointment}><fieldset disabled={bookingControlsBlocked} aria-describedby={proposalStatusId}><label><span>Worker attending this visit</span><select value={jobAssigneeId} disabled={!canAssignJobs || refreshing || jobAssigneesLoading || appointmentBusy} onChange={(event) => { setAssignmentStatus(""); setJobAssigneeId(event.target.value); }}><option value="">Choose worker</option>{jobAssigneeId && !allowedJobAssignees.some((member) => member.id === jobAssigneeId) && <option value={jobAssigneeId}>{job.assigneeLabel || "Current assignee"}</option>}{allowedJobAssignees.map((member) => <option value={member.id} key={member.id}>{member.displayName}{member.isSelf ? " (you)" : member.isOwner ? " (owner)" : ""}</option>)}</select></label><label><span>Appointment type</span><select name="appointmentType">{Object.entries(appointmentLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label><label><span>Start time</span><input type="datetime-local" min={minimumStart} step="900" required value={appointmentStartsAt} onChange={(event) => setAppointmentStartsAt(event.target.value)} /></label><label className="schedule-duration"><span>Duration <strong>{durationLabel(appointmentDuration)}</strong></span><input type="range" min="15" max="480" step="15" value={appointmentDuration} onChange={(event) => setAppointmentDuration(Number(event.target.value))} /></label><label><span>Work for this visit</span><textarea name="notes" maxLength={1000} rows={3} placeholder="For example, electrician: wire the system; plumber: connect the pipework" /></label><button className="btn" disabled={bookingSubmitBlocked}>{bookingButtonLabel}</button></fieldset></form>}
+            {bookingDraftOpen && canPrepareJobAppointment && <form className="crm-job-booking-form" onSubmit={addAppointment}><fieldset disabled={bookingControlsBlocked} aria-describedby={proposalStatusId}><label><span>Worker attending this visit</span><select value={jobAssigneeId} disabled={!canAssignJobs || refreshing || jobAssigneesLoading || appointmentBusy} onChange={(event) => { setAssignmentStatus(""); setJobAssigneeId(event.target.value); }}><option value="">Choose worker</option>{jobAssigneeId && !allowedJobAssignees.some((member) => member.id === jobAssigneeId) && <option value={jobAssigneeId}>{job.assigneeLabel || "Current assignee"}</option>}{allowedJobAssignees.map((member) => <option value={member.id} key={member.id}>{member.displayName}{member.isSelf ? " (you)" : member.isOwner ? " (owner)" : ""}</option>)}</select></label><label><span>Appointment type</span><select name="appointmentType" value={appointmentType} onChange={(event) => setAppointmentType(event.target.value)}>{Object.entries(appointmentLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label><label><span>Start time</span><input type="datetime-local" min={minimumStart} step="900" required value={appointmentStartsAt} onChange={(event) => setAppointmentStartsAt(event.target.value)} /></label><label className="schedule-duration"><span>Duration <strong>{durationLabel(appointmentDuration)}</strong></span><input type="range" min="15" max="480" step="15" value={appointmentDuration} onChange={(event) => setAppointmentDuration(Number(event.target.value))} /></label><label><span>Work for this visit</span><textarea name="notes" maxLength={1000} rows={3} placeholder="For example, electrician: wire the system; plumber: connect the pipework" /></label><button className="btn" disabled={bookingSubmitBlocked}>{bookingButtonLabel}</button></fieldset></form>}
             {!bookingDraftOpen && canPrepareJobAppointment && <button type="button" className="btn crm-add-another-appointment" title="Add a separate visit for each worker, at the same time or on another day" onClick={() => { setAppointmentStartsAt(nextAppointmentSlot()); setAppointmentDuration(60); setBookingDraftOpen(true); }}>Add another appointment</button>}
             {assignmentStatus && <p className="crm-status" role="status">{assignmentStatus}</p>}
             {!jobReadyForScheduling && isReleasedLead && <p className="crm-form-note">Wait for the customer to accept the current quote before adding an appointment.</p>}

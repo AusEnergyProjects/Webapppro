@@ -1,5 +1,5 @@
 import { requireFirebaseIdentity, FirebaseAuthError } from "./firebase-server";
-import { isReviewUid } from "./store-review-identity";
+import { isReviewShiftFix, isReviewUid } from "./store-review-identity";
 import { getD1 } from "../../db";
 import { PUBLIC_SITE } from "./public-site";
 import { verifiedTradeAccountPredicate } from "./trade-account-predicates";
@@ -22,7 +22,8 @@ type Login = {
 // This endpoint never creates a trade account, team member or field session in the live DB.
 export async function routeStoreReview(request: Request, login?: Login): Promise<Response> {
   const url = new URL(request.url);
-  const named = !login && request.headers.get("authorization")?.startsWith("Bearer ");
+  const shift = !login && isReviewShiftFix(request);
+  const named = !login && !shift && request.headers.get("authorization")?.startsWith("Bearer ");
   const business = request.headers.get("x-tlink-business");
   const key = process.env.TLINK_REVIEW_KEY;
   const credential = process.env.TLINK_REVIEW_LOGIN_SHA256;
@@ -42,7 +43,10 @@ export async function routeStoreReview(request: Request, login?: Login): Promise
     body = JSON.stringify({ deviceId: login.deviceId, platform: login.platform, appVersion: login.appVersion });
   } else {
     const authorization = request.headers.get("authorization") || "";
-    if (named) {
+    if (shift) {
+      // Only the private service can match the shift hash. No other route accepts this credential.
+      headers.set("Authorization", authorization);
+    } else if (named) {
       try {
         const identity = await requireFirebaseIdentity(request);
         if (!identity.emailVerified || !await isReviewUid(identity.uid)) return denied();

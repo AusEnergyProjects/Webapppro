@@ -1,0 +1,7 @@
+.panel { grid-column: 1 / -1; min-width: 0; padding: 10px 14px; border: 1px solid var(--trade-line, #cadfda); border-radius: 10px; background: var(--trade-surface, #fff); color: var(--trade-ink, #163d41); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.panel summary { cursor: pointer; font-weight: 700; }
+.panel b { color: var(--trade-danger, #a54328); }
+.panel ol { margin: 8px 0 0; padding: 0; list-style: none; max-height: 15rem; overflow: auto; }
+.panel li { border-top: 1px solid var(--trade-line, #cadfda); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 8px 0; }
+.panel button { background: var(--trade-surface-soft, #eef7f4); border: 1px solid var(--trade-line, #cadfda); border-radius: 8px; color: inherit; cursor: pointer; padding: 8px 12px; }
+.panel p { margin: 4px 0 0; color: var(--trade-muted, #546d70); font-size: 12px; line-height: 1.5; }

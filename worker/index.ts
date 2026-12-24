@@ -1,4 +1,4 @@
-import { isNamedReviewRequest } from "../src/lib/store-review-identity";
+import { isReviewBearerRequest } from "../src/lib/store-review-identity";
 import { drainCustomerHubEmails } from "../src/lib/customer-hub-email-server";
 import handler from "vinext/server/app-router-entry";
 import { getD1 } from "../db";
@@ -558,7 +558,7 @@ const worker = {
       await ensureTlinkSchemaGuards(getD1());
     }
     // Review tokens use a dot, which the live TLinkField token parser rejects.
-    if (request.headers.get("authorization")?.startsWith("TLinkField review.") || await isNamedReviewRequest(request)) {
+    if (request.headers.get("authorization")?.startsWith("TLinkField review.") || await isReviewBearerRequest(request)) {
       const { routeStoreReview } = await import("../src/lib/store-review-gateway");
       return secureResponse(await routeStoreReview(request), request, env);
     }

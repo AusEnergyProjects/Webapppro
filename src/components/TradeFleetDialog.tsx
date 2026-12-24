@@ -180,9 +180,10 @@ export default function TradeFleetDialog({ user, close, target, onOpenJob }: {
       {!state && sharingHere && <button type="button" onClick={() => void stopPhone()}>Stop phone updates</button>}
       {state && <>
         {mine ? <section className={styles.active} aria-live="polite">
-          <div><strong>Sharing {mine.vehicle || (sharingHere ? "this phone" : "from a phone")} until {time(mine.endsAt)}</strong>
+          <div><strong>Sharing {mine.vehicle || (mine.background ? "from the TLink app" : sharingHere ? "this browser" : "from a browser")} until {time(mine.endsAt)}</strong>
             <p>{mine.vehicle ? "Vehicle sharing continues when you close this window. Stop when you finish driving."
-              : "Keep this window visible. Leaving it stops updates. Your last position expires within two minutes."}</p></div>
+              : mine.background ? "The app can share while the phone is locked. Stop here or in the app when you finish."
+              : "Keep the sharing window visible. Leaving it stops updates. Your last position expires within two minutes."}</p></div>
           <button type="button" className={styles.stop} disabled={busy} onClick={() => void act(async () => {
             if (phone.current?.id === mine.id) await stopPhone();
             else await api({ action: "stop", id: mine.id });
@@ -192,7 +193,7 @@ export default function TradeFleetDialog({ user, close, target, onOpenJob }: {
           <form onSubmit={start}>
             <div className={styles.fields}>
               <label>Location source<select value={vehicleId} onChange={e => setVehicleId(e.target.value)}>
-                <option value="">This phone</option>
+                <option value="">This browser</option>
                 {state.vehicles.map(vehicle => <option key={vehicle.id} value={vehicle.id}>{vehicle.name}</option>)}
               </select></label>
               <label>Stop after<select name="hours" defaultValue="4">
@@ -200,7 +201,7 @@ export default function TradeFleetDialog({ user, close, target, onOpenJob }: {
               </select></label>
             </div>
             <p>{vehicleId ? "Only choose the vehicle you are driving. Its tracker keeps sharing when this window closes. Stop when you finish driving."
-              : "Keep this window open and your screen on. Switching tabs or locking the phone stops updates. The last fix expires within two minutes."}</p>
+              : "Keep this window visible and the screen on. For a locked phone, start sharing in the TLink app (1.3.5 or newer). Locations disappear after two minutes without an update."}</p>
             <label className={styles.check}><input required type="checkbox" name="consent" key={vehicleId} />
               I agree to share {vehicleId ? "my vehicle’s" : "my phone’s"} latest location with the owner and team managers of {state.business} for this shift. I can stop at any time.</label>
             <button className={styles.primary} disabled={busy} type="submit">{busy ? "Connecting…" : "Start sharing"}</button>

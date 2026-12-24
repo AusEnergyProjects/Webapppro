@@ -100,7 +100,7 @@ export function TradeFleetMap({ user, rows, target }: { user: User; rows: Rows; 
       {runtime && <button type="button" className={styles.fit} onClick={() => { setSelected(""); fit(runtime, rows, target); }}>Fit all pins</button>}
     </div>
     <ol className={styles.list}>
-      {rows.map(({ id, point, vehicle, crew, name, fresh, km }, index) => <li key={id}>
+      {rows.map(({ id, point, vehicle, background, crew, name, fresh, km }, index) => <li key={id}>
         <button type="button" id={"fleet-" + id} disabled={!point || !runtime} aria-pressed={selectedId === id}
           onClick={() => {
             setSelected(id);
@@ -109,7 +109,7 @@ export function TradeFleetMap({ user, rows, target }: { user: User; rows: Rows; 
           }}>
           <span className={styles.number} data-fresh={fresh}>{index + 1}</span>
           <span><strong>{vehicle || name}</strong>
-            <small>{[vehicle && name, crew, vehicle ? "Bolt2" : "Phone"].filter(Boolean).join(" · ")}</small>
+            <small>{[vehicle && name, crew, vehicle ? "Bolt2" : background ? "TLink app" : "Browser"].filter(Boolean).join(" · ")}</small>
             <small>{!point ? "Waiting for GPS" : <>
               {fresh ? "Updated" : "Last known"} {new Date(point.capturedAt).toLocaleTimeString("en-AU")}
               {point.accuracy !== null && " · ±" + Math.ceil(point.accuracy) + " m"}

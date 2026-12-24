@@ -376,14 +376,35 @@ test('crew schedule reads include active crew work and capacity without other wo
   assert.deepEqual(result.unassignedJobs, []);
   const crewVisit = result.appointments.find(item => item.id === 'appointment-b');
   assert.equal(crewVisit.addressLine1, '2 Beta Street'); assert.equal(crewVisit.notes, 'Call on arrival');
+  assert.equal(crewVisit.serviceSiteId, 'site-b'); assert.equal(crewVisit.addressPostcode, '3000');
   assert.equal(crewVisit.customerEmail, ''); assert.equal(crewVisit.quotedValueCents, 0);
   f.database.exec("UPDATE trade_crm_job_details SET customer_source='platform_private' WHERE work_order_id='job-b'");
   const protectedVisit = (await (await scheduleRoute(f.d1, [], [], f.access).GET(request())).json()).appointments.find(item => item.id === 'appointment-b');
   assert.equal(protectedVisit.addressLine1, ''); assert.equal(protectedVisit.notes, '');
+  assert.equal(protectedVisit.serviceSiteId, ''); assert.equal(protectedVisit.addressPostcode, '');
   const worker = (await (await scheduleRoute(f.d1, [], [], { ...f.access, crewLead: false, crewMemberIds: ['member-a'] }).GET(request())).json());
   assert.deepEqual(worker.appointments.map(item => item.id), ['appointment-a']);
   const owner = await (await scheduleRoute(f.d1).GET(request())).json();
   assert.equal(owner.appointments.length, 3);
+});
+
+test("schedule previews expose site and postcode only for accessible waiting jobs", async t => {
+  const { database, d1 } = fixture(); t.after(() => database.close());
+  database.exec(`
+    UPDATE trade_crm_appointments SET status='cancelled';
+    UPDATE trade_crm_job_details SET customer_source='platform_private' WHERE work_order_id='job-b';
+  `);
+  const request = new Request("https://example.test/api/trade-schedule?weekStart=2099-01-05");
+  const { unassignedJobs } = await (await scheduleRoute(d1).GET(request)).json();
+  const job = unassignedJobs.find(item => item.id === "job-a");
+  assert.equal(job.addressPostcode, "3000");
+  assert.equal(job.serviceSiteId, "site-a");
+  assert.deepEqual(unassignedJobs.map(item => item.id), ["job-a"]);
+
+  const restricted = { ...ownerAccess(), isOwner: false, memberId: "member-b", jobScope: "own" };
+  const result = await (await scheduleRoute(d1, [], [], restricted).GET(request)).json();
+  assert.equal(result.unassignedJobs[0].addressPostcode, "");
+  assert.equal(result.unassignedJobs[0].serviceSiteId, "");
 });
 
 test('crew dispatch permits own crew targets and rejects cross-crew sources, targets and ordinary crew workers', async t => {

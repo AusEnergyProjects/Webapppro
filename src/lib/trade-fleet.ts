@@ -4,10 +4,10 @@ export const phoneLeaseMs = 120_000;
 export const shiftHours = [1, 4, 8, 12];
 export type FleetPosition = TradeMapPosition & { capturedAt: number; accuracy: number | null };
 export type FleetShare = { id: string; name: string; crew: string | null; vehicle: string | null;
-  endsAt: number; expiresAt: number; point: FleetPosition | null };
+  endsAt: number; expiresAt: number; background: boolean; point: FleetPosition | null };
 export type FleetVehicle = { id: string; name: string; serial?: string; lastContact?: number | null };
 export type FleetState = { now: number; manager: boolean; business: string;
-  mine: Pick<FleetShare, "id" | "endsAt" | "expiresAt" | "vehicle"> | null; shares: FleetShare[]; vehicles: FleetVehicle[] };
+  mine: Pick<FleetShare, "id" | "endsAt" | "expiresAt" | "vehicle" | "background"> | null; shares: FleetShare[]; vehicles: FleetVehicle[] };
 export type FleetTarget = TradeMapPosition & { label: string; approximate?: boolean };
 
 export function validCoordinates(lat: unknown, lng: unknown) {
