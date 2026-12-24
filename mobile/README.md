@@ -71,7 +71,7 @@ The capture envelope and hash support Creditex review. They do not prove that ev
 
 ## Shift location
 
-Install the 1.3.5 native build on each platform. Older installations cannot acquire this capability through an over-the-air update. In a trade business, open Work and choose **Share location for a shift**. Check the business, pick 1, 4, 8 or 12 hours and tap **Start sharing**. Android uses a visible location foreground service with a notification. On iOS, allow location while using the app, then Always for background updates. The optional shift is independent of evidence capture and time records.
+Install the 1.3.5 native build on each platform. Older installations cannot acquire this capability through an over-the-air update. In a trade business, open Schedule and choose **Share location for a shift**. Check the business, pick 1, 4, 8 or 12 hours and tap **Start sharing**. Android uses a visible location foreground service with a notification. On iOS, allow location while using the app, then Always for background updates. The optional shift is independent of evidence capture and time records.
 
 While sharing, the app sends the newest fresh location to the business map about every 30 seconds when the operating system supplies fixes. It keeps no route or offline location queue. The protected shift credential works with the screen locked after the first unlock. Tap **Stop** in the banner to end sharing early. Signing out or changing business also stops the service. The client enforces expiry on each update, foreground return and scheduled sync. If the OS suspends or terminates TLink, updates and notification removal can be delayed. Test screen lock, unlock, stop and expiry on signed builds with sample accounts before distribution.
 

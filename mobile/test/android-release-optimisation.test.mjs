@@ -34,3 +34,10 @@ test('optimised releases preserve Expo error codes and the manifest-loaded backg
   assert.match(rules, /^-keep class expo\.modules\.\*\* extends expo\.modules\.kotlin\.exception\.CodedException$/m);
   assert.match(rules, /-keep class expo\.modules\.adapters\.react\.apploader\.RNHeadlessAppLoader\s*\{\s*public <init>\(\);\s*\}/);
 });
+
+test('release builds retain Expo reflection and nested descriptors for the location service options', () => {
+  const rules = readFileSync(new URL('../plugins/android-release.pro', import.meta.url), 'utf8');
+  assert.match(rules, /^-keep @interface expo\.modules\.kotlin\.records\.Field \{ \*; \}$/m);
+  assert.match(rules, /^-keep @interface expo\.modules\.kotlin\.records\.Required \{ \*; \}$/m);
+  assert.match(rules, /^-keep class expo\.modules\.kotlin\.records\.ReflectionRecordConversionStrategy\*\* \{ \*; \}$/m);
+});
