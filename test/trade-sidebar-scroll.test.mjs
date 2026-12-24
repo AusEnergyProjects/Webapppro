@@ -22,6 +22,7 @@ const triggerSource = ts.createSourceFile("TLinkMenuTrigger.tsx", read("../src/c
 const trigger = find(triggerSource, node => ts.isReturnStatement(node) && node.expression && ts.isJsxElement(node.expression)).expression;
 const menuButton = Function("require", "exports", "menuTrigger", "menuOpen", `${compile(`const button = (${trigger.getText(triggerSource)});`)}\nreturn button;`)(() => jsx, {}, null, false);
 const context = { menuButton, setJobMenu() {}, hasBusinessOperations: true, require: () => jsx, exports: {}, workspace: "account", activeWorkView: "today", offeredCount: 0,
+  user: { uid: "installer" }, TradeFleetButton: () => jsx.jsx("button", { type: "button", children: "Locate team" }),
   TLinkNavigationIcon: () => jsx.jsx("svg", { className: "tlink-navigation-icon", "aria-hidden": true }), TradeMessageUnreadBadge: () => null };
 const markup = renderToStaticMarkup(Function(...Object.keys(context), `${compile(`const navigation = (${navigation.getText(dashboard)});`)}\nreturn navigation;`)(...Object.values(context)));
 const styles = ["../src/app/globals.css", "../src/app/protected-workspaces.css", "../src/components/TLinkChrome.css", "../src/app/tlink-colour-mode.css", "../src/components/TradeBusinessProvider.module.css", "../src/components/TLinkWorkspaceBar.module.css"].map(read).join("\n");

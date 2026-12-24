@@ -26,6 +26,7 @@ const bundle = await build({
     import {DEFAULT_TRADE_BRAND_THEME} from './src/lib/trade-business-branding';
     import {AeaProductLink,TLinkBrand,TLinkMark} from './src/components/TLinkChrome';import {TLinkAccountTrigger,TLinkMenuTrigger} from './src/components/TLinkMenuTrigger';
     import {TLinkNavigationIcon} from './src/components/TLinkNavigationIcon';
+    const TradeFleetButton=({staff})=><button type="button"><TLinkNavigationIcon name="map" /><span>{staff ? "Share location" : "Locate team"}</span></button>;
     const TradeMessageUnreadBadge=()=>null,TradeTeamPresence=()=> <span>Online</span>;
     ${functions.map(node => node.getText(portal)).join('\n')}
     function Fixture(){

@@ -16,6 +16,7 @@ const executable = ts.transpileModule(functions.map(node => node.getText(source)
 const jsx = (type, props, ...children) => ({ type, props: { ...props, children } });
 const context = {
   React: { createElement: jsx }, URLSearchParams,
+  TradeFleetButton: 'Fleet',
   TLinkMenuTrigger: 'Menu', TLinkNavigationIcon: 'Icon', TradeMessageUnreadBadge: 'UnreadBadge',
 };
 runInNewContext(`${executable}\nglobalThis.renderNavigation = TeamWorkspaceNavigation;globalThis.workspaceLocation = teamWorkspaceLocation;`, context);
@@ -41,6 +42,8 @@ test('field staff use one Home and Jobs workflow with Connect and their schedule
   assert.equal(ui.button('Jobs').props['aria-current'], 'page');
   assert.equal(ui.button('My work'), undefined);
   assert.equal(flatten(ui.tree).filter(node => node.type === 'UnreadBadge').length, 1);
+  assert.equal(flatten(ui.tree).find(node => node.type === 'Fleet').props.staff, true);
+  assert.equal(flatten(render({ canManageTeam: true }).tree).find(node => node.type === 'Fleet').props.staff, false);
   ui.button('Schedule').props.onClick();
   assert.deepEqual(ui.destinations, [['crm', 'schedule']]);
 });

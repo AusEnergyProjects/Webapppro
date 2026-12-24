@@ -23,6 +23,7 @@ const bundled = await build({
     import {AeaProductLink,TLinkBrand,TLinkMark} from './src/components/TLinkChrome';
     import {TLinkAccountTrigger,TLinkMenuTrigger} from './src/components/TLinkMenuTrigger';
     import {TLinkNavigationIcon} from './src/components/TLinkNavigationIcon';
+    const TradeFleetButton=({staff})=><button type="button"><TLinkNavigationIcon name="map" /><span>{staff ? "Share location" : "Locate team"}</span></button>;
     const TradeMessageUnreadBadge=()=>null;
     const TradeTeamPresence=()=> <label className="tlink-presence-control"><select aria-label="Call status" defaultValue="online"><option value="online">Online</option></select></label>;
     ${functions.map(node => node.getText(portal)).join('\n')}

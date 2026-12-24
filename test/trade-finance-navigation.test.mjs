@@ -242,7 +242,9 @@ test("installer Map navigation is explicit, independently active and clears the 
   const installerNav = find(dashboard, node => ts.isJsxElement(node)
     && node.openingElement.tagName.getText(dashboard) === "nav"
     && node.openingElement.getText(dashboard).includes('aria-label="TLink installer account"'));
-  const navigation = evaluate(installerNav, dashboard, { ...context, menuButton: null, setJobMenu() {}, hasBusinessOperations: true, activeWorkView: "today", offeredCount: 0, TradeMessageUnreadBadge() {} });
+  const user = { uid: "installer" };
+  const navigation = evaluate(installerNav, dashboard, { ...context, user, TradeFleetButton: "Fleet", menuButton: null, setJobMenu() {}, hasBusinessOperations: true, activeWorkView: "today", offeredCount: 0, TradeMessageUnreadBadge() {} });
+  assert.deepEqual(nodes(navigation, node => node.type === "Fleet").map(node => node.props.user), [user]);
   assert.deepEqual(nodes(navigation, node => node.type === "button").slice(0, 4).map(node => text(node).trim()),
     ["Home dashboard", "Jobs", "Schedule", "Customers"]);
   assert.equal(nodes(navigation, node => node.type === "details").length, 0, "Workspaces remain discoverable without expanding a menu");
