@@ -28,6 +28,9 @@ jobs:
           node-version: 22
       - run: npm ci --no-audit --no-fund
       - name: Compile checkout for the iOS simulator
+        env:
+          # Use Maven Central's Apache endpoint for React Native and Hermes.
+          ENTERPRISE_REPOSITORY: https://repo.maven.apache.org/maven2
         run: |
           xcodebuild -version
           node_modules/.bin/expo prebuild --platform ios --no-install

@@ -98,18 +98,22 @@ final class ShiftUITests: XCTestCase {
         try await observe("disclosure")
         move(to: 37.331, -122.031)
         start.tap()
+        let stop = app.buttons["Stop sharing location"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 60))
+        // A location from before consent cannot serve as the first shift fix.
+        move(to: 37.3315, -122.0315)
         let active = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Sharing location until")).firstMatch
         XCTAssertTrue(active.waitForExistence(timeout: 90))
-        let stop = app.buttons["Stop sharing location"]
         XCTAssertTrue(stop.exists)
         try await observe("sharing")
 
         print("Shift QA: locking simulator")
         _ = phone.perform(lock)
         try await observe("locked")
-        // Let TLink's 30-second fix interval elapse. Only the new position can pass.
+        // Move on both sides of the 30-second interval while the display is off.
+        move(to: 37.361, -122.051)
         try await Task.sleep(nanoseconds: 32_000_000_000)
-        for (latitude, longitude) in [(37.361, -122.051), (37.362, -122.052), (37.360, -122.050)] {
+        for (latitude, longitude) in [(37.362, -122.052), (37.360, -122.050)] {
             move(to: latitude, longitude)
             try await Task.sleep(nanoseconds: 5_000_000_000)
         }
