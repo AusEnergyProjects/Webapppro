@@ -7,39 +7,23 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
-// XCTest stays in the same test session. Only this host process controls its disposable simulator.
+// XCTest controls movement and locking. This host verifies only what the app sends and the display shows.
 const [, , simulator, out] = process.argv;
 const run = promisify(execFile);
-// The first simctl IO connection can take over 40 seconds on a cold hosted simulator.
-// Complete this capture before starting the shift so it cannot affect the movement window.
-const capture = name => run('xcrun', ['simctl','io',simulator,'screenshot',join(out,name+'.png')], {
-  timeout: name === '01-disclosure' ? 90_000 : 30_000,
-});
-const move = point => run('xcrun', ['simctl','location',simulator,'set',point], { timeout:15000 });
+// A cold simctl connection can take over 40 seconds on a hosted simulator.
+const capture = name => run('xcrun', ['simctl','io',simulator,'screenshot',join(out,name+'.png')], { timeout:90_000 });
 const record = name => writeFile(join(out,name+'.json'), JSON.stringify(proof));
-async function lockedMovement() {
+async function beforeMovement() {
   await sleep(3000);
   await capture('03-lock-before');
   armed = Date.now();
-  // Wait beyond the app's 30-second reporting interval. Only a new location counts.
-  await sleep(32000);
-  for (const point of ['37.361,-122.051','37.362,-122.052','37.360,-122.050']) {
-    await move(point);
-    await sleep(5000);
-    if (proof.background) break;
-  }
+}
+async function checkMovement() {
   await capture('04-lock-after');
   await record('pre-resume');
   // Do not wake the phone until the screen-off proof and fresh fix both pass.
   const result = await run(process.execPath, ['check.mjs',out,'--locked']);
   console.log(result.stdout.trim());
-}
-async function afterStop() {
-  await capture('05-stopped');
-  await sleep(32000);
-  await move('37.410,-122.156');
-  await sleep(8000);
-  await record('final');
 }
 const principal = {
   ownerId:'fixture',memberId:'sim',displayName:'Sample Technician',email:'',
@@ -64,8 +48,10 @@ const server=createServer(async (req,res)=>{
       console.log('iPhone step', path);
       if (path==='/qa/disclosure' && !started) await capture('01-disclosure');
       else if (path==='/qa/sharing' && proof.first && !armed) await capture('02-sharing');
-      else if (path==='/qa/locked' && proof.first && !armed) await lockedMovement();
-      else if (path==='/qa/stopped' && proof.confirmed && proof.stopped) await afterStop();
+      else if (path==='/qa/locked' && proof.first && !armed) await beforeMovement();
+      else if (path==='/qa/moved' && armed && !proof.stopped) await checkMovement();
+      else if (path==='/qa/stopped' && proof.confirmed && proof.stopped) await capture('05-stopped');
+      else if (path==='/qa/finished' && proof.confirmed && proof.stopped) await record('final');
       else return fail();
       return reply({ok:true});
     }

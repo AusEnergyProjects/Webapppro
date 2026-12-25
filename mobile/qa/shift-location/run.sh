@@ -44,7 +44,6 @@ node fixture.mjs "$id" "$out" &
 pid=$!
 curl --retry 5 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:39172/observe
 kill -0 "$pid"
-xcrun simctl location "$id" set 37.331,-122.031
 echo "Starting one native UI test on the prepared iPhone"
 xcodebuild test-without-building -project Shift.xcodeproj -scheme ShiftUITests \
   -destination "platform=iOS Simulator,id=$id" -destination-timeout 180 \

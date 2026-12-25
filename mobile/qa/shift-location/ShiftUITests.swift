@@ -1,9 +1,18 @@
+import CoreLocation
 import Foundation
 import XCTest
 
 #if targetEnvironment(simulator)
 final class ShiftUITests: XCTestCase {
-    // Pause the test while the host injects movement and checks screenshots on this simulator.
+    // Supply fresh fixes through XCTest, including while the UI is locked.
+    @MainActor
+    private func move(to latitude: Double, _ longitude: Double) {
+        let fix = CLLocation(coordinate: CLLocationCoordinate2D(latitude: latitude, longitude: longitude),
+                             altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5, timestamp: Date())
+        XCUIDevice.shared.location = XCUILocation(location: fix)
+    }
+
+    // The host independently records screenshots and checks application requests.
     private func observe(_ phase: String) async throws {
         print("Shift QA: " + phase)
         var request = URLRequest(url: URL(string: "http://127.0.0.1:39172/qa/" + phase)!)
@@ -32,6 +41,7 @@ final class ShiftUITests: XCTestCase {
             return
         }
         print("Shift QA: launching fixture build")
+        defer { phone.location = nil }
         app.launch()
         let name = app.textFields["field-name"]
         let pin = app.secureTextFields["field-pin"]
@@ -86,6 +96,7 @@ final class ShiftUITests: XCTestCase {
         let start = app.buttons["Start sharing for 1 hour"]
         XCTAssertTrue(start.waitForExistence(timeout: 20))
         try await observe("disclosure")
+        move(to: 37.331, -122.031)
         start.tap()
         let active = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Sharing location until")).firstMatch
         XCTAssertTrue(active.waitForExistence(timeout: 90))
@@ -96,6 +107,13 @@ final class ShiftUITests: XCTestCase {
         print("Shift QA: locking simulator")
         _ = phone.perform(lock)
         try await observe("locked")
+        // Let TLink's 30-second fix interval elapse. Only the new position can pass.
+        try await Task.sleep(nanoseconds: 32_000_000_000)
+        for (latitude, longitude) in [(37.361, -122.051), (37.362, -122.052), (37.360, -122.050)] {
+            move(to: latitude, longitude)
+            try await Task.sleep(nanoseconds: 5_000_000_000)
+        }
+        try await observe("moved")
         phone.press(.home)
         try await Task.sleep(nanoseconds: 1_000_000_000)
         phone.press(.home)
@@ -112,6 +130,10 @@ final class ShiftUITests: XCTestCase {
         XCTAssertTrue(share.waitForExistence(timeout: 20))
         XCTAssertFalse(stop.exists)
         try await observe("stopped")
+        try await Task.sleep(nanoseconds: 32_000_000_000)
+        move(to: 37.410, -122.156)
+        try await Task.sleep(nanoseconds: 8_000_000_000)
+        try await observe("finished")
     }
 }
 #endif
