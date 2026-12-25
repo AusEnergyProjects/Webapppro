@@ -57,7 +57,7 @@ const server=createServer(async (req,res)=>{
   };
   const fail=()=>{proof.invalid=true;reply({ok:false},400)};
   try {
-    const path=new URL(req.url,'http://localhost:39172').pathname;
+    const path=new URL(req.url,'http://127.0.0.1:39172').pathname;
     const post=req.method==='POST';
     if(path==='/observe' && req.method==='GET') return reply(proof);
     if(post && path.startsWith('/qa/') && simulator && out) {
@@ -72,8 +72,10 @@ const server=createServer(async (req,res)=>{
     let body='';
     for await(const part of req) { body+=part; if(body.length>100000) return fail(); }
     const data=body?JSON.parse(body):{};
-    if(path==='/api/field/session' && post && data.platform==='ios' && data.displayName==='Fixture' && data.pin==='000000')
+    if(path==='/api/field/session' && post && data.platform==='ios' && data.displayName==='Fixture' && data.pin==='000000') {
+      console.log('iPhone fixture accepted synthetic sign-in');
       return reply({ok:true,principal,token:field});
+    }
     const auth=req.headers.authorization;
     if(path===fleet+'/fix'){
       if(!post || auth!=='Bearer '+bearer || data.id!==id || !started ||

@@ -5,8 +5,8 @@ out="$RUNNER_TEMP/shift-proof"
 app="$RUNNER_TEMP/TLink.app"
 bundle=au.com.australianenergyassessments.field
 mkdir -p "$out"
-[[ "$EXPO_PUBLIC_API_BASE_URL" == http://localhost:39172 ]]
-LC_ALL=C grep -aFq http://localhost:39172 "$app/main.jsbundle"
+[[ "$EXPO_PUBLIC_API_BASE_URL" == http://127.0.0.1:39172 ]]
+LC_ALL=C grep -aFq http://127.0.0.1:39172 "$app/main.jsbundle"
 /usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes' "$app/Info.plist" | grep -qw location
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :EXUpdatesEnabled' "$app/Expo.plist")" == false ]]
 

@@ -11,7 +11,7 @@ defaults:
   run:
     working-directory: mobile
 env:
-  EXPO_PUBLIC_API_BASE_URL: http://localhost:39172
+  EXPO_PUBLIC_API_BASE_URL: http://127.0.0.1:39172
   EXPO_NO_DOTENV: '1'
   EXPO_NO_TELEMETRY: '1'
 
@@ -39,7 +39,7 @@ jobs:
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" -jobs 3 -quiet build
           cd "$RUNNER_TEMP/DerivedData/Build/Products/Release-iphonesimulator"
-          LC_ALL=C grep -aFq http://localhost:39172 TLink.app/main.jsbundle
+          LC_ALL=C grep -aFq http://127.0.0.1:39172 TLink.app/main.jsbundle
           cp -R TLink.app "$RUNNER_TEMP/TLink.app"
       - name: Prepare native UI tests
         run: |

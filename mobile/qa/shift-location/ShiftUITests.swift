@@ -25,6 +25,12 @@ final class ShiftUITests: XCTestCase {
             XCTFail("This simulator does not support the XCTest lock button.")
             return
         }
+        let health = URL(string: "http://127.0.0.1:39172/observe")!
+        let (_, response) = try await URLSession.shared.data(from: health)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            XCTFail("The simulator could not reach the local test server.")
+            return
+        }
         print("Shift QA: launching fixture build")
         app.launch()
         let name = app.textFields["field-name"]
