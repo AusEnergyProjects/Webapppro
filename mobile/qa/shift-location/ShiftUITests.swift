@@ -39,12 +39,20 @@ final class ShiftUITests: XCTestCase {
             keyboardTutorial.tap()
             name.tap()
         }
-        name.typeText("Fixture\n")
+        // Observe each controlled input change before sending the next key. A burst
+        // ending in Return can move focus while iOS is still committing the username.
+        var typed = ""
+        for character in "Fixture" {
+            typed.append(character)
+            name.typeText(String(character))
+            XCTAssertEqual(name.value as? String, typed)
+        }
+        name.typeText("\n")
         XCTAssertEqual(name.value as? String, "Fixture")
         XCTAssertTrue(pin.waitForExistence(timeout: 20))
         if !pin.isHittable { app.swipeUp() }
         pin.tap()
-        pin.typeText("000000")
+        for digit in "000000" { pin.typeText(String(digit)) }
         XCTAssertEqual(name.value as? String, "Fixture")
         if !submit.isHittable { app.swipeUp() }
         XCTAssertTrue(submit.isEnabled && submit.isHittable)
