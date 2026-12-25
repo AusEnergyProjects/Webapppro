@@ -17,8 +17,8 @@ env:
 
 jobs:
   locked-shift:
-    runs-on: macos-26
-    timeout-minutes: 75
+    runs-on: macos-26-intel
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
