@@ -16,7 +16,7 @@ env:
   EXPO_NO_TELEMETRY: '1'
 
 jobs:
-  compile:
+  locked-shift:
     runs-on: macos-26
     timeout-minutes: 75
     steps:
@@ -40,33 +40,9 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/DerivedData" -jobs 3 -quiet build
           cd "$RUNNER_TEMP/DerivedData/Build/Products/Release-iphonesimulator"
           LC_ALL=C grep -aFq http://localhost:39172 TLink.app/main.jsbundle
-          tar -czf "$RUNNER_TEMP/simulator.tgz" TLink.app
-      - uses: actions/upload-artifact@v4
-        with:
-          name: local-fixture-simulator
-          path: ${{ runner.temp }}/simulator.tgz
-          retention-days: 1
-          if-no-files-found: error
-
-  locked-shift:
-    needs: compile
-    runs-on: macos-26
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: actions/download-artifact@v4
-        with:
-          name: local-fixture-simulator
-          path: ${{ runner.temp }}
-      - name: Prepare simulator app and native UI tests
+          cp -R TLink.app "$RUNNER_TEMP/TLink.app"
+      - name: Prepare native UI tests
         run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          tar -xzf "$RUNNER_TEMP/simulator.tgz" -C "$RUNNER_TEMP"
           cd qa/shift-location
           # CocoaPods on the hosted image already includes Xcodeproj.
           if ! ruby -rxcodeproj -e '' 2>/dev/null; then
