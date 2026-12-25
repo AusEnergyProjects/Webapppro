@@ -25,6 +25,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Compile before boot so the simulator and Xcode do not initialise under simultaneous build load.
+xcodebuild build-for-testing -project Shift.xcodeproj -scheme ShiftUITests \
+  -destination "platform=iOS Simulator,id=$id" -destination-timeout 180 \
+  -derivedDataPath "$RUNNER_TEMP/ShiftTests" -parallel-testing-enabled NO
+
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
 xcrun simctl boot "$id"
 xcrun simctl bootstatus "$id" -b
@@ -41,7 +46,7 @@ curl --retry 5 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:39172/o
 kill -0 "$pid"
 xcrun simctl location "$id" set 37.331,-122.031
 echo "Starting one native UI test on the prepared iPhone"
-xcodebuild test -project Shift.xcodeproj -scheme ShiftUITests \
+xcodebuild test-without-building -project Shift.xcodeproj -scheme ShiftUITests \
   -destination "platform=iOS Simulator,id=$id" -destination-timeout 180 \
   -derivedDataPath "$RUNNER_TEMP/ShiftTests" -parallel-testing-enabled NO \
   -only-testing:ShiftUITests/ShiftUITests/testLockedShift
