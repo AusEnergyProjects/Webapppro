@@ -25,6 +25,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Bring up the fixture before the resource-intensive simulator boot. Check it before launch.
+node fixture.mjs "$id" "$out" &
+pid=$!
+
 # Compile before boot so the simulator and Xcode do not initialise under simultaneous build load.
 xcodebuild build-for-testing -project Shift.xcodeproj -scheme ShiftUITests \
   -destination "platform=iOS Simulator,id=$id" -destination-timeout 180 \
@@ -40,10 +44,8 @@ xcrun simctl spawn "$id" defaults write com.apple.keyboard.preferences KeyboardA
 xcrun simctl spawn "$id" defaults write com.apple.keyboard.preferences KeyboardPrediction 0
 xcrun simctl install "$id" "$app"
 xcrun simctl privacy "$id" grant location-always "$bundle"
-node fixture.mjs "$id" "$out" &
-pid=$!
-curl --retry 5 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:39172/observe
 kill -0 "$pid"
+observe
 echo "Starting one native UI test on the prepared iPhone"
 xcodebuild test-without-building -project Shift.xcodeproj -scheme ShiftUITests \
   -destination "platform=iOS Simulator,id=$id" -destination-timeout 180 \
