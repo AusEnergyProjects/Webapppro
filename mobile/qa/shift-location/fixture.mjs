@@ -10,7 +10,11 @@ import { promisify } from 'node:util';
 // XCTest stays in the same test session. Only this host process controls its disposable simulator.
 const [, , simulator, out] = process.argv;
 const run = promisify(execFile);
-const capture = name => run('xcrun', ['simctl','io',simulator,'screenshot',join(out,name+'.png')], { timeout:30000 });
+// The first simctl IO connection can take over 40 seconds on a cold hosted simulator.
+// Complete this capture before starting the shift so it cannot affect the movement window.
+const capture = name => run('xcrun', ['simctl','io',simulator,'screenshot',join(out,name+'.png')], {
+  timeout: name === '01-disclosure' ? 90_000 : 30_000,
+});
 const move = point => run('xcrun', ['simctl','location',simulator,'set',point], { timeout:15000 });
 const record = name => writeFile(join(out,name+'.json'), JSON.stringify(proof));
 async function lockedMovement() {
