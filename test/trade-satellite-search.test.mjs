@@ -4,16 +4,16 @@ import maplibre from "maplibre-gl";
 import { satelliteQuery, satelliteCoordinates, satelliteChoices, satelliteRoad } from "../src/lib/satellite-address.ts";
 import { createSatelliteDrawing } from "../src/lib/satellite-drawing.ts";
 
-test("Measure normalises Australian roads without inventing a suburb or dropping units", async () => {
+test("Measure normalises Australian roads without inventing a suburb or dropping units", () => {
   for (const query of ["1275 heidleberg kinglake rd", "1275 Heidelberg - Kinglake Rd.", "1275 Hiedelberg-Kinglake Road"]) {
-    assert.equal(await satelliteQuery(query), "1275 Heidelberg-Kinglake Road");
+    assert.equal(satelliteQuery(query), "1275 Heidelberg-Kinglake Road");
   }
-  assert.equal(await satelliteQuery("12/33-35 Main St, Perth WA"), "12/33-35 Main Street, Perth WA");
-  assert.equal(await satelliteQuery("101 St Kilda Rd, Melbourne VIC 3000"), "101 St Kilda Road, Melbourne VIC 3000");
-  assert.equal(await satelliteQuery("30 West End Rd."), "30 West End Road");
-  assert.equal(await satelliteQuery("Unit 7, 23 New Town Ave"), "Unit 7, 23 New Town Avenue");
+  assert.equal(satelliteQuery("12/33-35 Main St, Perth WA"), "12/33-35 Main Street, Perth WA");
+  assert.equal(satelliteQuery("101 St Kilda Rd, Melbourne VIC 3000"), "101 St Kilda Road, Melbourne VIC 3000");
+  assert.equal(satelliteQuery("30 West End Rd."), "30 West End Road");
+  assert.equal(satelliteQuery("Unit 7, 23 New Town Ave"), "Unit 7, 23 New Town Avenue");
   for (const invalid of ["", "Redacted 3000", "Withheld 3000", "PO Box 3", "name2@private.test", "https://test.com/1"]) {
-    assert.equal(await satelliteQuery(invalid), null);
+    assert.equal(satelliteQuery(invalid), null);
   }
 });
 
@@ -38,7 +38,7 @@ test("only Australian address choices matching the requested house number or exp
 });
 
 test("a road-only retry removes the whole house and unit prefix and never selects a nearby house", async () => {
-  const road = satelliteRoad(await satelliteQuery("3/1275 heidleberg kinglake rd"));
+  const road = satelliteRoad(satelliteQuery("3/1275 heidleberg kinglake rd"));
   assert.equal(road, "Heidelberg-Kinglake Road");
   assert.equal(satelliteRoad(road), "");
   const choices = await satelliteChoices(async (query, options) => {

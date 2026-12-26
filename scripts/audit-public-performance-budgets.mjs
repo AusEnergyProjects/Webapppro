@@ -120,6 +120,13 @@ function routeGraph(manifest, rscManifest, definition) {
 
 if (!fs.existsSync(manifestPath)) fail("run the production build before this audit");
 const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+// A dynamic JSON import can survive production bundling as a request to a
+// source directory that does not exist on the published site.
+for (const file of graphAssets(manifest, "src/components/TradeSatelliteMeasure.tsx")) {
+  if (file.endsWith(".js") && fs.readFileSync(path.join(clientRoot, file), "utf8").includes("../data/postcode-localities.json")) {
+    fail("Measure references the unbundled postcode file in " + file);
+  }
+}
 const rscManifest = parseRscManifest();
 const lazyKey = "src/components/LazyEnergyAssistantWidget.tsx";
 const assistantKey = "src/components/EnergyAssistantWidget.tsx";

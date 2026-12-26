@@ -1,3 +1,4 @@
+import postcodeLocalities from "../data/postcode-localities.json" with { type: "json" };
 import { prepareTradeMapAddress, type TradeMapPosition } from "./trade-record-map.ts";
 
 export type SatelliteChoice = { label: string; position: TradeMapPosition; roadOnly: boolean };
@@ -23,7 +24,9 @@ function locality(name: string, places: Set<string>) {
   return matches.size === 1 ? [...matches][0] : undefined;
 }
 
-export async function satelliteQuery(input: string) {
+const places = new Set(Object.values(postcodeLocalities).flat().map(row => row.suburb));
+
+export function satelliteQuery(input: string) {
   const address = prepareTradeMapAddress(input);
   if (!address) return null;
   // Require a preceding street name so "St Kilda" is not turned into "Street Kilda".
@@ -33,8 +36,6 @@ export async function satelliteQuery(input: string) {
   });
   const pair = query.match(/\b([a-z]{3,30})(?:\s*[-–]\s*|\s+)([a-z]{3,30})\s+(Road|Highway)\b/i);
   if (!pair) return query;
-  const { default: rows } = await import("../data/postcode-localities.json", { with: { type: "json" } });
-  const places = new Set(Object.values(rows).flat().map(row => row.suburb));
   if (places.has((pair[1] + " " + pair[2]).toUpperCase())) return query;
   const first = locality(pair[1], places);
   const second = locality(pair[2], places);

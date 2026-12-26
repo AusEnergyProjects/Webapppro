@@ -180,7 +180,7 @@ export function TradeSatelliteMeasure({ desktopKey, onClose }: { desktopKey?: st
     setSearching(true);
     let timeout: number | undefined;
     try {
-      const query = roadQuery || await satelliteQuery(address);
+      const query = roadQuery || satelliteQuery(address);
       if (runtime.signal.aborted) return;
       if (!query) { setMessage("Enter a street number and street name, or paste latitude, longitude."); return; }
       let results: SatelliteChoice[];
