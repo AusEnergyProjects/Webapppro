@@ -103,6 +103,48 @@ export function protectedJobCustomerText(expression: string) {
   return `CASE WHEN ${JOB_REGISTER_CUSTOMER_CONTEXT_SQL} THEN COALESCE(${expression}, '') ELSE '' END`;
 }
 
+const streetTypes = [
+  ["road", "rd"], ["street", "st"], ["avenue", "ave"], ["drive", "dr"], ["lane", "ln"],
+  ["court", "ct"], ["place", "pl"], ["crescent", "cres"], ["highway", "hwy"], ["parade", "pde"],
+  ["terrace", "tce"], ["boulevard", "blvd"], ["circuit", "cct"], ["close", "cl"],
+];
+
+// A single bound JSON value keeps the query size independent of the number of
+// words. Each word must occur on this job, in any order, with literal punctuation
+// in email addresses. Never include a contact in the index for a protected job.
+export function jobRegisterSearch(search: string, fields: string) {
+  const normalized = search.trim().toLowerCase().replace(/['’]/g, "");
+  const digits = /^[+\d\s().-]+$/.test(normalized) ? normalized.replace(/\D/g, "") : "";
+  let terms: string[][];
+  if (digits.length >= 6) {
+    terms = [[digits]];
+    if (/^0[23478]/.test(digits)) terms[0].push("61" + digits.slice(1));
+    if (/^61[23478]/.test(digits)) terms[0].push("0" + digits.slice(2));
+  } else {
+    terms = normalized.split(/\s+/).flatMap(part => part.includes("@") ? [part] : part.split(/[,./-]+/))
+      .filter(Boolean).map(word => streetTypes.find(pair => pair.includes(word)) || [word]);
+  }
+  if (!terms.length) terms = [[search]];
+  // A field appointment can use the active site's phone in preference to the
+  // account phone. Match that same number without searching unrelated contacts.
+  const sitePhone = digits ? protectedJobCustomerText(`(SELECT cc.phone FROM trade_crm_site_contacts sc
+    JOIN trade_crm_customer_contacts cc ON cc.id = sc.customer_contact_id AND cc.firebase_uid = sc.firebase_uid
+    WHERE sc.service_site_id = ss.id AND sc.firebase_uid = w.firebase_uid AND cc.customer_id = c.id
+      AND sc.record_status = 'active' AND cc.record_status = 'active' AND cc.phone <> ''
+    ORDER BY sc.is_primary DESC, sc.created_at LIMIT 1)`) : "''";
+  const phone = `${protectedJobCustomerText("c.phone")} || '|' || ${sitePhone}`;
+  const sql = `EXISTS (
+    SELECT 1 FROM (SELECT LOWER(REPLACE(REPLACE(
+      ${fields} || ' ' || REPLACE(COALESCE(w.work_number, ''), '-', '') || ' ' ||
+      REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(${phone}, ' ', ''), '-', ''), '(', ''), ')', ''), '.', ''),
+      '''', ''), '’', '')) AS job_text LIMIT 1)
+    WHERE NOT EXISTS (SELECT 1 FROM json_each(?) term
+      WHERE NOT EXISTS (SELECT 1 FROM json_each(term.value) alternative
+        WHERE instr(job_text, alternative.value) > 0))
+  )`;
+  return { sql, terms: JSON.stringify(terms) };
+}
+
 const text = (value: unknown) => String(value || "").trim();
 
 function count(value: unknown) {

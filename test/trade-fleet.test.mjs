@@ -53,6 +53,23 @@ function setup(t) {
 
 const field = { ...driver, actorUid: "field-member:driver", fieldSessionId: "session" };
 
+test("an opted-in scheduled shift expires exactly at its chosen finish even on a late start", async t => {
+  const { db, state } = setup(t);
+  const endsAt = now + 37 * 60_000;
+  const request = { action: "start", consent: true, endsAt };
+  for (const invalid of [{ consent: false }, { hours: 1 }, { endsAt: now }, { endsAt: now - 1 },
+    { endsAt: String(endsAt) }, { endsAt: endsAt + .1 }, { endsAt: now + 12 * 3600_000 + 1 }]) {
+    await assert.rejects(mobileShift(db, field, now, { ...request, ...invalid }), { status: 400 });
+  }
+  const shift = await mobileShift(db, field, now, request);
+  assert.equal(shift.endsAt, endsAt);
+  const token = "Bearer " + shift.token;
+  await mobileFix(db, token, { ...fix, id: shift.id, capturedAt: endsAt - 1 }, endsAt - 1);
+  assert.equal((await state(manager, endsAt - 1)).shares.length, 1);
+  assert.equal((await state(manager, endsAt)).shares.length, 0);
+  await assert.rejects(mobileFix(db, token, { ...fix, id: shift.id, capturedAt: endsAt }, endsAt), { status: 410 });
+});
+
 test("a locked phone has one bounded, self-only shift with no history and no account credential", async t => {
   const { db, sql, state, write } = setup(t);
   for (const invalid of [{ consent: false }, { hours: 48 }, { action: "pair" }])

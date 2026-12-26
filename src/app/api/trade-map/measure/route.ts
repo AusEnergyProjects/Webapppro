@@ -2,7 +2,7 @@ import { adminJson, mfaErrorResponse, sameOrigin } from "@/lib/admin-server";
 import { BoundedJsonRequestError, readBoundedJsonRequest } from "@/lib/bounded-json-request";
 import { TradeAccessError } from "@/lib/trade-access-server";
 import { decryptProtectedPayload, encryptProtectedPayload } from "@/lib/trade-integration-crypto";
-import { tradeMapConfiguration } from "@/lib/trade-map-configuration";
+import { tlinkMapConfiguration, tradeMapConfiguration } from "@/lib/trade-map-configuration";
 import { prepareTradeMapAddress } from "@/lib/trade-record-map";
 import { requireInstallerTeamAccess } from "@/lib/trade-team-server";
 
@@ -13,8 +13,16 @@ const expiryMs = 60_000;
 const expired = () => adminJson({ ok: false, error: "Open the satellite map again from the TLink app." }, 403);
 const unavailable = () => adminJson({ ok: false, error: "Satellite maps are unavailable. Please try again later." }, 503);
 
+function measureConfig() {
+  const satellite = tlinkMapConfiguration(process.env);
+  if (satellite.configured) return { provider: satellite.provider, apiKey: satellite.apiKey };
+  // Keep installations configured for Google alone working.
+  const design = tradeMapConfiguration(process.env);
+  return design.configured ? { apiKey: design.apiKey, mapId: design.mapId } : null;
+}
+
 // A browser opened by iOS or Android has no access to the native session.
-// Return only the same website-restricted design settings and the address
+// Return only one provider's website-restricted settings and the address
 // entered in the app. The envelope never contains a login or grants CRM access.
 export async function POST(request: Request) {
   if (!sameOrigin(request)) return expired();
@@ -27,13 +35,13 @@ export async function POST(request: Request) {
       const now = Date.now();
       if (payload.purpose !== purpose || typeof payload.expiresAt !== "number"
         || payload.expiresAt <= now || payload.expiresAt > now + expiryMs || typeof payload.address !== "string") return expired();
-      const config = tradeMapConfiguration(process.env);
-      if (!config.configured) return unavailable();
-      return adminJson({ ok: true, apiKey: config.apiKey, mapId: config.mapId, address: payload.address });
+      const config = measureConfig();
+      if (!config) return unavailable();
+      return adminJson({ ok: true, ...config, address: payload.address });
     }
     if (!("address" in input) || typeof input.address !== "string") return expired();
     await requireInstallerTeamAccess(request);
-    if (!tradeMapConfiguration(process.env).configured) return unavailable();
+    if (!measureConfig()) return unavailable();
     const launch = await encryptProtectedPayload({
       purpose, expiresAt: Date.now() + expiryMs, address: prepareTradeMapAddress(input.address) || "",
     });

@@ -164,11 +164,17 @@ export async function mobileShift(db: D1Database, actor: Actor, now: number, bod
       .bind(ownerUid, memberId, body.id).run();
     return { ok: true };
   }
-  if (body.action !== "start" || body.consent !== true || typeof body.hours !== "number" || !shiftHours.includes(body.hours))
+  if (body.action !== "start" || body.consent !== true)
     throw new FleetError("Choose your shift length and confirm background sharing.");
+  // A late scheduled start must still end at the selected wall-clock time.
+  // The server holds one bounded shift only, never a recurring authorisation.
+  const endsAt = body.endsAt === undefined && typeof body.hours === "number" && shiftHours.includes(body.hours)
+    ? now + body.hours * 3600_000
+    : body.hours === undefined ? body.endsAt : undefined;
+  if (typeof endsAt !== "number" || !Number.isSafeInteger(endsAt) || endsAt <= now || endsAt > now + 12 * 3600_000)
+    throw new FleetError("Choose a finish time within the next 12 hours. Check the date and time on your phone.");
   const id = crypto.randomUUID();
   const token = (ownerUid === "store-review" ? "review." : "mobile.") + crypto.randomUUID() + crypto.randomUUID();
-  const endsAt = now + body.hours * 3600_000;
   const [, created] = await db.batch([
     db.prepare(`DELETE FROM trade_fleet_shares AS s WHERE s.owner_uid = ? AND s.member_id = ?
       AND (s.expires_at <= ? OR NOT EXISTS (SELECT 1 FROM trade_team_members m WHERE ${activeMember}))`)

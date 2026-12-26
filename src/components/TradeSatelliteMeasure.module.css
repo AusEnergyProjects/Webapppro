@@ -10,7 +10,7 @@
   color: #f3faf8;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
-.screen button, .screen input {
+.screen :is(.search, .panel, .warning) :is(button, input) {
   min-width: 0;
   min-height: 44px;
   padding: 8px;
@@ -21,22 +21,24 @@
   background: #10293a;
   color: inherit;
 }
-.screen button { font-weight: 650; cursor: pointer; }
-.screen button:disabled { opacity: .55; cursor: default; }
+.screen :is(.search, .panel, .warning) button { font-weight: 650; cursor: pointer; }
+.screen :is(.search, .panel, .warning) button:disabled { opacity: .55; cursor: default; }
 .screen button:focus-visible, .screen input:focus-visible { outline: 3px solid #fbcf42; }
 .search, .modes, .actions { display: grid; gap: 8px; }
-.search { grid-template-columns: minmax(0, 1fr) auto; margin: 0; padding: 10px 12px; }
+.search { grid-template-columns: minmax(0, 1fr) auto; grid-auto-flow: column; margin: 0; padding: 10px 12px; }
 .search input::placeholder { color: #c0cfd8; }
-.search button { padding-inline: 16px; }
+.screen .search button { padding-inline: 12px; }
 .map { grid-row: 3; position: relative; }
-.canvas { position: absolute; inset: 0; touch-action: none; }
+.map .canvas { position: absolute; inset: 0; touch-action: none; }
+.point { width: 24px; height: 24px; border: 2px solid #07182b; border-radius: 50%; background: #fbcf42; box-shadow: 0 0 0 2px white; cursor: grab; }
 .loading { position: absolute; inset: 0; background: #07182b; margin: 0; padding: 20px; text-align: center; }
-.warning { grid-row: 2; padding: 0 12px 10px; margin: 0; font-size: .9rem; color: #ffe095; }
+.warning { grid-row: 2; display: grid; gap: 6px; max-height: 30dvh; overflow: auto; padding: 0 12px 10px; margin: 0; font-size: .9rem; color: #ffe095; overflow-wrap: anywhere; }
+.warning button { text-align: left; }
 .panel { grid-row: 4; display: grid; gap: 6px; padding: 10px 12px; }
 .panel p { margin: 0; color: #c0cfd8; font-size: .875rem; text-align: center; }
 .modes { grid-template-columns: 1fr 1fr; }
 .actions { grid-template-columns: 1fr 1fr 1.6fr; }
-.modes button[aria-pressed="true"], .actions button:last-child:enabled, .search button:enabled {
+.modes button[aria-pressed="true"], .actions button:last-child:enabled, .search button[type="submit"]:enabled {
   background: #54e3b2;
   color: #07182b;
   border-color: #54e3b2;

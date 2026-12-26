@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { User } from "firebase/auth";
 import { useTradeBusinessFetch } from "./TradeBusinessProvider";
 import { GoogleMapsClientError, loadGoogleMaps, onGoogleMapsAuthFailure } from "@/lib/google-maps-client";
+import { isTLinkMapConfiguration } from "@/lib/tlink-map-client";
+import { TradeSatelliteMeasure } from "./TradeSatelliteMeasure";
 import { TradeMapTools } from "./TradeMapTools";
 import type { SolarMapContext } from "./TradeMapSolarTools";
 import type { SolarDesign } from "@/lib/trade-solar-design";
@@ -38,6 +40,10 @@ export function TradeRoofDesignMap({ user, context, position, linkedDesign, onRe
   const [attempt, setAttempt] = useState(0);
   const [closing, setClosing] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const measureDialog = useRef<HTMLDialogElement>(null);
+  const [measureKey, setMeasureKey] = useState("");
+  const [measureError, setMeasureError] = useState("");
+  const [opening, setOpening] = useState(false);
   const registerSave = useCallback((save: (() => Promise<unknown>) | null) => {
     saveRef.current = save;
     onRegisterMapSave?.(save);
@@ -49,7 +55,7 @@ export function TradeRoofDesignMap({ user, context, position, linkedDesign, onRe
     const canvas = canvasRef.current;
     let created: Runtime | null = null;
     const removeAuthListener = onGoogleMapsAuthFailure(() => {
-      if (!controller.signal.aborted) { setRuntime(null); setMessage("The satellite connection could not authorise this site. Your customer map is still available."); }
+      if (!controller.signal.aborted) { setRuntime(null); setMessage("Google could not authorise this site. Choose Measure area or distance above to use the alternative satellite map."); }
     });
     void (async () => {
       setRuntime(null); setMessage("Loading satellite and design tools...");
@@ -77,6 +83,31 @@ export function TradeRoofDesignMap({ user, context, position, linkedDesign, onRe
     };
   }, [fetch, user, attempt]);
 
+  async function openMeasure() {
+    setOpening(true);
+    setMeasureError("");
+    try {
+      const response = await fetch("/api/trade-map/config", {
+        headers: { Authorization: "Bearer " + await user.getIdToken() }, cache: "no-store",
+      });
+      if (!response.ok) {
+        setMeasureError("Could not check access to satellite imagery. Refresh your session and try again.");
+        return;
+      }
+      const config: unknown = await response.json();
+      if (!isTLinkMapConfiguration(config) || !config.configured) {
+        setMeasureError("The alternative satellite map is not connected. Contact TLink support.");
+        return;
+      }
+      setMeasureKey(config.apiKey);
+      measureDialog.current?.showModal();
+    } catch {
+      setMeasureError("Could not open satellite imagery. Check your connection and try again.");
+    } finally {
+      setOpening(false);
+    }
+  }
+
   async function close() {
     setClosing(true); setSaveError("");
     try { await saveRef.current?.(); onClose(); }
@@ -84,7 +115,15 @@ export function TradeRoofDesignMap({ user, context, position, linkedDesign, onRe
   }
 
   return <section className={styles.design} aria-label="Solar designs and insulation measurements">
-    <div className={styles.designHeading}><div><strong>Solar designs & measurements</strong><p>Open a saved solar design, lay out panels or measure insulation areas. Add your design and measurements to a quote.</p></div><button type="button" className={styles.button} onClick={() => void close()} disabled={closing}>{closing ? "Saving design..." : closeLabel}</button></div>
+    <div className={styles.designHeading}>
+      <div><strong>Solar designs & measurements</strong><p>Use the satellite map for a quick estimate, or use the design tools below to lay out panels and add measurements to a quote.</p></div>
+      <button type="button" className={styles.primaryButton} disabled={opening} onClick={() => void openMeasure()}>{opening ? "Opening..." : "Measure area or distance"}</button>
+      <button type="button" className={styles.button} onClick={() => void close()} disabled={closing}>{closing ? "Saving design..." : closeLabel}</button>
+    </div>
+    {measureError && <p className={styles.designError} role="alert">{measureError}</p>}
+    <dialog ref={measureDialog} aria-label="Satellite measure" onClose={() => setMeasureKey("")}>
+      {measureKey && <TradeSatelliteMeasure desktopKey={measureKey} onClose={() => measureDialog.current?.close()} />}
+    </dialog>
     {saveError && <p className={styles.designError} role="alert">{saveError}</p>}
     {runtime && <TradeMapTools user={user} context={context} linkedDesign={linkedDesign} onRegisterMapSave={registerSave} api={runtime.api} map={runtime.map} onExplore={unchanged} onMeasuring={unchanged} onQuote={onQuote} />}
     <div className={styles.mapArea}><div ref={canvasRef} className={styles.canvas} aria-label="Satellite design map" />{message && <div className={styles.overlay} role="status"><strong>{message}</strong>{!message.startsWith("Loading") && <button type="button" className={styles.button} onClick={() => setAttempt(value => value + 1)}>Retry satellite tools</button>}</div>}</div>

@@ -7,7 +7,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const endpoint = "https://tlink.test/api/trade-map/measure";
 const address = "12 Main Street, Melbourne VIC 3000";
 
-async function fixture(configured = true) {
+async function fixture(configured = true, satellite = false) {
   const dependencies = {
     "cloudflare:workers": `export const env = { CRM_INTEGRATION_ENCRYPTION_KEY: "${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url")}" };`,
     "@/lib/admin-server": `export const sameOrigin = req => !req.headers.has("origin") || req.headers.get("origin") === new URL(req.url).origin;
@@ -22,7 +22,10 @@ async function fixture(configured = true) {
     stdin: { contents: `export {POST} from './src/app/api/trade-map/measure/route.ts';
       export {encryptProtectedPayload, decryptProtectedPayload} from './src/lib/trade-integration-crypto';`, resolveDir: root },
     write: false, platform: "node", bundle: true, format: "esm",
-    define: { "process.env": JSON.stringify(configured ? { TLINK_GOOGLE_MAPS_BROWSER_KEY: "website-key", TLINK_GOOGLE_MAPS_MAP_ID: "owned" } : {}) },
+    define: { "process.env": JSON.stringify({
+      ...configured && { TLINK_GOOGLE_MAPS_BROWSER_KEY: "website-key", TLINK_GOOGLE_MAPS_MAP_ID: "owned" },
+      ...satellite && { TLINK_MAPTILER_BROWSER_KEY: "satellite-key" },
+    }) },
     plugins: [{ name: "map-boundaries", setup(builder) {
       builder.onResolve({ filter: /.*/ }, args => dependencies[args.path] ? { namespace: "stub", path: args.path } : undefined);
       builder.onLoad({ filter: /.*/, namespace: "stub" }, args => ({ contents: dependencies[args.path] }));
@@ -53,6 +56,17 @@ test("installer auth is required to open a private, read-only satellite view", a
     assert.equal(view.headers.get("cache-control"), "no-store");
     assert.equal(view.headers.has("set-cookie"), false);
     assert.deepEqual(await view.json(), { ok: true, apiKey: "website-key", mapId: "owned", address });
+  }
+});
+
+test("satellite measure uses the website MapTiler key independently of Google design billing", async () => {
+  for (const google of [true, false]) {
+    const { post } = await fixture(google, true);
+    assert.equal((await post({ address })).status, 401);
+    const { launch } = await (await post({ address }, { authorization: "TLinkField sample" })).json();
+    assert.doesNotMatch(launch, /website-key|satellite-key|Main Street/);
+    assert.equal((await post({ launch }, { origin: "https://elsewhere.test" })).status, 403);
+    assert.deepEqual(await (await post({ launch })).json(), { ok: true, provider: "maptiler", apiKey: "satellite-key", address });
   }
 });
 
