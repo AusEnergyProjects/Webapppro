@@ -13,6 +13,8 @@ import { captureSampleDocument, sampleQuoteOptions } from "./sample-documents";
 import * as prices from "../src/app/api/trade-price-book/route";
 import * as invoices from "../src/app/api/trade-quick-invoices/route";
 import * as crm from "../src/app/api/trade-crm/route";
+import { GET as teamAccess } from "../src/app/api/trade-team/route";
+import { GET as appointment } from "../src/app/api/field/appointment-actions/route";
 import * as localities from "../src/app/api/address-localities/route";
 import * as suggestions from "../src/app/api/trade-address-suggestions/route";
 import * as creditex from "../src/app/api/creditex/app-access/route";
@@ -25,6 +27,8 @@ import * as portal from "../src/app/api/portal-team-workspace/route";
 const namedRoutes = new Map<string, Route>([
   ["/api/trade-sms",{GET:sampleMessages,POST:sampleMessages}],
   ["/api/trade-businesses",{GET:businesses.GET}],
+  ["/api/trade-team",{GET:teamAccess}],
+  ["/api/field/appointment-actions",{GET:appointment}],
   ["/api/creditex/app-access",{GET:creditex.GET}],
   ["/api/creditex/customers",{GET:customers.GET}],
   ["/api/creditex/job-audit",{GET:audit.GET}],
@@ -62,8 +66,13 @@ export async function namedReviewRequest(request: Request, reference: string, fi
   const workTime = path === workTimePath;
   if (workTime && method !== "POST") return deny();
   if (path === "/api/portal-team-workspace" && url.searchParams.get("workspace") !== "creditex") return deny();
-  if (path === "/api/trade-crm" && method === "GET"
-    && (url.searchParams.get("mode") !== "index" || url.searchParams.get("resource") !== "jobs")) return deny();
+  if (path === "/api/trade-crm" && method === "GET") {
+    const resource = url.searchParams.get("resource");
+    if (url.searchParams.get("mode") !== "index" || (resource !== "jobs" && resource !== "quotes")) return deny();
+    if (resource === "quotes" && request.headers.get("x-tlink-business") !== "store-review") return deny();
+  }
+  if ((path === "/api/trade-team" || path === "/api/field/appointment-actions")
+    && request.headers.get("x-tlink-business") !== "store-review") return deny();
   const communication = path === "/api/trade-messages" || path === "/api/trade-sms" || path === presencePath;
   if ((communication || workTime) && request.headers.get("x-tlink-business") !== "store-review") return deny();
   if (path === "/api/trade-messages" && (method !== "GET" || url.searchParams.has("threadId")

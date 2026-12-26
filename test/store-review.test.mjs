@@ -329,6 +329,23 @@ test('verified named login supports assigned office drafts and a separate Credit
   assert.equal((await office('trade-team/devices',{...registration,deviceId:device})).status,403);
   assert.equal((await read(await office('trade-team/devices',registration),201)).registered,true);
   const selected={'x-tlink-business':'store-review'};
+  const team=await read(await office('trade-team?pageSize=1&assigneePageSize=1',null,auth,selected));
+  assert.equal(team.access.memberId,'office-review');
+  assert.equal(team.access.isOwner,false);
+  assert.equal(team.access.canManageTeam,false);
+  assert.equal(team.access.permissions.jobScope,'own');
+  assert.deepEqual(team.members,[]);
+  for (const route of ['trade-team','trade-crm?mode=index&resource=quotes','field/appointment-actions?workOrderId=office-job']) {
+    assert.equal((await office(route)).status,403);
+    assert.equal((await office(route,null,auth,{'x-tlink-business':'live'})).status,403);
+    assert.equal((await office(route,{},auth,selected,'PATCH')).status,403);
+    assert.equal((await office(route,{},auth,selected,'POST')).status,403);
+  }
+  await read(await office('field/appointment-actions?workOrderId=office-job',null,auth,selected));
+  const quotes=await read(await office('trade-crm?mode=index&resource=quotes',null,auth,selected));
+  assert.ok(quotes.items.every(item=>item.id==='office-job'));
+  assert.equal((await office('trade-crm?mode=index&resource=customers',null,auth,selected)).status,403);
+  assert.equal((await office('trade-fleet',null,auth,selected)).status,403);
   const presence=(body,extra={})=>office('trade-team-presence',body,auth,{...selected,...extra},body?'PATCH':'GET');
   assert.equal((await read(await presence())).status,'online');
   assert.equal((await read(await presence({status:'busy'}))).status,'busy');
