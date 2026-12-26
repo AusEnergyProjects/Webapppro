@@ -76,6 +76,18 @@ test('review service isolates devices and runs real field, job, form and chat AP
   const job = sync.changes[0].entity;
   assert.equal(job.title,'Sample home energy assessment');
   assert.match(JSON.stringify(job),/Pre-start risk and site readiness/);
+  const schedule='trade-crm?mode=index&resource=jobs&filter=field_jobs&pageSize=25&total=0&search=alex';
+  const matches=await read(await call(schedule));
+  assert.equal(matches.access.permissions.jobScope,'own');
+  assert.deepEqual(matches.items.map(item=>item.id),[job.id]);
+  assert.deepEqual(Object.keys(matches.items[0].jobRegister),['operationalStatus']);
+  assert.equal(matches.items[0].customerDisplayName,'');
+  assert.deepEqual((await read(await call(schedule.replace('field_jobs','field_completed')))).items,[]);
+  for (const invalid of ['trade-crm',schedule.replace('jobs&','customers&'),schedule.replace('field_jobs','all'),
+    schedule+'&filter=all',schedule+'&operationalStatus=deleted',schedule.replace('alex','')]) {
+    assert.equal((await call(invalid)).status,403);
+  }
+  assert.equal((await call(schedule,first,device,{method:'POST'})).status,403);
   const formList='trade-job-forms?mode=index&includeReportRecipient=1&workOrderId='+encodeURIComponent(job.id);
   const index=await read(await call(formList));
   assert.equal(index.workOrderId,job.id);
@@ -125,6 +137,12 @@ test('review service isolates devices and runs real field, job, form and chat AP
   await f.db.prepare('UPDATE trade_fleet_shares SET expires_at=0 WHERE id=?').bind(shift.id).run();
   assert.equal((await sampleFix(f,shift)).status,410);
   assert.equal(await f.db.prepare('SELECT 1 FROM trade_fleet_shares WHERE id=?').bind(shift.id).first(),null);
+  const endsAt=Date.now()+27*60*1000;
+  const scheduled=await read(await shiftAction({action:'start',consent:true,endsAt}));
+  assert.equal(scheduled.endsAt,endsAt);
+  await verifyDiscardedFix(f,scheduled);
+  assert.equal((await shiftAction({action:'stop',id:scheduled.id})).status,200);
+  assert.equal((await sampleFix(f,scheduled)).status,410);
   assert.equal((await call('trade-sms?customerId=office-customer&workOrderId=office-job',other,secondDevice)).status,403);
   assert.notEqual(other.principal.memberId,first.principal.memberId);
   assert.ok([401,403].includes((await call('field/access',other,device)).status));
@@ -344,6 +362,9 @@ test('verified named login supports assigned office drafts and a separate Credit
   await read(await office('field/appointment-actions?workOrderId=office-job',null,auth,selected));
   const quotes=await read(await office('trade-crm?mode=index&resource=quotes',null,auth,selected));
   assert.ok(quotes.items.every(item=>item.id==='office-job'));
+  const schedule=await read(await office('trade-crm?mode=index&resource=jobs&filter=field_jobs&pageSize=25&total=0&search=%2B61%20491%20570%20006',null,auth,selected));
+  assert.deepEqual(schedule.items.map(item=>item.id),['office-job']);
+  assert.ok(!JSON.stringify(schedule.items).includes('0491570006'));
   assert.equal((await office('trade-crm?mode=index&resource=customers',null,auth,selected)).status,403);
   assert.equal((await office('trade-fleet',null,auth,selected)).status,403);
   const presence=(body,extra={})=>office('trade-team-presence',body,auth,{...selected,...extra},body?'PATCH':'GET');

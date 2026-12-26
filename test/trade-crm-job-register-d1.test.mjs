@@ -11,6 +11,7 @@ import { creditexIntentCompletionSnapshotSql } from "../src/lib/creditex-job-lif
 import { TRADE_CRM_CURRENT_APPOINTMENT_JOIN_SQL } from "../src/lib/trade-crm-job-index-sql.ts";
 import { crmSort, crmTerm } from "../src/lib/trade-crm-register-sort-sql.ts";
 import { keysetAfter } from "../src/lib/keyset-pagination.ts";
+import { jobMemberSql } from "../src/lib/trade-job-collaboration.ts";
 
 const root = new URL("../", import.meta.url);
 const route = fs.readFileSync(new URL("src/app/api/trade-crm/route.ts", root), "utf8");
@@ -18,7 +19,7 @@ const constantBlock = ts.transpileModule(route.slice(route.indexOf("const JOB_RE
   { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
 const dependencies = { ...lifecycle, ...register, creditexWholeJobLifecycleSql, crmSort, crmTerm };
 const constants = new Function(...Object.keys(dependencies), `${constantBlock}
-  return {JOB_REGISTER_QUOTE_TOTAL_SQL,JOB_REGISTER_QUOTE_SORT_SQL,JOB_EFFECTIVE_SCHEDULE_SQL,
+  return {JOB_REGISTER_QUOTE_TOTAL_SQL,JOB_REGISTER_QUOTE_SORT_SQL,JOB_EFFECTIVE_SCHEDULE_SQL,JOB_REGISTER_ASSIGNEE_SEARCH_SQL,
     JOB_REGISTER_VEEC_COUNT_SQL,JOB_REGISTER_IMPORTED_VEEC_SQL,JOB_REGISTER_VEEC_SORT_SQL,
     JOB_REGISTER_AUDIT_OUTCOME_SQL,JOB_REGISTER_HAS_PROGRESS_SQL,JOB_REGISTER_LIFECYCLE_SQL,
     JOB_REGISTER_ACTIVITY_SQL,JOB_REGISTER_STATUS_RANK_SQL,JOB_SORTS};`)(...Object.values(dependencies));
@@ -30,10 +31,19 @@ const countWhere = route.match(/const where = (conditions.map\([\s\S]*?\).join\(
 const cursorBlock = route.slice(route.indexOf("const rowConditions = [...conditions]"), route.indexOf("const rowWhere = rowConditions.join"));
 const pageWindowBlock = route.slice(route.indexOf("const pageBeforeLifecycle ="), route.indexOf("const [countRow, rows] = await Promise.all(["));
 
-function jobsQuery({ status = "", sort = "updated-desc", cursor = null, pageFirst = true } = {}) {
+function jobsQuery({ status = "", sort = "updated-desc", cursor = null, pageFirst = true, search = "", filter = "all", memberId = "" } = {}) {
   const recordStatus = status === "deleted" ? "archived" : "active";
   const conditions = ["w.firebase_uid = ?", "w.partner_type = 'installer'", `w.record_status = '${recordStatus}'`];
   const bindings = ["owner"];
+  if (search) {
+    const start = route.indexOf('if (!identity.access.isOwner && identity.access.jobScope === "own")', route.indexOf('async function crmIndex('));
+    const filters = route.slice(start, route.indexOf("const appointmentId =", start)) +
+      route.slice(route.indexOf('if (filter === "lost")', start), route.indexOf("// Rows reuse", start));
+    const context = { ...register, ...constants, jobMemberSql, conditions, bindings, filter, search, deleted: false,
+      identity: { memberId, access: { isOwner: !memberId, jobScope: memberId ? "own" : "team" } } };
+    const run = ts.transpileModule(`async function apply() { ${filters} }`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    new Function(...Object.keys(context), run.slice(run.indexOf("{") + 1, run.lastIndexOf("}")).replace("await businessState(identity)", "'VIC'"))(...Object.values(context));
+  }
   if (status) { conditions.push(JSON.parse(statusCondition)); bindings.push(status); }
   const where = new Function("conditions", "JOB_REGISTER_LIFECYCLE_SQL", `return ${countWhere};`)(conditions, constants.JOB_REGISTER_LIFECYCLE_SQL);
   const countBindings = [...bindings];
@@ -66,6 +76,57 @@ function migratedSchema() {
   }
   return sqlite;
 }
+
+test("job search matches a single customer's details across columns without bypassing assignment, lifecycle or protection", () => {
+  const db = migratedSchema();
+  try {
+    const now = "2026-10-01T00:00:00Z";
+    const insert = (table, fields) => db.prepare(`INSERT INTO ${table} (${Object.keys(fields)}, created_at, updated_at)
+      VALUES (${Object.keys(fields).map(() => "?")}, ?, ?)`).run(...Object.values(fields), now, now);
+    insert("trade_crm_customers", { id: "customer", firebase_uid: "owner", customer_number: "C", business_name: "Example services",
+      first_name: "Zoe", last_name: "O’Neill", phone: "+61 (412) 345-678", email: "zoe+field@example.com" });
+    insert("trade_crm_service_sites", { id: "site", firebase_uid: "owner", customer_id: "customer", address_line_1: "4/1275 Heidelberg-Kinglake Road",
+      suburb: "Cottles Bridge", address_state: "VIC", postcode: "3099" });
+    insert("trade_crm_customer_contacts", { id: "person", firebase_uid: "owner", customer_id: "customer", phone: "0400 100 222" });
+    insert("trade_crm_site_contacts", { id: "link", firebase_uid: "owner", service_site_id: "site", customer_contact_id: "person", is_primary: 1 });
+    for (const [id, uid, stage, pipeline, member, source] of [
+      ["100", "owner", "completed", "complete", "me", "direct"], ["101", "owner", "backlog", "complete", "me", "direct"],
+      ["102", "owner", "completed", "complete", "other", "direct"], ["103", "owner", "completed", "complete", "me", "opportunity"],
+      ["104", "owner", "cancelled", "complete", "me", "direct"], ["105", "owner", "scheduled", "enquiry", "me", "direct"],
+      ["106", "owner", "completed", "lost", "me", "direct"], ["107", "other", "completed", "complete", "me", "direct"],
+      ["108", "owner", "completed", "complete", "me", "direct"],
+    ]) {
+      insert("trade_work_orders", { id, firebase_uid: uid, partner_type: "installer", work_number: "TL-" + id, title: "Service", stage,
+        source_type: source, assignee_member_id: member, service_category: "electrical" });
+      insert("trade_crm_job_details", { id, work_order_id: id, firebase_uid: uid, crm_customer_id: "customer", service_site_id: "site",
+        customer_source: id === "108" ? "platform_private" : "trade_owned", pipeline_stage: pipeline });
+    }
+    function find(search, filter = "field_completed", memberId = "me") {
+      const query = jobsQuery({ search, filter, memberId });
+      assert.ok(Buffer.byteLength(query.sql) < 100000);
+      const rows = db.prepare(query.sql).all(...query.bindings);
+      assert.equal(db.prepare(query.countSql).get(...query.countBindings).total, rows.length);
+      return rows.map(row => row.id).sort();
+    }
+    for (const term of ["ZOE", "O'Neill", "oneill", "0412 345 678", "+61 412 345 678", "zoe+field@example.com",
+      "1275 heidelberg kinglake rd, cottles bridge", "4/1275 heidelberg-kinglake road", "3099 Zoe", "example services"]) {
+      assert.deepEqual(find(term), ["100", "101"], term);
+    }
+    assert.deepEqual(find("TL100"), ["100"]);
+    assert.deepEqual(find("tl-103"), ["103"], "protected work number remains searchable");
+    assert.deepEqual(find("tl-107"), []);
+    assert.deepEqual(find("zoe%"), []);
+    assert.deepEqual(find("0412345670"), []);
+    assert.deepEqual(find("+61 400 100 222"), ["100", "101"]);
+    db.exec("UPDATE trade_crm_site_contacts SET record_status='archived'");
+    assert.deepEqual(find("+61 400 100 222"), []);
+    assert.deepEqual(find("zoe", "field_jobs"), ["100", "101", "105"]);
+    assert.deepEqual(find("zoe", "field_completed", ""), ["100", "101", "102"]);
+    assert.deepEqual(find("zoe 3099", "all"), ["100", "101", "104", "105"]);
+    db.exec("UPDATE trade_crm_customers SET phone='(03) 9876 5432'");
+    assert.deepEqual(find("+61 3 9876 5432"), ["100", "101"]);
+  } finally { db.close(); }
+});
 
 test("ordinary job pages evaluate lifecycle only for page rows and retain identical scoped cursor results", () => {
   const sqlite = migratedSchema();
@@ -149,6 +210,7 @@ test("the complete Trade Jobs query, status filter and status sort fit D1 with p
     // Run the actual composed production query, including its bindings and cursor predicates.
     const listed = await list();
     assert.deepEqual(listed.results.map(row => row.register_lifecycle_status), [...expected].reverse());
+    assert.deepEqual((await list({ search: "job fixture", filter: "field_completed" })).results.map(row => row.id), ["job-4", "job-3"]);
     const sorted = await list({ sort: "status-asc" });
     assert.deepEqual(sorted.results.map(row => row.register_lifecycle_status), expected);
     assert.deepEqual(sorted.results.map(row => row.register_status_rank), [1, 2, 3, 4, 5, 7]);

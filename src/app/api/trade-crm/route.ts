@@ -72,6 +72,7 @@ import { loadTradeQuoteIndex } from "@/lib/trade-crm-quote-index-server";
 import {
   JOB_REGISTER_CUSTOMER_CONTEXT_SQL,
   JOB_REGISTER_OPERATIONAL_STATUSES,
+  jobRegisterSearch,
   protectedJobCustomerText,
   projectJobRegisterRecord,
 } from "@/lib/trade-crm-job-register";
@@ -862,20 +863,20 @@ async function crmIndex(identity: CrmIdentity, url: URL, resource: string, forMa
           ${protectedJobCustomerText("c.email")} || ' ' || ${protectedJobCustomerText("c.phone")} || ' ' ||
           ${protectedJobCustomerText("ss.address_line_1")} || ' ' || ${protectedJobCustomerText("ss.address_line_2")} || ' ' ||
           ${protectedJobCustomerText("ss.suburb")} || ' ' || ${protectedJobCustomerText("ss.address_state")} || ' ' || ${protectedJobCustomerText("ss.postcode")} || ' '`;
-      const normalizedPhoneSearch = /^[+\d\s().-]+$/.test(search) ? search.replace(/\D/g, "") : "";
-      conditions.push(`(LOWER(
-        COALESCE(w.work_number, '') || ' ' || COALESCE(df.source_job_id, '') || ' ' || ${searchableJobTitleSql}
+      const searchableJobSql = `COALESCE(w.work_number, '') || ' ' || ${protectedJobCustomerText("df.source_job_id")} || ' ' || ${searchableJobTitleSql}
+        ${searchableCustomerSql}`;
+      const registerFields = `${searchableJobSql} ||
         ${JOB_REGISTER_ASSIGNEE_SEARCH_SQL} || ' ' || COALESCE(w.stage, '') || ' ' || ${JOB_EFFECTIVE_SCHEDULE_SQL} || ' ' ||
-        ${searchableCustomerSql} ||
         COALESCE((SELECT GROUP_CONCAT(
             json_extract(ci.intent_snapshot, '$.activity.title'),
             ' '
           )
           FROM trade_work_order_compliance_intents ci
           WHERE ci.work_order_id = w.id AND ci.installer_uid = w.firebase_uid
-            AND ci.status IN ('planned', 'case_linked')), '')
-      ) LIKE ? OR (? <> '' AND replace(replace(replace(replace(${protectedJobCustomerText("c.phone")}, ' ', ''), '-', ''), '(', ''), ')', '') LIKE ?))`);
-      bindings.push(`%${search}%`, normalizedPhoneSearch, `%${normalizedPhoneSearch}%`);
+            AND ci.status IN ('planned', 'case_linked')), '')`;
+      const match = jobRegisterSearch(search, filter === "field_jobs" || filter === "field_completed" ? searchableJobSql : registerFields);
+      conditions.push(match.sql);
+      bindings.push(match.terms);
     }
     const appointmentId = cleanAdminText(url.searchParams.get("appointmentId"), 180).toLowerCase();
     if (appointmentId) {
@@ -1009,6 +1010,10 @@ async function crmIndex(identity: CrmIdentity, url: URL, resource: string, forMa
     }
     else if (filter === "platform") conditions.push("w.source_type = 'opportunity'");
     else if (filter === "completed") conditions.push("w.stage IN ('completed', 'cancelled')");
+    else if (filter === "field_jobs" || filter === "field_completed") {
+      conditions.push("w.stage NOT IN ('imported', 'cancelled')");
+      if (filter === "field_completed") conditions.push("(w.stage = 'completed' OR d.pipeline_stage = 'complete')");
+    }
     else if (filter === "attention") conditions.push(`w.stage <> 'imported' AND (w.stage = 'blocked' OR EXISTS (SELECT 1 FROM trade_crm_job_notes n
       WHERE n.work_order_id = w.id AND n.firebase_uid = w.firebase_uid AND n.note_type = 'issue' AND n.issue_status = 'open'))`);
     else if (!deleted && filter !== "all" && filter !== "lost" && stage !== "imported" && operationalStatus !== "imported") conditions.push("w.stage NOT IN ('imported', 'completed', 'cancelled')");
@@ -1779,8 +1784,20 @@ export async function GET(request: Request) {
     if (mode === "index" && ["jobs", "customers"].includes(resource)) {
       if (resource === "customers" && (!identity.access.canViewCustomers
         || !identity.access.canSearchCustomers)) throw new Error("CUSTOMER_SEARCH_REQUIRED");
+      const fieldSearch = resource === "jobs" && ["field_jobs", "field_completed"].includes(url.searchParams.get("filter") || "");
+      if (fieldSearch && !identity.access.canViewFieldEvidence) {
+        return adminJson({ ok: false, error: "Your team access does not allow field work. Ask your manager to check your access." }, 403);
+      }
       const db = getD1(); const timer = routeTimer(); const result = await timer.database(crmIndex(identity, url, resource));
-      return performanceJson({ ok: true, access: accessPayload, ...result }, { db, routeKey: `trade.crm.${resource}`, startedAt: timer.startedAt, dbDurationMs: timer.dbDurationMs,
+      // A schedule lookup should not re-download expired addresses, contact
+      // details or the commercial register. The job opens from normal sync.
+      const items = fieldSearch ? result.items.flatMap(job => "workNumber" in job ? [{
+        id: job.id, workNumber: job.workNumber, stage: job.stage, title: job.title,
+        sourceType: job.sourceType, customerSource: job.customerSource,
+        customerDisplayName: identity.access.canViewCustomers ? job.customerDisplayName : "",
+        jobRegister: { operationalStatus: job.jobRegister.operationalStatus },
+      }] : []) : result.items;
+      return performanceJson({ ok: true, access: accessPayload, items, pagination: result.pagination }, { db, routeKey: `trade.crm.${resource}`, startedAt: timer.startedAt, dbDurationMs: timer.dbDurationMs,
         resultCount: result.items.length, cursorUsed: Boolean(url.searchParams.get("cursor")) });
     }
     if (mode === "map" && ["jobs", "customers"].includes(resource)) {

@@ -9,6 +9,7 @@ import * as fieldJobActivities from "../src/app/api/field/job-activities/route";
 import * as fieldJobOptions from "../src/app/api/field/job-options/route";
 import * as tradeTeamDevices from "../src/app/api/trade-team/devices/route";
 import * as tradeTeamSync from "../src/app/api/trade-team/sync/route";
+import { GET as searchSchedule } from "../src/app/api/trade-crm/route";
 import * as tradeTeamMedia from "../src/app/api/trade-team/media/route";
 import * as tradeTeamWorkPacks from "../src/app/api/trade-team/work-packs/route";
 import * as tradeTeamWorkPacksReferenceDocument from "../src/app/api/trade-team/work-packs/reference-document/route";
@@ -110,6 +111,19 @@ export default {
     headers.delete("X-TLink-Review-Key");
     headers.delete("X-TLink-Review-Reference");
     const fieldRequest = new Request(request, { headers });
+    if (path === "/api/trade-crm") {
+      // The field PIN can request only the reduced Schedule search response.
+      // Keep full CRM resources, alternate filters and all writes out of this lane.
+      const params = new URL(fieldRequest.url).searchParams;
+      if (method !== "GET" || params.get("mode") !== "index" || params.get("resource") !== "jobs"
+        || !["field_jobs", "field_completed"].includes(params.get("filter") || "")
+        || params.get("pageSize") !== "25" || params.get("total") !== "0" || !params.get("search")?.trim()) return deny();
+      for (const name of params.keys()) {
+        if (!["mode", "resource", "filter", "pageSize", "total", "search", "cursor"].includes(name)
+          || params.getAll(name).length !== 1) return deny();
+      }
+      return searchSchedule(fieldRequest);
+    }
     if (fix) {
       const response = await tradeFleetFix.POST(fieldRequest);
       if (response.status === 410) await clearExpiredFleetShares(getD1(), Date.now());
