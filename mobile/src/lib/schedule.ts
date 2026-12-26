@@ -7,12 +7,28 @@ type SearchableJob = {
   customerName?: string; customerPhone?: string; customerEmail?: string; serviceAddress?: string;
 };
 
+const streetTypes = [
+  ['road', 'rd'], ['street', 'st'], ['avenue', 'ave'], ['drive', 'dr'], ['lane', 'ln'],
+  ['court', 'ct'], ['place', 'pl'], ['crescent', 'cres'], ['highway', 'hwy'], ['parade', 'pde'],
+  ['terrace', 'tce'], ['boulevard', 'blvd'], ['circuit', 'cct'], ['close', 'cl'],
+];
+
+// Use the same search terms as the online register, including domestic and
+// international forms of Australian phone numbers, even when working offline.
 export function matchesJobSearch(job: SearchableJob, query: string): boolean {
-  const terms = query.toLocaleLowerCase('en-AU').trim().split(/\s+/).filter(Boolean);
-  const fields = [job.workNumber, job.title, job.siteArea];
-  if (!job.protectedJob) fields.push(job.customerName, job.customerPhone, job.customerEmail, job.serviceAddress);
-  const text = fields.filter(Boolean).join(' ').toLocaleLowerCase('en-AU');
-  return terms.every((term) => text.includes(term));
+  const normalized = query.trim().toLowerCase().replace(/['’]/g, '');
+  if (!normalized) return true;
+  const fields = [job.workNumber, job.workNumber?.replaceAll('-', ''), job.title, job.siteArea];
+  if (!job.protectedJob) fields.push(job.customerName, job.customerPhone?.replace(/\D/g, ''), job.customerEmail, job.serviceAddress);
+  const text = fields.filter(Boolean).join(' ').toLowerCase().replace(/['’]/g, '');
+  const digits = /^[+\d\s().-]+$/.test(normalized) ? normalized.replace(/\D/g, '') : '';
+  if (digits.length >= 6) {
+    return text.includes(digits) || (/^0[23478]/.test(digits) && text.includes('61' + digits.slice(1)))
+      || (/^61[23478]/.test(digits) && text.includes('0' + digits.slice(2)));
+  }
+  const words = normalized.split(/\s+/).flatMap(part => part.includes('@') ? [part] : part.split(/[,./-]+/)).filter(Boolean);
+  return words.length > 0 && words.every(word => text.includes(word)
+    || streetTypes.some(pair => pair.includes(word) && pair.some(alias => text.includes(alias))));
 }
 
 export function addDays(value: Date, days: number) {

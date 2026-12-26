@@ -72,6 +72,7 @@ function harness({ platform = 'android', muted = false, status = allowed, native
   };
   const jsx = (type, props) => ({ type, props });
   const component = load('../src/components/device-notification-settings.tsx', {
+    '@/lib/shift-location': { refreshShiftReminders: async () => {} },
     react, 'react/jsx-runtime': { jsx, jsxs: jsx },
     'react-native': {
       Platform: { OS: platform }, StyleSheet: { create: value => value }, Switch: 'Switch', Text: 'Text', View: 'View',

@@ -140,6 +140,7 @@ test('settings mute waits for in-flight registration to settle before posting th
  let stateIndex=0;
  const jsx=(type,props)=>({type,props});
  const api=loadModule('../src/components/device-notification-settings.tsx',{
+    '@/lib/shift-location': { refreshShiftReminders: async () => {} },
   'react':{useCallback:value=>value,useEffect:()=>{},useRef:value=>({current:value}),useState:initial=>[stateIndex++===0?{granted:true,muted:false,physicalDevice:true,canAskAgain:true}:initial,()=>{}]},
   'react/jsx-runtime':{jsx,jsxs:jsx},
   'react-native':{Platform:{OS:'android'},AppState:{addEventListener:()=>({remove(){}})},Linking:{},StyleSheet:{create:value=>value},Switch:'Switch',Text:'Text',View:'View'},

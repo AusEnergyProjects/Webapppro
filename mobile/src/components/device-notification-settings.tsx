@@ -7,6 +7,7 @@ import { FieldButton } from '@/components/field-button';
 import { getDeviceId, getNativePushToken, notificationDeviceState, setNotificationsMuted } from '@/lib/device';
 import { persistDeviceRegistration } from '@/lib/device-registration';
 import { getAndroidCallNotificationStatus, openAndroidCallNotificationSettings, type AndroidCallNotificationStatus, type AndroidCallSettingsTarget } from '@/lib/native-system-calls';
+import { refreshShiftReminders } from '@/lib/shift-location';
 import { resolveFieldAccessModes } from '@/lib/sync';
 import { colours, radius, spacing } from '@/lib/theme';
 import { useApp } from '@/providers/app-provider';
@@ -67,6 +68,7 @@ export function DeviceNotificationSettings() {
         if (!current.granted) setMessage('Allow notifications in your phone settings to receive alerts.');
         else if (!push.token) setMessage('Your phone allowed notifications, but registration is not ready. Reconnect and try again.');
       }
+      await refreshShiftReminders().catch(() => setMessage('Check your shift reminders in Schedule.'));
       if (!sync.online) setMessage('Reconnect to finish applying this notification setting.');
       else {
         const modes = await resolveFieldAccessModes();

@@ -169,8 +169,8 @@ function Records({ register, access, onEdit, onNotice }: {
       <Choice key={value} label={label} selected={value === filter} onPress={() => { setFilter(value); reload(); }} />)}</View>}
     <View style={styles.row}>
       <TextInput style={[styles.input, styles.flex]} accessibilityLabel={'Search ' + register} maxLength={100}
-        placeholder={register === 'customers' ? 'Name, mobile or email' : register === 'quotes' ? 'Name, job or quote number' : 'Name or job number'}
-        value={draft} returnKeyType="search" autoCorrect={false} placeholderTextColor={colours.muted}
+        placeholder={register === 'customers' ? 'Name, mobile or email' : register === 'quotes' ? 'Name, job or quote number' : 'Name, phone, email, address or job no.'}
+        value={draft} returnKeyType="search" autoCorrect={false} autoCapitalize="none" placeholderTextColor={colours.muted}
         onChangeText={value => { setDraft(value); if (!value && search) { setSearch(''); reload(); } }}
         onSubmitEditing={() => { setSearch(draft.trim()); reload(); }} />
       <FieldButton variant="secondary" onPress={() => { setSearch(draft.trim()); reload(); }}>Search</FieldButton>

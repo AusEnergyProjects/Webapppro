@@ -5,13 +5,14 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { usePreventRemove } from 'expo-router/react-navigation';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, AppState, DeviceEventEmitter, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { FieldButton } from '@/components/field-button';
 import { FieldDatePicker } from '@/components/field-date-picker';
 import { Screen } from '@/components/screen';
 import { assertLocalDataOwner, getLocalDataOwner, subscribeLocalDataOwner, type LocalDataOwner } from '@/lib/database';
 import { localWorkDate } from '@/lib/schedule';
+import { MILEAGE_READY } from '@/lib/shift-mileage';
 import { colours, radius, spacing } from '@/lib/theme';
 import {
   decimal, deleteExpense, expenseCsv, ExpenseError, expenseMonth, expenseTotals, receiptPhoto, saveExpense,
@@ -130,16 +131,30 @@ function MonthlyLog({ owner }: { owner: LocalDataOwner }) {
   const [version, setVersion] = useState(0);
   const [editor, setEditor] = useState<Editor>();
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
   const date = new Date(month + '-01T12:00:00');
   const monthLabel = date.toLocaleDateString('en-AU', { month: 'long', year: 'numeric' });
 
   useEffect(() => {
+    const reload = () => setVersion(value => value + 1);
+    const foreground = AppState.addEventListener('change', next => { if (next === 'active') reload(); });
+    const trips = DeviceEventEmitter.addListener(MILEAGE_READY, () => { if (AppState.currentState === 'active') reload(); });
+    return () => { foreground.remove(); trips.remove(); };
+  }, []);
+
+  useEffect(() => {
     let active = true;
     void expenseMonth(owner, month).then(entries => {
-      if (active) setRows(entries);
-    }).catch(() => { if (active) setError('Could not load this month. Reopen the log or try again.'); });
+      if (!active) return;
+      setRows(entries);
+      setLoadError('');
+    }).catch(reason => {
+      if (!active) return;
+      setRows(undefined);
+      setLoadError(reason instanceof ExpenseError ? reason.message : 'Could not load this month. Reopen the log or try again.');
+    });
     return () => { active = false; };
   }, [owner, month, version]);
 
@@ -148,6 +163,7 @@ function MonthlyLog({ owner }: { owner: LocalDataOwner }) {
     setMonth(next);
     setVersion(value => value + 1);
     setError('');
+    setLoadError('');
     setEditor(undefined);
   }
 
@@ -268,8 +284,9 @@ function MonthlyLog({ owner }: { owner: LocalDataOwner }) {
       <FieldButton variant="quiet" disabled={busy || !rows || month >= today.slice(0, 7)} onPress={() => move(1)}>Next</FieldButton>
     </View>
     {warning}
-    {!rows || !totals ? error
-      ? <FieldButton onPress={() => refresh(month)}>Try again</FieldButton>
+    {!rows || !totals ? loadError
+      ? <><Text accessibilityRole="alert" style={styles.error}>{loadError}</Text>
+        <FieldButton onPress={() => refresh(month)}>Try again</FieldButton></>
       : <Text style={styles.detail}>Loading entries…</Text>
       : <>
         <View style={styles.card}>
@@ -283,6 +300,7 @@ function MonthlyLog({ owner }: { owner: LocalDataOwner }) {
           </View>
         </View>
         {notice}
+        {totals.trip > 0 && <Text style={styles.detail}>Tap a trip to check estimated kilometres, remove private travel and add a business purpose before exporting.</Text>}
         {rows.length ? <FieldButton variant="secondary" loading={busy} onPress={() => confirmExport(rows)}>Export month</FieldButton>
           : <Text style={styles.detail}>No entries this month.</Text>}
         {rows.map(row => <Pressable key={row.id} accessibilityRole="button" accessibilityHint="Edit or delete this entry"

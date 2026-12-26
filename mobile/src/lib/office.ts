@@ -74,9 +74,45 @@ export type OfficePage = {
   access: { permissions: OfficeAccess['permissions'] };
 };
 
-export function isDirectJob(job: OfficeJob) {
+export function isDirectJob(job: Pick<OfficeJob, 'sourceType' | 'customerSource'>) {
   return job.sourceType !== 'opportunity' && ['trade_owned', 'public_lead_released'].includes(job.customerSource);
 }
+
+export function scheduleSearchRequest(search: string, completed: boolean, cursor = '') {
+  const params = new URLSearchParams({ mode: 'index', resource: 'jobs', filter: completed ? 'field_completed' : 'field_jobs',
+    pageSize: '25', total: '0', search: search.trim().slice(0, 100) });
+  if (cursor) params.set('cursor', cursor);
+  return '/api/trade-crm?' + params.toString();
+}
+
+export type ScheduleSearchResponse = Pick<OfficePage, 'pagination' | 'access'> & {
+  items: (Pick<OfficeJob, 'id' | 'workNumber' | 'stage' | 'title' | 'sourceType' | 'customerSource' | 'customerDisplayName'>
+    & { jobRegister?: { operationalStatus: string } })[];
+};
+
+// Discard register details immediately. Only these summaries live in memory
+// while the search is open. The field sync remains the only local job writer.
+export function scheduleSearchPage(page: ScheduleSearchResponse, completed: boolean) {
+  if (!Array.isArray(page?.items) || !['own', 'team'].includes(page.access?.permissions?.jobScope)
+    || typeof page.pagination?.hasNext !== 'boolean' || (page.pagination.hasNext
+      && (typeof page.pagination.nextCursor !== 'string' || !page.pagination.nextCursor))) {
+    throw new Error('Job search is unavailable.');
+  }
+  const items = page.items.flatMap(job => {
+    const status = job?.jobRegister?.operationalStatus || job?.stage;
+    if (![job?.id, job?.workNumber, job?.stage, status].every(value => typeof value === 'string' && value)) {
+      throw new Error('Incomplete job search result.');
+    }
+    if (['cancelled', 'imported'].includes(job.stage) || ['cancelled', 'imported'].includes(status)
+      || (completed && job.stage !== 'completed' && !['completed', 'audited'].includes(status))) return [];
+    const label = (page.access.permissions.canViewCustomers && job.customerDisplayName) || job.title;
+    return [{ id: job.id, workNumber: job.workNumber, status,
+      title: isDirectJob(job) ? (typeof label === 'string' && label || 'Field job') : 'Protected job' }];
+  });
+  return { items, next: page.pagination.hasNext ? page.pagination.nextCursor : '' };
+}
+
+export type ScheduleSearchPage = ReturnType<typeof scheduleSearchPage>;
 
 export function canRecordReceipt(job: OfficeJob, access: OfficeAccess) {
   return access.permissions.canViewInvoices === true && access.permissions.canManageInvoices === true &&

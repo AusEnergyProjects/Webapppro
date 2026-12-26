@@ -12,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import type { FieldPermissions } from '@/components/job-work-selection';
 
 import { appointmentContactLinks, appointmentSavedMessage, type AppointmentAction, type AppointmentActionResult } from '@/lib/appointment-actions';
+import { activeOffice, scheduleSearchPage, scheduleSearchRequest, type ScheduleSearchPage, type ScheduleSearchResponse } from '@/lib/office';
 import { addDays, completedJobs, dailyAgenda, dayLabel, effectiveJobStart, isUnscheduledJob, isVisibleScheduleJob, localWorkDate, matchesJobSearch, scheduledJobsByDay, startOfWeek } from '@/lib/schedule';
 import { colours, radius, spacing } from '@/lib/theme';
 import type { FieldJob } from '@/lib/types';
@@ -93,8 +94,79 @@ function JobCard({ job, reason, onActions }: { job: FieldJob; reason?: string; o
   );
 }
 
+function JobSearchResults({ query, completed, online, jobs, deleted, onActions }: {
+  query: string; completed: boolean; online: boolean; jobs: FieldJob[]; deleted: string[]; onActions: (job: FieldJob) => void;
+}) {
+  const request = useBusinessApi();
+  const [results, setResults] = useState<ScheduleSearchPage>({ items: [], next: '' });
+  const [pending, setPending] = useState(online);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState({ cursor: '' });
+  const [shown, setShown] = useState(20);
+  useFocusEffect(useCallback(() => {
+    if (!online) return;
+    const controller = new AbortController();
+    setPending(true);
+    setFailed(false);
+    const timer = setTimeout(() => {
+      const path = scheduleSearchRequest(query, completed, attempt.cursor);
+      void request<ScheduleSearchResponse>(path, { signal: controller.signal }).then(data => {
+        if (controller.signal.aborted) return;
+        const page = scheduleSearchPage(data, completed);
+        setResults(previous => {
+          const items = new Map((attempt.cursor ? previous.items : []).map(item => [item.id, item]));
+          for (const item of page.items) items.set(item.id, item);
+          return { items: [...items.values()], next: page.next };
+        });
+      }).catch(() => {
+        if (!controller.signal.aborted) setFailed(true);
+      }).finally(() => {
+        if (!controller.signal.aborted) setPending(false);
+      });
+    }, attempt.cursor ? 0 : 400);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [attempt, completed, online, query, request]));
+
+  const { local, older } = useMemo(() => {
+    const remote = new Map(results.items.map(item => [item.id, item]));
+    for (const id of deleted) remote.delete(id);
+    const matches = jobs.filter(job => {
+      const found = job.fieldLane !== 'creditex_manual' && remote.delete(job.id);
+      return found || matchesJobSearch(job, query);
+    });
+    return { local: completed ? completedJobs(matches) : matches, older: [...remote.values()] };
+  }, [jobs, deleted, completed, query, results]);
+  const count = local.length + older.length;
+  return <>
+    <Text accessibilityRole="header" style={styles.section}>{completed ? 'Completed jobs' : 'Search results'} ({count}{results.next ? '+' : ''})</Text>
+    {pending && <Text accessibilityLiveRegion="polite" style={styles.jobCount}>Checking the job register…</Text>}
+    {!online && <Text style={styles.jobCount}>Searching downloaded details only. Customer emails and older addresses may need an online search.</Text>}
+    {failed && <Pressable accessibilityRole="button" onPress={() => setAttempt({ cursor: attempt.cursor })} style={styles.scheduleToggle}>
+      <Text style={styles.toggleText}>Couldn’t check the job register. Check your connection and tap to try again.</Text>
+    </Pressable>}
+    {!count && !pending && !failed && !results.next && <Text style={styles.emptyText}>{completed ? 'No matching completed jobs.' : 'No matching jobs.'}</Text>}
+    {local.slice(0, shown).map(job => <JobCard key={job.id} job={job} onActions={onActions} />)}
+    {local.length > shown && <Pressable accessibilityRole="button" onPress={() => setShown(value => value + 20)} style={styles.scheduleToggle}>
+      <Text style={styles.toggleText}>Show more downloaded jobs</Text>
+    </Pressable>}
+    {older.length > 0 && <Text style={styles.jobCount}>Online matches outside this device’s schedule</Text>}
+    {older.map(job => <View key={job.id} style={styles.card}>
+      <Text selectable style={styles.jobTitle}>{job.workNumber} · {stageLabel(job.status)}</Text>
+      <Text style={styles.factText}>{job.title}</Text>
+    </View>)}
+    {results.next && !pending && !failed && <Pressable accessibilityRole="button" onPress={() => setAttempt({ cursor: results.next })} style={styles.scheduleToggle}>
+      <Text style={styles.toggleText}>Show more online matches</Text>
+    </Pressable>}
+  </>;
+}
+
 export default function WorkScreen() {
-  const { jobs, sync, syncNow, refreshLocal, user } = useApp();
+  const { user } = useApp();
+  return <BusinessSchedule key={user?.localOwnerKey} />;
+}
+
+function BusinessSchedule() {
+  const { jobs, sync, syncNow, refreshLocal, user, access, businesses, choosingBusiness } = useApp();
   // Load the job screen code after the schedule paints. Do not mount a job,
   // start a time entry or read any customer records before a tap.
   const hasJobs = jobs.length > 0;
@@ -134,8 +206,9 @@ export default function WorkScreen() {
   const [completed, setCompleted] = useState(false);
   const [shown, setShown] = useState(20);
   const searching = Boolean(search.trim());
-  const searchResults = useMemo(() => visibleJobs.filter((job) => matchesJobSearch(job, search)), [visibleJobs, search]);
-  const finished = useMemo(() => completed ? completedJobs(searchResults) : [], [completed, searchResults]);
+  const onlineSearch = sync.online && access.status === 'approved' && !choosingBusiness
+    && (user?.authMode === 'field_pin' || !!activeOffice(user, businesses, true, false));
+  const finished = useMemo(() => completed ? completedJobs(visibleJobs) : [], [completed, visibleJobs]);
   const week = useMemo(() => {
     const start = startOfWeek(selectedDate);
     return Array.from({ length: 7 }, (_, index) => addDays(start, index));
@@ -168,7 +241,7 @@ export default function WorkScreen() {
   return (
     <SafeAreaView edges={['bottom']} style={styles.safe}>
       <KeyboardAwareScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={sync.running} onRefresh={() => void syncNow()} tintColor={colours.green} />}>
-        <View style={styles.searchRow}><MaterialCommunityIcons name="magnify" size={24} color={colours.muted} /><TextInput accessibilityLabel="Search downloaded jobs" value={search} onChangeText={value => { setSearch(value); setShown(20); }} placeholder={completed ? 'Search completed jobs' : 'Name, address or job number'} placeholderTextColor={colours.muted} autoCorrect={false} returnKeyType="search" style={styles.searchInput} />{search ? <Pressable accessibilityRole="button" accessibilityLabel="Clear job search" onPress={() => setSearch('')} style={styles.iconButton}><MaterialCommunityIcons name="close" size={22} color={colours.ink} /></Pressable> : null}</View>
+        <View style={styles.searchRow}><MaterialCommunityIcons name="magnify" size={24} color={colours.muted} /><TextInput accessibilityLabel={completed ? 'Search completed jobs' : 'Search jobs'} value={search} maxLength={100} onChangeText={value => { setSearch(value); setShown(20); }} placeholder="Name, phone, email, address or job no." placeholderTextColor={colours.muted} autoCorrect={false} autoCapitalize="none" returnKeyType="search" style={styles.searchInput} />{search ? <Pressable accessibilityRole="button" accessibilityLabel="Clear job search" onPress={() => setSearch('')} style={styles.iconButton}><MaterialCommunityIcons name="close" size={22} color={colours.ink} /></Pressable> : null}</View>
         {sync.message || !sync.online ? (
           <View style={[styles.syncNote, !sync.online && styles.offline]}>
             <MaterialCommunityIcons name={sync.online ? 'cloud-outline' : 'cloud-off-outline'} size={19} color={sync.online ? colours.muted : colours.amber} />
@@ -176,18 +249,15 @@ export default function WorkScreen() {
           </View>
         ) : null}
         {appointmentMessage ? <View style={styles.syncNote}><Text accessibilityLiveRegion="polite" style={styles.syncText}>{appointmentMessage}</Text><Pressable accessibilityRole="button" accessibilityLabel="Dismiss appointment update" onPress={() => setAppointmentMessage('')} style={styles.iconButton}><MaterialCommunityIcons name="close" size={20} color={colours.ink} /></Pressable></View> : null}
-        <JobToolsButton completed={completed} toggleCompleted={() => { setCompleted(!completed); setShown(20); setSearch(''); }} />
-        {completed ? <>
+        <JobToolsButton completed={completed} toggleCompleted={() => { setCompleted(!completed); setShown(20); }} />
+        {searching ? <JobSearchResults key={`${onlineSearch}:${completed}:${search.trim()}`} query={search.trim()}
+          completed={completed} online={onlineSearch} jobs={visibleJobs} deleted={deletedJobs} onActions={setActionJob} /> : completed ? <>
           <Text accessibilityRole="header" style={styles.section}>Completed jobs ({finished.length})</Text>
           {finished.slice(0, shown).map(job => <JobCard key={job.id} job={job} onActions={setActionJob} />)}
-          {!finished.length && <Text style={styles.emptyText}>{searching ? 'No matching completed jobs.' : 'No completed jobs on this device. Pull down to sync.'}</Text>}
+          {!finished.length && <Text style={styles.emptyText}>No completed jobs on this device. Pull down to sync or search above.</Text>}
           {finished.length > shown && <Pressable accessibilityRole="button" onPress={() => setShown(count => count + 20)} style={styles.scheduleToggle}>
             <Text style={styles.toggleText}>Show more completed jobs</Text>
           </Pressable>}
-        </> : searching ? <>
-          <View><Text style={styles.section}>Search results</Text><Text style={styles.jobCount}>{searchResults.length} {searchResults.length === 1 ? 'match' : 'matches'} across downloaded jobs</Text></View>
-          {searchResults.map((job) => <JobCard key={job.id} job={job} onActions={setActionJob} />)}
-          {!searchResults.length ? <View style={styles.empty}><Text style={styles.emptyTitle}>No matching jobs</Text><Text style={styles.emptyText}>Search by customer, street or job number.</Text></View> : null}
         </> : <>
         <View style={styles.calendarCard}>
           <View style={styles.calendarTop}>

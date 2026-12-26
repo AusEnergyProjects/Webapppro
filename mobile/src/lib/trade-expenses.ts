@@ -2,6 +2,7 @@ import { randomUUID } from 'expo-crypto';
 
 import { assertLocalDataOwner, getDatabase, getLocalDataOwner, type LocalDataOwner } from '@/lib/database';
 import { localWorkDate } from '@/lib/schedule';
+import { importMileage } from '@/lib/shift-mileage';
 
 export type ExpenseDraft = {
   kind: 'expense' | 'trip';
@@ -78,6 +79,21 @@ function recordKey(owner: LocalDataOwner, row: { date: string; id: string }) {
 export async function expenseMonth(owner: LocalDataOwner, month: string): Promise<ExpenseRow[]> {
   const prefix = monthKey(owner, month) + ':';
   const db = await database(owner);
+  // Finish the hand-off before exposing estimates for edits. If interrupted after
+  // an insert, retrying the same shift UUID cannot duplicate or replace its row.
+  try {
+    await importMileage(owner.key, async ({ id, date, metres }) => {
+      const entry = { id, date, kind: 'trip', description: 'Estimated shift travel (review before export)',
+        hundredths: Math.round(metres / 10), receipt: null, revision: 1 };
+      assertLocalDataOwner(owner);
+      await db.runAsync('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING',
+        recordKey(owner, entry), JSON.stringify(entry));
+      assertLocalDataOwner(owner);
+    });
+  } catch {
+    assertLocalDataOwner(owner);
+    throw new ExpenseError('Could not add your tracked kilometres. Check phone storage and try again before signing out.');
+  }
   assertLocalDataOwner(owner);
   // Only return summaries to the list. Load a single receipt on demand.
   const rows = await db.getAllAsync<{key: string; summary: string; photo: number}>(

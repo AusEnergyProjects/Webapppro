@@ -2,7 +2,7 @@
   "expo": {
     "name": "TLink",
     "slug": "aea-field",
-    "version": "1.3.6",
+    "version": "1.3.7",
     "runtimeVersion": {
       "policy": "appVersion"
     },
@@ -84,8 +84,8 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Allow TLink to record the installation location with field evidence or share your location with managers when you start shift sharing.",
-          "locationAlwaysAndWhenInUsePermission": "Allow TLink to share your latest location with your business managers in the background, even when your phone is locked, during shifts you choose to share.",
+          "locationWhenInUsePermission": "Allow TLink to record the installation location with field evidence or use location for mileage and manager sharing during shifts you choose.",
+          "locationAlwaysAndWhenInUsePermission": "Allow TLink to estimate mileage or share your latest location with your business managers in the background, even when your phone is locked, during shifts you choose.",
           "locationAlwaysPermission": false,
           "isIosBackgroundLocationEnabled": true,
           "isAndroidBackgroundLocationEnabled": false,

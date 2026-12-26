@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import * as schedule from '../src/lib/shift-schedule.ts';
 
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 const source = ts.transpileModule(read('src/lib/shift-location.ts'), {
@@ -15,11 +16,19 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 
 function harness(platform = 'android') {
   const state = {
-    clock: time, foreground: true, background: true, notifications: true, status: 200, registered: false,
+    plan: null, trips: [], finished: [], reminders: [], clock: time, foreground: true, background: true, notifications: true, status: 200, registered: false,
     calls: [], sends: [], permissions: [], writes: [], events: [], starts: 0, store: null, app: { currentState: 'active' },
   };
   const grant = async key => { state.permissions.push(key); return { granted: state[key] }; };
   const dependencies = {
+    'expo-crypto': { randomUUID: () => 'trip-' + (state.finished.length + 1) },
+    '@/lib/shift-schedule': schedule,
+    '@/lib/shift-mileage': {
+      trackMileage: async (...args) => state.trips.push(args),
+      finishMileage: async (...args) => state.finished.push(args),
+      clearMileageOutside: async owner => { state.keep = owner; },
+    },
+    '@/lib/shift-reminders': { updateShiftReminders: async (...args) => { state.reminders.push(args); return true; } },
     'expo-task-manager': { defineTask: (name, task) => { state.task = task; state.name = name; } },
     'expo-location': {
       Accuracy: { High: 4 },
@@ -36,7 +45,7 @@ function harness(platform = 'android') {
       },
       hasStartedLocationUpdatesAsync: async name => name === state.name && state.registered,
       stopLocationUpdatesAsync: async name => { assert.equal(name, state.name); state.registered = false; },
-      getCurrentPositionAsync: async () => state.firstFix,
+      getCurrentPositionAsync: async () => { if (!state.firstFix) throw new Error('No fix'); return state.firstFix; },
     },
     'expo-notifications': {
       getPermissionsAsync: async () => ({ granted: state.notifications }),
@@ -44,12 +53,14 @@ function harness(platform = 'android') {
     },
     'expo-secure-store': {
       AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 9,
-      getItemAsync: async () => state.store,
+      getItemAsync: async key => key.includes('schedule') ? state.plan : state.store,
       setItemAsync: async (_key, value, options) => {
         assert.deepEqual(options, { keychainAccessible: 9 });
+        if (_key.includes('schedule')) { state.plan = value; return; }
         state.store = value; state.writes.push(JSON.parse(value));
       },
-      deleteItemAsync: async () => {
+      deleteItemAsync: async key => {
+        if (key.includes('schedule')) { state.plan = null; return; }
         if (state.failDelete) throw new Error('locked');
         state.store = null;
       },
@@ -64,7 +75,7 @@ function harness(platform = 'android') {
       state.starts++;
       if (state.holdStart) await state.holdStart;
       return { ok: true, id: 'shift-' + state.starts, token: 'private-token-' + state.starts,
-        endsAt: state.clock + body.hours * 3_600_000 + 500 };
+        endsAt: body.endsAt ?? state.clock + body.hours * 3_600_000 + 500 };
     } },
   };
   const api = {};
@@ -85,7 +96,7 @@ function harness(platform = 'android') {
 
 test('native location is isolated to the new runtime and configured before the router mounts', () => {
   const { expo } = JSON.parse(read('app.json'));
-  assert.equal(expo.version, '1.3.6');
+  assert.equal(expo.version, '1.3.7');
   assert.deepEqual(expo.runtimeVersion, { policy: 'appVersion' });
   assert.equal(expo.android.runtimeVersion, undefined);
   const [, plugin] = expo.plugins.find(item => item[0] === 'expo-location');
@@ -254,6 +265,7 @@ test('loading, business chooser and pending verification expose only a local sto
     'react/jsx-runtime': { jsx, jsxs: jsx },
     react: {
       useCallback: callback => callback,
+      useRef: current => ({ current }),
       useEffect: effect => { if (!mounted) effect(); },
       useState(initial) {
         const i = position++;
@@ -269,7 +281,7 @@ test('loading, business chooser and pending verification expose only a local sto
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' }, 'expo-router': { usePathname: () => '/work' },
     '@expo/vector-icons/MaterialCommunityIcons': {}, '@/lib/theme': { colours: {}, radius: {}, spacing: {} },
     '@/providers/app-provider': { useApp: () => workspace }, '@/components/team-presence': {},
-    '@/components/field-button': {}, '@/lib/shift-location': api,
+    '@/components/shift-schedule-form': {}, '@/lib/shift-schedule': schedule, '@/components/field-button': {}, '@/lib/shift-location': api,
   };
   function component(name) {
     const compiled = ts.transpileModule(read('src/components/' + name + '.tsx'), {
@@ -360,4 +372,123 @@ test('transient location errors do not fabricate fixes, revoked access and inter
     assert.equal(state.store, null);
     assert.deepEqual(state.sends[0].body, { action: 'stop', id: 'shift-1' });
   }
+});
+
+const monday = (h, m = 0, day = 4) => new Date(2027, 0, day, h, m).getTime();
+const weekdays = { days: [1, 2, 3, 4, 5], start: 420, end: 1140, share: false, mileage: true };
+
+test('local work week has inclusive starts, exclusive finishes and a same-day 12 hour limit', () => {
+  const { shiftWindow, scheduleError, clockLabel } = schedule;
+  assert.equal(clockLabel(0), '12:00 am');
+  assert.equal(clockLabel(720), '12:00 pm');
+  assert.equal(shiftWindow(weekdays, monday(6, 59)), null);
+  assert.deepEqual(shiftWindow(weekdays, monday(7)), { day: 20270104, endsAt: monday(19) });
+  assert.equal(shiftWindow(weekdays, monday(19)), null);
+  assert.equal(shiftWindow(weekdays, monday(9, 0, 9)), null);
+  for (const change of [{ end: 1141 }, { start: 1140 }, { days: [] }, { days: [7] },
+    { days: [1, 1] }, { start: -1 }, { start: 421.5 }, { mileage: false }, { share: 'yes' }]) {
+    assert.ok(scheduleError({ ...weekdays, ...change }));
+    assert.equal(shiftWindow({ ...weekdays, ...change }, monday(8)), null);
+  }
+});
+
+test('private mileage starts only in the approved foreground, works offline and never calls the fleet API', async () => {
+  const { state, api, deliver } = harness();
+  state.clock = monday(6);
+  state.offline = true;
+  assert.equal(await api.startScheduledShift(field), null);
+  await api.setShiftSchedule(field, weekdays);
+  assert.equal(await api.startScheduledShift(field), null);
+  state.clock = monday(9);
+  state.app.currentState = 'background';
+  assert.equal(await api.startScheduledShift(field), null);
+  state.app.currentState = 'active';
+  assert.equal(await api.startScheduledShift(office), null);
+  const first = await api.startScheduledShift(field);
+  assert.equal(first.endsAt, monday(19));
+  assert.equal(first.localOnly, true);
+  assert.match(state.options.foregroundService.notificationTitle, /mileage/);
+  state.clock += 10_000;
+  await deliver(fix(state.clock));
+  assert.deepEqual(state.trips[0], [field, first.mileageId, monday(9), monday(19), [fix(state.clock)]]);
+  assert.equal(await api.stopShift(null, first.id), 'confirmed');
+  assert.deepEqual(state.finished, [[field, first.mileageId]]);
+  assert.equal((await api.scheduleStatus(field)).paused, true);
+  assert.equal(await api.startScheduledShift(field), null);
+  await api.setShiftSchedule(field, weekdays);
+  const second = await api.startScheduledShift(field);
+  assert.notEqual(first.id, second.id);
+  state.clock = monday(19);
+  await deliver(fix(state.clock));
+  assert.equal(state.trips.length, 1);
+  assert.equal(state.finished.length, 2);
+  assert.equal(state.registered, false);
+  assert.deepEqual(state.calls, []);
+  assert.deepEqual(state.sends, []);
+});
+
+test('a sick day stays paused across restores, starts tomorrow, and logout cancels the schedule and reminders', async () => {
+  const { state, api } = harness();
+  state.clock = monday(6);
+  await api.setShiftSchedule(field, weekdays);
+  await api.setShiftSchedule(field, weekdays, true);
+  state.clock = monday(10);
+  await api.stopShiftOutside(field);
+  assert.equal(await api.startScheduledShift(field), null);
+  state.clock = monday(7, 0, 5);
+  assert.equal((await api.scheduleStatus(field)).paused, false);
+  assert.ok(await api.startScheduledShift(field));
+  await api.stopShiftOutside(office);
+  assert.equal(state.registered, false);
+  assert.equal(state.plan, null);
+  assert.equal(state.keep, office);
+  assert.equal(state.reminders.at(-1)[0], null);
+  await api.setShiftSchedule(office, weekdays);
+  await api.setShiftSchedule(office, null);
+  assert.equal(await api.startScheduledShift(office), null);
+});
+
+test('scheduled sharing has a hard cutoff, no duplicate start, and manager revocation stops both channels today', async () => {
+  const { state, api, deliver } = harness('ios');
+  state.clock = monday(9, 45);
+  await api.setShiftSchedule(office, { ...weekdays, share: true });
+  const starts = await Promise.all([api.startScheduledShift(office), api.startScheduledShift(office)]);
+  assert.equal(starts.filter(Boolean).length, 1);
+  assert.equal(state.calls.length, 1);
+  assert.deepEqual(state.calls[0].body, { action: 'start', consent: true, endsAt: monday(19) });
+  await deliver(fix(state.clock));
+  state.clock += 5_000;
+  await deliver(fix(state.clock));
+  assert.equal(state.trips.length, 2);
+  assert.equal(state.sends.length, 1);
+  state.status = 410;
+  state.clock += 31_000;
+  await deliver(fix(state.clock));
+  assert.equal(state.registered, false);
+  assert.equal(state.finished.length, 1);
+  assert.equal(await api.startScheduledShift(office), null);
+});
+
+test('permission denial, interrupted tracking and a late network response cannot restart tracking silently', async () => {
+  const { state, api } = harness();
+  state.clock = monday(10);
+  state.foreground = false;
+  await assert.rejects(api.setShiftSchedule(field, weekdays), /Allow location/);
+  assert.equal(state.plan, null);
+  state.foreground = true;
+  await api.setShiftSchedule(field, weekdays);
+  await api.startScheduledShift(field);
+  state.registered = false;
+  assert.equal(await api.localShift(field), null);
+  assert.equal(await api.startScheduledShift(field), null);
+  await api.setShiftSchedule(field, { ...weekdays, share: true, mileage: false });
+  let release;
+  state.holdStart = new Promise(resolve => { release = resolve; });
+  const started = api.startScheduledShift(field);
+  await settle();
+  await api.setShiftSchedule(field, null);
+  release();
+  await assert.rejects(started, /Keep this business open/);
+  assert.deepEqual(state.sends.at(-1).body, { action: 'stop', id: 'shift-1' });
+  assert.equal(state.registered, false);
 });

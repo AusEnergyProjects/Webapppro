@@ -50,6 +50,22 @@ test('cancelled jobs disappear from schedule and search immediately after a conf
   assert.equal(isVisibleScheduleJob({ stage: 'completed' }), true);
 });
 
+test('completed searches handle Australian contact formats and punctuation offline', () => {
+  const job = { workNumber: 'TL-510', stage: 'completed', title: 'Maintenance', protectedJob: false,
+    customerName: 'Zoe O’Neill', serviceAddress: '4/1275 Heidelberg-Kinglake Road Cottles Bridge VIC',
+    customerEmail: 'zoe+field@example.com', customerPhone: '+61 (412) 345-678' };
+  for (const term of ['TL510', "O'Neill", 'oneill zoe', '0412 345 678', '+61 412 345 678', 'zoe+field@example.com',
+    '1275 heidelberg kinglake rd, cottles bridge', '4/1275 heidelberg-kinglake road', 'VIC Zoe']) {
+    assert.equal(matchesJobSearch(job, term), true, term);
+  }
+  for (const term of ['zoe%', '0412345670', '1275 sydney', 'zoe@example.com']) assert.equal(matchesJobSearch(job, term), false, term);
+  assert.equal(matchesJobSearch({ ...job, customerPhone: '(03) 9876 5432' }, '+61 3 9876 5432'), true);
+  assert.equal(matchesJobSearch({ ...job, customerName: '', customerPhone: '', serviceAddress: '', customerEmail: '' }, 'oneill'), false);
+  for (const term of ['0412345678', 'oneill', '1275', 'zoe+field@example.com']) {
+    assert.equal(matchesJobSearch({ ...job, protectedJob: true }, term), false, term);
+  }
+});
+
 test('job search finds downloaded work by multiple words regardless of appointment date', () => {
   const job = { workNumber: 'TL-204', title: 'Switchboard repair', protectedJob: false, customerName: 'Jane Smith', serviceAddress: '14 Queen Street Ballarat', siteArea: 'VIC', customerEmail: 'jane@example.com', customerPhone: '0412345678' };
   for (const query of [' jane BALLARAT ', 'tl-204', 'switchboard smith', 'jane@example.com', '0412345678', '']) assert.equal(matchesJobSearch(job, query), true, query);

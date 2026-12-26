@@ -82,6 +82,7 @@ test('notification settings share the queue and disabled tokens follow a pending
   const dependencies = {
     busy: false, setBusy() {}, setMessage(message) { assert.equal(message, ''); },
     setNotificationsMuted: async muted => { assert.equal(muted, true); current = { voipPushToken: '', nativeCallCapable: false }; },
+    refreshShiftReminders: async () => { assert.equal(current.nativeCallCapable, false); },
     waitForNotificationRegistrations: queue.waitForDeviceRegistrations,
     sync: { online: true }, resolveFieldAccessModes: async () => ['trade_team'],
     persistDeviceRegistration: queue.persistDeviceRegistration,

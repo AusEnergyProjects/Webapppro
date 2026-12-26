@@ -1,3 +1,4 @@
+import { randomUUID } from 'expo-crypto';
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
@@ -6,7 +7,11 @@ import { AppState, DeviceEventEmitter, Platform } from 'react-native';
 
 import { apiRequest } from '@/lib/api';
 import { API_BASE_URL } from '@/lib/config';
+import { clearMileageOutside, finishMileage, trackMileage } from '@/lib/shift-mileage';
+import { updateShiftReminders } from '@/lib/shift-reminders';
+import { scheduleError, shiftDay, shiftWindow, type ShiftSchedule } from '@/lib/shift-schedule';
 
+const PLAN_KEY = 'tlink.shift-schedule.v1';
 const TASK = 'tlink-shift-location-v1';
 const KEY = 'tlink.shift-location.v1';
 const PATH = '/api/trade-fleet/mobile';
@@ -15,7 +20,9 @@ const INTERVAL = 30_000;
 export const SHIFT_CHANGED = 'tlink:shift-location-changed';
 export const SHIFT_HOURS = [1, 4, 8, 12] as const;
 export type ShiftHours = typeof SHIFT_HOURS[number];
-export type Shift = { id: string; endsAt: number };
+export type Shift = { id: string; endsAt: number; day?: number; localOnly?: boolean; mileageId?: string };
+type SavedPlan = { owner: string; plan: ShiftSchedule; skipDay?: number };
+export type ScheduleStatus = { plan: ShiftSchedule; paused: boolean };
 type Session = Shift & { token: string; owner: string; startedAt: number };
 type RemoteShift = Shift & { vehicle: string | null; background: boolean };
 type Fix = { action: 'point'; lat: number; lng: number; accuracy: number; capturedAt: number };
@@ -34,18 +41,35 @@ function validShift(value: Shift) {
   return typeof value?.id === 'string' && value.id.length > 0 && Number.isSafeInteger(value.endsAt);
 }
 
+async function readPlan(): Promise<SavedPlan | null> {
+  const stored = await SecureStore.getItemAsync(PLAN_KEY, STORE);
+  if (!stored) return null;
+  let value: SavedPlan;
+  try { value = JSON.parse(stored); } catch { return null; }
+  if (!value || typeof value.owner !== 'string' || !value.owner || scheduleError(value.plan)
+    || (value.skipDay !== undefined && !Number.isInteger(value.skipDay))) return null;
+  return value;
+}
+
+function savePlan(value: SavedPlan) {
+  return SecureStore.setItemAsync(PLAN_KEY, JSON.stringify(value), STORE);
+}
+
 async function readSession(): Promise<Session | null> {
   const stored = await SecureStore.getItemAsync(KEY, STORE);
   if (!stored) return null;
   let value: Session;
   try { value = JSON.parse(stored); } catch { return null; }
   return validShift(value) && typeof value.owner === 'string' && value.owner
-    && typeof value.token === 'string' && value.token && Number.isSafeInteger(value.startedAt)
+    && typeof value.token === 'string' && Number.isSafeInteger(value.startedAt)
+    && (value.localOnly ? value.day && value.mileageId === value.id && value.token === '' : value.token)
+    && (value.day === undefined || Number.isSafeInteger(value.day))
     && value.endsAt > value.startedAt && value.endsAt - value.startedAt <= 12 * 3_600_000
     ? value : null;
 }
 
 async function send(session: Session, payload: Fix | { action: 'stop' }) {
+  if (session.localOnly) return 'sent';
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8_000);
   try {
@@ -66,13 +90,33 @@ async function unregister() {
   if (await Location.hasStartedLocationUpdatesAsync(TASK)) await Location.stopLocationUpdatesAsync(TASK);
 }
 
-async function clearLocal() {
+function publicShift({ id, endsAt, day, localOnly, mileageId }: Session): Shift {
+  return day ? { id, endsAt, day, localOnly, mileageId } : { id, endsAt };
+}
+
+async function withinShift(session: Session) {
+  const now = Date.now();
+  if (session.endsAt <= now || now < session.startedAt) return false;
+  if (!session.day) return true;
+  const saved = await readPlan();
+  const window = saved && shiftWindow(saved.plan, now);
+  return saved?.owner === session.owner && saved.skipDay === session.day && window?.day === session.day
+    && window.endsAt === session.endsAt && saved.plan.share === !session.localOnly
+    && saved.plan.mileage === Boolean(session.mileageId);
+}
+
+function mileageProblem() {
+  DeviceEventEmitter.emit(SHIFT_CHANGED, { result: 'mileage-error' });
+}
+
+async function clearLocal(session: Session | null) {
   try {
     await SecureStore.deleteItemAsync(KEY, STORE);
   } finally {
     await unregister();
   }
   DeviceEventEmitter.emit(SHIFT_CHANGED);
+  if (session?.mileageId) await finishMileage(session.owner, session.mileageId).catch(mileageProblem);
 }
 
 async function endSession(keepOwner?: string, onlyId?: string) {
@@ -80,7 +124,7 @@ async function endSession(keepOwner?: string, onlyId?: string) {
     const current = await readSession();
     if (onlyId && current && current.id !== onlyId) return null;
     if (current && current.owner === keepOwner && current.endsAt > Date.now()) return null;
-    if (current) await clearLocal();
+    if (current) await clearLocal(current);
     else await unregister();
     return current;
   });
@@ -90,14 +134,23 @@ async function endSession(keepOwner?: string, onlyId?: string) {
 export async function stopShiftOutside(keepOwner?: string) {
   if (Platform.OS === 'web') return;
   generation++;
-  await endSession(keepOwner);
+  const stop = endSession(keepOwner);
+  const cleanup = serial(async () => {
+    const saved = await readPlan();
+    if (saved && saved.owner !== keepOwner) {
+      await SecureStore.deleteItemAsync(PLAN_KEY, STORE);
+      await updateShiftReminders(null).catch(reminderProblem);
+    }
+    await clearMileageOutside(keepOwner);
+  });
+  await Promise.all([stop, cleanup]);
 }
 
 // Another wake-up path when the OS delays fixes, e.g. while stationary.
 export function expireShift() {
   return serial(async () => {
     const current = await readSession();
-    if (current && current.endsAt <= Date.now()) await clearLocal();
+    if (current && !await withinShift(current)) await clearLocal(current);
   });
 }
 
@@ -135,56 +188,149 @@ async function hasShiftPermission() {
 export async function localShift(owner: string | null): Promise<Shift | null> {
   const session = await serial(readSession);
   if (!session) return null;
-  if ((owner !== null && session.owner !== owner) || session.endsAt <= Date.now()
+  if ((owner !== null && session.owner !== owner) || !await serial(() => withinShift(session))
     || !await Location.hasStartedLocationUpdatesAsync(TASK) || !await hasShiftPermission()) {
     await endSession(undefined, session.id);
     return null;
   }
-  return { id: session.id, endsAt: session.endsAt };
+  return publicShift(session);
 }
 
 export class ShiftPermissionError extends Error {}
 
 async function requestShiftPermission() {
-  if (!await Location.hasServicesEnabledAsync()) throw new ShiftPermissionError('Turn on Location Services to share your shift.');
+  if (!await Location.hasServicesEnabledAsync()) throw new ShiftPermissionError('Turn on Location Services on your phone to start the shift.');
   if (!(await Location.requestForegroundPermissionsAsync()).granted) {
     throw new ShiftPermissionError('Allow location access while using TLink, then try again.');
   }
   if (Platform.OS === 'ios') {
     if (!(await Location.requestBackgroundPermissionsAsync()).granted) {
-      throw new ShiftPermissionError('Set TLink location access to Always in Settings to share with the screen locked.');
+      throw new ShiftPermissionError('Set TLink location access to Always in Settings to continue your shift with the screen locked.');
     }
   } else if (!(await Notifications.getPermissionsAsync()).granted && !(await Notifications.requestPermissionsAsync()).granted) {
-    throw new ShiftPermissionError('Allow notifications so you can see when TLink is sharing your location.');
+    throw new ShiftPermissionError('Allow notifications so you can see when TLink is using your location.');
   }
 }
 
-export async function startShift(owner: string, hours: ShiftHours): Promise<Shift> {
+function reminderProblem() {
+  DeviceEventEmitter.emit(SHIFT_CHANGED, { result: 'reminder-error' });
+}
+
+export function refreshShiftReminders() {
+  return serial(async () => {
+    const saved = await readPlan();
+    await updateShiftReminders(saved?.plan ?? null, saved?.skipDay);
+  });
+}
+
+export async function scheduleStatus(owner: string): Promise<ScheduleStatus | null> {
+  return serial(async () => {
+    const saved = await readPlan();
+    if (saved?.owner !== owner) return null;
+    // Restore the weekly reminder after a one-day pause before start time.
+    if (saved.skipDay && saved.skipDay < shiftDay(Date.now())) {
+      delete saved.skipDay;
+      await savePlan(saved);
+      await updateShiftReminders(saved.plan).catch(reminderProblem);
+    }
+    return { plan: saved.plan, paused: saved.skipDay === shiftDay(Date.now()) };
+  });
+}
+
+export async function setShiftSchedule(owner: string, plan: ShiftSchedule | null, pauseToday = false) {
   const revision = ++generation;
+  if (plan) {
+    const error = scheduleError(plan);
+    if (error) throw new Error(error);
+    if (!pauseToday) {
+      await requestShiftPermission();
+      if (Platform.OS === 'ios' && !(await Notifications.getPermissionsAsync()).granted) {
+        await Notifications.requestPermissionsAsync();
+      }
+    }
+  }
+  return serial(async () => {
+    if (revision !== generation || AppState.currentState !== 'active') {
+      throw new Error('Keep this business open in TLink while you change your schedule.');
+    }
+    if (await readSession()) throw new Error('Stop this shift first, then change your schedule.');
+    const saved = await readPlan();
+    if (saved && saved.owner !== owner) throw new Error('Open the correct business and try again.');
+    const skipDay = pauseToday ? shiftDay(Date.now()) : undefined;
+    if (plan) await savePlan({ owner, plan, skipDay });
+    else await SecureStore.deleteItemAsync(PLAN_KEY, STORE);
+    return updateShiftReminders(plan, skipDay).catch(() => false);
+  });
+}
+
+export async function startScheduledShift(owner: string): Promise<Shift | null> {
+  const revision = generation;
+  const pending = await serial(async () => {
+    if (AppState.currentState !== 'active' || await readSession()) return null;
+    const saved = await readPlan();
+    if (!saved || saved.owner !== owner) return null;
+    const window = shiftWindow(saved.plan, Date.now());
+    if (!window || saved.skipDay === window.day) return null;
+    return { ...window, plan: saved.plan };
+  });
+  if (!pending || revision !== generation) return null;
+  if (!await hasShiftPermission() || !await Location.hasServicesEnabledAsync()) {
+    throw new ShiftPermissionError('Scheduled shift has not started. Check location and notification permissions in Settings.');
+  }
+  if (revision !== generation) return null;
+  return beginShift(owner, pending, ++generation);
+}
+
+export function startShift(owner: string, hours: ShiftHours): Promise<Shift> {
+  return beginShift(owner, hours, ++generation);
+}
+
+async function beginShift(owner: string, request: ShiftHours | { day: number; endsAt: number; plan: ShiftSchedule }, revision: number): Promise<Shift> {
   const checkVisible = () => {
     if (revision !== generation || AppState.currentState !== 'active') {
       throw new Error('Keep this business open in TLink while you start sharing.');
     }
   };
   checkVisible();
-  await requestShiftPermission();
+  if (typeof request === 'number') await requestShiftPermission();
   checkVisible();
   const startedAt = Date.now();
-  const response = await apiRequest<Shift & { token: string; ok: boolean }>(PATH, {
-    method: 'POST', body: JSON.stringify({ action: 'start', consent: true, hours }),
-  }, undefined, { expectedBusinessKey: owner });
-  if (!response.ok || !validShift(response) || typeof response.token !== 'string' || !response.token) {
-    throw new Error('Could not verify the shift. Check the time on your phone and try again.');
+  const scheduled = typeof request !== 'number';
+  const mileageId = scheduled && request.plan.mileage ? randomUUID() : undefined;
+  let session: Session;
+  if (scheduled && !request.plan.share) {
+    if (!mileageId) throw new Error('Select mileage or manager sharing for this shift.');
+    session = { id: mileageId, token: '', localOnly: true, endsAt: request.endsAt, owner, startedAt, day: request.day, mileageId };
+  } else {
+    const timing = scheduled ? { endsAt: request.endsAt } : { hours: request };
+    const response = await apiRequest<Shift & { token: string; ok: boolean }>(PATH, {
+      method: 'POST', body: JSON.stringify({ action: 'start', consent: true, ...timing }),
+    }, undefined, { expectedBusinessKey: owner });
+    if (!response.ok || !validShift(response) || typeof response.token !== 'string' || !response.token) {
+      throw new Error('Could not verify the shift. Check the time on your phone and try again.');
+    }
+    const endsAt = Math.min(response.endsAt, scheduled ? request.endsAt : startedAt + request * 3_600_000);
+    session = { id: response.id, endsAt, token: response.token, owner, startedAt,
+      ...(scheduled ? { day: request.day, mileageId } : {}) };
   }
-  const { id, token } = response;
-  const endsAt = Math.min(response.endsAt, startedAt + hours * 3_600_000);
-  const session = { id, endsAt, token, owner, startedAt };
+  const { id, endsAt } = session;
   try {
     await serial(async () => {
       checkVisible();
       if (endsAt <= Date.now()) throw new Error('That shift already ended. Check the time on your phone.');
       if (await readSession()) throw new Error('Stop the current shift before starting another.');
       try {
+        if (scheduled) {
+          const saved = await readPlan();
+          if (!saved || saved.owner !== owner || saved.skipDay === request.day
+            || shiftWindow(saved.plan, Date.now())?.endsAt !== endsAt || request.day !== shiftDay(Date.now())
+            || saved.plan.share !== request.plan.share || saved.plan.mileage !== request.plan.mileage) {
+            throw new Error('The schedule changed. Check your days and times before starting.');
+          }
+          // Claim this day before starting. A Stop, revocation, crash or interrupted
+          // native service must not silently restart when the app reopens.
+          await savePlan({ ...saved, skipDay: request.day });
+        }
         await SecureStore.setItemAsync(KEY, JSON.stringify(session), STORE);
         checkVisible();
         await Location.startLocationUpdatesAsync(TASK, {
@@ -194,15 +340,16 @@ export async function startShift(owner: string, hours: ShiftHours): Promise<Shif
           pausesUpdatesAutomatically: false,
           showsBackgroundLocationIndicator: true,
           ...(Platform.OS === 'android' ? { foregroundService: {
-            notificationTitle: 'TLink is sharing your location',
-            notificationBody: 'Open TLink to stop sharing with your managers.',
+            notificationTitle: session.localOnly ? 'TLink is recording mileage' : 'TLink is sharing your location',
+            notificationBody: session.localOnly ? 'Open TLink to stop recording.' : 'Open TLink to stop sharing with your managers.',
             notificationColor: '#54e3b2',
             killServiceOnDestroy: true,
           } } : {}),
         });
         if (revision !== generation) throw new Error('Your business changed. Sharing stopped.');
+        if (!await withinShift(session)) throw new Error('The shift ended. Check your phone’s date and time.');
       } catch (error) {
-        await clearLocal();
+        await clearLocal(session);
         throw error;
       }
     });
@@ -216,7 +363,7 @@ export async function startShift(owner: string, hours: ShiftHours): Promise<Shif
     void Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High })
       .then(location => report([location], false, id), () => undefined);
   }
-  return { id, endsAt };
+  return publicShift(session);
 }
 
 function newestFix(locations: Location.LocationObject[], since: number, now: number) {
@@ -240,9 +387,12 @@ async function report(locations: Location.LocationObject[] | undefined, error: b
   const session = await serial(async () => {
     const current = await readSession();
     if (expectedId && current?.id !== expectedId) return null;
-    if (!current || current.endsAt <= Date.now()) {
-      await clearLocal();
+    if (!current || !await withinShift(current)) {
+      await clearLocal(current);
       return null;
+    }
+    if (!error && current.mileageId && Array.isArray(locations)) {
+      await trackMileage(current.owner, current.mileageId, current.startedAt, current.endsAt, locations).catch(mileageProblem);
     }
     return current;
   });
@@ -251,7 +401,7 @@ async function report(locations: Location.LocationObject[] | undefined, error: b
     if (!await hasShiftPermission()) await endSession(undefined, session.id);
     return;
   }
-  if (!Array.isArray(locations)) return;
+  if (session.localOnly || !Array.isArray(locations)) return;
   const now = Date.now();
   if (now >= session.endsAt || (lastAttempt?.id === session.id && now - lastAttempt.at < INTERVAL - 1_000)) return;
   const fix = newestFix(locations, session.startedAt, now);
@@ -260,7 +410,7 @@ async function report(locations: Location.LocationObject[] | undefined, error: b
   const result = await send(session, fix);
   if (result === 'ended') {
     await serial(async () => {
-      if ((await readSession())?.id === session.id) await clearLocal();
+      if ((await readSession())?.id === session.id) await clearLocal(session);
     });
   } else {
     DeviceEventEmitter.emit(SHIFT_CHANGED, { id: session.id, result });

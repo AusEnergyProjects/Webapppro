@@ -1,6 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkOfficeAccess, officeRegisters, officeRequest, officeLinks, isDirectJob, receiptPayload, canRecordReceipt } from '../src/lib/office.ts';
+import { checkOfficeAccess, officeRegisters, officeRequest, officeLinks, isDirectJob, receiptPayload, canRecordReceipt, scheduleSearchPage, scheduleSearchRequest } from '../src/lib/office.ts';
+
+test('schedule uses the job register with scoped filters, literal search and cursor paging', () => {
+  const request = new URL(scheduleSearchRequest(' Zoe+trade@example.com ', true, 'p+?&'), 'https://example.test');
+  assert.equal(request.pathname, '/api/trade-crm');
+  assert.deepEqual(Object.fromEntries(request.searchParams), {
+    mode: 'index', resource: 'jobs', filter: 'field_completed', pageSize: '25', total: '0',
+    search: 'Zoe+trade@example.com', cursor: 'p+?&',
+  });
+  assert.match(scheduleSearchRequest('Smith', false), /filter=field_jobs/);
+});
+
+test('online summaries exclude cancelled and imported work, preserve masking and discard contact details', () => {
+  const base = { id: 'a', workNumber: 'TL-1', stage: 'completed', sourceType: 'direct', customerSource: 'trade_owned',
+    customerDisplayName: 'Test customer', jobRegister: { operationalStatus: 'completed', email: 'private@example.com' } };
+  const page = { access: { permissions: { jobScope: 'own', canViewCustomers: true } }, pagination: { hasNext: true, nextCursor: 'two' },
+    items: [base, { ...base, id: 'b', stage: 'cancelled' }, { ...base, id: 'c', stage: 'imported' },
+      { ...base, id: 'd', stage: 'backlog', jobRegister: { operationalStatus: 'audited' } },
+      { ...base, id: 'e', sourceType: 'opportunity' }, { ...base, id: 'f', customerSource: 'platform_private' },
+      { ...base, id: 'g', stage: 'scheduled', jobRegister: { operationalStatus: 'scheduled' } }] };
+  const result = scheduleSearchPage(page, true);
+  assert.deepEqual(result.items.map(item => item.id), ['a', 'd', 'e', 'f']);
+  assert.equal(result.next, 'two');
+  assert.deepEqual(result.items.map(item => item.title), ['Test customer', 'Test customer', 'Protected job', 'Protected job']);
+  assert.ok(!JSON.stringify(result).includes('private@example.com'));
+  assert.ok(!JSON.stringify(scheduleSearchPage({ ...page, access: { permissions: { jobScope: 'own' } } }, true)).includes('Test customer'));
+  assert.deepEqual(scheduleSearchPage(page, false).items.map(item => item.id), ['a', 'd', 'e', 'f', 'g']);
+  assert.throws(() => scheduleSearchPage({ ...page, access: {} }, true), /unavailable/);
+  assert.throws(() => scheduleSearchPage({ ...page, pagination: { hasNext: true } }, true), /unavailable/);
+});
 
 const access = { memberId: 'office', isOwner: false, canManageTeam: false,
   permissions: { jobScope: 'own', canViewInvoices: true, canManageInvoices: true } };
