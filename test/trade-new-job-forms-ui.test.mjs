@@ -573,6 +573,33 @@ test("confirmed job and form creation closes setup even if workspace refresh fai
   assert.ok(!h.changes.some(([kind, , level]) => kind === "status" && level === "error"));
 });
 
+test("a booked visit with rebate training pending shows the hold before secondary details and prevents a duplicate booking", async () => {
+  const trainingModules = [{ id: "veu-1", title: "Water heating" }];
+  const reason = "Water heating is required for Business owner, Alex.";
+  const h = createJobHarness({ result: { ok: true, id: "saved-job", workNumber: "TLJ-TRAIN", complianceIntentPlanned: true,
+    workPackReady: false, workPackBlockers: [{ code: "ACTIVITY_TRAINING_REQUIRED", message: reason }], trainingModules, attachedFormCount: 2 } });
+  await h.run();
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.resets, 1);
+  assert.deepEqual(h.changes.filter(([kind]) => kind === "training").at(-1)[1], trainingModules);
+  const [, message, level] = h.changes.filter(([kind]) => kind === "status").at(-1);
+  assert.equal(level, "warning");
+  assert.match(message, /^TLJ-TRAIN created and scheduled in TLink\. Rebate work is pending\. Water heating is required for Business owner, Alex\./);
+  assert.match(message, /Do not create a second job.*2 job forms were attached/);
+  assert.doesNotMatch(message, /ACTIVITY_TRAINING_REQUIRED|not saved/i);
+});
+
+test("an unconfirmed booking keeps the form open and asks the user to check for a saved job first", async () => {
+  const h = createJobHarness({ result: {} });
+  await h.run();
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.resets, 0);
+  const [, message, level] = h.changes.filter(([kind]) => kind === "status").at(-1);
+  assert.equal(level, "error");
+  assert.match(message, /could not confirm.*Jobs and Schedule.*duplicate/);
+  assert.doesNotMatch(message, /created and scheduled|not created/);
+});
+
 test("rejected initial form selections keep job setup open and never claim saved attachment", async () => {
   const h = createJobHarness({ result: { ok: false, error: "Selected form is no longer published" } });
   await h.run();

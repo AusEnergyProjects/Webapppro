@@ -1,0 +1,22 @@
+.centre { overflow-wrap: anywhere; }
+.centre form, .centre form input, .centre form select { min-width: 0; }
+.centre form h2, .centre form input, .centre form select { scroll-margin-top: 120px; }
+.centre .hint { color: var(--color-aea-muted); font-size: .9rem; line-height: 1.5; margin-top: 6px; }
+.centre form [aria-invalid="true"] { border-color: #b14230; outline: 1px solid #b14230; }
+.centre form [role="alert"] { color: #9f2f22; font-size: .95rem; font-weight: 650; line-height: 1.5; margin-top: 8px; }
+.jump {
+  align-self: flex-start;
+  background: #dcfced;
+  border-radius: var(--radius-control);
+  color: #074332;
+  font-weight: 750;
+  margin-top: 12px;
+  min-height: 44px;
+  padding: 12px 16px;
+}
+@media (max-width: 600px) {
+  .centre form label, .centre form select, .centre form input[type], .centre form button { font-size: 16px; }
+  .centre form label > small, .centre form p, .centre form [role="status"], .centre article button { font-size: 14px; }
+  .centre article button { min-height: 44px; }
+  .centre form input[type="file"] { max-width: 100%; }
+}

@@ -382,7 +382,7 @@ function inviteReplacementStatements(db: D1Database, access: TeamAccess, memberI
   ];
 }
 
-function errorResponse(error: unknown) {
+function errorResponse(error: unknown, assignment = false) {
   if (error instanceof TradeTeamInvitationError) {
     return adminJson({ ok: false, code: error.code, error: error.publicMessage }, error.status);
   }
@@ -390,7 +390,8 @@ function errorResponse(error: unknown) {
   if (mfa) return mfa;
   const conflict = creditexMutationConflict(error);
   if (conflict) return adminJson({ ok: false, code: conflict.code, error: conflict.message }, conflict.status);
-  if (error instanceof CreditexComplianceError) return adminJson({ ok: false, code: error.code, error: error.message, trainingModules: error.trainingModules }, error.status);
+  if (error instanceof CreditexComplianceError) return adminJson({ ok: false, code: error.code,
+    error: assignment ? `Assignment not saved. ${error.message}` : error.message, trainingModules: error.trainingModules }, error.status);
   const code = error instanceof Error ? error.message : "";
   if (code.includes("CREW_SCOPE_REQUIRED")) return adminJson({ ok: false, error: "Crew members have assigned-work access. Remove the person from their crew before granting whole-business or financial access." }, 400);
   if (code === "AUTH_REQUIRED") return adminJson({ ok: false, error: "Sign in to continue." }, 401);
@@ -404,7 +405,7 @@ function errorResponse(error: unknown) {
   if (code === "MEMBER_SELF_LIFECYCLE") return adminJson({ ok: false, error: "Team members cannot deactivate or reactivate their own access." }, 403);
   if (code === "PERMISSION_ESCALATION") return adminJson({ ok: false, error: "You cannot grant access beyond your own permissions or scopes." }, 403);
   if (code === "DISPATCH_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow job changes." }, 403);
-  if (code === "ASSIGN_REQUIRED") return adminJson({ ok: false, error: "Your account cannot assign or reassign team jobs." }, 403);
+  if (code === "ASSIGN_REQUIRED") return adminJson({ ok: false, error: "Assignment not saved. You don’t have permission to assign this job to that worker. Ask the business owner or a manager to assign it." }, 403);
   if (code === "JOB_NOT_ASSIGNED") return adminJson({ ok: false, error: "This job is not assigned to your team account." }, 403);
   if (code === "JOB_NOT_FOUND") return adminJson({ ok: false, error: "Job record not found." }, 404);
   if (code === "TERMINAL_JOB_LOCKED") return adminJson({ ok: false, error: "Imported jobs must first be started in TLink. Completed and cancelled jobs are locked." }, 409);
@@ -416,7 +417,7 @@ function errorResponse(error: unknown) {
   if (code === "CAPABILITY_NOT_ALLOWED") return adminJson({ ok: false, error: "Choose only services saved on this business profile." }, 400);
   if (code === "MEMBER_SERVICE_STATES_INVALID") return adminJson({ ok: false, code, error: "Choose at least one of the business's service states, without duplicates, or use all business regions." }, 400);
   if (code === "OWNER_SERVICE_STATES_INHERIT") return adminJson({ ok: false, code, error: "The business owner's training covers all business service regions. Edit those regions in the business profile." }, 400);
-  if (code === "MEMBER_CAPABILITY_REQUIRED") return adminJson({ ok: false, error: "This team member is not enabled for the job's service category." }, 409);
+  if (code === "MEMBER_CAPABILITY_REQUIRED") return adminJson({ ok: false, error: "Assignment not saved. This worker does not have the job’s service listed. Choose another worker or ask a manager to check Services performed on site in Team." }, 409);
   if (code === "PHONE_INVALID") return adminJson({ ok: false, error: "Enter a valid phone number using digits and standard phone symbols." }, 400);
   if (code === "FIELD_USERNAME_INVALID") return adminJson({ ok: false, error: "Enter a TLink username with at least two characters." }, 400);
   if (code === "SCHEDULE_COLOUR_INVALID") return adminJson({ ok: false, error: "Choose one of the available schedule colours." }, 400);
@@ -879,12 +880,13 @@ export async function POST(request: Request) {
 
 export async function PATCH(request: Request) {
   if (!sameOrigin(request)) return adminJson({ ok: false, error: "Request origin was not accepted." }, 403);
+  let action = "";
   try {
     const access = await requireInstallerTeamAccess(request);
     let body: Record<string, unknown>;
     try { body = await request.json() as Record<string, unknown>; }
     catch { return adminJson({ ok: false, error: "Invalid team update." }, 400); }
-    const action = cleanAdminText(body.action, 30); const db = getD1(); const now = new Date().toISOString();
+    action = cleanAdminText(body.action, 30); const db = getD1(); const now = new Date().toISOString();
     if (action === "update_member" || action === "archive_member" || action === "restore_member") {
       if (!canManageTeam(access)) throw new Error("OWNER_REQUIRED");
       const memberId = cleanAdminText(body.memberId, 180);
@@ -1160,5 +1162,5 @@ export async function PATCH(request: Request) {
       });
     } else return adminJson({ ok: false, error: "Unsupported team update." }, 400);
     return adminJson({ ok: true, ...(await teamPayload(access)) });
-  } catch (error) { return errorResponse(error); }
+  } catch (error) { return errorResponse(error, action === "assign_job"); }
 }

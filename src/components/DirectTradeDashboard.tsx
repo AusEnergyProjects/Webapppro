@@ -166,9 +166,8 @@ function dashboardFinanceViewFromSearch(search: string): FinanceView {
 }
 
 function dashboardWorkViewFromSearch(search: string) {
-  const requested = new URLSearchParams(search).get("workspace");
-  if (requested === "schedule" || requested === "leads") return requested;
-  return "today";
+  const target = dashboardCommandTargetFromSearch(search);
+  return target?.kind === "crm-view" ? target.id : "today";
 }
 
 const workOrderIdPattern = /^[A-Za-z0-9:_-]{1,180}$/;
@@ -176,7 +175,8 @@ const workOrderIdPattern = /^[A-Za-z0-9:_-]{1,180}$/;
 function jobNavigationFromSearch(search: string): TLinkCommandTarget | null {
   const parameters = new URLSearchParams(search);
   const jobId = parameters.get("jobId") || "";
-  if (dashboardWorkspaceFromSearch(search) !== "work" || !workOrderIdPattern.test(jobId)) return null;
+  const workspace = parameters.get("workspace");
+  if ((workspace && workspace !== "work" && workspace !== "jobs") || !workOrderIdPattern.test(jobId)) return null;
   const requestedTab = parameters.get("jobTab");
   const jobTab = requestedTab === "quote" || requestedTab === "invoice" || requestedTab === "field" || requestedTab === "summary" ? requestedTab : requestedTab === "files" ? "field" : "schedule";
   return { workspace: "work", kind: "job", id: jobId, query: "", jobTab, nonce: Date.now() };
@@ -190,14 +190,12 @@ function dashboardCommandTargetFromSearch(search: string): TLinkCommandTarget | 
   if (parameters.get("workspace") === "work" && workOrderIdPattern.test(customerId)) {
     return { workspace: "work", kind: "customer", id: customerId, query: "", nonce: Date.now() };
   }
-  if (parameters.get("workspace") === "schedule") {
-    return { workspace: "work", kind: "crm-view", id: "schedule", query: "", nonce: Date.now() };
-  }
-  if (parameters.get("workspace") === "leads") {
-    return { workspace: "work", kind: "crm-view", id: "leads", query: "", nonce: Date.now() };
+  const requestedView = parameters.get("workspace");
+  if (requestedView === "jobs" || requestedView === "customers" || requestedView === "schedule" || requestedView === "leads") {
+    return { workspace: "work", kind: "crm-view", id: requestedView, query: "", nonce: Date.now() };
   }
   const teamMemberId = parameters.get("teamMemberId") || "";
-  if (parameters.get("workspace") === "team" && teamMemberId) {
+  if (requestedView === "team" && workOrderIdPattern.test(teamMemberId)) {
     return { workspace: "team", kind: "team", id: teamMemberId, query: "", nonce: Date.now() };
   }
   return null;
@@ -890,11 +888,16 @@ function DirectTradeDashboardContent() {
       return;
     }
     const nextUrl = new URL(window.location.href);
-    const routeWorkspace = workspace === "work" && (activeWorkView === "schedule" || activeWorkView === "leads")
+    const routeWorkspace = workspace === "work" && commandTarget?.kind !== "job" && commandTarget?.kind !== "customer"
+      && (activeWorkView === "schedule" || activeWorkView === "leads" || activeWorkView === "jobs" || activeWorkView === "customers")
       ? activeWorkView
       : workspace;
     let changed = nextUrl.searchParams.get("workspace") !== routeWorkspace;
     nextUrl.searchParams.set("workspace", routeWorkspace);
+    if (nextUrl.searchParams.has("teamMemberId") && (workspace !== "team" || initialRecordTarget?.kind !== "team")) {
+      nextUrl.searchParams.delete("teamMemberId");
+      changed = true;
+    }
     if (workspace === "network" && networkPostId) {
       if (nextUrl.searchParams.get("networkPostId") !== networkPostId) { nextUrl.searchParams.set("networkPostId", networkPostId); changed = true; }
     } else if (nextUrl.searchParams.has("networkPostId")) { nextUrl.searchParams.delete("networkPostId"); changed = true; }
@@ -1093,6 +1096,12 @@ function DirectTradeDashboardContent() {
     exactOpportunityMatchId.current = "";
     const nextUrl = new URL(window.location.href);
     let changed = false;
+    for (const key of ["jobId", "jobTab", "customerId", "teamMemberId", "networkPostId"]) {
+      if (nextUrl.searchParams.has(key)) {
+        nextUrl.searchParams.delete(key);
+        changed = true;
+      }
+    }
     if (nextUrl.searchParams.has("matchId")) {
       nextUrl.searchParams.delete("matchId");
       changed = true;
@@ -1186,7 +1195,13 @@ function DirectTradeDashboardContent() {
         )) {
           if (!previousUid && nextUid) {
             // Initial sign-in must retain the requested workspace after clearing private state.
-            setWorkspace(dashboardWorkspaceFromSearch(window.location.search));
+            const search = window.location.search;
+            const view = dashboardWorkViewFromSearch(search);
+            setWorkspace(dashboardWorkspaceFromSearch(search), () => {
+              setActiveWorkView(view);
+              setCommandTarget(dashboardCommandTargetFromSearch(search));
+              if (view === "leads") setSelectedOpportunityMatchId(opportunityMatchFromSearch(search));
+            });
           }
           if (shouldClearOpportunityDeepLink(
             previousUid || "",

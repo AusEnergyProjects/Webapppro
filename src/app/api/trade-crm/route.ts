@@ -413,7 +413,7 @@ function errorResponse(error: unknown) {
   if (mfa) return mfa;
   const conflict = creditexMutationConflict(error);
   if (conflict) return adminJson({ ok: false, code: conflict.code, error: conflict.message }, conflict.status);
-  if (error instanceof CreditexComplianceError) return adminJson({ ok: false, code: error.code, error: error.message, trainingModules: error.trainingModules }, error.status);
+  if (error instanceof CreditexComplianceError) return adminJson({ ok: false, code: error.code, error: `Change not saved. ${error.message}`, trainingModules: error.trainingModules }, error.status);
   if (error instanceof TradeAddressVerificationError) {
     return adminJson({ ok: false, code: error.code, error: error.message }, 400);
   }
@@ -454,14 +454,14 @@ function errorResponse(error: unknown) {
   if (code === "QUOTE_MANAGEMENT_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow quote changes." }, 403);
   if (code === "QUICK_QUOTE_TEAM_SCOPE_REQUIRED") return adminJson({ ok: false, error: "To create an unscheduled quote, your Team permissions need access to team jobs as well as Create jobs and Manage quotes." }, 403);
   if (code === "INVOICE_MANAGEMENT_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow invoice changes." }, 403);
-  if (code === "JOB_ASSIGN_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow assigning jobs to other team members." }, 403);
+  if (code === "JOB_ASSIGN_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow assigning jobs to other team members. Ask a manager to assign the job or check your permissions in Team." }, 403);
   if (code === "JOB_ASSIGNMENT_REQUIRED") return adminJson({ ok: false, error: "Assign this job before adding an appointment." }, 409);
   if (code === "JOB_ASSIGNMENT_CHANGED") return adminJson({ ok: false, code: "REVISION_CONFLICT", error: "This job's assignment changed. Refresh it before booking." }, 409);
   if (code === "RENTAL_ACTIVE_APPOINTMENT") return adminJson({ ok: false, error: "This rental assessment already has an active appointment. Move or cancel that appointment instead of creating another one." }, 409);
   if (code === "TERMINAL_JOB_LOCKED") return adminJson({ ok: false, error: "Completed or cancelled jobs cannot be scheduled." }, 409);
   if (code === "JOB_VISITS_OPEN") return adminJson({ ok: false, code, error: "Finish or cancel each worker's remaining visit before completing this job." }, 409);
   if (code.includes("JOB_CANCEL_COMPLETED")) return adminJson({ok:false,error:"A job that has been completed cannot be cancelled. Its completed records must be retained."},409);
-  if (code === "JOB_RESCHEDULE_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow appointment scheduling or rescheduling." }, 403);
+  if (code === "JOB_RESCHEDULE_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow appointment scheduling or rescheduling. Ask a manager to change the visit." }, 403);
   if (code === "DISCOUNT_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow discounts, credits or price reductions." }, 403);
   if (code === "CUSTOMER_VIEW_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow customer records." }, 403);
   if (code === "CUSTOMER_MANAGEMENT_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow customer changes." }, 403);
@@ -470,7 +470,7 @@ function errorResponse(error: unknown) {
   if (code === "INVALID_QUOTE_VIEW") return adminJson({ ok: false, error: "Choose a valid quote view." }, 400);
   if (code === "INVOICE_VIEW_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow invoice filters or values." }, 403);
   if (code === "REPORTS_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow business reports." }, 403);
-  if (code === "MEMBER_CAPABILITY_REQUIRED") return adminJson({ ok: false, error: "The selected team member is not enabled for this service category." }, 409);
+  if (code === "MEMBER_CAPABILITY_REQUIRED") return adminJson({ ok: false, error: "The selected worker is not enabled for this service category. Choose another worker or ask a manager to check Services performed on site in Team." }, 409);
   if (code === "ONLINE_MUTATION_CONFLICT" || code === "REVISION_CONFLICT") {
     return adminJson({ ok: false, code: "REVISION_CONFLICT", error: "This job changed elsewhere. Refresh it before saving." }, 409);
   }
@@ -2546,7 +2546,7 @@ export async function POST(request: Request) {
           WHERE member.id = ? AND member.owner_uid = ? AND member.status = 'active'
             AND ${rentalAssignmentCredentialSql("member.id", "member.owner_uid")}`)
           .bind(assigneeMemberId, identity.uid, JSON.stringify(rentalGates), credentialDate, credentialDate).first();
-        if (!eligible) return adminJson({ ok: false, code: "RENTAL_WORKER_CREDENTIAL_REQUIRED", error: "Choose a worker whose Team profile has current credentials and supporting documents for every selected safety check on this appointment date." }, 400);
+        if (!eligible) return adminJson({ ok: false, code: "RENTAL_WORKER_CREDENTIAL_REQUIRED", error: "Job not saved. The worker needs a valid licence or qualification and proof on file for each safety check on the visit date. Check their documents in Team or choose another qualified worker." }, 400);
       }
       const rentalCompatibilityModuleKeys = rentalTemplate
         ? ["minimum_standards", ...rentalModuleKeys.filter((moduleKey) => moduleKey !== "minimum_standards")]
@@ -2926,7 +2926,9 @@ export async function POST(request: Request) {
               const code = error instanceof CreditexComplianceError ? error.code
                 : error instanceof Error && /^[A-Z][A-Z0-9_]{0,99}$/.test(error.message) ? error.message : "ACTIVITY_FORM_OPEN_FAILED";
               activityFormBlockers.push({ activityTemplateId, code,
-                message: "The job was saved, but its activity form could not be opened. Open the saved job to check the form and any training or access requirements." });
+                message: error instanceof CreditexComplianceError
+                  ? `The job was saved, but its activity form could not be opened. ${error.message}`
+                  : "The job was saved, but its activity form could not be opened. Reopen the saved job and retry the form. If it still fails, contact support with the job number." });
             }
           }
         } catch {

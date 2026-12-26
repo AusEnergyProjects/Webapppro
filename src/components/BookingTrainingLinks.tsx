@@ -7,6 +7,6 @@ export function BookingTrainingLinks({ modules, teamPortal = false }: { modules:
   return <div className="crm-status" role="note" aria-label="Required booking training">
     <strong>Required training</strong>
     <ul>{modules.map(module => <li key={module.id}><a href={`${path}?workspace=training&module=${encodeURIComponent(module.id)}`} target="_blank" rel="noreferrer">Open {module.title} (new tab)</a></li>)}</ul>
-    <p>The person carrying out the work completes their own assessment. Your booking details stay open here while they complete it.</p>
+    <p>Only complete your own training. If someone else needs a pass, ask them to open My training in their own account.</p>
   </div>;
 }

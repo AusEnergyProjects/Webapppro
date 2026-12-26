@@ -2,4 +2,11 @@
 .setup h1 { font-size: clamp(1.6rem, 3vw, 2.2rem); line-height: 1.2; margin: 5px 0 10px; }
 .standards { color: var(--color-aea-muted); font-size: .75rem; line-height: 1.6; margin: 18px 0; }
 .standards a { color: var(--color-aea-green-dark); font-weight: 700; }
-@media (max-width: 600px) { .setup { margin-top: 16px; } }
+.setup .issue { color: #9f2f22; display: block; font-size: .9rem; font-weight: 650; line-height: 1.45; margin: 6px 0; }
+.setup input, .setup select { scroll-margin-top: 140px; }
+.setup input[aria-invalid="true"], .setup select[aria-invalid="true"] { border-color: #b14230; outline: 1px solid #b14230; }
+.setup input[aria-invalid="true"]:focus, .setup select[aria-invalid="true"]:focus { outline: 3px solid #a43823; outline-offset: 2px; }
+@media (max-width: 600px) {
+  .setup { margin-top: 16px; }
+  .setup form input:not([type="checkbox"]), .setup form select, .setup form textarea { font-size: 16px; }
+}

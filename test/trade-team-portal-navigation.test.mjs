@@ -274,6 +274,39 @@ test('Sales, tasks, training, communication, time and profile deep links keep th
   assert.doesNotMatch(portal, /TradePersonalNameSettings/);
 });
 
+test('team, map and crew phone links use the current membership gates and show a way back if denied', () => {
+  const panels = [];
+  function collect(node) {
+    if (ts.isJsxExpression(node) && node.expression && ts.isBinaryExpression(node.expression)
+      && node.expression.getText(source).includes('unavailableTool')) panels.push(node.expression);
+    else ts.forEachChild(node, collect);
+  }
+  collect(content);
+  assert.equal(panels.length, 3);
+  const code = ts.transpileModule('globalThis.panels = [' + panels.map(node => node.getText(source)).join(',') + '].filter(Boolean)', {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
+  }).outputText;
+  function open(workspace, permissions, crewId) {
+    const route = context.workspaceLocation('?workspace=' + workspace + '&jobId=irrelevant');
+    assert.equal(route.view, workspace); assert.equal(route.target, null);
+    const environment = { portalView: route.view, permissions, data: { access: { crewId } }, unavailableTool: 'blocked',
+      React: { createElement: jsx }, TradeTeamSettings: 'Team', TradeCrewWorkspace: 'Crew', InstallerCrmWorkspace: 'CRM',
+      user: {}, crmTarget: null, jobMenu: null, takeLinkedJob: null, registerMapSave() {}, setCrmView() {} };
+    runInNewContext(code, environment);
+    assert.equal(environment.panels.length, 1);
+    return environment.panels[0];
+  }
+  for (const view of ['team', 'map', 'crew']) assert.equal(open(view, {}), 'blocked');
+  for (const scope of [{ canViewQuotes: true }, { canManageQuotes: true }, { canManageTeam: true }]) {
+    assert.equal(open('map', scope), 'blocked');
+  }
+  const map = open('map', { canViewQuotes: true, canManageQuotes: true });
+  assert.equal(map.type, 'CRM'); assert.equal(map.props.mapWorkspace, true); assert.equal(map.props.teamAccess, false);
+  assert.equal(open('crew', {}, 'crew-1').type, 'Crew');
+  assert.equal(open('team', { canManageTeam: true }).props.children[0].type, 'Team');
+  assert.match(portal, /const unavailableTool =[\s\S]*?onClick=\{\(\) => openCrm\("jobs"\)\}>Open jobs/);
+});
+
 test('ordinary staff can open their own profile without business settings or administration', () => {
   const ui = render({}, 'profile');
   assert.equal(ui.button('My profile').props['aria-current'], 'page');

@@ -49,11 +49,11 @@ function errorResponse(error: unknown) {
   if (code === "AUTH_REQUIRED") return adminJson({ ok: false, error: "Sign in to continue." }, 401);
   if (["TEAM_ACCESS_REQUIRED", "ACCOUNT_INACTIVE", "INSTALLER_ONLY"].includes(code)) return adminJson({ ok: false, error: "This account does not currently have active installer scheduling access." }, 403);
   if (code === "SCHEDULE_VIEW_REQUIRED") return adminJson({ ok: false, error: "Your team access does not include the schedule." }, 403);
-  if (code === "DISPATCH_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow this schedule change." }, 403);
-  if (code === "RESCHEDULE_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow appointment scheduling or rescheduling." }, 403);
-  if (code === "ASSIGN_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow assigning this job to another person." }, 403);
-  if (code === "MEMBER_CAPABILITY_REQUIRED") return adminJson({ ok: false, error: "This team member is not enabled for the job's service category." }, 409);
-  if (code === "MEMBER_NOT_FOUND") return adminJson({ ok: false, error: "Choose an active team member." }, 404);
+  if (code === "DISPATCH_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow this schedule change. Ask a manager to make it or check your permissions in Team." }, 403);
+  if (code === "RESCHEDULE_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow appointment scheduling or rescheduling. Ask a manager to change the visit." }, 403);
+  if (code === "ASSIGN_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow assigning this job to another person. Keep the current worker or ask a manager to reassign the job." }, 403);
+  if (code === "MEMBER_CAPABILITY_REQUIRED") return adminJson({ ok: false, error: "Schedule not changed. This worker does not have the job’s service listed. Choose another worker or ask a manager to check Services performed on site in Team." }, 409);
+  if (code === "MEMBER_NOT_FOUND") return adminJson({ ok: false, error: "This worker is missing or inactive in this business. Refresh the schedule and choose an active team member." }, 404);
   if (code === "APPOINTMENT_NOT_FOUND") return adminJson({ ok: false, error: "Appointment not found." }, 404);
   if (code === "RESCHEDULE_REQUEST_NOT_FOUND") return adminJson({ ok: false, error: "Appointment change request not found." }, 404);
   if (code === "JOB_NOT_FOUND") return adminJson({ ok: false, error: "Job not found." }, 404);
@@ -66,7 +66,7 @@ function errorResponse(error: unknown) {
     || code.includes("NOT NULL constraint failed: trade_crm_appointment_revisions.starts_at")) {
     return adminJson({ ok: false, error: "This appointment request changed after you opened it. Refresh the week before deciding again." }, 409);
   }
-  if (code === "UNAVAILABLE_CONFLICT") return adminJson({ ok: false, error: "That team member is unavailable during the selected time." }, 409);
+  if (code === "UNAVAILABLE_CONFLICT") return adminJson({ ok: false, error: "That team member is unavailable during the selected time. Choose another time or worker." }, 409);
   if (code === "PAST_APPOINTMENT") return adminJson({ ok: false, error: "Choose a future appointment time." }, 400);
   if (code === "INVALID_APPOINTMENT_SLOT") return adminJson({ ok: false, error: "Choose an appointment time on a 15-minute interval." }, 400);
   if (["INVALID_WEEK", "INVALID_SCHEDULE_RANGE", "INVALID_TIME", "INVALID_HOURS", "INVALID_DURATION"].includes(code)) return adminJson({ ok: false, error: "Choose a valid week, start time and duration from 15 minutes to 8 hours." }, 400);

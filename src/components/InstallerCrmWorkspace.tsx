@@ -1032,9 +1032,10 @@ function InstallerCrmWorkspaceView({ takeLinkedJob, jobMenu, user, teamAccess, s
       } else if (navigationTarget.kind === "crm-view" && (
         navigationTarget.id === "jobs" || navigationTarget.id === "customers"
         || navigationTarget.id === "pricebook" || navigationTarget.id === "today"
-        || navigationTarget.id === "schedule" || navigationTarget.id === "leads"
+        || navigationTarget.id === "schedule" || navigationTarget.id === "leads" || navigationTarget.id === "reports"
         || navigationTarget.id === "integrations" || navigationTarget.id === "templates" || navigationTarget.id === "import"
       )) {
+        if (!allowedViews.includes(navigationTarget.id)) return;
         if (navigationTarget.id === "schedule") {
           setScheduleWeekStart(
             /^\d{4}-\d{2}-\d{2}$/.test(navigationTarget.query)
@@ -1045,7 +1046,7 @@ function InstallerCrmWorkspaceView({ takeLinkedJob, jobMenu, user, teamAccess, s
         setCreating("");
         setFocusedJobId("");
         setJobReturnTarget({ kind: "jobs" });
-        if (allowedViews.includes(navigationTarget.id)) setView(navigationTarget.id);
+        setView(navigationTarget.id);
       }
     });
     return () => window.cancelAnimationFrame(frame);
@@ -1082,6 +1083,7 @@ function InstallerCrmWorkspaceView({ takeLinkedJob, jobMenu, user, teamAccess, s
   }
 
   async function crmRequest(method: "POST" | "PATCH", body: Record<string, unknown>, busyKey: string, success: string) {
+    setBookingTraining([]);
     setBusy(busyKey); setStatus("Saving your private business record...", "progress");
     try {
       const token = await user.getIdToken();
@@ -1096,16 +1098,19 @@ function InstallerCrmWorkspaceView({ takeLinkedJob, jobMenu, user, teamAccess, s
           setFocusedJobRefreshing(true);
           setRefreshNonce((value) => value + 1);
         }
-        throw new Error(result.error || "The CRM update could not be saved.");
+        setStatus(result.error || "TLink could not confirm the change. Refresh the record and check it before trying again.", "error");
+        return false;
       }
-      setBookingTraining([]);
       const calendarFailed = Number(result.calendarSync?.failed || 0);
-      await load(); setRefreshNonce((value) => value + 1);
+      let refreshFailed = false;
+      try { await load(); } catch { refreshFailed = true; }
+      setRefreshNonce((value) => value + 1);
+      const saved = refreshFailed ? `${success} The change was saved but the page could not refresh. Reopen the record to check it.` : success;
       setStatus(calendarFailed
-        ? `${success} Calendar sync needs another try. ${calendarFailed} ${calendarFailed === 1 ? "update was" : "updates were"} not completed.`
-        : success, calendarFailed ? "warning" : "success", calendarFailed > 0);
+        ? `${saved} Calendar sync needs another try. ${calendarFailed} ${calendarFailed === 1 ? "update was" : "updates were"} not completed.`
+        : saved, calendarFailed || refreshFailed ? "warning" : "success", calendarFailed > 0);
       return true;
-    } catch (error) { setStatus(error instanceof Error ? error.message : "The CRM update could not be saved.", "error"); return false; }
+    } catch { setStatus("TLink could not confirm the change. Check your connection, then refresh the record before trying again.", "error"); return false; }
     finally { setBusy(""); }
   }
 
@@ -1406,6 +1411,7 @@ function InstallerCrmWorkspaceView({ takeLinkedJob, jobMenu, user, teamAccess, s
     event.preventDefault(); const form = event.currentTarget; const data = new FormData(form);
     setBookingTraining([]);
     setBusy("create-job"); setStatus("Creating the customer, service site and job together...", "progress");
+    const unconfirmed = "TLink could not confirm the booking. Check your connection, then look in Jobs and Schedule before trying again to avoid a duplicate.";
     try {
       const token = await user.getIdToken();
       const body = Object.fromEntries(data);
@@ -1415,7 +1421,9 @@ function InstallerCrmWorkspaceView({ takeLinkedJob, jobMenu, user, teamAccess, s
       if (!response.ok || !result.ok) {
         setBookingTraining(result.trainingModules || []);
         const matches = result.duplicateCandidates?.map((item) => `${item.displayName} (${item.customerNumber}: ${item.reasons.join(", ")})`).join("; ");
-        throw new Error(matches ? `${result.error} Matches: ${matches}.` : result.error || "The customer, service site and job were not created.");
+        const reason = result.error || (matches ? "Check the existing customer records." : unconfirmed);
+        setStatus(matches ? `${reason} Matches: ${matches}.` : reason, "error");
+        return;
       }
       let refreshFailed = false;
       try { await load(); } catch { refreshFailed = true; }
@@ -1428,17 +1436,18 @@ function InstallerCrmWorkspaceView({ takeLinkedJob, jobMenu, user, teamAccess, s
       ));
       const creationResults = [
         `${result.workNumber || "Job"} created and scheduled in TLink.`,
+        result.complianceIntentPlanned && !result.workPackReady
+          ? `Rebate work is pending. ${workPackBlockerMessages.join(" ") || "Open the saved job and check its rebate requirements."} Keep this booking. Do not create a second job.`
+          : "",
         result.rentalInspectionAttached ? `${result.rentalInspectionModuleCount || 1} rental inspection workflow ${(result.rentalInspectionModuleCount || 1) === 1 ? "module was" : "modules were"} attached.` : "",
         result.veuElectricalAssessmentAttached ? "Insulation electrical safety assessment attached." : "",
         result.activityForms?.length ? `${result.activityForms.length} Creditex field form${result.activityForms.length === 1 ? " was" : "s were"} attached.` : "",
         ...(result.activityFormBlockers || []).map(item => item.message),
         result.attachedFormCount ? `${result.attachedFormCount} job form${result.attachedFormCount === 1 ? " was" : "s were"} attached.` : "",
-        refreshFailed ? "The job is saved. The latest workspace details could not be refreshed; reopen the saved job to check its forms." : "",
+        refreshFailed ? "The job is saved. The latest workspace details could not be refreshed. Reopen the saved job to check its forms." : "",
         result.complianceIntentPlanned && result.workPackReady
           ? "The governed activity form was attached to its draft compliance case and is ready for the assigned technician. No certificate was created."
-          : result.complianceIntentPlanned
-            ? `Rebate work is pending. ${workPackBlockerMessages.join(" ") || "Open the job to check the requirements."}`
-            : "",
+          : "",
         calendarSynced ? `${calendarSynced} connected calendar ${calendarSynced === 1 ? "item" : "items"} updated.` : "",
         calendarFailed ? `Calendar sync needs another try. ${calendarFailed} ${calendarFailed === 1 ? "update was" : "updates were"} not completed.` : "",
         result.customerDocuments?.requested ? result.customerDocuments.message : "",
@@ -1448,7 +1457,7 @@ function InstallerCrmWorkspaceView({ takeLinkedJob, jobMenu, user, teamAccess, s
       setStatus(creationResults, needsAttention ? "warning" : "success", calendarFailed > 0);
       form.reset(); setNewJobSeed(null); setCreating(""); setView("jobs");
       if (result.id && navigationTarget?.kind === "new-job" && navigationTarget.jobTab === "quote") openFocusedJob(result.id, "quote");
-    } catch (error) { setStatus(error instanceof Error ? error.message : "The customer, service site and job were not created.", "error"); }
+    } catch { setStatus(unconfirmed, "error"); }
     finally { setBusy(""); }
   }
 
@@ -1695,8 +1704,14 @@ function InstallerCrmWorkspaceView({ takeLinkedJob, jobMenu, user, teamAccess, s
     {view === "import" && <div className="crm-view"><TradeDataImportWorkspace user={user} partnerType="installer" onImported={async () => { await load(); setRefreshNonce((value) => value + 1); }} /></div>}
     {view === "pricebook" && <div className="crm-view"><TradePriceBookWorkspace key={priceBookView} user={user} initialView={priceBookView} permissions={staffPermissions} /></div>}
     {view === "integrations" && <div className="crm-view"><TradeIntegrationCentre user={user} /></div>}
-    <BookingTrainingLinks modules={bookingTraining} teamPortal={Boolean(staffPermissions)} />
-    {notice && <p className="crm-status" role={notice.kind === "error" || notice.kind === "warning" ? "alert" : "status"}>{notice.message}{notice.kind === "error" && mfaRequired && <> <a href={MFA_SETUP_URL}>Set up or verify authenticator</a>.</>}{notice.calendarRetry && <> <a href="/direct-trade/dashboard?workspace=schedule">Open Schedule and retry calendar sync</a>.</>}{notice.kind !== "progress" && <button type="button" onClick={dismissStatus} aria-label="Dismiss notification" style={{ marginLeft: "1rem" }}>Dismiss</button>}</p>}
+    {notice && <div className={`crm-status ${registerStyles.jobNotice}`}>
+      <p role={notice.kind === "error" || notice.kind === "warning" ? "alert" : "status"}>{notice.message}
+        {notice.kind === "error" && mfaRequired && <> <a href={MFA_SETUP_URL}>Set up or verify authenticator</a>.</>}
+        {notice.calendarRetry && <> <a href={staffPermissions ? "/direct-trade/team?workspace=schedule" : "/direct-trade/dashboard?workspace=schedule"}>Open Schedule and retry calendar sync</a>.</>}
+      </p>
+      {notice.kind !== "progress" && <button type="button" onClick={() => { setBookingTraining([]); dismissStatus(); }} aria-label="Dismiss notification">Dismiss</button>}
+      {(notice.kind === "error" || notice.kind === "warning") && <BookingTrainingLinks modules={bookingTraining} teamPortal={Boolean(staffPermissions)} />}
+    </div>}
   </section>;
 }
 

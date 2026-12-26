@@ -69,7 +69,11 @@ function fail(error: unknown) {
   if (code === 'AUTH_REQUIRED') return adminJson({ ok: false, error: 'Sign in to continue.' }, 401);
   if (['JOB_NOT_FOUND', 'APPOINTMENT_NOT_FOUND'].includes(code)) return adminJson({ ok: false, error: 'Job or appointment not found.' }, 404);
   if (code === 'REVISION_CONFLICT' || code.includes('trade_crm_write_guard_verified_check')) return adminJson({ ok: false, error: 'This job changed. Reopen its actions and try again.', code: 'REVISION_CONFLICT' }, 409);
-  if (['JOB_NOT_ASSIGNED', 'ACTION_NOT_ALLOWED', 'ABN_REVIEW_REQUIRED', 'TEAM_ACCESS_RECORD_REQUIRED', 'FIELD_ACCESS_REQUIRED', 'ACCOUNT_INACTIVE', 'EMAIL_VERIFICATION_REQUIRED'].includes(code)) return adminJson({ ok: false, error: 'Your current Team access does not allow this action.' }, 403);
+  if (code === 'JOB_NOT_ASSIGNED') return adminJson({ ok: false, error: 'This job is no longer assigned to you. Refresh your jobs or ask a manager to check the assignment.' }, 403);
+  if (code === 'ABN_REVIEW_REQUIRED') return adminJson({ ok: false, error: 'Business verification is still required. Ask the owner to check the ABN review in Business settings.' }, 403);
+  if (code === 'EMAIL_VERIFICATION_REQUIRED') return adminJson({ ok: false, error: 'Confirm your email using the link in your inbox, then sign in again.' }, 403);
+  if (['TEAM_ACCESS_RECORD_REQUIRED', 'FIELD_ACCESS_REQUIRED', 'ACCOUNT_INACTIVE'].includes(code)) return adminJson({ ok: false, error: 'You need an active team login for this business. Ask the owner to check your access in Team.' }, 403);
+  if (code === 'ACTION_NOT_ALLOWED') return adminJson({ ok: false, error: 'The job status or your team access prevents this change. Reopen the job to check its status or ask a manager for help.' }, 403);
   console.error('FIELD_APPOINTMENT_ACTION_FAILED', error instanceof Error ? error.message : 'Unknown error');
   return adminJson({ ok: false, error: 'The appointment action could not be saved. Try again.' }, 500);
 }
@@ -165,7 +169,9 @@ export async function PATCH(request: Request) {
       const memberId = cleanAdminText(body.memberId, 180);
       const currentMemberId = String(appointment?.assignee_member_id || job.assignee_member_id);
       if (!canRescheduleWithinScope(access, memberId)
-        || (currentMemberId !== memberId && !canAssignJob(access, currentMemberId, memberId))) throw new Error('ACTION_NOT_ALLOWED');
+        || (currentMemberId !== memberId && !canAssignJob(access, currentMemberId, memberId))) {
+        return adminJson({ ok: false, error: 'Visit not changed. You don’t have permission to schedule this worker. Ask a manager to change the assignment.' }, 403);
+      }
       {
         const modules = await db.prepare(`SELECT module_key FROM trade_rental_inspection_modules m
           JOIN trade_rental_inspections i ON i.id = m.inspection_id AND i.firebase_uid = m.firebase_uid
@@ -175,13 +181,20 @@ export async function PATCH(request: Request) {
         const date = String(body.startsAt || '').slice(0, 10);
         const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne' }).format(new Date());
         const checkedDate = date > today ? date : today;
-        const eligible = !modules.results.length || await db.prepare(`SELECT id FROM trade_team_members WHERE id = ? AND owner_uid = ? AND status = 'active'
-          AND (member_uid = ? OR EXISTS (SELECT 1 FROM json_each(capabilities) WHERE value IN (SELECT value FROM json_each(?))))
-          AND ${rentalAssignmentCredentialSql('trade_team_members.id', 'trade_team_members.owner_uid')}`)
-          .bind(cleanAdminText(body.memberId, 180), access.ownerUid, access.ownerUid,
-            JSON.stringify(serviceCapabilityIds('rental-inspection')), JSON.stringify(gates), checkedDate, checkedDate).first<Row>();
-        if (!eligible) return adminJson({ ok: false, code: 'RENTAL_ASSIGNEE_CREDENTIAL_REQUIRED',
-          error: 'Choose a team member with the required current licence and supporting Team document for that appointment date.' }, 409);
+        if (modules.results.length) {
+          const worker = await db.prepare(`SELECT
+            (member_uid = ? OR EXISTS (SELECT 1 FROM json_each(capabilities) WHERE value IN (SELECT value FROM json_each(?)))) AS service_enabled,
+            ${rentalAssignmentCredentialSql('trade_team_members.id', 'trade_team_members.owner_uid')} AS credentials_current
+            FROM trade_team_members WHERE id = ? AND owner_uid = ? AND status = 'active'`)
+            .bind(access.ownerUid, JSON.stringify(serviceCapabilityIds('rental-inspection')), JSON.stringify(gates), checkedDate, checkedDate,
+              memberId, access.ownerUid).first<{ service_enabled: number | null; credentials_current: number }>();
+          if (!worker?.service_enabled || !worker.credentials_current) {
+            const error = !worker ? 'This worker is missing or inactive. Refresh the schedule and select an active worker.'
+              : !worker.service_enabled ? 'Rental inspections are not listed for this worker. Choose another worker or check Services performed on site in Team.'
+                : 'The worker needs a valid licence or qualification and proof on file for each safety check on the visit date. Check their documents in Team or choose another qualified worker.';
+            return adminJson({ ok: false, code: 'RENTAL_ASSIGNEE_CREDENTIAL_REQUIRED', error: `Visit not changed. ${error}` }, 409);
+          }
+        }
       }
       const scheduleChange = action === 'schedule' ? { action: 'schedule_job', workOrderId: job.id, expectedRevision: job.revision }
         : appointment ? { action: 'schedule_appointment', appointmentId: appointment.id, expectedRevision: appointment.revision, expectedJobRevision: job.revision } : null;

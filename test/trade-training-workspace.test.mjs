@@ -311,6 +311,14 @@ const oldApplication = () => ({ legalName: "Previous Company Pty Ltd", acn: "123
 const ownerSetup = (application = oldApplication()) => ({ ok: true, actor: { isOwner: true, displayName: "Alex", memberId: "owner" }, business: draftBusiness, application, documents: [] });
 const field = (tree, title) => nodes(tree, node => node.props?.title === title)[0];
 const submitSetup = async h => { nodes(h.render(), node => node.type === "form")[0].props.onSubmit({ preventDefault() {} }); await flush(); return h.render(); };
+const fileGroup = (tree, kind) => nodes(tree, node => node.props?.role === "group" &&
+  nodes(node.props.children, child => child.type === "input" && child.props.type === "file" && child.props.name === kind).length)[0];
+function selectDocument(h, kind, file) {
+  const input = nodes(fileGroup(h.render(), kind), node => node.type === "input" && node.props.type === "file")[0];
+  assert.equal(input.props.accept, "application/pdf,image/jpeg,image/png");
+  input.props.onChange({ target: { files: [file] } });
+  return fileGroup(h.render(), kind);
+}
 
 const rebateChoice = tree => nodes(nodes(tree, node => node.type === "label" && text(node).includes("I plan to do rebate work"))[0], node => node.type === "input")[0];
 
@@ -400,13 +408,13 @@ test("NSW Creditex uploads attach to the correct saved fields and completion sub
   const tree = await h.mount();
   button(tree, "Continue Creditex application").props.onClick();
   for (const kind of ["insurance", "director_id", "director_selfie", "contractor_licence", "partnership_agreement"]) {
-    const purpose = nodes(h.render(), node => node.type === "label" && text(node).startsWith("Document purpose"))[0];
-    nodes(purpose, node => node.type === "select")[0].props.onChange({ target: { value: kind } });
-    const current = h.render();
-    const input = nodes(current, node => node.type === "input" && node.props.type === "file")[0];
-    input.props.ref.current = { files: [new File(["test"], kind + ".pdf", { type: "application/pdf" })] };
+    const current = selectDocument(h, kind, new File(["test"], kind + ".pdf", { type: "application/pdf" }));
+    assert.match(text(current), /Selected on this device/);
+    assert.equal(button(h.render(), "Complete Creditex setup").props.disabled, true);
     button(current, "Upload document").props.onClick();
     await flush();
+    assert.equal(h.requests.at(-1).body.get("kind"), kind);
+    assert.match(text(fileGroup(h.render(), kind)), /Uploaded privately. Save progress to attach/);
   }
   const result = await submitSetup(h);
   const writes = h.requests.filter(request => request.method && !(request.body instanceof FormData));
@@ -419,6 +427,126 @@ test("NSW Creditex uploads attach to the correct saved fields and completion sub
   assert.equal(saved.agreementDocumentId, "saved-partnership_agreement");
   assert.deepEqual(JSON.parse(writes[1].body), { action: "submit", expectedRevision: 5 });
   assert.match(text(result), /Creditex setup complete/);
+  assert.match(text(fileGroup(result, "insurance")), /Attached to the saved application/);
+});
+
+test("Creditex explains the company email rule before upload and allows a draft while each role gets a work address", async () => {
+  const app = oldApplication();
+  app.directorIsGuarantor = false;
+  app.director.email = "person@GMAIL.COM";
+  app.guarantor.email = "person@outlook.com";
+  app.witness.email = "witness@invalid";
+  const h = harness(async () => ({ ...ownerSetup(app), personalEmailDomains: ["gmail.com", "outlook.com"] }),
+    "TradeCreditexOnboarding", { initialExpanded: true });
+  const tree = await h.mount();
+  assert.ok(text(tree).indexOf("Gmail") >= 0 && text(tree).indexOf("Gmail") < text(tree).indexOf("2. Business details"));
+  const emails = nodes(tree, node => node.props?.emailRole);
+  assert.deepEqual(emails.map(node => node.props.emailRole), ["director", "guarantor", "witness"]);
+  assert.match(emails[0].props.error, /director.*gmail\.com.*work address/);
+  assert.match(emails[1].props.error, /guarantor.*outlook\.com/);
+  assert.match(emails[2].props.error, /witness.*yourcompany/);
+  field(tree, "Business address").props.onChange("Updated address");
+  await submitSetup(h);
+  assert.equal(h.requests.length, 1, "no upload, draft mutation or completion with a blocked address");
+  button(h.render(), "Save progress").props.onClick(); await flush();
+  assert.deepEqual(h.requests.map(item => item.method), [undefined, "PUT"]);
+  assert.equal(JSON.parse(h.requests[1].body).application.address, "Updated address");
+});
+
+test("private uploads reject unsupported sizes and formats locally, retaining the saved attachment", async () => {
+  const h = harness(async () => ownerSetup(), "TradeCreditexOnboarding", { initialExpanded: true });
+  const tree = await h.mount();
+  assert.match(text(fileGroup(tree, "director_selfie")), /PDF, JPEG or PNG, up to 12 MB/);
+  for (const [file, reason] of [
+    [new File(["x"], "photo.heic", { type: "image/heic" }), /export a JPEG/],
+    [new File([], "empty.pdf", { type: "application/pdf" }), /file is empty/],
+    [{ name: "too-large.png", type: "image/png", size: 12 * 1024 * 1024 + 1 }, /smaller copy/],
+  ]) {
+    const group = selectDocument(h, "director_selfie", file);
+    assert.match(text(group), reason);
+    assert.equal(button(group, "Upload document"), undefined);
+    assert.equal(nodes(group, node => node.type === "select")[0].props.value, "selfie-1");
+    await submitSetup(h);
+    button(group, "Clear selection").props.onClick();
+    assert.equal(button(h.render(), "Complete Creditex setup").props.disabled, false);
+  }
+  assert.equal(h.requests.length, 1);
+});
+
+test("lost upload acknowledgement allows a read-only check and explicit selection without losing local changes or posting twice", async () => {
+  const app = oldApplication();
+  app.directorIsGuarantor = false;
+  app.guarantor.email = "guarantor@example.com";
+  const retained = { id: "private-copy", kind: "guarantor_id", fileName: "identity.pdf" };
+  let sent = false;
+  const h = harness(async (_url, init) => {
+    if (!init.method) return sent ? { ...ownerSetup(app), documents: [retained] } : ownerSetup(app);
+    if (init.body instanceof FormData) { sent = true; throw new Error("Connection interrupted."); }
+    return { ok: true, business: { ...draftBusiness, revision: 5 } };
+  }, "TradeCreditexOnboarding", { initialExpanded: true });
+  field(await h.mount(), "Business address").props.onChange("Retained local address");
+  const selected = selectDocument(h, "guarantor_id", new File(["test"], "identity.pdf", { type: "application/pdf" }));
+  const upload = button(selected, "Upload document");
+  upload.props.onClick(); upload.props.onClick(); await flush();
+  const issue = fileGroup(h.render(), "guarantor_id");
+  assert.match(text(issue), /identity.pdf.*Connection interrupted/);
+  assert.equal(button(issue, "Upload document"), undefined);
+  button(issue, "Check uploads").props.onClick(); await flush();
+  assert.deepEqual(h.requests.map(item => item.method), [undefined, "POST", undefined]);
+  const group = fileGroup(h.render(), "guarantor_id");
+  const picker = nodes(group, node => node.type === "select")[0];
+  assert.equal(picker.props.value, "", "the owner must identify the uploaded file");
+  assert.equal(nodes(picker, node => node.type === "option" && node.props.value === retained.id).length, 1);
+  picker.props.onChange({ target: { value: retained.id } });
+  button(h.render(), "Save progress").props.onClick(); await flush();
+  const saved = JSON.parse(h.requests.at(-1).body);
+  assert.equal(saved.expectedRevision, 4);
+  assert.equal(saved.application.address, "Retained local address");
+  assert.equal(saved.application.guarantor.idDocumentId, retained.id);
+  assert.equal(saved.application.director.idDocumentId, "id-1");
+  assert.equal(h.requests.filter(item => item.method === "POST").length, 1);
+  assert.match(text(fileGroup(h.render(), "guarantor_id")), /Attached to the saved application/);
+});
+
+test("unconfirmed Creditex uploads keep the file and offer a check without another upload", async () => {
+  for (const fail of [
+    () => { throw new TypeError("Load failed"); },
+    () => ({ response: new Response("{", { headers: { "content-type": "application/json" } }) }),
+    () => ({ ok: true, document: {} }),
+  ]) {
+    const h = harness(async (_url, init) => init.method ? fail() : ownerSetup(), "TradeCreditexOnboarding", { initialExpanded: true });
+    await h.mount();
+    const group = selectDocument(h, "insurance", new File(["test"], "cover.pdf", { type: "application/pdf" }));
+    button(group, "Upload document").props.onClick(); await flush();
+    const result = fileGroup(h.render(), "insurance");
+    assert.match(text(result), /cover.pdf.*could not confirm the upload.*Check uploads/);
+    assert.ok(button(result, "Check uploads"));
+    assert.equal(h.requests.filter(item => item.method).length, 1);
+  }
+});
+
+test("Creditex draft and completion distinguish missing confirmations from training errors", async () => {
+  for (const action of ["PUT", "POST"]) {
+    for (const fail of [
+      () => { throw new TypeError("Failed to fetch"); },
+      () => ({ response: new Response("<html>Unavailable</html>", { status: 502 }) }),
+      () => ({ ok: true, business: { approved: true } }),
+      () => new Promise(() => {}),
+    ]) {
+      let timeout;
+      const runtime = { setTimeout(callback) { timeout = callback; return 1; }, clearTimeout() { timeout = null; } };
+      const h = harness(async (_url, init) => init.method ? fail() : ownerSetup(), "TradeCreditexOnboarding", { initialExpanded: true }, runtime);
+      const tree = await h.mount();
+      if (action === "PUT") field(tree, "Business address").props.onChange("Unsaved address");
+      await submitSetup(h);
+      if (timeout) { timeout(); await flush(); }
+      const result = h.render();
+      assert.match(text(result), action === "PUT" ? /could not confirm your Creditex draft was saved.*saved details/ : /could not confirm that Creditex setup was completed.*check your status/);
+      assert.doesNotMatch(text(result), /Failed to fetch|same attempt|answers are still here|Creditex setup complete/);
+      if (action === "PUT") assert.equal(field(result, "Business address").props.value, "Unsaved address");
+      assert.deepEqual(h.requests.map(item => item.method), [undefined, action]);
+    }
+  }
 });
 
 test("the Creditex field error appears once and clears while the owner corrects it", async () => {
@@ -530,6 +658,9 @@ test("new setup persists prefilled business details without accepting declaratio
   const saved = JSON.parse(request.body).application;
   assert.equal(saved.legalName, "Prefilled Company Pty Ltd"); assert.equal(saved.address, "10 Prefilled Street");
   assert.equal(saved.acceptedPrivacy, false); assert.equal(saved.acceptedCompliance, false); assert.equal(saved.agreementDocumentId, "");
+  assert.equal(h.requests.some(request => request.method === "POST"), false);
+  assert.match(text(h.render()), /Draft saved. Add the director business email/);
+  assert.match(field(h.render(), "Witness business email").props.error, /witness/);
 });
 
 test("training is reachable for owners and staff and learner bundles never import the answer bank", () => {

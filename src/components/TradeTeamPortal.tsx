@@ -48,6 +48,7 @@ type CrmShortcut = "today" | "jobs" | "customers" | "schedule" | "pricebook" | "
 function teamWorkspaceLocation(search: string): { view: PortalView; target: TLinkCommandTarget | null } {
   const parameters = new URLSearchParams(search);
   const workspace = parameters.get("workspace");
+  if (workspace === "team" || workspace === "map" || workspace === "crew") return { view: workspace, target: null };
   if (workspace === "leads" || workspace === "wattzun" || workspace === "sales" || workspace === "forms" || workspace === "tasks" || workspace === "training" || workspace === "messages" || workspace === "time" || workspace === "profile") return { view: workspace, target: null };
   const jobId = parameters.get("jobId") || "";
   if (workspace === "work" && /^[A-Za-z0-9:_-]{1,180}$/.test(jobId)) {
@@ -474,6 +475,10 @@ function TradeTeamPortalContent({ onInvitationAccepted }: { onInvitationAccepted
   const salesAllowed = canUseTeamSales(permissions, data.access?.crewId);
   const salesScopeKey = JSON.stringify([user?.uid, business?.ownerUid || data.ownerUid, data.access?.memberId, data.access?.crewId, permissions]);
   const canCreateSalesQuote = salesAllowed && permissions?.canCreateJobs && permissions.jobScope === "team" && permissions.canManageQuotes;
+  const unavailableTool = <section className="dashboard-state-card">
+    <p role="alert">This tool is unavailable with your current team access.</p>
+    <button type="button" onClick={() => openCrm("jobs")}>Open jobs</button>
+  </section>;
 
   if (resolver) return <main className="wrap trade-team-page"><TLinkHeader active="team" /><FirebaseMfaChallenge resolver={resolver} onCancel={clearMfaChallenge} onComplete={clearMfaChallenge} /></main>;
   if (user && mfaRequired) return <main className="wrap trade-team-page"><TLinkHeader active="team" /><FirebaseAccountSecurity key={user.uid} user={user} onComplete={async () => { setMfaRequired(false); setAuthRevision(current => current + 1); }} /><button type="button" onClick={() => void leaveAccount()}>Sign out</button></main>;
@@ -518,13 +523,18 @@ function TradeTeamPortalContent({ onInvitationAccepted }: { onInvitationAccepted
       {portalView === "sales" && salesAllowed && <TradeSalesWorkspace key={salesScopeKey} user={user} onOpenJob={openSalesJob} onNewQuote={canCreateSalesQuote ? openSalesQuote : undefined} onRegisterLeave={registerMapSave} />}
       {portalView === "sales" && !salesAllowed && <section className="dashboard-state-card"><p role="alert">Customer and quote access is required to open Sales.</p><button type="button" onClick={() => openCrm("jobs")}>Open jobs</button></section>}
       {portalView === "time" && <TradeTeamTimeWorkspace user={user} />}
-      {portalView === "crew" && data.access.crewId && <TradeCrewWorkspace user={user} />}
+      {portalView === "crew" && (data.access.crewId ? <TradeCrewWorkspace user={user} /> : unavailableTool)}
       {portalView === "messages" && <TradeMessagesWorkspace user={user} initialThreadId={messageTarget.id} initialThreadRevision={messageTarget.revision} onOpenQuote={workOrderId => { setCrmTarget({ workspace: "work", kind: "job", id: workOrderId, jobTab: "quote", query: "", nonce: Date.now() }); setPortalView("business"); }} />}
-      {(portalView === "business" || (portalView === "map" && permissions?.canViewQuotes && permissions.canManageQuotes)) && <InstallerCrmWorkspace jobMenu={jobMenu} takeLinkedJob={takeLinkedJob} key={portalView} user={user} teamAccess={Boolean(permissions?.canManageTeam)} staffPermissions={permissions} hideNavigation={portalView !== "map"} navigationTarget={portalView === "map" ? null : crmTarget} mapWorkspace={portalView === "map"} onRegisterMapSave={registerMapSave} onViewChange={setCrmView} />}
+      {(portalView === "business" || portalView === "map") && (
+        portalView === "map" && !(permissions?.canViewQuotes && permissions.canManageQuotes) ? unavailableTool :
+          <InstallerCrmWorkspace jobMenu={jobMenu} takeLinkedJob={takeLinkedJob} key={portalView} user={user} teamAccess={Boolean(permissions?.canManageTeam)} staffPermissions={permissions} hideNavigation={portalView !== "map"} navigationTarget={portalView === "map" ? null : crmTarget} mapWorkspace={portalView === "map"} onRegisterMapSave={registerMapSave} onViewChange={setCrmView} />
+      )}
       {portalView === 'forms' && <TradeFormsWorkspace user={user} onRegisterLeave={registerMapSave} />}
       {portalView === "wattzun" && <WattzunToolsWorkspace user={user} portal="trade" scopeId={business?.ownerUid} />}
       {(portalView === "tasks" || portalView === "training") && <TradeTasksAndTraining key={user.uid} user={user} tab={portalView} onTab={setPortalView} />}
-      {portalView === "team" && permissions?.canManageTeam && <section className="team-field-tools" aria-label="Team management"><TradeTeamSettings user={user} onOpenOwnTraining={() => setPortalView("training")} onOpenSchedule={() => openCrm("schedule")} /></section>}
+      {portalView === "team" && (permissions?.canManageTeam
+        ? <section className="team-field-tools" aria-label="Team management"><TradeTeamSettings user={user} onOpenOwnTraining={() => setPortalView("training")} onOpenSchedule={() => openCrm("schedule")} /></section>
+        : unavailableTool)}
       {status && <p className="crm-status" role="status">{status}</p>}
       </div><footer className="tlink-team-footer"><span>Signed in as {data.access.displayName}</span></footer>
     </>}{!teamReady && <SiteFooter>Team access is controlled by the installer business. Australian Energy Assessments protected customer identity and contact details remain unavailable.</SiteFooter>}</main></TradeTeamCallProvider></TradeMessageAlerts>;

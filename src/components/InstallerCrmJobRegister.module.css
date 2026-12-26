@@ -1,3 +1,25 @@
+.jobNotice:global(.crm-status) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 6px 10px;
+  max-height: 45dvh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  font-size: 1rem;
+  line-height: 1.45;
+  padding: 10px 14px max(10px, env(safe-area-inset-bottom));
+}
+.jobNotice > p { margin: 0; }
+.jobNotice > button { min-height: 44px; }
+.jobNotice > :global(.crm-status) {
+  position: static;
+  grid-column: 1 / -1;
+  font-size: inherit;
+  padding: 8px 0 0;
+}
+.jobNotice a { text-decoration: underline; }
+
 .toolbar {
   align-items: end;
   display: grid;

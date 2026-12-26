@@ -54,12 +54,26 @@ type SavedProfile = {
 function authMessage(error: unknown) {
   const code = typeof error === "object" && error && "code" in error ? String(error.code) : "";
   if (code.includes("email-already-in-use")) return "That email already has an account. Choose Sign in instead.";
-  if (code.includes("invalid-credential") || code.includes("wrong-password")) return "The email or password was not recognised.";
+  if (code.includes("invalid-email")) return "Check the email spelling and include the full address, for example name@gmail.com.";
+  if (code.includes("invalid-credential") || code.includes("wrong-password")) return "The email or password was not recognised. Check both, use Reset password or try Continue with Google if you used Google to sign up.";
+  if (code.includes("network-request-failed")) return "Check your internet connection, then try again.";
+  if (code.includes("user-disabled")) return "This account is disabled. Contact TLink support about restoring access.";
   if (code.includes("weak-password")) return "Choose a stronger password with at least eight characters.";
   if (code.includes("popup-closed")) return "Google sign-in was closed before it finished.";
   if (code.includes("popup-blocked")) return "Your browser blocked the Google sign-in window. Allow pop-ups and try again.";
   if (code.includes("too-many-requests")) return "Too many attempts were made. Wait a moment and try again.";
   return "The account action could not be completed. Please try again.";
+}
+
+function websiteIssue(raw: string) {
+  if (!raw.trim()) return "";
+  const message = "Enter the full website starting with https://, without login details, or leave it blank.";
+  try {
+    const url = new URL(raw.trim());
+    return url.protocol === "https:" && url.hostname && !url.username && !url.password && url.href.length <= 300 ? "" : message;
+  } catch {
+    return message;
+  }
 }
 
 export function DirectTradePartnerForm({ initialMode = "signin", onSaved, onCancel, onSignOut }: { initialMode?: AuthMode; onSaved: () => void; onCancel?: () => void; onSignOut: () => Promise<void> }) {
@@ -73,6 +87,7 @@ export function DirectTradePartnerForm({ initialMode = "signin", onSaved, onCanc
   const [authPassword, setAuthPassword] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [authStatus, setAuthStatus] = useState("");
+  const [authAttempted, setAuthAttempted] = useState(false);
   const [partnerType, setPartnerType] = useState<PartnerType>("installer");
   const [businessName, setBusinessName] = useState("");
   const [abn, setAbn] = useState("");
@@ -94,6 +109,7 @@ export function DirectTradePartnerForm({ initialMode = "signin", onSaved, onCanc
   const [profileSaved, setProfileSaved] = useState(false);
   const [profileError, setProfileError] = useState("");
   const [profileRetry, setProfileRetry] = useState(0);
+  const [profileAttempted, setProfileAttempted] = useState(false);
 
   useEffect(() => onAuthStateChanged(firebaseAuth, (nextUser) => {
     setUser(nextUser);
@@ -198,12 +214,23 @@ export function DirectTradePartnerForm({ initialMode = "signin", onSaved, onCanc
     }
   }
 
+  const authIssues = {
+    accountName: authMode === "create" && !authName.trim() ? "Enter your name." : "",
+    email: !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(authEmail.trim()) ? "Enter a full email address, for example name@gmail.com." : "",
+    password: authPassword.length < 8 ? "Use a password with at least eight characters." : "",
+  };
+
   async function useEmail(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const email = authEmail.trim().toLowerCase();
-    if (authMode === "create" && !authName.trim()) { setAuthStatus("Enter your name."); return; }
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { setAuthStatus("Enter a valid email address."); return; }
-    if (authPassword.length < 8) { setAuthStatus("Use a password with at least eight characters."); return; }
+    const invalid = Object.entries(authIssues).find(([, issue]) => issue);
+    if (invalid) {
+      setAuthAttempted(true);
+      setAuthStatus("");
+      event.currentTarget.querySelector<HTMLInputElement>(`[name="${invalid[0]}"]`)?.focus();
+      return;
+    }
+    setAuthAttempted(false);
 
     setAuthBusy(true);
     setAuthStatus(authMode === "create" ? "Creating your secure account..." : "Signing in...");
@@ -255,33 +282,62 @@ export function DirectTradePartnerForm({ initialMode = "signin", onSaved, onCanc
     setPostcode(selection.postcode);
   }
 
-  const abnIssue = abn.length >= 11 && !isValidAbn(abn)
-    ? abn.length > 11 ? "An ABN has 11 digits. Remove the extra digits." : "Check the ABN against your registration."
-    : "";
+  const abnIssue = isValidAbn(abn) ? "" : abn.length > 11
+    ? "An ABN has 11 digits. Remove the extra digits."
+    : abn.length === 11 ? "These digits do not form a valid ABN. Check the number against your registration."
+      : "Enter all 11 digits of the ABN. An ACN has only nine digits.";
+  const profileIssues = {
+    businessName: !businessName.trim() ? "Enter the business name registered to this ABN." : "",
+    abn: abnIssue,
+    addressLine1: !addressLine1.trim() ? "Enter the street number and name for your business." : "",
+    suburb: !suburb.trim() ? "Enter the suburb or locality of the business address." : "",
+    addressState: !addressState ? "Choose the state or territory of the business address." : "",
+    postcode: !/^\d{4}$/.test(postcode.trim()) ? "Enter all four digits of the business postcode." : "",
+    serviceStates: !serviceStates.length ? "Select at least one state or territory where you work." : "",
+    capabilities: !selectedCategories.length ? "Select at least one type of work or product you offer." : "",
+    businessWebsite: websiteIssue(businessWebsite),
+    contactName: !name.trim() ? "Enter the name of the person managing this account." : "",
+    phone: phone.replace(/\D/g, "").length < 8 ? "Enter a business contact number with at least eight digits." : "",
+    consent: !consent ? "Read the account and contact agreement, then tick the box if you agree." : "",
+  };
+
+  type InputName = keyof typeof profileIssues | keyof typeof authIssues;
+  function issueFor(field: InputName) {
+    if (field === "email" || field === "password" || field === "accountName") return authAttempted && authIssues[field];
+    return (profileAttempted || (field === "abn" && abn.length >= 11)) && profileIssues[field];
+  }
+  function control(field: InputName) {
+    return { name: field, "aria-invalid": Boolean(issueFor(field)), "aria-describedby": issueFor(field) ? `trade-${field}-error` : undefined };
+  }
+  function hint(field: InputName) {
+    const issue = issueFor(field);
+    return issue ? <small className={styles.issue} id={`trade-${field}-error`}>{issue}</small> : null;
+  }
 
   async function submitProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setStatusType("err");
-    if (!businessName.trim()) { setStatus("Enter the business name."); return; }
-    if (!isValidAbn(abn)) { setStatus(abnIssue || "Enter your 11-digit ABN."); event.currentTarget.querySelector<HTMLInputElement>("#trade-abn")?.focus(); return; }
-    if (!addressLine1.trim()) { setStatus("Enter the business street address."); return; }
-    if (!suburb.trim()) { setStatus("Enter the business suburb or locality."); return; }
-    if (!addressState) { setStatus("Choose the business state or territory."); return; }
-    if (!/^\d{4}$/.test(postcode.trim())) { setStatus("Enter a four digit business postcode."); return; }
-    if (!serviceStates.length) { setStatus("Choose at least one state or territory served."); return; }
-    if (!selectedCategories.length) { setStatus("Choose at least one capability or product category."); return; }
-    if (!name.trim()) { setStatus("Enter the contact name."); return; }
-    if (phone.replace(/\D/g, "").length < 8) { setStatus("Enter the business contact number."); return; }
-    if (!consent) { setStatus("Confirm that we may create and maintain the business profile."); return; }
+    const invalid = Object.entries(profileIssues).find(([, issue]) => issue);
+    if (invalid) {
+      setProfileAttempted(true);
+      setStatus("");
+      const field = event.currentTarget.querySelector<HTMLElement>(invalid[0] === "abn" ? "#trade-abn" : `[name="${invalid[0]}"]`);
+      if (invalid[0] === "businessWebsite") field?.closest("details")?.setAttribute("open", "");
+      field?.focus();
+      return;
+    }
+    setProfileAttempted(false);
     if (!user) { setStatus("Sign in before saving the business profile."); return; }
 
     setSending(true);
     setStatusType("");
     setStatus("Saving your TLink account...");
+    const unconfirmed = "We could not confirm your business profile was saved. Check your internet connection and application status before trying again.";
     try {
       const token = await user.getIdToken();
       const response = await fetch("/api/trade-profile", {
         method: "POST",
+        signal: AbortSignal.timeout(25000),
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           partnerType,
@@ -300,8 +356,12 @@ export function DirectTradePartnerForm({ initialMode = "signin", onSaved, onCanc
           consent: true,
         }),
       });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok || !result.ok) throw new Error(result.error || "Your business profile could not be saved.");
+      const result = await response.json();
+      if (!response.ok || result?.ok !== true || typeof result.profile?.accessApproved !== "boolean" || typeof result.profile?.emailVerified !== "boolean") {
+        setStatusType("err");
+        setStatus(typeof result?.error === "string" && result.error.trim() ? result.error : unconfirmed);
+        return;
+      }
       setProfileSaved(true);
       setStatusType("ok");
       setStatus(
@@ -312,9 +372,9 @@ export function DirectTradePartnerForm({ initialMode = "signin", onSaved, onCanc
             : "Your business profile has been submitted for review. Protected trade access remains locked until the ABN and required business evidence are approved.",
       );
       onSaved();
-    } catch (error) {
+    } catch {
       setStatusType("err");
-      setStatus(error instanceof Error ? error.message : "Your business profile could not be saved. Please try again.");
+      setStatus(unconfirmed);
     } finally {
       setSending(false);
     }
@@ -330,11 +390,12 @@ export function DirectTradePartnerForm({ initialMode = "signin", onSaved, onCanc
       <div className="trade-auth-panel">
         <button className="trade-google-button" type="button" onClick={useGoogle} disabled={authBusy}><img aria-hidden="true" alt="" src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" />Continue with Google</button>
         <div className="trade-auth-divider"><span>or use email</span></div>
-        <div className="trade-auth-tabs" role="group" aria-label="Email account action"><button type="button" aria-pressed={authMode === "create"} className={authMode === "create" ? "selected" : ""} onClick={() => { setAuthMode("create"); setAuthStatus(""); }}>Create account</button><button type="button" aria-pressed={authMode === "signin"} className={authMode === "signin" ? "selected" : ""} onClick={() => { setAuthMode("signin"); setAuthStatus(""); }}>Sign in</button></div>
+        <div className="trade-auth-tabs" role="group" aria-label="Email account action"><button type="button" aria-pressed={authMode === "create"} className={authMode === "create" ? "selected" : ""} onClick={() => { setAuthMode("create"); setAuthStatus(""); setAuthAttempted(false); }}>Create account</button><button type="button" aria-pressed={authMode === "signin"} className={authMode === "signin" ? "selected" : ""} onClick={() => { setAuthMode("signin"); setAuthStatus(""); setAuthAttempted(false); }}>Sign in</button></div>
         <form className="trade-email-form" onSubmit={useEmail} noValidate>
-          {authMode === "create" && <Field label="Your name"><input type="text" value={authName} onChange={(event) => setAuthName(event.target.value)} autoComplete="name" /></Field>}
-          <Field label="Business email"><input type="email" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} autoComplete="email" /></Field>
-          <Field label="Password" hint="Use at least eight characters."><input type="password" minLength={8} value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} autoComplete={authMode === "create" ? "new-password" : "current-password"} /></Field>
+          {authMode === "create" && <Field label="Your name"><input type="text" {...control("accountName")} value={authName} onChange={(event) => setAuthName(event.target.value)} autoComplete="name" />{hint("accountName")}</Field>}
+          <Field label="Business email" hint="Use an address you can open. Gmail is accepted."><input type="email" {...control("email")} value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} autoComplete="email" />{hint("email")}</Field>
+          <Field label="Password" hint="Use at least eight characters."><input type="password" minLength={8} {...control("password")} value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} autoComplete={authMode === "create" ? "new-password" : "current-password"} />{hint("password")}</Field>
+          {authAttempted && Object.values(authIssues).some(Boolean) && <p className={styles.issue} role="alert">Check the highlighted account details before continuing.</p>}
           <button className="btn trade-account-submit" disabled={authBusy}>{authBusy ? "Please wait..." : authMode === "create" ? "Create free account" : "Sign in"}</button>
           {authMode === "signin" && <button className="trade-reset-link" type="button" onClick={resetPassword} disabled={authBusy}>Reset password</button>}
         </form>
@@ -345,13 +406,26 @@ export function DirectTradePartnerForm({ initialMode = "signin", onSaved, onCanc
       {!user.emailVerified && <section className="dashboard-state-card" aria-label="Confirm account email"><h2>Confirm your email</h2><p>Check your inbox and junk/spam folder for the verification link sent to {user.email}. You must verify your email before opening your workspace. You can complete your business details now. Email confirmation and business approval are separate steps.</p><button type="button" className="btn" disabled={authBusy} onClick={() => void resendVerification()}>{authBusy ? "Sending..." : "Resend verification email"}</button></section>}
       {authStatus && <p className="trade-auth-status" role="status">{authStatus}</p>}
       <form className="direct-trade-brief" onSubmit={submitProfile} noValidate>
-        <section className="direct-trade-form-section" aria-labelledby="partner-business-title"><div className="direct-trade-form-heading"><span>Business details</span><h2 id="partner-business-title">Where you work and what you do</h2><p>A business address is required for account integrity and verification. Approved local business names, suburbs, postcodes and capabilities appear automatically in the local council trade directory. Your street address and private contact details are not included.</p></div><div className="direct-trade-field-grid trade-account-fields"><Field label="Business name"><input required type="text" value={businessName} onChange={(event) => setBusinessName(event.target.value)} autoComplete="organization" /></Field><Field label="ABN">
-          <input id="trade-abn" required type="text" inputMode="numeric" pattern="[0-9]{11}" value={abn}
+        <section className="direct-trade-form-section" aria-labelledby="partner-business-title"><div className="direct-trade-form-heading"><span>Business details</span><h2 id="partner-business-title">Where you work and what you do</h2><p>A business address is required for account integrity and verification. Approved local business names, suburbs, postcodes and capabilities appear automatically in the local council trade directory. Your street address and private contact details are not included.</p></div><div className="direct-trade-field-grid trade-account-fields"><Field label="Business name"><input required type="text" {...control("businessName")} value={businessName} onChange={(event) => setBusinessName(event.target.value)} autoComplete="organization" />{hint("businessName")}</Field>
+          <Field label="ABN">
+          <input id="trade-abn" {...control("abn")} required type="text" inputMode="numeric" pattern="[0-9]{11}" value={abn}
             onChange={(event) => setAbn(normalizeAbn(event.target.value))} placeholder="11-digit ABN"
-            aria-invalid={Boolean(abnIssue)} aria-describedby={abnIssue ? "trade-abn-error" : undefined} />
-          {abnIssue && <small id="trade-abn-error" role="status">{abnIssue}</small>}
-        </Field><AustralianAddressLookup className="f" label="Business street address" required value={addressLine1} onChange={setAddressLine1} onSelect={selectBusinessAddress} /><Field label="Suburb or locality"><input required type="text" value={suburb} onChange={(event) => setSuburb(event.target.value)} autoComplete="address-level2" /></Field><Field label="State or territory"><select required value={addressState} onChange={(event) => setAddressState(event.target.value)} autoComplete="address-level1"><option value="">Choose one</option>{states.map((value) => <option value={value} key={value}>{value}</option>)}</select></Field><Field label="Postcode"><input required type="text" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} value={postcode} onChange={(event) => setPostcode(event.target.value.replace(/\D/g, "").slice(0, 4))} autoComplete="postal-code" /></Field></div><fieldset className="partner-check-group"><legend>States and territories served</legend><div className="partner-chip-grid">{states.map((value) => <label className={serviceStates.includes(value) ? "selected" : ""} key={value}><input type="checkbox" checked={serviceStates.includes(value)} onChange={() => toggle(value, serviceStates, setServiceStates)} />{value}</label>)}</div></fieldset><fieldset className="partner-check-group"><legend>{partnerType === "installer" ? "Installation capabilities" : "Product categories"}</legend><div className="partner-category-grid">{categories.map(([value, label]) => <label className={selectedCategories.includes(value) ? "selected" : ""} key={value}><input type="checkbox" checked={selectedCategories.includes(value)} onChange={() => toggle(value, selectedCategories, setSelectedCategories)} />{label}</label>)}</div></fieldset><details><summary>Optional business details</summary><p>You can add your website and summary later by updating this business profile.</p><Field label="Business website" optional="optional"><input type="url" value={businessWebsite} onChange={(event) => setBusinessWebsite(event.target.value)} inputMode="url" placeholder="https://example.com.au" /></Field><Field label={partnerType === "installer" ? "Capabilities and credential summary" : "Products, warranties and support summary"} optional="optional" hint="Maximum 800 characters. Do not upload or paste licence documents, identity records, customer lists, wholesale price files or confidential contracts."><textarea maxLength={800} rows={5} value={partnerNotes} onChange={(event) => setPartnerNotes(event.target.value)} /></Field></details></section>
-        <section className="direct-trade-form-section" aria-labelledby="partner-contact-title"><div className="direct-trade-form-heading"><span>Account contact</span><h2 id="partner-contact-title">Who manages this account?</h2><p>This person receives account, profile, verification and suitable-opportunity communication.</p></div><div className="direct-trade-field-grid"><Field label="Contact name"><input required type="text" value={name} onChange={(event) => setName(event.target.value)} autoComplete="name" /></Field><Field label="Account email"><input required type="email" value={user.email || ""} readOnly aria-readonly="true" /></Field><Field label="Business contact number"><input required type="tel" value={phone} onChange={(event) => setPhone(event.target.value)} autoComplete="tel" /></Field></div><label className="direct-trade-consent"><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} /><span>I agree that Australian Energy Assessments, as the operator of TLink, may maintain this business profile, display the approved business details described above to local councils and contact me about account activity, verification and suitable opportunities. Account creation does not replace licensing, accreditation, insurance or scheme requirements.</span></label><button className="btn direct-trade-submit" disabled={sending}>{sending ? "Saving..." : profileSaved ? "Update business profile" : "Submit business profile for review"}</button>{status && <p className={`direct-trade-form-status ${statusType}`} role="status">{status}</p>}</section>
+            />
+          {hint("abn")}
+        </Field>
+          <div><AustralianAddressLookup className="f" name="addressLine1" invalid={Boolean(issueFor("addressLine1"))} describedBy={control("addressLine1")["aria-describedby"]} label="Business street address" required value={addressLine1} onChange={setAddressLine1} onSelect={selectBusinessAddress} />{hint("addressLine1")}</div>
+          <Field label="Suburb or locality"><input required type="text" {...control("suburb")} value={suburb} onChange={(event) => setSuburb(event.target.value)} autoComplete="address-level2" />{hint("suburb")}</Field>
+          <Field label="State or territory"><select required {...control("addressState")} value={addressState} onChange={(event) => setAddressState(event.target.value)} autoComplete="address-level1"><option value="">Choose one</option>{states.map((value) => <option value={value} key={value}>{value}</option>)}</select>{hint("addressState")}</Field>
+          <Field label="Postcode"><input required type="text" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} {...control("postcode")} value={postcode} onChange={(event) => setPostcode(event.target.value.replace(/\D/g, "").slice(0, 4))} autoComplete="postal-code" />{hint("postcode")}</Field></div>
+          <fieldset className="partner-check-group"><legend>States and territories served</legend>{hint("serviceStates")}<div className="partner-chip-grid">{states.map((value) => <label className={serviceStates.includes(value) ? "selected" : ""} key={value}><input type="checkbox" {...control("serviceStates")} checked={serviceStates.includes(value)} onChange={() => toggle(value, serviceStates, setServiceStates)} />{value}</label>)}</div></fieldset>
+          <fieldset className="partner-check-group"><legend>{partnerType === "installer" ? "Installation capabilities" : "Product categories"}</legend>{hint("capabilities")}<div className="partner-category-grid">{categories.map(([value, label]) => <label className={selectedCategories.includes(value) ? "selected" : ""} key={value}><input type="checkbox" {...control("capabilities")} checked={selectedCategories.includes(value)} onChange={() => toggle(value, selectedCategories, setSelectedCategories)} />{label}</label>)}</div></fieldset>
+          <details><summary>Optional business details</summary><p>You can add your website and summary later by updating this business profile.</p><Field label="Business website" optional="optional" hint="Use the full address starting with https://"><input type="url" maxLength={300} {...control("businessWebsite")} value={businessWebsite} onChange={(event) => setBusinessWebsite(event.target.value)} inputMode="url" placeholder="https://example.com.au" />{hint("businessWebsite")}</Field>
+          <Field label={partnerType === "installer" ? "Capabilities and credential summary" : "Products, warranties and support summary"} optional="optional" hint="Maximum 800 characters. Do not upload or paste licence documents, identity records, customer lists, wholesale price files or confidential contracts."><textarea maxLength={800} rows={5} value={partnerNotes} onChange={(event) => setPartnerNotes(event.target.value)} /></Field></details></section>
+        <section className="direct-trade-form-section" aria-labelledby="partner-contact-title"><div className="direct-trade-form-heading"><span>Account contact</span><h2 id="partner-contact-title">Who manages this account?</h2><p>This person receives account, profile, verification and suitable-opportunity communication.</p></div><div className="direct-trade-field-grid"><Field label="Contact name"><input required type="text" {...control("contactName")} value={name} onChange={(event) => setName(event.target.value)} autoComplete="name" />{hint("contactName")}</Field>
+          <Field label="Account email"><input required type="email" value={user.email || ""} readOnly aria-readonly="true" /></Field>
+          <Field label="Business contact number"><input required type="tel" {...control("phone")} value={phone} onChange={(event) => setPhone(event.target.value)} autoComplete="tel" />{hint("phone")}</Field></div><label className="direct-trade-consent"><input type="checkbox" {...control("consent")} checked={consent} onChange={(event) => setConsent(event.target.checked)} /><span>I agree that Australian Energy Assessments, as the operator of TLink, may maintain this business profile, display the approved business details described above to local councils and contact me about account activity, verification and suitable opportunities. Account creation does not replace licensing, accreditation, insurance or scheme requirements.</span></label>{hint("consent")}
+          {profileAttempted && Object.values(profileIssues).some(Boolean) && <p className="direct-trade-form-status err" role="alert">Check the highlighted fields above. Your business details have not been submitted yet.</p>}
+          <button className="btn direct-trade-submit" disabled={sending}>{sending ? "Saving..." : profileSaved ? "Update business profile" : "Submit business profile for review"}</button>{status && <p className={`direct-trade-form-status ${statusType}`} role={statusType === "err" ? "alert" : "status"}>{status}</p>}</section>
       </form>
     </>}
     <p className={styles.standards}>A valid ABN and the required business evidence must be supplied, reviewed and approved before trade tools become available. <a href="/direct-trade/standards">Marketplace and customer standards</a></p>

@@ -416,6 +416,9 @@ test('reschedule rechecks rental credentials for the new date before calling sch
  INSERT INTO trade_team_member_credentials VALUES('owner','worker','file','licensed_electrician','active','123','VIC','licence','2026-10-12');`);
  const response=await f.patch('reschedule',{startsAt:'2026-10-13T09:00',durationMinutes:60,memberId:'worker'});
  assert.equal(response.status,409);assert.equal(f.scheduleChanges.length,0);
+ const {error}=await response.json();
+ assert.match(error,/Visit not changed.*valid licence or qualification.*visit date.*documents in Team/);
+ assert.doesNotMatch(error,/not listed|training/i);
  assert.equal((await f.patch('reschedule',{startsAt:'2026-10-11T09:00',durationMinutes:60,memberId:'worker'})).status,200);
  assert.equal(f.scheduleChanges.length,1);
 });
@@ -445,7 +448,11 @@ test('rental appointment actions accept canonical and legacy service selections 
       f.database.prepare('UPDATE trade_work_orders SET service_category=?').run(serviceCategory);
       f.database.prepare('UPDATE trade_team_members SET capabilities=? WHERE id=?').run('["electrical"]', 'worker');
       assert.deepEqual((await (await f.get()).json()).assignees, []);
-      assert.equal((await f.patch('reschedule', { startsAt: '2026-10-11T09:00', durationMinutes: 60, memberId: 'worker' })).status, 409);
+      const denied = await f.patch('reschedule', { startsAt: '2026-10-11T09:00', durationMinutes: 60, memberId: 'worker' });
+      assert.equal(denied.status, 409);
+      const { error } = await denied.json();
+      assert.match(error, /Rental inspections are not listed.*Services performed on site in Team/);
+      assert.doesNotMatch(error, /licence|training/i);
       assert.equal(f.scheduleChanges.length, 1, 'removing rental services prevents delegation');
     }
   }

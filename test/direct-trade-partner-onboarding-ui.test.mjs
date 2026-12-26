@@ -26,7 +26,7 @@ const button = (tree, name) => nodes(tree, node => node.type === "button" && tex
 const field = (tree, label) => nodes(nodes(tree, node => node.type === "Field" && node.props.label === label)[0],
   node => node.type === "input" || node.type === "textarea")[0];
 
-function harness({ signedIn = true, verified = false, profile = savedProfile, verificationErrors = [], displayNameError = false,
+function harness({ signedIn = true, verified = false, profile = savedProfile, verificationErrors = [], displayNameError = false, saveResponse,
   saveResult = { ok: true, profile: { accessApproved: true, emailVerified: true } }, saveOk = true } = {}) {
   const state = [], effects = [], pending = [], requests = [], calls = [];
   const user = { uid: "synthetic-owner", email: "owner@example.test", displayName: "Synthetic Owner", emailVerified: verified,
@@ -60,6 +60,7 @@ function harness({ signedIn = true, verified = false, profile = savedProfile, ve
   };
   async function fetchProfile(url, init = {}) {
     requests.push({ url, ...init });
+    if (init.method && saveResponse) return saveResponse();
     return { ok: init.method ? saveOk : true, json: async () => init.method ? saveResult : { profile } };
   }
   const output = {};
@@ -199,9 +200,87 @@ test("unverified or pending saves give their actual next step, and rejected save
   assert.equal(h.savedCount, 0);
 });
 
+test("offline, timed out and unreadable profile saves keep entries and prompt a status check", async () => {
+  for (const saveResponse of [
+    () => { throw new TypeError("Failed to fetch"); },
+    () => { throw new DOMException("Request timed out", "TimeoutError"); },
+    () => new Response("<html>Unavailable</html>", { status: 503 }),
+    () => new Response("{", { headers: { "content-type": "application/json" } }),
+    () => Response.json({ ok: true, profile: {} }),
+  ]) {
+    const h = harness({ verified: true, saveResponse });
+    const form = nodes(await h.settle(), node => node.type === "form")[0];
+    await form.props.onSubmit({ preventDefault() {} });
+    const tree = h.render();
+    assert.match(text(tree), /could not confirm your business profile was saved.*application status before trying again/);
+    assert.doesNotMatch(text(tree), /Failed to fetch|submitted for review|workspace is ready/);
+    assert.equal(field(tree, "Business name").props.value, savedProfile.businessName);
+    assert.equal(h.savedCount, 0);
+    assert.equal(h.requests.filter(request => request.method).length, 1);
+    assert.ok(h.requests.at(-1).signal instanceof AbortSignal);
+  }
+});
+
 test("new-business entry points explain the separate team invitation route", async () => {
   const h = harness({ signedIn: false }); const tree = await h.settle();
   const link = nodes(tree, node => node.type === "a" && text(node) === "Open your team invitation")[0];
   assert.equal(link.props.href, "/direct-trade/team");
   assert.match(text(tree), /instead of creating a business/);
+});
+
+test("account setup highlights the first missing field and accepts a valid Gmail address", async () => {
+  const h = harness({ signedIn: false, profile: null });
+  let tree = await h.settle();
+  let focused;
+  const submit = () => nodes(tree, n => n.type === "form")[0].props.onSubmit({
+    preventDefault() {}, currentTarget: { querySelector: selector => ({ focus() { focused = selector; } }) },
+  });
+  await submit();
+  tree = h.render();
+  assert.equal(focused, '[name="accountName"]');
+  assert.equal(field(tree, "Business email").props["aria-invalid"], true);
+  assert.equal(field(tree, "Password").props["aria-describedby"], "trade-password-error");
+  assert.equal(h.calls.length, 0);
+  field(tree, "Your name").props.onChange({ target: { value: "Synthetic Owner" } });
+  field(tree, "Business email").props.onChange({ target: { value: "synthetic-trade@gmail.com" } });
+  field(tree, "Password").props.onChange({ target: { value: "Synthetic-password-123" } });
+  tree = h.render();
+  assert.equal(field(tree, "Business email").props["aria-invalid"], false);
+  await submit(); await h.settle();
+  assert.deepEqual(h.calls[0], ["create", "synthetic-trade@gmail.com"]);
+});
+
+test("missing details highlight every affected control and the first invalid field receives focus", async () => {
+  const h = harness({ verified: true, profile: null });
+  let tree = await h.settle();
+  let focused;
+  await nodes(tree, n => n.type === "form")[0].props.onSubmit({
+    preventDefault() {}, currentTarget: { querySelector: selector => ({ focus() { focused = selector; } }) },
+  });
+  tree = h.render();
+  assert.equal(focused, '[name="businessName"]');
+  assert.equal(field(tree, "ABN").props["aria-invalid"], true);
+  assert.ok(nodes(tree, n => n.type === "Address")[0].props.invalid);
+  assert.match(text(tree), /at least one state or territory/);
+  assert.match(text(tree), /at least one type of work/);
+  assert.match(text(tree), /at least eight digits/);
+  assert.match(text(tree), /tick the box/);
+  assert.equal(h.requests.filter(r => r.method).length, 0);
+});
+
+test("invalid optional website reopens the details and preserves the other business inputs", async () => {
+  const h = harness({ verified: true, profile: { ...savedProfile, businessWebsite: "http://example.test" } });
+  let tree = await h.settle();
+  let opened = false, focused = false;
+  await nodes(tree, n => n.type === "form")[0].props.onSubmit({
+    preventDefault() {}, currentTarget: { querySelector: selector => {
+      assert.equal(selector, '[name="businessWebsite"]');
+      return { closest: () => ({ setAttribute: () => { opened = true; } }), focus: () => { focused = true; } };
+    } },
+  });
+  tree = h.render();
+  assert.ok(opened && focused);
+  assert.match(text(tree), /without login details/);
+  assert.equal(field(tree, "Business contact number").props.value, savedProfile.phone);
+  assert.equal(h.requests.filter(r => r.method).length, 0);
 });

@@ -622,7 +622,10 @@ for (const capabilities of [[], ["hot-water"]]) {
     database.prepare("UPDATE trade_team_members SET capabilities=? WHERE id='member-a'").run(JSON.stringify(capabilities));
     const response = await crmRoute(d1, access({ canAssignJobs: true, scheduleScope: "own" })).POST(appointmentRequest("member-a"));
     assert.equal(response.status, 409);
-    assert.match((await response.json()).error, /not enabled for this service category/i);
+    const { error } = await response.json();
+    assert.match(error, /not enabled for this service category/i);
+    assert.match(error, /choose another worker.*Services performed on site in Team/i);
+    assert.doesNotMatch(error, /training|licence/i);
     assert.equal(database.prepare("SELECT COUNT(*) count FROM trade_crm_appointments").get().count, 0);
     assert.equal(database.prepare("SELECT revision FROM trade_work_orders WHERE id='job-1'").get().revision, 3);
   });
@@ -1245,6 +1248,8 @@ test('a missing national-activity pass allows booking and names the required mod
     assert.equal(result.code, 'ACTIVITY_TRAINING_REQUIRED');
     assert.ok(result.error.includes(course.title));
     assert.match(result.error, /Complete training before starting rebate work/);
+    assert.match(result.error, /^Change not saved\./);
+    assert.match(result.error, /Tasks & training, then My training/);
     assert.deepEqual(result.trainingModules, [{ id: course.id, title: course.title }]);
     assert.equal(d1.batchCalls, batches);
     assert.deepEqual(certificateBookingMutationState(database), before);

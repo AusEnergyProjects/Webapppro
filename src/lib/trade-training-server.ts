@@ -180,16 +180,20 @@ export async function getCertificateActivityEligibility(db: D1Database, input: C
   const reasons: CertificateEligibilityReason[] = [];
   if (!input.activityTemplateIds.length) return { eligible: true, reasons };
   const business = await getCreditexBusinessStatus(db, input.ownerUid);
-  if (!business.approved) reasons.push({ code: 'CREDITEX_ONBOARDING_REQUIRED', message: business.blockedReasons.join(' ') });
-  if (!input.actorMemberId || !input.assignedMemberId) reasons.push({ code: 'TRAINED_ASSIGNEE_REQUIRED', message: 'Choose an active team member who has passed the activity training.' });
+  if (!business.approved) reasons.push({ code: 'CREDITEX_ONBOARDING_REQUIRED', message: `Creditex has not cleared this business for rebate work. The business owner needs to check Creditex setup. ${business.blockedReasons.join(' ')}`.trim() });
+  if (!input.actorMemberId || !input.assignedMemberId) reasons.push({ code: 'TRAINED_ASSIGNEE_REQUIRED', message: !input.actorMemberId
+    ? 'Your team membership could not be confirmed. Sign in to the correct business and try again.'
+    : 'This rebate job needs a worker. Choose an active team member who has passed the required training.' });
   if (reasons.length) return { eligible: false, reasons };
   const actor = await db.prepare("SELECT id FROM trade_team_members WHERE owner_uid=? AND id=? AND status='active'").bind(input.ownerUid, input.actorMemberId).first();
   if (!actor) return { eligible: false, reasons: [{ code: 'ACTIVE_BOOKING_MEMBER_REQUIRED', message: 'You must be an active member of this business.' }] };
   const assignedScope = await getMemberTrainingScope(db, input.ownerUid, input.assignedMemberId);
   const owner = await db.prepare("SELECT id FROM trade_team_members WHERE owner_uid=? AND member_uid=? AND status='active' LIMIT 1").bind(input.ownerUid, input.ownerUid).first<{ id: string }>();
-  if (!owner || !assignedScope) return { eligible: false, reasons: [{ code: 'ACTIVE_TEAM_REQUIRED', message: 'Choose an active technician in a business with an active owner.' }] };
+  if (!owner || !assignedScope) return { eligible: false, reasons: [{ code: 'ACTIVE_TEAM_REQUIRED', message: !owner
+    ? 'This business has no active owner. Ask the business owner to restore their Team access.'
+    : 'This worker is missing or inactive in this business. Choose an active worker or ask a manager to check Team.' }] };
   const serviceState = input.serviceState?.trim().toUpperCase();
-  if (!assignedScope.serviceStates.length || (serviceState !== undefined && !assignedScope.serviceStates.includes(serviceState))) return { eligible: false, reasons: [{ code: 'MEMBER_SERVICE_REGION_REQUIRED', message: 'Choose a technician who works in the job location. Their assigned regions must be included in the business service regions.' }] };
+  if (!assignedScope.serviceStates.length || (serviceState !== undefined && !assignedScope.serviceStates.includes(serviceState))) return { eligible: false, reasons: [{ code: 'MEMBER_SERVICE_REGION_REQUIRED', message: 'This job is outside the worker’s service regions. Choose a technician who works in the job location or check Service regions in Team and the locations in Business settings.' }] };
   const retired = await listRetiredTrainingModuleIds(db);
   for (const activityTemplateId of [...new Set(input.activityTemplateIds)]) {
     const activity = GOVERNMENT_ACTIVITY_TEMPLATES.find(candidate => candidate.templateId === activityTemplateId);
@@ -201,15 +205,22 @@ export async function getCertificateActivityEligibility(db: D1Database, input: C
     const course = seedCourse && !retired.has(seedCourse.id) ? await loadTrainingModule(db, seedCourse.id) : undefined;
     if (!seedCourse) { reasons.push({ code: 'TRAINING_MODULE_UNAVAILABLE', message: 'This activity has no activity-specific training course and is unavailable for certificate jobs.', activityTemplateId }); continue; }
     if (!activity || !program || !assignedScope.businessCapabilities.includes(activity.serviceCategory) || !assignedScope.capabilities.includes(activity.serviceCategory)) {
-      reasons.push({ code: 'MEMBER_CAPABILITY_REQUIRED', message: 'Enable this service for both the business and the assigned technician before starting rebate work.', activityTemplateId }); continue;
+      const message = !activity || !program
+        ? 'TLink could not match this rebate activity to a program. Check the activity on the job or contact Creditex.'
+        : !assignedScope.businessCapabilities.includes(activity.serviceCategory)
+          ? 'This service is missing from the business profile. Ask the owner to check services in Business settings.'
+          : 'This worker does not have this service listed. Choose another worker or ask a manager to check Services performed on site in Team.';
+      reasons.push({ code: 'MEMBER_CAPABILITY_REQUIRED', message, activityTemplateId }); continue;
     }
     if (program.jurisdiction !== 'AU' && (!assignedScope.serviceStates.includes(program.jurisdiction) || (serviceState !== undefined && program.jurisdiction !== serviceState))) {
-      reasons.push({ code: 'MEMBER_SERVICE_REGION_REQUIRED', message: `Choose a technician who works in ${program.jurisdiction} for this activity.`, activityTemplateId }); continue;
+      reasons.push({ code: 'MEMBER_SERVICE_REGION_REQUIRED', message: serviceState !== undefined && program.jurisdiction !== serviceState
+        ? `This rebate activity is for ${program.jurisdiction}. Check the job address and select an activity for that state.`
+        : `Choose a worker who covers ${program.jurisdiction} or check Service regions in Team.`, activityTemplateId }); continue;
     }
     if (course) {
       const { review } = await moduleReview(db, course);
       const assessment = assessmentAvailability(course, review);
-      if (!assessment.assessmentAvailable) { reasons.push({ code: 'TRAINING_CONTENT_UNAVAILABLE', message: assessment.assessmentUnavailableReason, activityTemplateId }); continue; }
+      if (!assessment.assessmentAvailable) { reasons.push({ code: 'TRAINING_CONTENT_UNAVAILABLE', message: `${course.title}. ${assessment.assessmentUnavailableReason} Contact Creditex about this course.`, activityTemplateId }); continue; }
     }
     const predicate = await certificateActivityEligibilityPredicate({ ...input, activityTemplateIds: [activityTemplateId] });
     if (!await db.prepare(`SELECT 1 AS eligible WHERE ${predicate.sql}`).bind(...predicate.bindings).first()) {
@@ -228,7 +239,7 @@ export async function getCertificateActivityEligibility(db: D1Database, input: C
         const requiredAvailability = assessmentAvailability(requirement.course, requiredReview);
         if (!requiredAvailability.assessmentAvailable) {
           unavailableContent = true;
-          reasons.push({ code: 'TRAINING_CONTENT_UNAVAILABLE', message: `${requirement.course.title}: ${requiredAvailability.assessmentUnavailableReason}`, activityTemplateId });
+          reasons.push({ code: 'TRAINING_CONTENT_UNAVAILABLE', message: `${requirement.course.title}. ${requiredAvailability.assessmentUnavailableReason} Contact Creditex about this course.`, activityTemplateId });
           continue;
         }
         const passes = await db.prepare('SELECT member_id FROM trade_training_current_completions WHERE owner_uid=? AND module_id=? AND version=? AND content_hash=? AND external_required=0').bind(input.ownerUid, requirement.course.id, requirement.course.version, getTrainingModuleHash(requirement.course)).all<{ member_id: string }>();
@@ -239,7 +250,7 @@ export async function getCertificateActivityEligibility(db: D1Database, input: C
         reasons.push({ code: 'ACTIVITY_TRAINING_REQUIRED', message: `Complete training before starting rebate work. ${requirement.course.title} is required for ${people.join(', ')}.`, activityTemplateId, moduleId: requirement.course.id, moduleTitle: requirement.course.title, trainingHref: `/direct-trade/dashboard?workspace=training&module=${encodeURIComponent(requirement.course.id)}` });
       }
       if (!missingPass && !unavailableContent) reasons.push(seedCourse.id === 'veu-48'
-        ? { code: 'EXTERNAL_INSTALLER_REQUIRED', message: 'The assigned technician needs current scheme credentials before starting rebate work.', activityTemplateId }
+        ? { code: 'EXTERNAL_INSTALLER_REQUIRED', message: 'The worker needs current installer credentials for this rebate scheme. Check their registration with Creditex or select a worker who already qualifies.', activityTemplateId }
         : { code: 'CERTIFICATE_ELIGIBILITY_CHANGED', message: 'The current business, technician or activity requirements changed. Refresh the job before starting rebate work.', activityTemplateId });
     }
   }
@@ -248,7 +259,11 @@ export async function getCertificateActivityEligibility(db: D1Database, input: C
 export async function assertCertificateActivityEligibility(db: D1Database, input: CertificateEligibilityInput) {
   const result = await getCertificateActivityEligibility(db, input);
   if (!result.eligible) {
-    const error = new CreditexComplianceError(result.reasons[0].code, result.reasons.map(reason => reason.message).join(' '));
+    const messages = [...new Set(result.reasons.map(reason => reason.message))];
+    if (result.reasons.some(reason => reason.code === 'ACTIVITY_TRAINING_REQUIRED')) {
+      messages.push('Each person listed needs a current pass. They must sign in to their own account, open Tasks & training, then My training, and pass the modules listed for them. Reopen the job afterwards.');
+    }
+    const error = new CreditexComplianceError(result.reasons[0].code, messages.join(' '));
     error.trainingModules = [...new Map(result.reasons.filter(reason => reason.moduleId && reason.moduleTitle).map(reason => [reason.moduleId!, { id: reason.moduleId!, title: reason.moduleTitle! }])).values()];
     throw error;
   }

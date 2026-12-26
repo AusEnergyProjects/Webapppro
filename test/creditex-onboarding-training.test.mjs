@@ -781,6 +781,8 @@ test('rebate work training errors name the missing module without disguising reg
   await assert.rejects(training.assertCertificateActivityEligibility(f.db, booking), error => error.code === 'ACTIVITY_TRAINING_REQUIRED'
     && error.message.includes('Complete training before starting rebate work.')
     && error.message.includes('is required for Business owner, Installer.')
+    && error.message.includes('their own account')
+    && error.message.includes('Tasks & training, then My training')
     && error.trainingModules.some(module => module.id === 'veu-6' && module.title.includes('space heating')));
   const soleTrader = await training.getCertificateActivityEligibility(f.db, { ...booking, assignedMemberId: 'owner-member' });
   assert.equal(soleTrader.reasons.filter(reason => reason.moduleId === 'veu-6').length, 1);
@@ -789,7 +791,8 @@ test('rebate work training errors name the missing module without disguising reg
   await assert.rejects(training.assertCertificateActivityEligibility(f.db, booking), error => error.code === 'ACTIVITY_TRAINING_REQUIRED'
     && error.message.includes('is required for Installer.') && !error.message.includes('Business owner'));
   f.sql.exec(`UPDATE trade_team_members SET service_states='["NSW"]' WHERE id='installer-member'`);
-  await assert.rejects(training.assertCertificateActivityEligibility(f.db, booking), error => error.code === 'MEMBER_SERVICE_REGION_REQUIRED' && error.trainingModules.length === 0);
+  await assert.rejects(training.assertCertificateActivityEligibility(f.db, booking), error => error.code === 'MEMBER_SERVICE_REGION_REQUIRED' && error.trainingModules.length === 0
+    && error.message.includes('Service regions in Team') && !error.message.includes('My training'));
 });
 
 const questionnaires = load('src/lib/training-questionnaire-store.ts');

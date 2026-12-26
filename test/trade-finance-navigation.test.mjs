@@ -43,6 +43,23 @@ function dashboardEffect(includes, context) {
 const text = node => node == null || typeof node === "boolean" ? "" : typeof node === "string" || typeof node === "number" ? String(node) : Array.isArray(node) ? node.map(text).join(" ") : text(node.props?.children);
 const nodes = (node, predicate) => !node || typeof node !== "object" ? [] : Array.isArray(node) ? node.flatMap(item => nodes(item, predicate)) : [...(predicate(node) ? [node] : []), ...nodes(node.props?.children, predicate)];
 
+test("the staff reports shortcut opens only for staff who can run reports", () => {
+  const declaration = find(crm, node => ts.isVariableDeclaration(node) && node.name.getText(crm) === "allowedViews");
+  const effect = find(crm, node => ts.isCallExpression(node) && node.expression.getText(crm) === "useEffect"
+    && node.arguments[0]?.getText(crm).includes("appliedNavigationTargetNonce.current = navigationTarget.nonce"));
+  for (const canRunReports of [true, false]) {
+    const allowedViews = evaluate(declaration.initializer.arguments[0], crm, { staffPermissions: { canRunReports } })();
+    const changes = [];
+    const run = evaluate(effect.arguments[0], crm, {
+      window: { requestAnimationFrame(callback) { callback(); } }, appliedNavigationTargetNonce: { current: 0 }, allowedViews,
+      navigationTarget: { kind: "crm-view", id: "reports", nonce: 1 }, setView: id => changes.push(id),
+      setCreating() {}, setFocusedJobId() {}, setJobReturnTarget() {},
+    });
+    run();
+    assert.deepEqual(changes, canRunReports ? ["reports"] : []);
+  }
+});
+
 test("Finance parses all sections and keeps legacy invoice URLs working", () => {
   assert.equal(helpers.dashboardWorkspaceFromSearch("?workspace=invoices"), "finance");
   assert.equal(helpers.dashboardFinanceViewFromSearch("?workspace=invoices&financeView=quotes"), "invoices");

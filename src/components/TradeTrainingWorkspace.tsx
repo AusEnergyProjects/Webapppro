@@ -20,6 +20,24 @@ export type CreditexOnboardingApplication = {
   witness: { name: string; position: string; email: string }; acceptedPrivacy: boolean; acceptedCompliance: boolean;
 };
 type Document = { id: string; kind: string; fileName: string; createdAt?: string };
+type DocumentKind = "insurance" | "contractor_licence" | "prior_proposal" | "partnership_agreement"
+  | `${"director" | "guarantor"}_${"id" | "selfie"}`;
+type FileChoice = { file: File; error?: string; checkUploads?: boolean };
+type EmailRole = "director" | "guarantor" | "witness";
+const documentTypes = ["application/pdf", "image/jpeg", "image/png"];
+const loadError = "We could not load your Creditex record. Check your connection and refresh the page.";
+const draftError = "We could not confirm your Creditex draft was saved. Keep this page open. Check your connection and your saved details in another tab before trying again.";
+const completionError = "We could not confirm that Creditex setup was completed. Check your connection and refresh the page to check your status before submitting again.";
+const uploadError = "We could not confirm the upload. Check your connection, then choose Check uploads to look for the file.";
+function hasBusinessStatus(business?: BusinessStatus): business is BusinessStatus {
+  return Boolean(business && typeof business.status === "string" && Number.isInteger(business.revision)
+    && typeof business.approved === "boolean" && Array.isArray(business.blockedReasons));
+}
+function documentError(file: File) {
+  if (!documentTypes.includes(file.type)) return "Choose a PDF, JPEG or PNG. For a HEIC photo, export a JPEG first.";
+  if (!file.size) return "This file is empty. Choose a copy that opens on your device.";
+  if (file.size > 12 * 1024 * 1024) return "Choose a smaller copy. Each file must be 12 MB or less.";
+}
 type OnboardingResult = ApiResult & {
   actor?: { isOwner: boolean; displayName: string; memberId: string };
   personalEmailDomains?: string[];
@@ -63,30 +81,36 @@ const moduleProgram = (module: Module) => {
   return id.startsWith("nsw-ess") ? "NSW ESS" : id.startsWith("nsw-pdrs") ? "NSW PDRS" : id.split("-")[0].toUpperCase();
 };
 
-async function request<T extends ApiResult>(fetch: typeof globalThis.fetch, user: User, url: string, init: RequestInit = {}): Promise<T> {
+async function request<T extends ApiResult>(fetch: typeof globalThis.fetch, user: User, url: string, init: RequestInit = {}, confirmationError?: string): Promise<T> {
   const controller = new AbortController();
+  const noResult = confirmationError || "The service did not return a result. Your answers are still here. Try again to check or save this same attempt.";
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => {
-    controller.abort(); reject(new Error("The connection took too long. Your answers are still here. Try again to check or save this same attempt."));
+    controller.abort(); reject(new Error(confirmationError || "The connection took too long. Your answers are still here. Try again to check or save this same attempt."));
   }, 25000); });
   try {
     return await Promise.race([timeout, (async () => {
       const token = await user.getIdToken();
       const response = await fetch(url, { ...init, signal: controller.signal, cache: "no-store", headers: { ...init.headers, Authorization: `Bearer ${token}` } });
-      if (!response.headers.get("content-type")?.includes("application/json")) throw new Error("The service did not return a result. Your answers are still here. Try again to check or save this same attempt.");
+      if (!response.headers.get("content-type")?.includes("application/json")) throw new Error(noResult);
       const result: T = await response.json();
-      if (!response.ok || result.ok === false) throw new Error(result.error || "The request could not be completed. Please try again.");
+      if (!response.ok || result?.ok !== true) throw new Error(typeof result?.error === "string" && result.error.trim() ? result.error : noResult);
       return result;
     })()]);
+  } catch (reason) {
+    if (reason instanceof TypeError || reason instanceof SyntaxError || reason instanceof DOMException ||
+      (reason instanceof Error && "code" in reason && reason.code === "auth/network-request-failed")) throw new Error(noResult);
+    throw reason;
   } finally { clearTimeout(timer); }
 }
 
-function TextField({ title, value, onChange, type = "text", required = false, maxLength = 300, error }: {
-  title: string; value: string; onChange: (value: string) => void; type?: string; required?: boolean; maxLength?: number; error?: string;
+function TextField({ title, value, onChange, type = "text", required = false, maxLength = 300, error, emailRole }: {
+  title: string; value: string; onChange: (value: string) => void; type?: string; required?: boolean; maxLength?: number; error?: string; emailRole?: EmailRole;
 }) {
   return <label className={styles.field}>{title}
-    <input type={type} value={value} required={required} maxLength={maxLength} aria-invalid={Boolean(error)} onChange={(event) => onChange(event.target.value)} />
-    {error && <small role="status">{error}</small>}
+    <input type={type} value={value} required={required} maxLength={maxLength} aria-invalid={Boolean(error)} onChange={(event) => onChange(event.target.value)}
+      name={emailRole} placeholder={emailRole ? "name@yourcompany.com.au" : undefined} />
+    {error && <small className={styles.fieldError} role="status">{error}</small>}
   </label>;
 }
 
@@ -102,13 +126,15 @@ export function TradeCreditexOnboarding({ user, initialExpanded = false, servesN
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [dirty, setDirty] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [uploadKind, setUploadKind] = useState("insurance");
+  const [choices, setChoices] = useState<Partial<Record<DocumentKind, FileChoice>>>({});
+  const [showMissing, setShowMissing] = useState(false);
+  const writing = useRef(false);
 
   useEffect(() => {
     let active = true;
-    void request<OnboardingResult>(fetch, user, "/api/creditex-onboarding").then((next) => {
+    void request<OnboardingResult>(fetch, user, "/api/creditex-onboarding", {}, loadError).then((next) => {
       if (!active) return;
+      if (typeof next.actor?.isOwner !== "boolean" || !hasBusinessStatus(next.business)) throw new Error(loadError);
       setData(next);
       setError("");
       if (next.application) setApplication({ ...emptyApplication(), ...next.application, acceptedCompliance: next.application.acceptedCompliance === true });
@@ -123,53 +149,82 @@ export function TradeCreditexOnboarding({ user, initialExpanded = false, servesN
     setApplication((current) => ({ ...current, [kind]: { ...current[kind], [key]: value } })); setDirty(true); setNotice(""); setError("");
   }
   async function persistApplication(expectedRevision: number) {
-    const saved = await request<OnboardingResult>(fetch, user, "/api/creditex-onboarding", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedRevision, application }) });
-    if (!saved.business) throw new Error("The saved setup revision could not be confirmed. Refresh before completing setup.");
+    const saved = await request<OnboardingResult>(fetch, user, "/api/creditex-onboarding", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedRevision, application }) }, draftError);
+    if (!hasBusinessStatus(saved.business)) throw new Error(draftError);
     setData((current) => current ? { ...current, business: saved.business, application } : current);
     setDirty(false);
     return saved.business;
   }
-  async function save() {
-    if (!data?.business || busy) return;
+  async function save(missingEmail?: EmailRole) {
+    if (!data?.business || busy || writing.current) return;
+    writing.current = true;
     setBusy("save"); setError(""); setNotice("");
     try {
       await persistApplication(data.business.revision);
-      setNotice("Creditex draft saved. You can return to it later.");
+      if (missingEmail) setNotice(`Draft saved. Add the ${missingEmail} business email before completing setup.`);
+      else setNotice(pendingFiles ? "Draft saved. Files still waiting for upload are only on this device." : "Creditex draft saved. You can return to it later.");
     } catch (reason) { setError(reason instanceof Error ? reason.message : "The application could not be saved."); }
-    finally { setBusy(""); }
+    finally { writing.current = false; setBusy(""); }
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (!data?.business || busy) return;
-    setBusy("submit"); setError(""); setNotice("");
+    event.preventDefault(); if (!data?.business || busy || writing.current) return;
+    setShowMissing(true);
+    setNotice("");
+    if (pendingFiles) { setError("Upload or clear the selected files before completing setup."); return; }
+    const roles: EmailRole[] = application.directorIsGuarantor ? ["director", "witness"] : ["director", "guarantor", "witness"];
+    const invalid = roles.find(role => application[role].email.trim() && emailError(role, application[role].email))
+      || roles.find(role => !application[role].email.trim());
+    if (invalid) {
+      // Preserve the first draft of prefilled business details without submitting an incomplete record.
+      if (!data.application && !application[invalid].email.trim()) {
+        await save(invalid);
+        return;
+      }
+      setError(`Check the ${invalid} business email. You can save progress while you arrange a company address.`);
+      event.currentTarget?.querySelector<HTMLInputElement>(`input[name="${invalid}"]`)?.focus();
+      return;
+    }
+    writing.current = true;
+    setBusy("submit"); setError("");
     try {
       const saved = dirty || !data.application ? await persistApplication(data.business.revision) : data.business;
-      const completed = await request<OnboardingResult>(fetch, user, "/api/creditex-onboarding", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "submit", expectedRevision: saved.revision }) });
-      if (!completed.business) throw new Error("Setup completion could not be confirmed. Refresh your status before trying again.");
+      const completed = await request<OnboardingResult>(fetch, user, "/api/creditex-onboarding", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "submit", expectedRevision: saved.revision }) }, completionError);
+      if (!hasBusinessStatus(completed.business)) throw new Error(completionError);
       setData((current) => current ? { ...current, business: completed.business } : current);
       setNotice(completed.business.approved ? "Your Creditex completion record is saved." : "Check the remaining Creditex requirements below.");
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Business setup could not be completed. Check the details and try again."); }
-    finally { setBusy(""); }
+    finally { writing.current = false; setBusy(""); }
   }
-  async function upload() {
-    const file = fileInputRef.current?.files?.[0]; if (!file) return;
-    setBusy("upload"); setError("");
+  function chooseFile(kind: DocumentKind, choice?: FileChoice) {
+    setChoices(current => ({ ...current, [kind]: choice }));
+    setNotice(""); setError("");
+  }
+  async function upload(kind: DocumentKind, attach: (id: string) => void) {
+    const choice = choices[kind];
+    if (!choice || busy || writing.current || documentError(choice.file) || !data?.actor?.isOwner) return;
+    writing.current = true;
+    setBusy(kind); setError(""); setNotice("");
     try {
-      const form = new FormData(); form.set("action", "upload"); form.set("kind", uploadKind); form.set("file", file);
-      const result = await request<ApiResult & { document: Document }>(fetch, user, "/api/creditex-onboarding", { method: "POST", body: form });
-      setData((current) => current ? { ...current, documents: [...(current.documents || []), result.document] } : current);
-      const id = result.document.id;
-      if (uploadKind === "insurance") change("insuranceDocumentId", id);
-      else if (uploadKind === "partnership_agreement") change("agreementDocumentId", id);
-      else if (uploadKind === "contractor_licence") change("contractorLicenceDocumentId", id);
-      else if (uploadKind === "prior_proposal") change("priorProposalDocumentId", id);
-      else if (uploadKind === "director_id") personChange("director", "idDocumentId", id);
-      else if (uploadKind === "director_selfie") personChange("director", "selfieDocumentId", id);
-      else if (uploadKind === "guarantor_id") personChange("guarantor", "idDocumentId", id);
-      else if (uploadKind === "guarantor_selfie") personChange("guarantor", "selfieDocumentId", id);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-      setNotice("Document uploaded privately. Save progress to attach it to your Creditex application.");
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "The document could not be uploaded."); }
-    finally { setBusy(""); }
+      if (choice.checkUploads) {
+        // The preceding POST may have succeeded. Refresh only the private list,
+        // preserving all local edits and the draft's original revision.
+        const latest = await request<OnboardingResult>(fetch, user, "/api/creditex-onboarding", {}, "Could not check uploads. Try checking again when connected.");
+        if (!latest.actor?.isOwner || !Array.isArray(latest.documents)) throw new Error("Could not check the uploaded files. Check your connection and try again.");
+        setData(current => current ? { ...current, documents: latest.documents } : current);
+        chooseFile(kind, { file: choice.file });
+        return;
+      }
+      const form = new FormData(); form.set("action", "upload"); form.set("kind", kind); form.set("file", choice.file);
+      const result = await request<ApiResult & { document: Document }>(fetch, user, "/api/creditex-onboarding", { method: "POST", body: form }, uploadError);
+      const item = result.document;
+      if (typeof item?.id !== "string" || !item.id || typeof item.fileName !== "string" || !item.fileName || item.kind !== kind) throw new Error(uploadError);
+      setData(current => current ? { ...current, documents: [item, ...(current.documents || []).filter(doc => doc.id !== item.id)] } : current);
+      chooseFile(kind);
+      attach(item.id);
+    } catch (reason) {
+      chooseFile(kind, { ...choice, checkUploads: true,
+        error: reason instanceof Error ? reason.message : "Could not confirm the upload. Please check your connection." });
+    } finally { writing.current = false; setBusy(""); }
   }
   async function download(document: Document) {
     setBusy(document.id); setError("");
@@ -187,18 +242,64 @@ export function TradeCreditexOnboarding({ user, initialExpanded = false, servesN
   const plansRebateWork = rebateIntent ?? Boolean(data?.application || setupComplete || initialExpanded);
   const showApplication = isOwner && plansRebateWork && expanded;
   const needsNswLicence = servesNsw || application.doesNswWork;
-  function emailError(value: string) {
-    const domain = value.trim().toLowerCase().split("@")[1];
-    if (domain && data?.personalEmailDomains?.includes(domain)) return `Use your company email address. Creditex does not accept ${domain}.`;
+  const pendingFiles = Object.entries(choices).some(([kind, choice]) => choice
+    && (kind !== "contractor_licence" || needsNswLicence)
+    && (!kind.startsWith("guarantor_") || !application.directorIsGuarantor));
+  function emailError(role: EmailRole, value: string) {
+    const email = value.trim();
+    if (!email && !showMissing) return;
+    const domain = email.toLowerCase().split("@")[1];
+    if (domain && data?.personalEmailDomains?.includes(domain)) {
+      return `Use a company email address for the ${role}. Creditex does not accept ${domain}. Ask for their work address or save a draft while they arrange one.`;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return `Enter the ${role}'s business email, for example name@yourcompany.com.au.`;
   }
-  const documentSelect = (title: string, kind: string, value: string, onChange: (value: string) => void) => <label className={styles.field}>{title}<select value={value} onChange={(event) => onChange(event.target.value)}><option value="">Choose an uploaded document</option>{(data?.documents || []).filter((item) => item.kind === kind).map((item) => <option key={item.id} value={item.id}>{item.fileName}</option>)}</select></label>;
+  function documentSelect(title: string, kind: DocumentKind, value: string, attach: (id: string) => void, savedId?: string) {
+    const documents = (data?.documents || []).filter(doc => doc.kind === kind);
+    const choice = choices[kind];
+    const invalid = choice && documentError(choice.file);
+    const active = busy === kind;
+    const purpose = kind.startsWith("director_") ? `Director ${title.toLowerCase()}`
+      : kind.startsWith("guarantor_") ? `Guarantor ${title.toLowerCase()}` : title;
+    return <div className={styles.documentField} role="group" aria-label={purpose} key={kind}>
+      <label className={styles.field}>{title}
+        <select value={value} onChange={event => { chooseFile(kind); attach(event.target.value); }}>
+          <option value="">{documents.length ? "Choose an uploaded file" : "No file attached"}</option>
+          {documents.map(item => <option key={item.id} value={item.id}>{item.fileName}{item.createdAt ? ` · ${date(item.createdAt)}` : ""}</option>)}
+        </select>
+      </label>
+      <small role="status">{value
+        ? value === savedId ? "Attached to the saved application." : "Uploaded privately. Save progress to attach this file."
+        : savedId ? "Save progress to remove this attachment." : kind === "prior_proposal" ? "Optional" : "Required to complete setup."}</small>
+      <small>PDF, JPEG or PNG, up to 12 MB each.</small>
+      <div className={styles.actions}>
+        <label className={`${styles.secondary} ${styles.filePicker}`}>{choice ? "Change file" : "Choose file"}
+          <input type="file" accept={documentTypes.join(",")} name={kind} aria-label={`Choose file for ${purpose}`}
+            onChange={event => {
+              const file = event.target.files?.[0];
+              if (file) chooseFile(kind, { file });
+              event.target.value = "";
+            }} />
+        </label>
+        {choice && <button type="button" className={styles.secondary} onClick={() => chooseFile(kind)}>Clear selection</button>}
+      </div>
+      {choice && <>
+        <small role="status">Selected on this device · {choice.file.name}</small>
+        {(invalid || choice.error) && <small className={styles.fieldError} role="alert">{invalid || choice.error}</small>}
+        {choice.checkUploads && <small>Check for a saved copy before uploading again. If it is already there, choose it above.</small>}
+        {!invalid && <button type="button" className={styles.button} disabled={Boolean(busy)} onClick={() => void upload(kind, attach)}>
+          {choice.checkUploads ? active ? "Checking..." : "Check uploads" : active ? "Uploading..." : "Upload document"}
+        </button>}
+      </>}
+    </div>;
+  }
   const personFields = (kind: "director" | "guarantor") => <div className={styles.fields}>
     <TextField title="Full legal name" value={application[kind].name} onChange={(value) => personChange(kind, "name", value)} />
     <TextField title="Residential address" value={application[kind].address} onChange={(value) => personChange(kind, "address", value)} maxLength={500} />
-    <TextField title="Business email" type="email" value={application[kind].email} error={emailError(application[kind].email)} onChange={(value) => personChange(kind, "email", value)} />
+    <TextField title="Business email" type="email" emailRole={kind} value={application[kind].email} error={emailError(kind, application[kind].email)} onChange={(value) => personChange(kind, "email", value)} />
     <TextField title="Australian mobile number" type="tel" value={application[kind].mobile} onChange={(value) => personChange(kind, "mobile", value)} />
-    {documentSelect("Identity document", `${kind}_id`, application[kind].idDocumentId, (value) => personChange(kind, "idDocumentId", value))}
-    {documentSelect("Selfie holding photo ID", `${kind}_selfie`, application[kind].selfieDocumentId, (value) => personChange(kind, "selfieDocumentId", value))}
+    {documentSelect("Identity document", `${kind}_id`, application[kind].idDocumentId, (value) => personChange(kind, "idDocumentId", value), data?.application?.[kind].idDocumentId)}
+    {documentSelect("Selfie holding photo ID", `${kind}_selfie`, application[kind].selfieDocumentId, (value) => personChange(kind, "selfieDocumentId", value), data?.application?.[kind].selfieDocumentId)}
   </div>;
 
   return <section className={`${styles.shell} ${styles.panel}`} aria-label="Creditex business onboarding">
@@ -221,8 +322,7 @@ export function TradeCreditexOnboarding({ user, initialExpanded = false, servesN
     </header>
     {!plansRebateWork && data?.application && <p className={styles.muted}>Your saved Creditex record is unchanged. Tick the box to return to it.</p>}
     {data?.business && (plansRebateWork || !isOwner) && <span className={styles.badge}>Creditex · {setupComplete ? "Complete" : label(data.business.status)}</span>}
-    {(showApplication || !data) && error && <p className={`${styles.notice} ${styles.error}`} role="alert">{error}</p>}
-    {showApplication && notice && <p className={styles.notice} role="status">{notice}</p>}
+    {!data && error && <p className={`${styles.notice} ${styles.error}`} role="alert">{error}</p>}
     {!data && !error && <p role="status">Loading Creditex record...</p>}
     {showApplication && !dirty && !error && data?.business && data.business.blockedReasons.length > 0 &&
       <ol className={styles.steps}>{data.business.blockedReasons.map((reason) => <li key={reason}>{reason}</li>)}</ol>}
@@ -230,18 +330,66 @@ export function TradeCreditexOnboarding({ user, initialExpanded = false, servesN
     {data && !isOwner && <p>The business owner manages the application and private documents. Activity training is needed if you carry out on-site work.</p>}
     {showApplication && <>
         <p className={styles.muted}>For TLink account access, check your ABN review in the <a href="/direct-trade/dashboard/verification">verification centre</a>. Creditex requires a Pty Ltd company, a valid ACN, business email addresses and Australian mobile numbers. Supporting identity documents remain private to the business owner and authorised compliance staff. <a href="https://form.jotform.com/260537951473867" target="_blank" rel="noreferrer">View the Creditex reference form</a>.</p>
-        <section className={styles.card} aria-label="Upload private onboarding documents"><h4>1. Add supporting documents</h4><div className={styles.fields}><label className={styles.field}>Document purpose<select value={uploadKind} onChange={(event) => setUploadKind(event.target.value)}>{[["insurance", "Public and product liability insurance"], ["partnership_agreement", "Signed Creditex partnership agreement"], ["contractor_licence", "NSW contractor licence"], ["director_id", "Director identity"], ["director_selfie", "Director selfie holding photo ID"], ["guarantor_id", "Guarantor identity"], ["guarantor_selfie", "Guarantor selfie holding photo ID"], ["prior_proposal", "Previous proposal"]].map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label><label className={styles.field}>Private file<input ref={fileInputRef} type="file" accept="application/pdf,image/jpeg,image/png" /></label></div><div className={styles.actions}><button className={styles.secondary} type="button" disabled={Boolean(busy)} onClick={() => void upload()}>{busy === "upload" ? "Uploading..." : "Upload document"}</button></div>{(data?.documents || []).map((item) => <div className={styles.document} key={item.id}><span>{item.fileName}<br /><small>{label(item.kind)}</small></span><button className={styles.secondary} disabled={Boolean(busy)} type="button" onClick={() => void download(item)}>Download</button></div>)}</section>
+        <section className={styles.card}>
+          <h4>1. Before you start</h4>
+          <p>Have a business email for the director, witness and any separate guarantor. Use an address on a company domain, such as name@yourcompany.com.au.</p>
+          {data?.personalEmailDomains?.length ? <details className={styles.details}>
+            <summary>Personal emails {data.personalEmailDomains.includes("gmail.com") ? "such as Gmail " : ""}cannot be used for Creditex</summary>
+            <p>Creditex does not accept addresses ending in {data.personalEmailDomains.join(", ")}. Ask each person for their work address. You can save progress and come back later.</p>
+          </details> : null}
+          <p>Choose a file beside each requirement, then tap <strong>Upload document</strong>. Use <strong>Save progress</strong> to attach uploaded files to your draft.</p>
+          {data?.documents?.length ? <details className={styles.details}>
+            <summary>Private uploads ({data.documents.length})</summary>
+            {data.documents.map(item => <div className={styles.document} key={item.id}>
+              <span>{item.fileName}<br /><small>{label(item.kind)}{item.createdAt ? ` · ${date(item.createdAt)}` : ""}</small></span>
+              <button className={styles.secondary} disabled={Boolean(busy)} type="button" onClick={() => void download(item)}>Download</button>
+            </div>)}
+          </details> : null}
+        </section>
         <form onSubmit={(event) => void submit(event)} className={styles.shell}><fieldset className={styles.formFields} disabled={Boolean(busy)}>
-          <section className={styles.card}><h4>2. Business details</h4><div className={styles.fields}><TextField title="Pty Ltd company legal name" value={application.legalName} onChange={(value) => change("legalName", value)} /><TextField title="Company ACN" value={application.acn} onChange={(value) => change("acn", value)} /><TextField title="Business address" value={application.address} onChange={(value) => change("address", value)} maxLength={500} /><TextField title="Insurance expiry" type="date" value={application.insuranceExpiresOn} onChange={(value) => change("insuranceExpiresOn", value)} />{documentSelect("Public and product liability insurance", "insurance", application.insuranceDocumentId, (value) => change("insuranceDocumentId", value))}{documentSelect("Previous proposal, if applicable", "prior_proposal", application.priorProposalDocumentId, (value) => change("priorProposalDocumentId", value))}</div><label className={styles.check}><input type="checkbox" checked={application.hasWebsite} onChange={(event) => change("hasWebsite", event.target.checked)} />The business has a website</label>{application.hasWebsite && <TextField title="Website" type="url" value={application.website} onChange={(value) => change("website", value)} />}
+          <section className={styles.card}>
+            <h4>2. Business details</h4>
+            <div className={styles.fields}>
+              <TextField title="Pty Ltd company legal name" value={application.legalName} onChange={(value) => change("legalName", value)} />
+              <TextField title="Company ACN" value={application.acn} onChange={(value) => change("acn", value)} />
+              <TextField title="Business address" value={application.address} onChange={(value) => change("address", value)} maxLength={500} />
+              <TextField title="Insurance expiry" type="date" value={application.insuranceExpiresOn} onChange={(value) => change("insuranceExpiresOn", value)} />
+              {documentSelect("Public and product liability insurance", "insurance", application.insuranceDocumentId, (value) => change("insuranceDocumentId", value), data?.application?.insuranceDocumentId)}
+              {documentSelect("Previous proposal, if applicable", "prior_proposal", application.priorProposalDocumentId, (value) => change("priorProposalDocumentId", value), data?.application?.priorProposalDocumentId)}
+            </div>
+            <label className={styles.check}><input type="checkbox" checked={application.hasWebsite} onChange={(event) => change("hasWebsite", event.target.checked)} />The business has a website</label>
+            {application.hasWebsite && <TextField title="Website" type="url" value={application.website} onChange={(value) => change("website", value)} />}
             {servesNsw ? <p className={styles.muted}>Your service area includes NSW. Add a company contractor licence for Creditex work in NSW.</p> :
               <label className={styles.check}><input type="checkbox" checked={application.doesNswWork} onChange={(event) => change("doesNswWork", event.target.checked)} />The business performs work in NSW</label>}
-            {needsNswLicence && documentSelect("NSW contractor licence", "contractor_licence", application.contractorLicenceDocumentId, (value) => change("contractorLicenceDocumentId", value))}
+            {needsNswLicence && documentSelect("NSW contractor licence", "contractor_licence", application.contractorLicenceDocumentId, (value) => change("contractorLicenceDocumentId", value), data?.application?.contractorLicenceDocumentId)}
           </section>
           <section className={styles.card}><h4>3. Director</h4>{personFields("director")}</section>
-          <section className={styles.card}><h4>4. Guarantor and witness</h4><label className={styles.check}><input type="checkbox" checked={application.directorIsGuarantor} onChange={(event) => change("directorIsGuarantor", event.target.checked)} />The director is also the guarantor</label>{!application.directorIsGuarantor && <>{personFields("guarantor")}<TextField title="Guarantor position" value={application.guarantor.position} onChange={(value) => change("guarantor", { ...application.guarantor, position: value })} /></>}<div className={styles.fields}><TextField title="Witness full name" value={application.witness.name} onChange={(value) => change("witness", { ...application.witness, name: value })} /><TextField title="Witness position" value={application.witness.position} onChange={(value) => change("witness", { ...application.witness, position: value })} /><TextField title="Witness business email" type="email" value={application.witness.email} error={emailError(application.witness.email)} onChange={(value) => change("witness", { ...application.witness, email: value })} /></div></section>
-          <section className={styles.card}><h4>5. Signed agreement and declarations</h4>{documentSelect("Signed Creditex partnership agreement", "partnership_agreement", application.agreementDocumentId, (value) => change("agreementDocumentId", value))}{!application.agreementDocumentId && <div className={styles.notice}><strong>Creditex partnership agreement: document to be supplied</strong><p>You can save your business details and complete training now. A real signed agreement is required before certificate work. If you already have it, upload it under Add supporting documents and select it here.</p></div>}<p className={styles.muted}>Use the agreement already signed by the required parties. Completing this setup records your declarations; it does not sign a contract.</p><label className={styles.check}><input type="checkbox" checked={application.acceptedCompliance} onChange={(event) => change("acceptedCompliance", event.target.checked)} /><span>I am authorised to complete this setup for the business. The information and documents are accurate and current, and the uploaded Creditex partnership agreement is signed. Each person must pass the activity training they need and maintain the required licences and compliance evidence.</span></label></section>
+          <section className={styles.card}>
+            <h4>4. Guarantor and witness</h4>
+            <label className={styles.check}><input type="checkbox" checked={application.directorIsGuarantor} onChange={(event) => change("directorIsGuarantor", event.target.checked)} />The director is also the guarantor</label>
+            {!application.directorIsGuarantor && <>{personFields("guarantor")}<TextField title="Guarantor position" value={application.guarantor.position} onChange={(value) => change("guarantor", { ...application.guarantor, position: value })} /></>}
+            <div className={styles.fields}>
+              <TextField title="Witness full name" value={application.witness.name} onChange={(value) => change("witness", { ...application.witness, name: value })} />
+              <TextField title="Witness position" value={application.witness.position} onChange={(value) => change("witness", { ...application.witness, position: value })} />
+              <TextField title="Witness business email" type="email" emailRole="witness" value={application.witness.email} error={emailError("witness", application.witness.email)} onChange={(value) => change("witness", { ...application.witness, email: value })} />
+            </div>
+          </section>
+          <section className={styles.card}>
+            <h4>5. Signed agreement and declarations</h4>
+            {documentSelect("Signed Creditex partnership agreement", "partnership_agreement", application.agreementDocumentId, (value) => change("agreementDocumentId", value), data?.application?.agreementDocumentId)}
+            {!application.agreementDocumentId && <div className={styles.notice}><strong>Creditex partnership agreement: document to be supplied</strong><p>You can save your business details and complete training now. A signed agreement is required before certificate work. If you have it, upload it here.</p></div>}
+            <p className={styles.muted}>Use the agreement already signed by the required parties. Completing this setup records your declarations. It does not sign a contract.</p>
+            <label className={styles.check}><input type="checkbox" checked={application.acceptedCompliance} onChange={(event) => change("acceptedCompliance", event.target.checked)} /><span>I am authorised to complete this setup for the business. The information and documents are accurate and current, and the uploaded Creditex partnership agreement is signed. Each person must pass the activity training they need and maintain the required licences and compliance evidence.</span></label>
+          </section>
           <label className={styles.check}><input type="checkbox" checked={application.acceptedPrivacy} onChange={(event) => change("acceptedPrivacy", event.target.checked)} /><span>I am authorised to provide these details and documents to Australian Energy Assessments and Creditex for onboarding, identity checks and compliance purposes. I have informed the other people named in this application. <a href="/privacy" target="_blank" rel="noreferrer">Privacy policy</a></span></label>
-          {setupComplete && dirty && <p className={styles.notice}>Complete Creditex setup again to use these changes for government program work.</p>}<div className={styles.actions}><button className={styles.button} disabled={Boolean(busy) || (setupComplete && !dirty)} type="submit">{busy === "submit" ? "Completing setup..." : "Complete Creditex setup"}</button><button className={styles.secondary} disabled={Boolean(busy) || (!dirty && Boolean(data?.application))} type="button" onClick={() => void save()}>{busy === "save" ? "Saving..." : "Save progress"}</button></div>
+          {setupComplete && dirty && <p className={styles.notice}>Saving changes returns the application to draft. Complete setup again to use these changes for government program work.</p>}
+          {pendingFiles && <p className={styles.notice}>Upload or clear your selected files before completing setup. Saving a draft does not upload files.</p>}
+          {error && <p className={`${styles.notice} ${styles.error}`} role="alert">{error}</p>}
+          {notice && <p className={styles.notice} role="status">{notice}</p>}
+          <div className={styles.actions}>
+            <button className={styles.button} disabled={Boolean(busy) || pendingFiles || (setupComplete && !dirty)} type="submit">{busy === "submit" ? "Completing setup..." : "Complete Creditex setup"}</button>
+            <button className={styles.secondary} disabled={Boolean(busy) || (!dirty && Boolean(data?.application))} type="button" onClick={() => void save()}>{busy === "save" ? "Saving..." : "Save progress"}</button>
+          </div>
         </fieldset></form>
     </>}
   </section>;

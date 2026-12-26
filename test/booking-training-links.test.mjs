@@ -18,6 +18,7 @@ test('required module opens for the correct portal without replacing an unfinish
     assert.equal(link.props.target,'_blank');
     assert.equal(link.props.rel,'noreferrer');
     assert.ok(link.props.children.includes('VEU Activity 6: space heating and cooling'));
+    assert.match(nodes(tree,node=>node.type==='p')[0].props.children, /My training in their own account/);
   }
   assert.equal(exports.BookingTrainingLinks({modules:[]}),null);
 });
