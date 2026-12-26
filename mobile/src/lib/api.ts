@@ -93,10 +93,13 @@ async function fetchJson(url: string, init: RequestInit, options: ApiRequestOpti
       throw new ApiError(
         options.operation === 'report'
           ? 'The report service took too long to respond. Your finish request is saved and will check the result again.'
-          : 'The service took too long to respond. Your work is saved; try again when connected.',
+          : 'TLink took too long to reply. Check your connection and refresh the record before trying again.',
         408,
         'NETWORK_TIMEOUT',
       );
+    }
+    if (!controller.signal.aborted && error instanceof TypeError) {
+      throw new ApiError('Your phone could not reach TLink. Check your connection and refresh before trying again.', 0, 'NETWORK_UNAVAILABLE');
     }
     throw error;
   } finally {
@@ -123,7 +126,7 @@ async function responseBody(response: Response): Promise<Record<string, unknown>
     413, 'UPLOAD_TOO_LARGE',
   );
   throw new ApiError(
-    'The service did not return a valid result. Your work is retained. Try again when connected.',
+    'TLink could not confirm the result. Queued work is retained on this phone. Refresh to check what reached TLink before trying again.',
     response.status, 'INVALID_SERVER_RESPONSE',
   );
 }

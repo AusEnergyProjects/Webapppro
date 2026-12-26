@@ -1,6 +1,6 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import * as Crypto from 'expo-crypto';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { router, useFocusEffect } from 'expo-router';
 import { Alert, StyleSheet, Text, View } from 'react-native';
 
@@ -10,9 +10,11 @@ import {
   discardAction,
   discardUpload,
   getJob,
+  listPendingActivityCompletions,
   listProblemActions,
   listProblemUploads,
   retryConflict,
+  type PendingActivityCompletion,
 } from '@/lib/database';
 import { colours, radius, spacing } from '@/lib/theme';
 import type { OfflineAction, QueueRow, UploadRow } from '@/lib/types';
@@ -25,39 +27,48 @@ function timeLabel(value: string) {
 }
 
 export default function SyncScreen() {
-  const { sync, syncNow, refreshLocal } = useApp();
+  const { sync, syncNow, refreshLocal, jobs } = useApp();
   const [problems, setProblems] = useState<QueueRow[]>([]);
   const [problemUploads, setProblemUploads] = useState<UploadRow[]>([]);
   const [rentalSaves, setRentalSaves] = useState<RentalSaveRecord[]>([]);
+  const [activitySaves, setActivitySaves] = useState<PendingActivityCompletion[]>([]);
+  const [listState, setListState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const generation = useRef(0);
   const load = useCallback(async () => {
-    const [actions, uploads, rentals] = await Promise.all([listProblemActions(), listProblemUploads(), listPendingRentalSaves()]);
-    setProblems(actions);
-    setProblemUploads(uploads);
-    setRentalSaves(rentals);
-  }, []);
-  useFocusEffect(useCallback(() => {
-    let active = true;
-    const refresh = () => { void Promise.all([listProblemActions(), listProblemUploads(), listPendingRentalSaves()]).then(([actions, uploads, rentals]) => {
-      if (!active) return;
+    const current = ++generation.current;
+    try {
+      const [actions, uploads, rentals, activities] = await Promise.all([
+        listProblemActions(), listProblemUploads(), listPendingRentalSaves(), listPendingActivityCompletions(),
+      ]);
+      if (current !== generation.current) return;
       setProblems(actions);
       setProblemUploads(uploads);
       setRentalSaves(rentals);
-    }); };
-    refresh();
-    const unsubscribe = subscribeAllRentalSaves(refresh);
-    return () => { active = false; unsubscribe(); };
-  }, []));
+      setActivitySaves(activities);
+      setListState('ready');
+    } catch {
+      if (current === generation.current) setListState('error');
+    }
+  }, []);
+  useFocusEffect(useCallback(() => {
+    void load();
+    const unsubscribe = subscribeAllRentalSaves(load);
+    return () => { generation.current++; unsubscribe(); };
+  }, [load, sync.running, sync.lastSyncedAt, sync.conflicts, sync.queuedActions, sync.queuedUploads]));
 
   async function retry(item: QueueRow) {
     const action = JSON.parse(item.payload) as OfflineAction;
     const job = await getJob(action.workOrderId);
-    if (!job) return discardAction(item.id);
+    if (!job || item.work_order_id !== job.id || (job.fieldLane || 'trade_team') !== item.field_lane
+      || (action.fieldLane && action.fieldLane !== item.field_lane)) {
+      return Alert.alert('Job unavailable', 'Your change was not applied. Sync again and check the job assignment with your manager.');
+    }
     const currentRevision = action.type === 'set_task_status'
       ? job.tasks.find((task) => task.id === action.taskId)?.revision
       : action.type === 'save_job_form'
         ? job.forms.find((form) => form.id === action.formId)?.revision
         : job.revision;
-    if (!currentRevision) return;
+    if (!currentRevision) return Alert.alert('Record unavailable', 'Your change was not applied. Sync and check the task or form on the job.');
     await retryConflict(item.id, {
       ...action,
       clientActionId: `act-${Crypto.randomUUID()}`,
@@ -97,17 +108,69 @@ export default function SyncScreen() {
         <View style={styles.counts}><View><Text style={styles.count}>{sync.queuedActions}</Text><Text style={styles.countLabel}>saved changes</Text></View><View><Text style={styles.count}>{sync.queuedUploads}</Text><Text style={styles.countLabel}>files waiting</Text></View><View><Text style={styles.count}>{sync.conflicts}</Text><Text style={styles.countLabel}>need review</Text></View></View>
         <FieldButton loading={sync.running} disabled={!sync.online || Boolean(sync.updateRequired)} onPress={() => void syncNow()}>Sync now</FieldButton>
       </View>
-      {problems.length ? <View style={styles.section}><Text style={styles.sectionTitle}>Review saved changes</Text><Text style={styles.body}>Another person changed these records before your offline work reached the office.</Text>{problems.map((item) => <View key={item.id} style={styles.problem}><View style={styles.flex}><Text style={styles.problemTitle}>{JSON.parse(item.payload).type.replaceAll('_', ' ')}</Text><Text style={styles.body}>{item.error_message || 'The office record has a newer version.'}</Text></View><View style={styles.row}>{['WORK_PACK_ANSWER_CONFLICT', 'VISIT_REVISION_CONFLICT', 'VISIT_SELECTION_REQUIRED'].includes(item.error_code) ? <FieldButton variant="secondary" style={styles.action} onPress={() => router.push({ pathname: '/job/[id]', params: { id: item.work_order_id } })}>Open job and review</FieldButton> : item.status === 'conflict' ? <FieldButton variant="secondary" style={styles.action} onPress={() => void retry(item)}>Apply to latest</FieldButton> : null}<FieldButton variant="danger" style={styles.action} onPress={() => discard(item)}>Discard</FieldButton></View></View>)}</View> : (
-        null
-      )}
-      {problemUploads.length ? <View style={styles.section}><Text style={styles.sectionTitle}>Recapture rejected evidence</Text><Text style={styles.body}>These files did not pass the server evidence checks and were not added to the compliance case.</Text>{problemUploads.map((item) => <View key={item.id} style={styles.problem}><View style={styles.flex}><Text style={styles.problemTitle}>{item.file_name}</Text><Text style={styles.body}>{item.error_message || 'Capture this evidence again from the job requirement.'}</Text></View><FieldButton variant="danger" onPress={() => discardRejectedUpload(item)}>Remove saved copy</FieldButton></View>)}</View> : null}
+      {listState === 'error' ? <View style={styles.problem}>
+        <Text accessibilityLiveRegion="polite" style={styles.body}>Could not check saved work on this phone.</Text>
+        <FieldButton variant="secondary" onPress={() => void load()}>Check again</FieldButton>
+      </View> : null}
+      {activitySaves.length ? <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Activity forms</Text>
+        {activitySaves.map(item => {
+          const job = jobs.find(job => job.id === item.workOrderId && job.fieldLane !== 'creditex_manual');
+          const intent = job?.complianceIntents?.find(intent => intent.id === item.intentId);
+          return <View key={`${item.workOrderId}:${item.intentId}`} style={styles.problem}>
+            {job && intent ? <>
+              <Text style={styles.problemTitle}>{job.workNumber} · {intent.activityTitle}</Text>
+              <Text style={styles.body}>{item.retrying ? 'Saved on this phone. Waiting for confirmation.' : 'Open the form, correct the issue and tap Done.'}</Text>
+              {item.error ? <Text style={styles.body}>{item.error}</Text> : null}
+              {!item.retrying ? <FieldButton variant="secondary" onPress={() => router.push({
+                pathname: '/job/[id]', params: { id: job.id, reviewActivity: intent.id },
+              })}>Open form</FieldButton> : null}
+            </> : <Text style={styles.body}>A saved form is waiting for an unavailable job. Sync again and check the assignment with your manager.</Text>}
+          </View>;
+        })}
+      </View> : null}
+      {problems.length ? <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Review saved changes</Text>
+        {problems.map(item => {
+          const canApply = item.status === 'conflict' &&
+            !['WORK_PACK_ANSWER_CONFLICT', 'VISIT_REVISION_CONFLICT', 'VISIT_SELECTION_REQUIRED'].includes(item.error_code);
+          const job = jobs.find(job => job.id === item.work_order_id && (job.fieldLane || 'trade_team') === item.field_lane);
+          return <View key={item.id} style={styles.problem}>
+            <Text style={styles.problemTitle}>{job ? `${job.workNumber} · ` : ''}{JSON.parse(item.payload).type.replaceAll('_', ' ')}</Text>
+            <Text style={styles.body}>{item.error_message || 'The saved change could not be applied.'}</Text>
+            {job ? <FieldButton variant="secondary" onPress={() => router.push({ pathname: '/job/[id]', params: { id: job.id } })}>Open job and review</FieldButton>
+              : <Text style={styles.body}>Sync again and check the assignment with your manager.</Text>}
+            <View style={styles.row}>
+              {canApply && job ? <FieldButton variant="secondary" style={styles.action} disabled={sync.running} onPress={() => {
+                void retry(item).catch(() => Alert.alert('Could not confirm the change', 'Sync again and check the job before retrying.'));
+              }}>Apply to latest</FieldButton> : null}
+              <FieldButton variant="danger" style={styles.action} onPress={() => discard(item)}>Discard</FieldButton>
+            </View>
+          </View>;
+        })}
+      </View> : null}
+      {problemUploads.length ? <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Recapture rejected evidence</Text>
+        {problemUploads.map(item => {
+          const job = jobs.find(job => job.id === item.work_order_id && (job.fieldLane || 'trade_team') === item.field_lane);
+          return <View key={item.id} style={styles.problem}>
+            <Text style={styles.problemTitle}>{job ? `${job.workNumber} · ` : ''}{item.file_name}</Text>
+            <Text style={styles.body}>{item.error_message || 'Capture this evidence again from the job requirement.'}</Text>
+            {job ? <FieldButton variant="secondary" onPress={() => router.push({ pathname: '/job/[id]', params: { id: job.id } })}>Open job</FieldButton>
+              : <Text style={styles.body}>Sync again and check the assignment with your manager.</Text>}
+            <FieldButton variant="danger" onPress={() => discardRejectedUpload(item)}>Remove saved copy</FieldButton>
+          </View>;
+        })}
+      </View> : null}
       {rentalSaves.length ? <View style={styles.section}><Text style={styles.sectionTitle}>Rental assessments</Text>{rentalSaves.map((item) => <View key={item.id} style={styles.problem}>
         <Text style={styles.problemTitle}>{item.finish ? item.finish.email ? 'Finish and email report' : 'Finish assessment' : item.purpose || 'Saved assessment answer'}</Text>
         <Text style={styles.body}>{item.error || (item.status === 'syncing' ? 'Syncing now' : 'Saved on this phone, waiting to sync')}</Text>
         {item.photos.some((photo) => !photo.linked) ? <Text style={styles.body}>{item.photos.filter((photo) => !photo.linked).length} photos retained on this phone</Text> : null}
         <FieldButton variant="secondary" onPress={() => router.push({ pathname: '/job/[id]', params: { id: item.workOrderId } })}>{item.status === 'conflict' ? 'Open job and review' : 'Open job'}</FieldButton>
       </View>)}</View> : null}
-      {!problems.length && !problemUploads.length && !rentalSaves.length ? <View style={styles.clear}><MaterialCommunityIcons name="check-decagram-outline" size={38} color={colours.green} /><Text style={styles.cardTitle}>No sync issues</Text></View> : null}
+      {listState === 'ready' && !sync.running && !sync.updateRequired && !sync.conflicts && !sync.queuedActions && !sync.queuedUploads
+        && !problems.length && !problemUploads.length && !rentalSaves.length && !activitySaves.length
+        ? <View style={styles.clear}><MaterialCommunityIcons name="check-decagram-outline" size={38} color={colours.green} /><Text style={styles.cardTitle}>No sync issues</Text></View> : null}
     </Screen>
   );
 }

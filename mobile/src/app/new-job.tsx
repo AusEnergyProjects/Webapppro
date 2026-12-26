@@ -374,7 +374,8 @@ export default function NewJobScreen() {
     setAddressPredictionSession({ token: Crypto.randomUUID(), query: '', predictions: [] }); setAddressLookupBusy(false);
     setBusy(true);
     try {
-      const result = await apiRequest<{ ok: boolean; id: string; workNumber?: string; workPackBlockers?: { message: string }[]; calendarInvite?: CalendarInviteResult }>('/api/trade-crm', {
+      const result = await apiRequest<{ ok: boolean; id: string; workNumber?: string; workPackBlockers?: { message: string }[];
+        activityFormBlockers?: { message: string }[]; calendarInvite?: CalendarInviteResult }>('/api/trade-crm', {
         method: 'POST', body: JSON.stringify({
           action: 'create_scheduled_job', customerMode: selectedCustomer ? 'existing' : 'new', crmCustomerId: selectedCustomer?.customerId || '',
           serviceSiteMode: selectedCustomer ? 'existing' : 'new', serviceSiteId: selectedCustomer?.serviceSiteId || '', customerType: selectedCustomer?.customerType || 'residential',
@@ -395,9 +396,10 @@ export default function NewJobScreen() {
         }),
       });
       const syncMessage = await syncNow().then(() => '', () => '\n\nRefresh the schedule to see the saved job.');
-      const rebateMessage = result.workPackBlockers?.length ? '\n\nRebate work is pending. ' + result.workPackBlockers[0].message : '';
+      const blockers = [...new Set([...(result.workPackBlockers || []), ...(result.activityFormBlockers || [])].map(item => item.message).filter(Boolean))];
+      const rebateMessage = blockers.length ? '\n\nRebate work is pending. Do not book this job again.\n\n' + blockers.join('\n\n') : '';
       const inviteMessage = result.calendarInvite?.requested ? `\n\n${result.calendarInvite.message}` : '';
-      Alert.alert('Job added',
+      Alert.alert(blockers.length ? 'Job saved · Action needed' : 'Job added',
         `${result.workNumber || 'The new job'} is saved in the selected worker's schedule.${rebateMessage}${inviteMessage}${syncMessage}`,
         [{ text: 'Open schedule', onPress: () => {
           allowExit.current = true;
@@ -406,7 +408,8 @@ export default function NewJobScreen() {
     } catch (caught) {
       const matches = caught instanceof ApiError && Array.isArray(caught.payload.duplicateCandidates) ? caught.payload.duplicateCandidates as CustomerCandidate[] : [];
       if (matches.length) { setCustomerCandidates(matches); setStep(0); setError('This customer is already saved. Choose the correct saved customer and property below.'); }
-      else setError(caught instanceof Error ? caught.message : 'The job could not be created.');
+      else if (caught instanceof ApiError && caught.status >= 400 && caught.status < 500 && caught.status !== 408) setError(caught.message);
+      else setError('TLink could not confirm the booking. Check the schedule for this customer before trying again so you do not create two jobs.');
     } finally { setBusy(false); }
   }
 
@@ -451,7 +454,9 @@ export default function NewJobScreen() {
         {jobOptions.permissions.canAssignJobs && (jobOptions.moreAssignees || assigneeSearch) ? <Field label="Find a worker" value={assigneeSearch} onChangeText={setAssigneeSearch} /> : null}
         <FieldSelect label="Assign to" placeholder="Choose who will do this job" value={assigneeMemberId} disabled={busy || optionsLoading || Boolean(optionsError)} options={jobOptions.assignees.map((item) => ({ value: item.id, label: `${item.displayName}${item.id === jobOptions.memberId ? ' (you)' : ''}` }))} onChange={setAssigneeMemberId} />
         {!jobOptions.permissions.canAssignJobs && jobOptions.assignees.length ? <Text style={styles.help}>You can only schedule yourself. Select your name to confirm.</Text> : null}
-        {!optionsLoading && !jobOptions.assignees.length ? <Text style={styles.error}>No active worker has all the selected work capabilities and required safety-check credentials for this date. Update their Team profile or change the selected work.</Text> : null}
+        {!optionsLoading && !jobOptions.assignees.length ? <Text role="alert" style={styles.error}>{assigneeSearch.trim()
+          ? 'No eligible worker matches this name. Clear the search and check the available workers.'
+          : 'No active worker matches this work and date. Check the services and current licences on their Team profile, or choose a different date.'}</Text> : null}
         {jobOptions.moreAssignees ? <Text style={styles.help}>Search by name to find more workers.</Text> : null}
       </> : null}
       {optionsLoading ? <Text style={styles.help}>Checking worker access for the selected work...</Text> : null}

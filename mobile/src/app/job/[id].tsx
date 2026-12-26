@@ -316,7 +316,8 @@ function workPackCaption(context: ActivityWorkPackPromptContext) {
 
 export default function JobScreen() {
   const apiRequest = useBusinessApi();
-  const { id, openCommercial } = useLocalSearchParams<{ id: string; openCommercial?: string }>();
+  const { id, openCommercial, reviewActivity } = useLocalSearchParams<{ id: string; openCommercial?: string; reviewActivity?: string }>();
+  const requestedActivity = useRef(reviewActivity);
   useJobTimeTracking(String(id || ''));
   const {
     user,
@@ -340,7 +341,10 @@ export default function JobScreen() {
   const [activeFormId, setActiveFormId] = useState<string | null>(() => openCommercial === 'quote' || openCommercial === 'invoice' ? openCommercial : null);
   const [swmsDraft, setSwmsDraft] = useState<SwmsPayload | null>(null);
   const [activityRecords, setActivityRecords] = useState<ActivityFieldSummary[]>([]);
-  const [locallyFinishedActivityIntentIds, setLocallyFinishedActivityIntentIds] = useState<string[]>([]);
+  const [localActivity, setLocalActivity] = useState<Awaited<ReturnType<typeof listLocallyFinishedActivityIntentIds>>>({
+    complete: [], waiting: [], needsReview: [],
+  });
+  const locallyFinishedActivityIntentIds = localActivity.complete;
   const [activityLoadError, setActivityLoadError] = useState('');
   const [electricalAssessmentState, setElectricalAssessmentState] = useState<FieldElectricalAssessmentState | null>(null);
   const [electricalAssessmentId, setElectricalAssessmentId] = useState<string | null>(null);
@@ -374,7 +378,13 @@ export default function JobScreen() {
     setJobLoadError('');
     setWorkPackProblems(problems);
     setPendingWorkPackActions(pendingActions);
-    setLocallyFinishedActivityIntentIds(finishedActivityIntents);
+    setLocalActivity(finishedActivityIntents);
+    const reviewId = requestedActivity.current;
+    if (reviewId && nextJob) {
+      requestedActivity.current = undefined;
+      if (nextJob.fieldLane !== 'creditex_manual' && nextJob.complianceIntents?.some(intent => intent.id === reviewId)
+        && finishedActivityIntents.needsReview.includes(reviewId)) setActiveFormId(reviewId);
+    }
     if (!refreshActivityForms) return;
     if (nextJob?.complianceIntents?.length && nextJob.fieldLane !== 'creditex_manual') {
       try {
@@ -1486,12 +1496,18 @@ export default function JobScreen() {
             intent.id,
             activityRecords,
             job.activityWorkPacks || [],
-            locallyFinishedActivityIntentIds,
+            creditexManual ? [] : locallyFinishedActivityIntentIds,
           );
           const activityRecord = activityRecords.find((record) => record.intentId === intent.id);
+          const needsReview = !creditexManual && localActivity.needsReview.includes(intent.id);
+          const waiting = !creditexManual && localActivity.waiting.includes(intent.id);
+          const status = needsReview ? 'Needs review. Open to correct and finish.'
+            : waiting ? 'Saved on this phone. Waiting for confirmation.'
+            : done ? 'Complete' : activityRecord?.id || pack ? 'Continue form' : 'Start form';
+          const confirmed = done && !needsReview && !waiting;
           return <Pressable key={intent.id} accessibilityRole="button" onPress={() => setActiveFormId(intent.id)} style={styles.formRow}>
-            <MaterialCommunityIcons name={done ? 'check-circle-outline' : 'alert-circle-outline'} size={27} color={done ? colours.green : colours.amber} />
-            <View style={styles.flex}><Text style={styles.taskTitle}>{intent.programCode} {intent.activityCode} | {intent.activityTitle}</Text><Text style={styles.meta}>{activityRecord?.recordNumber ? `${activityRecord.recordNumber} | ` : ''}{done ? 'Complete' : activityRecord?.id || pack ? 'Continue form' : 'Start form'}</Text></View>
+            <MaterialCommunityIcons name={confirmed ? 'check-circle-outline' : waiting ? 'clock-outline' : 'alert-circle-outline'} size={27} color={confirmed ? colours.green : colours.amber} />
+            <View style={styles.flex}><Text style={styles.taskTitle}>{intent.programCode} {intent.activityCode} | {intent.activityTitle}</Text><Text style={styles.meta}>{activityRecord?.recordNumber ? `${activityRecord.recordNumber} | ` : ''}{status}</Text></View>
             <MaterialCommunityIcons name="chevron-right" size={24} color={colours.green} />
           </Pressable>;
         })}

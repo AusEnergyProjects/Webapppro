@@ -1297,12 +1297,15 @@ export async function queueCounts() {
   const db = await getDatabase();
   const actions = await db.getFirstAsync<{ count: number }>("SELECT COUNT(*) count FROM action_queue WHERE status IN ('queued', 'retry')");
   const uploads = await db.getFirstAsync<{ count: number }>("SELECT COUNT(*) count FROM upload_queue WHERE status IN ('queued', 'uploading', 'retry')");
-  const activityCompletions = await db.getFirstAsync<{ count: number; errors: number }>(`SELECT COUNT(*) count,
+  // A validation error stops automatic submission, but the form must still
+  // block a business change until the worker resolves it.
+  const activityCompletions = await db.getFirstAsync<{ count: number; errors: number }>(`SELECT
+    COALESCE(SUM(CASE WHEN json_extract(value, '$.finishRequested') = 1 THEN 1 ELSE 0 END), 0) count,
     COALESCE(SUM(CASE WHEN TRIM(COALESCE(json_extract(value, '$.finishError'), '')) <> '' THEN 1 ELSE 0 END), 0) errors
     FROM settings
     WHERE key LIKE 'activity-form:%'
       AND json_valid(value)
-      AND json_extract(value, '$.finishRequested') = 1`);
+      AND COALESCE(json_extract(value, '$.record.status'), '') <> 'submitted_for_creditex_review'`);
   const conflicts = await db.getFirstAsync<{ count: number }>(`SELECT
     (SELECT COUNT(*) FROM action_queue WHERE status IN ('conflict', 'rejected'))
     + (SELECT COUNT(*) FROM upload_queue WHERE status = 'rejected') count`);
@@ -1345,12 +1348,36 @@ export async function listActivityFormCacheSettings() {
   );
 }
 
+export type PendingActivityCompletion = {
+  workOrderId: string;
+  intentId: string;
+  retrying: number;
+  error: string;
+};
+
+export async function listPendingActivityCompletions() {
+  const db = await getDatabase();
+  return db.getAllAsync<PendingActivityCompletion>(`SELECT
+    json_extract(value, '$.record.workOrderId') workOrderId,
+    json_extract(value, '$.record.intentId') intentId,
+    CASE WHEN json_extract(value, '$.finishRequested') = 1 THEN 1 ELSE 0 END retrying,
+    TRIM(COALESCE(json_extract(value, '$.finishError'), '')) error
+    FROM settings
+    WHERE key LIKE 'activity-form:%' AND json_valid(value)
+      AND COALESCE(json_extract(value, '$.record.status'), '') <> 'submitted_for_creditex_review'
+      AND key = 'activity-form:' || workOrderId || ':' || intentId
+      AND (retrying = 1 OR error <> '')
+    ORDER BY retrying, key`);
+}
+
 export async function listLocallyFinishedActivityIntentIds(workOrderId: string) {
-  const rows = await (await getDatabase()).getAllAsync<{ value: string }>(
-    'SELECT value FROM settings WHERE key LIKE ? ORDER BY key',
+  const rows = await (await getDatabase()).getAllAsync<{ key: string; value: string }>(
+    'SELECT key, value FROM settings WHERE key LIKE ? ORDER BY key',
     `activity-form:${workOrderId}:%`,
   );
-  const intentIds = new Set<string>();
+  const complete: string[] = [];
+  const waiting: string[] = [];
+  const needsReview: string[] = [];
   for (const row of rows) {
     try {
       const cache = JSON.parse(row.value) as {
@@ -1359,15 +1386,16 @@ export async function listLocallyFinishedActivityIntentIds(workOrderId: string) 
         finishError?: unknown;
       };
       if (cache.record?.workOrderId !== workOrderId || typeof cache.record.intentId !== 'string') continue;
-      const finished = cache.record.status === 'submitted_for_creditex_review'
-        || cache.finishRequested === true
-        || (typeof cache.finishError === 'string' && cache.finishError.trim().length > 0);
-      if (finished) intentIds.add(cache.record.intentId);
+      const id = cache.record.intentId;
+      if (row.key !== `activity-form:${workOrderId}:${id}`) continue;
+      if (cache.record.status === 'submitted_for_creditex_review') complete.push(id);
+      else if (cache.finishRequested === true) waiting.push(id);
+      else if (typeof cache.finishError === 'string' && cache.finishError.trim()) needsReview.push(id);
     } catch {
       // Ignore malformed legacy settings. The server record remains authoritative.
     }
   }
-  return [...intentIds];
+  return { complete, waiting, needsReview };
 }
 
 export type JobCompletionQueueState = {

@@ -85,7 +85,7 @@ function harness(platform = 'android') {
 
 test('native location is isolated to the new runtime and configured before the router mounts', () => {
   const { expo } = JSON.parse(read('app.json'));
-  assert.equal(expo.version, '1.3.5');
+  assert.equal(expo.version, '1.3.6');
   assert.deepEqual(expo.runtimeVersion, { policy: 'appVersion' });
   assert.equal(expo.android.runtimeVersion, undefined);
   const [, plugin] = expo.plugins.find(item => item[0] === 'expo-location');

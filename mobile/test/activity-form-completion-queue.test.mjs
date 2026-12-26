@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import ts from 'typescript';
 import * as activityFlow from '../../src/lib/trade-activity-form-flow.ts';
@@ -247,6 +248,46 @@ test('pending and failed form completions remain visible in the ordinary sync co
   assert.match(database, /json_extract\(value, '\$\.finishError'\)/);
   assert.match(database, /actions: \(actions\?\.count \|\| 0\) \+ \(activityCompletions\?\.count \|\| 0\)/);
   assert.match(database, /conflicts: \(conflicts\?\.count \|\| 0\) \+ \(activityCompletions\?\.errors \|\| 0\)/);
+});
+
+test('a stopped form needs review, blocks a business change and clears only after correction', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT); CREATE TABLE action_queue (status TEXT); CREATE TABLE upload_queue (status TEXT)');
+  const api = loadFunctions(database, ['queueCounts', 'listPendingActivityCompletions', 'listLocallyFinishedActivityIntentIds', 'prepareOwnerStorage'], {
+    getDatabase: async () => ({
+      getFirstAsync: async sql => db.prepare(sql).get(),
+      getAllAsync: async (sql, ...args) => db.prepare(sql).all(...args).map(row => ({ ...row })),
+    }),
+    DATABASE_OWNER_KEY: 'owner',
+    SecureStore: { getItemAsync: async () => 'business-a' },
+    purgeLocalData: async () => assert.fail('Unresolved submissions must survive a business switch'),
+  });
+  const put = db.prepare('INSERT OR REPLACE INTO settings VALUES (?, ?)');
+  const save = (intentId, finishRequested, finishError, status = 'draft') => put.run('activity-form:job:' + intentId,
+    JSON.stringify({ record: { workOrderId: 'job', intentId, status }, finishRequested, finishError, answers: { private: 'never projected' } }));
+  save('stopped', false, 'Customer signature required');
+  save('draft', false, '');
+  save('done', false, 'Old issue', 'submitted_for_creditex_review');
+  put.run('activity-form:job:invalid', 'invalid-json');
+  assert.deepEqual(await api.queueCounts(), { actions: 0, uploads: 0, conflicts: 1 });
+  await assert.rejects(api.prepareOwnerStorage('business-b'), /resolve the saved work/);
+  assert.deepEqual(await api.listPendingActivityCompletions(), [
+    { workOrderId: 'job', intentId: 'stopped', error: 'Customer signature required', retrying: 0 },
+  ]);
+  save('retry', true, 'Offline');
+  save('queued', true, '');
+  assert.deepEqual(await api.queueCounts(), { actions: 2, uploads: 0, conflicts: 2 });
+  assert.deepEqual(await api.listLocallyFinishedActivityIntentIds('job'), {
+    complete: ['done'], waiting: ['queued', 'retry'], needsReview: ['stopped'],
+  });
+  assert.deepEqual(await api.listLocallyFinishedActivityIntentIds('other'), { complete: [], waiting: [], needsReview: [] });
+  for (const id of ['queued', 'retry', 'stopped']) save(id, false, '', 'submitted_for_creditex_review');
+  assert.deepEqual(await api.queueCounts(), { actions: 0, uploads: 0, conflicts: 0 });
+  assert.deepEqual(await api.listPendingActivityCompletions(), []);
+  put.run('activity-form:job:wrong', JSON.stringify({ record: { workOrderId: 'other', intentId: 'wrong' }, finishError: 'Wrong job' }));
+  assert.deepEqual(await api.listPendingActivityCompletions(), []);
+  assert.deepEqual((await api.listLocallyFinishedActivityIntentIds('job')).needsReview, []);
 });
 
 test('job activity rows can read the exact locally finished intent without completing sibling forms', () => {

@@ -15,7 +15,8 @@ import { colours, radius, spacing } from '@/lib/theme';
 import type { FieldJob } from '@/lib/types';
 
 export function JobAppointmentActions({ job, online, onClose, onSaved }: {
-  job: FieldJob; online: boolean; onClose: () => void;
+  job: Pick<FieldJob, 'id' | 'workNumber' | 'protectedJob' | 'customerPhone' | 'serviceAddress' | 'appointmentId' | 'assigneeMemberId'>;
+  online: boolean; onClose: () => void;
   onSaved: (action: AppointmentAction, result: AppointmentActionResult) => void;
 }) {
   const apiRequest = useBusinessApi();
@@ -139,6 +140,10 @@ export function JobAppointmentActions({ job, online, onClose, onSaved }: {
             <FieldSelect label="Assigned to" value={memberId} disabled={busy || assigneeDate !== date} options={context.assignees.map((person) => ({ value: person.id, label: person.displayName }))} onChange={setMemberId} placeholder="Choose a team member" />
             {assigneeDate !== date ? <Text style={styles.help}>Checking team members for this date...</Text> : null}
             {assigneeError ? <Text accessibilityLiveRegion="polite" style={styles.error}>{assigneeError}</Text> : null}
+            {!assigneeError && assigneeDate === date && !context.assignees.some(person => person.id === memberId) &&
+              <Text accessibilityLiveRegion="polite" style={styles.error}>{context.assignees.length
+                ? 'Choose an available worker for this date before saving.'
+                : 'No eligible worker is available. Check the service and licence on the worker’s Team profile and your permission to assign this job.'}</Text>}
             <Text style={styles.help}>{durationMinutes} minutes reserved. The customer will receive the schedule change by email when an email address is saved. Connected Google calendars are updated.</Text>
             <FieldButton loading={busy} disabled={loading || !online || !date || assigneeDate !== date || Boolean(assigneeError) || !(screen === 'schedule' ? context.permissions.schedule : context.permissions.reschedule) || !context.assignees.some((person) => person.id === memberId)} onPress={() => void save(screen === 'schedule' ? 'schedule' : 'reschedule')}>Save appointment</FieldButton>
           </> : null}

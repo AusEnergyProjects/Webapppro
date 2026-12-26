@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as jsx from 'react/jsx-runtime';
 import ts from 'typescript';
+import { activeOffice, officeLinks } from '../src/lib/office.ts';
 import { completedJobs, matchesJobSearch } from '../src/lib/schedule.ts';
 
 test('completed jobs are recent first, exclude cancellations and respect protected searches', () => {
@@ -26,6 +27,7 @@ function setup(online, memberId, office = {}) {
   const source = readFileSync(new URL('../src/components/trade-tools.tsx', import.meta.url), 'utf8');
   const dependencies = {
     'react/jsx-runtime': jsx,
+    'expo-router': { router: { push: path => calls.push(path) } }, '@/lib/office': { activeOffice },
     react: { useState: () => { const index = cursor++; return [state[index], value => { state[index] = value; }]; } },
     'react-native': { StyleSheet: { create: value => value }, Alert: { alert: title => calls.push(title) } },
     '@expo/vector-icons/MaterialCommunityIcons': {},
@@ -59,17 +61,16 @@ test('business shortcuts use the active role and send no credentials, business I
     const app = officeContext(role);
     const { calls, buttons } = setup(true, '', app);
     const show = () => buttons({ completed: false, toggleCompleted() {} });
-    assert.ok(!show()[4]);
     show()[3].props.onPress();
-    const links = show()[4].props.children[2].props.children;
-    for (const link of links) await link.props.onPress();
-    const queries = role === 'owner' ? ['', '?workspace=leads', '?workspace=schedule', '?workspace=map',
-      '?workspace=finance', '?workspace=invoices', '?workspace=team', '?workspace=finance&financeView=reports']
-      : ['', '?workspace=schedule'];
-    assert.deepEqual(calls, queries.map(query => 'https://tlink.test/direct-trade/' +
-      (role === 'owner' ? 'dashboard' : 'team') + query));
-    app.user.localOwnerKey = 'business-b';
-    assert.ok(!show()[4]);
+    assert.deepEqual(calls, ['/business']);
+    const owner = role === 'owner';
+    const paths = officeLinks({ isOwner: owner, canManageTeam: owner, permissions: { canViewLeads: owner, canRunReports: owner } });
+    const queries = owner ? ['', '?workspace=schedule', '?workspace=tasks', '?workspace=leads', '?workspace=map',
+      '?workspace=team', '?workspace=finance&financeView=reports', '?workspace=finance&financeView=quotes',
+      '?workspace=finance&financeView=invoices', '?workspace=account'] : ['', '?workspace=schedule', '?workspace=tasks', '?workspace=profile'];
+    assert.deepEqual(paths.map(link => link.path), queries.map(query => '/direct-trade/' + (owner ? 'dashboard' : 'team') + query));
+    app.user.ownerId = 'other-company';
+    assert.ok(!show()[3]);
   }
 });
 
@@ -85,8 +86,7 @@ test('business shortcuts stay closed for PIN, manual, mismatched, unapproved and
   }
   const { buttons, calls } = setup(false, '', officeContext());
   const show = () => buttons({ completed: false, toggleCompleted() {} });
-  show()[3].props.onPress();
-  assert.ok(show()[4].props.children[2].props.children.every(link => link.props.disabled));
+  assert.equal(show()[3].props.disabled, true);
   assert.deepEqual(calls, []);
   assert.ok(!buttons({ job: { id: 'test' } })[3]);
 });
