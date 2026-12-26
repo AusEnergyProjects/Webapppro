@@ -413,7 +413,12 @@ export function DirectTradePartnerForm({ initialMode = "signin", onSaved, onCanc
             />
           {hint("abn")}
         </Field>
-          <div><AustralianAddressLookup className="f" name="addressLine1" invalid={Boolean(issueFor("addressLine1"))} describedBy={control("addressLine1")["aria-describedby"]} label="Business street address" required value={addressLine1} onChange={setAddressLine1} onSelect={selectBusinessAddress} />{hint("addressLine1")}</div>
+          <div>
+            <AustralianAddressLookup className="f" name="addressLine1" label="Business street address" required
+              invalid={Boolean(issueFor("addressLine1"))} describedBy={control("addressLine1")["aria-describedby"]}
+              value={addressLine1} onChange={setAddressLine1} onSelect={selectBusinessAddress} />
+            {hint("addressLine1")}
+          </div>
           <Field label="Suburb or locality"><input required type="text" {...control("suburb")} value={suburb} onChange={(event) => setSuburb(event.target.value)} autoComplete="address-level2" />{hint("suburb")}</Field>
           <Field label="State or territory"><select required {...control("addressState")} value={addressState} onChange={(event) => setAddressState(event.target.value)} autoComplete="address-level1"><option value="">Choose one</option>{states.map((value) => <option value={value} key={value}>{value}</option>)}</select>{hint("addressState")}</Field>
           <Field label="Postcode"><input required type="text" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} {...control("postcode")} value={postcode} onChange={(event) => setPostcode(event.target.value.replace(/\D/g, "").slice(0, 4))} autoComplete="postal-code" />{hint("postcode")}</Field></div>

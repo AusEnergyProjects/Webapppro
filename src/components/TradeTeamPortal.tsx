@@ -532,9 +532,11 @@ function TradeTeamPortalContent({ onInvitationAccepted }: { onInvitationAccepted
       {portalView === 'forms' && <TradeFormsWorkspace user={user} onRegisterLeave={registerMapSave} />}
       {portalView === "wattzun" && <WattzunToolsWorkspace user={user} portal="trade" scopeId={business?.ownerUid} />}
       {(portalView === "tasks" || portalView === "training") && <TradeTasksAndTraining key={user.uid} user={user} tab={portalView} onTab={setPortalView} />}
-      {portalView === "team" && (permissions?.canManageTeam
-        ? <section className="team-field-tools" aria-label="Team management"><TradeTeamSettings user={user} onOpenOwnTraining={() => setPortalView("training")} onOpenSchedule={() => openCrm("schedule")} /></section>
-        : unavailableTool)}
+      {portalView === "team" && (
+        (permissions?.canManageTeam && <section className="team-field-tools" aria-label="Team management">
+          <TradeTeamSettings user={user} onOpenOwnTraining={() => setPortalView("training")} onOpenSchedule={() => openCrm("schedule")} />
+        </section>) || unavailableTool
+      )}
       {status && <p className="crm-status" role="status">{status}</p>}
       </div><footer className="tlink-team-footer"><span>Signed in as {data.access.displayName}</span></footer>
     </>}{!teamReady && <SiteFooter>Team access is controlled by the installer business. Australian Energy Assessments protected customer identity and contact details remain unavailable.</SiteFooter>}</main></TradeTeamCallProvider></TradeMessageAlerts>;
