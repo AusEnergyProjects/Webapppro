@@ -640,9 +640,10 @@ test("public lead save, issue and send use one immutable accepted recipient", ()
   assert.match(quoteRoute, /const storedCustomerEmail = job\.public_lead_enquiry \? "" : customerEmail/);
   assert.match(quoteRoute, /acceptanceEmail: customerEmail/);
   assert.doesNotMatch(quoteRoute, /ORDER BY datetime\(current_release\.updated_at\) DESC/);
-  assert.match(quoteRoute, /action === "save_draft"[\s\S]*authorisedEmails\(access\.ownerUid, String\(job\.crm_customer_id\), acceptedPublicEmail\(job\)\)/);
-  assert.match(quoteRoute, /action === "issue_quote"[\s\S]*authorisedEmails\(access\.ownerUid, String\(job\.crm_customer_id\), acceptedPublicEmail\(job\)\)/);
-  assert.match(quoteRoute, /\["replace_link", "revoke_link", "send_quote", "retry_quote_delivery", "answer_question"\][\s\S]*authorisedEmails\(access\.ownerUid, String\(job\.crm_customer_id\), acceptedPublicEmail\(job\)\)/);
+  assert.match(quoteRoute, /async function authorisedEmails\(access: TeamAccess, job: Row\)[\s\S]*const acceptedEmail = acceptedPublicEmail\(job\)\.trim\(\)\.toLowerCase\(\)[\s\S]*if \(job\.public_lead_enquiry\) return \[\]/);
+  assert.match(quoteRoute, /action === "save_draft"[\s\S]*authorisedEmails\(access, job\)/);
+  assert.match(quoteRoute, /action === "issue_quote"[\s\S]*authorisedEmails\(access, job\)/);
+  assert.match(quoteRoute, /\["replace_link", "revoke_link", "send_quote", "retry_quote_delivery", "answer_question"\][\s\S]*authorisedEmails\(access, job\)/);
   assert.match(quoteRoute, /acceptedQuoteSnapshotOverrides\(job\)/);
   const accessGuard = read("../src/lib/public-lead-quote-workflow.mjs");
   assert.doesNotMatch(quoteRoute, /sendServiceReminderProviderMessage/);
