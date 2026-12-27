@@ -178,10 +178,15 @@ function fixture() {
       id text PRIMARY KEY NOT NULL,
       firebase_uid text NOT NULL,
       customer_number text NOT NULL,
+      customer_type text DEFAULT 'residential' NOT NULL,
       business_name text NOT NULL,
       first_name text NOT NULL,
       last_name text NOT NULL,
-      record_status text NOT NULL
+      email text DEFAULT '' NOT NULL,
+      phone text DEFAULT '' NOT NULL,
+      record_status text NOT NULL,
+      created_at text NOT NULL,
+      updated_at text NOT NULL
     );
     CREATE TABLE trade_team_members (
       id text PRIMARY KEY NOT NULL,
@@ -349,7 +354,9 @@ function fixture() {
       updated_at text NOT NULL
     );
     INSERT INTO trade_accounts VALUES ('owner-1', 'VIC');
-    INSERT INTO trade_crm_customers VALUES ('customer-1', 'owner-1', 'CUS-1', '', 'Alex', 'Customer', 'active');
+    INSERT INTO trade_crm_customers
+      (id, firebase_uid, customer_number, business_name, first_name, last_name, record_status, created_at, updated_at)
+      VALUES ('customer-1', 'owner-1', 'CUS-1', '', 'Alex', 'Customer', 'active', '2026-01-01', '2026-01-01');
     INSERT INTO trade_work_orders VALUES (
       'job-1', 'owner-1', 'installer', 'public_lead', 'JOB-1', 'Alex hot water', 'hot-water', 'active', 3, 'ready',
       '', 'standard', '', '', 'member-a', 'Assigned worker', '2026-01-01', '2026-01-01'
