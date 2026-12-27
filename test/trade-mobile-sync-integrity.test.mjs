@@ -556,7 +556,7 @@ function syncDatabase(stage = "in_progress", revision = 5) {
   return database;
 }
 
-function routeHarness(database, { assigned = true, workPacks = [], memberId = "member-1", formProgress, accessPatch = {} } = {}) {
+function routeHarness(database, { assigned = true, workPacks = [], memberId = "member-1", formProgress, accessPatch = {}, verifyDevice } = {}) {
   const d1 = testD1(database);
   const workPackCalls = [];
   const workPackMutationCalls = [];
@@ -604,11 +604,11 @@ function routeHarness(database, { assigned = true, workPacks = [], memberId = "m
       mobileErrorResponse: () => null,
       MOBILE_CLIENT_ID_PATTERN: /^[A-Za-z0-9][A-Za-z0-9._:-]{7,119}$/,
       MOBILE_CONTRACT_VERSION: 3,
-      requireRegisteredMobileDevice: async () => ({
+      requireRegisteredMobileDevice: verifyDevice ?? (async () => ({
         deviceId: "device-001",
         deviceName: "Field phone",
         platform: "ios",
-      }),
+      })),
     },
     "@/lib/trade-form-library.mjs": {
       normalizeTradeFormAnswers: () => ({}),
@@ -955,9 +955,10 @@ async function bootstrap(route) {
   return { response, payload: await response.json() };
 }
 
-async function changesSince(route, cursor) {
+async function changesSince(route, cursor, includeSafetyPreview = false) {
   const response = await route.GET(new Request(
-    `https://app.example/api/trade-team/sync?deviceId=device-001&platform=ios&appVersion=1.0.0&cursor=${encodeURIComponent(cursor)}`,
+    `https://app.example/api/trade-team/sync?deviceId=device-001&platform=ios&appVersion=1.0.0&cursor=${encodeURIComponent(cursor)}`
+      + (includeSafetyPreview ? "&includeSafetyPreview=1" : ""),
   ));
   return { response, payload: await response.json() };
 }
@@ -1035,20 +1036,24 @@ test("rental report actions require current edit and report grants as well as as
   }
 });
 
-test("synced safety buttons match assigned active forms on bootstrap and unchanged cursors", async t => {
-  const db = syncDatabase();
-  t.after(() => db.close());
+function safetyCheckFixture(db) {
   db.exec(fs.readFileSync(new URL("../drizzle/0264_trade_electrical_visual.sql", import.meta.url), "utf8"));
-  db.exec(`INSERT INTO trade_work_orders (id,firebase_uid,partner_type,record_status,stage,revision,updated_at,assignee_member_id)
-    VALUES ('unassigned','owner-1','installer','active','scheduled',1,'now','other-member')`);
   const insert = db.prepare(`INSERT INTO trade_safety_checks
     (id,owner_uid,work_order_id,kind,revision,status,payload,payload_sha256,actor_uid,created_at,updated_at,instance)
     VALUES (?,?,?,?,1,'draft',?,?,'staff','now','now',?)`);
-  function add(id, kind, instance = 1, workOrderId = "job-1", ownerUid = "owner-1", amendment) {
+  return function add(id, kind, instance = 1, workOrderId = "job-1", ownerUid = "owner-1", amendment) {
     const payload = { id, kind, workOrderId, ownerUid, recordNumber: "TEST-" + id, revision: 1, status: "draft",
       completedAt: "", amendment, evidence: ["private.jpg"], answers: { secret: "excluded" } };
     insert.run(id, ownerUid, workOrderId, kind, JSON.stringify(payload), "0".repeat(64), instance);
-  }
+  };
+}
+
+test("synced safety buttons match assigned active forms on bootstrap and unchanged cursors", async t => {
+  const db = syncDatabase();
+  t.after(() => db.close());
+  const add = safetyCheckFixture(db);
+  db.exec(`INSERT INTO trade_work_orders (id,firebase_uid,partner_type,record_status,stage,revision,updated_at,assignee_member_id)
+    VALUES ('unassigned','owner-1','installer','active','scheduled',1,'now','other-member')`);
   add("old", "gas");
   add("gas", "gas", 2, "job-1", "owner-1", { number: 1, sourceId: "old" });
   add("visual", "electrical_visual");
@@ -1074,6 +1079,112 @@ test("synced safety buttons match assigned active forms on bootstrap and unchang
   assert.deepEqual(initial.safetyChecks, expected);
   assert.deepEqual(delta.safetyChecks, expected);
   assert.deepEqual(delta.changes, []);
+});
+
+test("unchanged deltas reconcile the ledger and skip job, companion and work-pack reads", async t => {
+  const db = syncDatabase();
+  t.after(() => db.close());
+  const verifyDevice = t.mock.fn(async () => ({ platform: "ios" }));
+  const { route, d1, workPackCalls } = routeHarness(db, { verifyDevice });
+  const queries = t.mock.method(d1, "prepare").mock;
+  const cursor = "v1:73";
+  for (const preview of [false, true]) {
+    queries.resetCalls();
+    const { response, payload } = await changesSince(route, cursor, preview);
+    assert.equal(response.status, 200);
+    assert.deepEqual(payload, { ok: true, bootstrap: false, contractVersion: 3, serverTime: payload.serverTime,
+      devicePolicy: { contractVersion: 3 }, nextCursor: cursor, hasMore: false, changes: [],
+      ...(preview ? { safetyChecks: [] } : {}) });
+    assert.ok(Number.isFinite(Date.parse(payload.serverTime)));
+    const statements = queries.calls.map(call => call.arguments[0]);
+    assert.equal(statements.length, preview ? 3 : 2);
+    assert.match(statements[0], /INSERT INTO trade_team_sync_changes/);
+    assert.match(statements[1], /FROM trade_team_sync_changes WHERE/);
+    if (preview) assert.match(statements[2], /FROM trade_safety_checks/);
+    assert.equal(workPackCalls.length, 0);
+  }
+  assert.equal(verifyDevice.mock.callCount(), 2);
+  assert.equal(verifyDevice.mock.calls[0].arguments[1].memberId, "member-1");
+  assert.deepEqual(verifyDevice.mock.calls[0].arguments.slice(2), ["device-001", "ios", "1.0.0"]);
+  queries.resetCalls();
+  assert.equal((await changesSince(route, "v1:bad", true)).response.status, 400);
+  assert.equal(queries.callCount(), 0);
+});
+
+test("unchanged safety previews follow current visit, crew and team visibility without disclosing other jobs", async t => {
+  const db = syncDatabase();
+  t.after(() => db.close());
+  const add = safetyCheckFixture(db);
+  const job = db.prepare(`INSERT INTO trade_work_orders
+    (id,firebase_uid,partner_type,record_status,stage,revision,updated_at,assignee_member_id)
+    VALUES (?,?,?,?,?,1,'now',?)`);
+  for (const [id, worker = "member-1", stage = "scheduled", status = "active", owner = "owner-1", type = "installer"] of [
+    ["colleague", "other"], ["crew", "worker"], ["visit", "other"], ["cancelled", "member-1", "cancelled"],
+    ["imported", "member-1", "imported"], ["lost"], ["archived", "member-1", "scheduled", "archived"],
+    ["foreign", "member-1", "scheduled", "active", "owner-2"], ["other-type", "member-1", "scheduled", "active", "owner-1", "retailer"],
+  ]) {
+    job.run(id, owner, type, status, stage, worker);
+    add(id, "gas", 1, id, owner);
+  }
+  add("assigned", "gas");
+  db.exec(`INSERT INTO trade_crm_job_details(id,work_order_id,firebase_uid,pipeline_stage,updated_at)
+      VALUES ('detail','lost','owner-1','lost','now');
+    INSERT INTO trade_crm_appointments(id,work_order_id,firebase_uid,assignee_member_id,status,starts_at,revision,updated_at)
+      VALUES ('visit-1','visit','owner-1','member-1','completed','now',1,'now');
+    INSERT INTO trade_team_members(id,owner_uid,member_uid,status) VALUES ('worker','owner-1','other-actor','active');
+    INSERT INTO trade_crews(id,owner_uid,lead_member_id) VALUES ('crew-1','owner-1','member-1');
+    INSERT INTO trade_crew_members(owner_uid,crew_id,member_id)
+      VALUES ('owner-1','crew-1','member-1'),('owner-1','crew-1','worker');`);
+  const own = routeHarness(db).route;
+  const team = routeHarness(db, { accessPatch: { jobScope: "team" } }).route;
+  async function check(route, expected) {
+    const initial = await bootstrap(route);
+    assert.equal(initial.response.status, 200);
+    assert.deepEqual(initial.payload.changes.map(item => item.entityId).sort(), expected);
+    const { payload, response } = await changesSince(route, initial.payload.nextCursor, true);
+    assert.equal(response.status, 200);
+    assert.deepEqual(payload.changes, []);
+    assert.deepEqual(payload.safetyChecks.map(item => item.workOrderId).sort(), expected);
+    assert.doesNotMatch(JSON.stringify(payload), /private.jpg|secret/);
+  }
+  await check(own, ["crew", "job-1", "visit"]);
+  await check(team, ["colleague", "crew", "job-1", "visit"]);
+  db.exec("DELETE FROM trade_crew_members WHERE member_id='worker'; UPDATE trade_crm_appointments SET status='cancelled'");
+  await check(own, ["job-1"]);
+});
+
+test("unchanged previews keep the 500-job priority order and omit rather than truncate over 10,000 checks", async t => {
+  const db = syncDatabase();
+  t.after(() => db.close());
+  const add = safetyCheckFixture(db);
+  const insert = db.prepare(`INSERT INTO trade_work_orders(id,firebase_uid,partner_type,record_status,stage,revision,updated_at)
+    VALUES (?,'owner-1','installer','active','completed',1,?)`);
+  db.exec("BEGIN");
+  for (let index = 0; index < 500; index++) {
+    const id = "history-" + String(index).padStart(3, "0");
+    insert.run(id, id);
+    add(id, "gas", 1, id);
+  }
+  add("active", "gas");
+  db.exec("COMMIT");
+  const { route } = routeHarness(db);
+  const initial = await bootstrap(route);
+  const preview = () => changesSince(route, initial.payload.nextCursor, true);
+  const first = await preview();
+  assert.equal(first.response.status, 200);
+  const visible = first.payload.safetyChecks.map(item => item.workOrderId);
+  assert.equal(visible.length, 500);
+  assert.ok(visible.includes("job-1") && !visible.includes("history-000"));
+  assert.deepEqual(visible.sort(), initial.payload.changes.map(item => item.entityId).sort());
+  db.exec("BEGIN");
+  for (let instance = 2; instance <= 9501; instance++) add("check-" + instance, "gas", instance);
+  db.exec("COMMIT");
+  assert.equal((await preview()).payload.safetyChecks.length, 10_000);
+  add("over-limit", "gas", 9502);
+  const over = await preview();
+  assert.equal(over.response.status, 200);
+  assert.equal(over.payload.safetyChecks, undefined);
+  assert.deepEqual(over.payload.changes, []);
 });
 
 test("bootstrap fails closed before companion rows can exceed its response cap", async () => {

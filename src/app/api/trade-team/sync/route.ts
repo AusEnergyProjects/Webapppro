@@ -800,6 +800,28 @@ async function reconcileMissingDerivedLifecycleChanges(
     .run();
 }
 
+// Refresh the buttons even if no job changed. The cohort applies the same
+// assignment, cancellation and job limit as a full sync in this single read.
+async function accessibleSafetyPreview(db: D1Database, access: TeamAccess) {
+  const checks = await db.prepare(`WITH selected AS (
+      SELECT s.id, s.work_order_id, s.kind, s.status, s.created_at,
+        json_extract(s.payload, '$.recordNumber') record_number,
+        json_extract(s.payload, '$.amendment.sourceId') parent,
+        COALESCE(json_extract(s.payload, '$.amendment.number'), 0) + 1 version
+      FROM trade_safety_checks s
+      WHERE s.owner_uid = ? AND s.work_order_id IN (${ACCESSIBLE_JOB_COHORT_SQL})
+    )
+    SELECT id, work_order_id AS workOrderId, kind, status, record_number AS recordNumber, version AS versionNumber
+    FROM selected s
+    WHERE s.id NOT IN (SELECT parent FROM selected WHERE parent IS NOT NULL)
+      AND NOT EXISTS (SELECT 1 FROM trade_job_form_removals r
+        WHERE r.owner_uid = ? AND r.work_order_id = s.work_order_id AND r.form_key = 'safety:' || s.id)
+    ORDER BY s.created_at, s.id LIMIT ?`)
+    .bind(access.ownerUid, access.ownerUid, access.jobScope, access.memberId, access.ownerUid, MAX_SYNC_COMPANION_ROWS + 1)
+    .all<{ workOrderId: string }>();
+  return checks.results.length <= MAX_SYNC_COMPANION_ROWS ? checks.results : undefined;
+}
+
 async function accessibleJobs(access: TeamAccess, includeSafetyPreview: boolean) {
   const db = getD1();
   const auditOutcomeSql = tradeJobAuditOutcomeSql("w");
@@ -1041,24 +1063,7 @@ async function accessibleJobs(access: TeamAccess, includeSafetyPreview: boolean)
         access.memberId,
         MAX_SYNC_COMPANION_ROWS + 1,
       ).all<Record<string, unknown>>(),
-    // Send only the current check buttons, even on a delta with no changed jobs.
-    // The form index and the individual record endpoint remain authoritative.
-    includeSafetyPreview ? db.prepare(`WITH selected AS (
-        SELECT s.id, s.work_order_id, s.kind, s.status, s.created_at,
-          json_extract(s.payload, '$.recordNumber') record_number,
-          json_extract(s.payload, '$.amendment.sourceId') parent,
-          COALESCE(json_extract(s.payload, '$.amendment.number'), 0) + 1 version
-        FROM trade_safety_checks s
-        WHERE s.owner_uid = ? AND s.work_order_id IN (${ACCESSIBLE_JOB_COHORT_SQL})
-      )
-      SELECT id, work_order_id AS workOrderId, kind, status, record_number AS recordNumber, version AS versionNumber
-      FROM selected s
-      WHERE s.id NOT IN (SELECT parent FROM selected WHERE parent IS NOT NULL)
-        AND NOT EXISTS (SELECT 1 FROM trade_job_form_removals r
-          WHERE r.owner_uid = ? AND r.work_order_id = s.work_order_id AND r.form_key = 'safety:' || s.id)
-      ORDER BY s.created_at, s.id LIMIT ?`)
-      .bind(access.ownerUid, access.ownerUid, access.jobScope, access.memberId, access.ownerUid, MAX_SYNC_COMPANION_ROWS + 1)
-      .all<{ workOrderId: string }>() : undefined,
+    includeSafetyPreview ? accessibleSafetyPreview(db, access) : undefined,
   ]);
   const companionRowCount = taskRows.results.length
     + mediaRows.results.length
@@ -1359,8 +1364,7 @@ async function accessibleJobs(access: TeamAccess, includeSafetyPreview: boolean)
       })(),
     }];
   }));
-  const safetyChecks = checkRows && checkRows.results.length <= MAX_SYNC_COMPANION_ROWS
-    ? checkRows.results.filter(check => jobs.has(check.workOrderId)) : undefined;
+  const safetyChecks = checkRows?.filter(check => jobs.has(check.workOrderId));
   return { jobs, safetyChecks };
 }
 
@@ -1403,6 +1407,11 @@ export async function GET(request: Request) {
     const rows = await getD1().prepare(`SELECT sequence, entity_type, entity_id, operation, revision, changed_at
       FROM trade_team_sync_changes WHERE owner_uid = ? AND audience_member_id = ? AND sequence > ?
       ORDER BY sequence LIMIT ?`).bind(access.ownerUid, audience, cursor, limit + 1).all<Record<string, unknown>>();
+    const delta = { ok: true, contractVersion: CONTRACT_VERSION, bootstrap: false, serverTime, devicePolicy: mobileAppPolicy(device.platform) };
+    if (!rows.results.length) {
+      const safetyChecks = includeSafetyPreview ? await accessibleSafetyPreview(getD1(), access) : undefined;
+      return adminJson({ ...delta, safetyChecks, nextCursor: `v1:${cursor}`, hasMore: false, changes: [] });
+    }
     const { jobs, safetyChecks } = await accessibleJobs(access, includeSafetyPreview);
     const hasMore = rows.results.length > limit;
     const page = rows.results.slice(0, limit);
@@ -1416,8 +1425,7 @@ export async function GET(request: Request) {
         operation: "upsert", revision: entity.revision, changedAt: row.changed_at, entity };
     });
     const next = page.length ? Number(page.at(-1)?.sequence || cursor) : cursor;
-    return adminJson({ ok: true, contractVersion: CONTRACT_VERSION, bootstrap: false, serverTime, safetyChecks,
-      nextCursor: `v1:${next}`, hasMore, devicePolicy: mobileAppPolicy(device.platform), changes });
+    return adminJson({ ...delta, safetyChecks, nextCursor: `v1:${next}`, hasMore, changes });
   } catch (error) { return syncError(error); }
 }
 
