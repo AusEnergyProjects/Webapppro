@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkOfficeAccess, officeRegisters, officeRequest, officeLinks, isDirectJob, receiptPayload, canRecordReceipt, scheduleSearchPage, scheduleSearchRequest } from '../src/lib/office.ts';
+import { checkOfficeAccess, invoiceDueLabel, officeRegisters, officeRequest, officeLinks, isDirectJob, receiptPayload, canRecordReceipt, scheduleSearchPage, scheduleSearchRequest } from '../src/lib/office.ts';
 
 test('schedule uses the job register with scoped filters, literal search and cursor paging', () => {
   const request = new URL(scheduleSearchRequest(' Zoe+trade@example.com ', true, 'p+?&'), 'https://example.test');
@@ -35,6 +35,18 @@ const access = { memberId: 'office', isOwner: false, canManageTeam: false,
   permissions: { jobScope: 'own', canViewInvoices: true, canManageInvoices: true } };
 const job = { id: 'J1', revision: 3, customerSource: 'trade_owned', sourceType: 'direct', stage: 'completed',
   invoiceStatus: 'part_paid', invoicedValueCents: 50000, paidValueCents: 11111 };
+
+test('only outstanding, visible invoices have a calendar deadline, even with read-only access', () => {
+  const visible = { ...job, paymentDueAt: '2028-02-29' };
+  const viewer = { ...access, permissions: { canViewInvoices: true, canManageInvoices: false } };
+  assert.match(invoiceDueLabel(visible, viewer), /^Due 29 Feb 2028$/);
+  assert.equal(canRecordReceipt(visible, viewer), false);
+  for (const patch of [{ paymentDueAt: '2027-02-29' }, { paymentDueAt: 'bad' }, { invoiceStatus: 'draft' },
+    { invoiceStatus: 'paid' }, { stage: 'cancelled' }, { paidValueCents: 50000 }, { sourceType: 'opportunity' }]) {
+    assert.equal(invoiceDueLabel({ ...visible, ...patch }, access), '');
+  }
+  assert.equal(invoiceDueLabel(visible, { ...access, permissions: {} }), '');
+});
 
 test('office requires the same role and member, access is never inferred from a job title', () => {
   assert.equal(checkOfficeAccess(access, 'office', false), access);

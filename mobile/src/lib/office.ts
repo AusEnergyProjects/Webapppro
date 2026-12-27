@@ -11,6 +11,7 @@ export type OfficeAccess = {
   isOwner: boolean; memberId: string; canManageTeam: boolean; crewId?: string;
   permissions: {
     jobScope: 'team' | 'own'; canCreateJobs: boolean; canManageJobs: boolean; canRescheduleJobs: boolean;
+    canEditTeamPermissions: boolean;
     canViewCustomers: boolean; canSearchCustomers: boolean; canViewLeads: boolean;
     canViewQuotes: boolean; canManageQuotes: boolean; canViewInvoices: boolean; canManageInvoices: boolean;
     canRunReports: boolean; canViewPriceBook: boolean; canManageForms: boolean;
@@ -114,12 +115,24 @@ export function scheduleSearchPage(page: ScheduleSearchResponse, completed: bool
 
 export type ScheduleSearchPage = ReturnType<typeof scheduleSearchPage>;
 
-export function canRecordReceipt(job: OfficeJob, access: OfficeAccess) {
-  return access.permissions.canViewInvoices === true && access.permissions.canManageInvoices === true &&
+function outstandingInvoice(job: OfficeJob, access: OfficeAccess) {
+  return access.permissions.canViewInvoices === true &&
     isDirectJob(job) && job.stage !== 'cancelled' && ['issued', 'overdue', 'part_paid', 'part_credited'].includes(job.invoiceStatus) &&
-    Number.isSafeInteger(job.revision) && job.revision > 0 &&
     Number.isSafeInteger(job.paidValueCents) && Number.isSafeInteger(job.invoicedValueCents) &&
     job.paidValueCents >= 0 && job.invoicedValueCents > job.paidValueCents;
+}
+
+export function canRecordReceipt(job: OfficeJob, access: OfficeAccess) {
+  return outstandingInvoice(job, access) && access.permissions.canManageInvoices === true &&
+    Number.isSafeInteger(job.revision) && job.revision > 0;
+}
+
+// A payment deadline is a calendar date, independent of the phone's time zone.
+export function invoiceDueLabel(job: OfficeJob, access: OfficeAccess) {
+  if (!outstandingInvoice(job, access) || !/^\d{4}-\d{2}-\d{2}$/.test(job.paymentDueAt)) return '';
+  const date = new Date(job.paymentDueAt + 'T00:00:00Z');
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== job.paymentDueAt) return '';
+  return 'Due ' + date.toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 }
 
 // The API accepts a cumulative balance. People enter just this receipt.
@@ -135,13 +148,24 @@ export function receiptPayload(job: OfficeJob, access: OfficeAccess, amount: str
     expectedPaidValueCents: job.paidValueCents, expectedInvoicedValueCents: job.invoicedValueCents };
 }
 
+function officePortal(access: OfficeAccess) {
+  return '/direct-trade/' + (access.isOwner ? 'dashboard' : 'team');
+}
+
+const teamWorkspace = '?workspace=team';
+
+export function officeTeamPath(access: OfficeAccess) {
+  return !access.crewId && (access.isOwner === true || access.canManageTeam === true)
+    ? officePortal(access) + teamWorkspace : null;
+}
+
 export function officeLinks(access: OfficeAccess) {
   const p = access.permissions;
   const links = [[access.isOwner ? 'Dashboard' : 'Team portal', ''], ['Full schedule', '?workspace=schedule'],
     ['Tasks', '?workspace=tasks']];
   if (p.canViewLeads) links.push(['Leads', '?workspace=leads']);
   if (access.isOwner || (p.canViewQuotes && p.canManageQuotes)) links.push(['Map', '?workspace=map']);
-  if (access.isOwner || access.canManageTeam) links.push(['Manage team', '?workspace=team']);
+  if (officeTeamPath(access)) links.push(['Manage team', teamWorkspace]);
   if (!access.isOwner && access.crewId) links.push(['My crew', '?workspace=crew']);
   if (p.canManageForms) links.push(['Forms', '?workspace=forms']);
   if (p.canViewPriceBook) links.push(['Price book', access.isOwner ? '?workspace=finance&financeView=pricebook' : '?workspace=pricebook']);
@@ -149,5 +173,5 @@ export function officeLinks(access: OfficeAccess) {
   if (access.isOwner) links.push(['Quotes', '?workspace=finance&financeView=quotes'], ['Invoices', '?workspace=finance&financeView=invoices'],
     ['Business settings', '?workspace=account']);
   else links.push(['My profile', '?workspace=profile']);
-  return links.map(([name, query]) => ({ name, path: '/direct-trade/' + (access.isOwner ? 'dashboard' : 'team') + query }));
+  return links.map(([name, query]) => ({ name, path: officePortal(access) + query }));
 }

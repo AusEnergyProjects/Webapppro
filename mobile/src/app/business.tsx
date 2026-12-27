@@ -2,7 +2,7 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { Redirect, router, useFocusEffect } from 'expo-router';
 import { openBrowserAsync } from 'expo-web-browser';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, Linking, Pressable, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { FieldButton } from '@/components/field-button';
@@ -10,19 +10,21 @@ import { FieldCommercialWorkspace } from '@/components/field-commercial-workspac
 import { JobAppointmentActions } from '@/components/job-appointment-actions';
 import { KeyboardAwareScrollView } from '@/components/keyboard-aware-scroll-view';
 import { LocateTeam } from '@/components/locate-team';
+import { Choice, OfficeSearch, styles } from '@/components/office-controls';
+import { OfficeTeam } from '@/components/office-team';
 import { ReceiptForm } from '@/components/receipt-form';
 import { appointmentSavedMessage } from '@/lib/appointment-actions';
 import { API_BASE_URL } from '@/lib/config';
-import { activeOffice, canRecordReceipt, checkOfficeAccess, isDirectJob, officeFilters, officeLinks, officeRegisters,
-  officeRequest, type OfficeAccess, type OfficeJob, type OfficePage, type Register } from '@/lib/office';
-import { colours, radius, spacing } from '@/lib/theme';
+import { activeOffice, canRecordReceipt, checkOfficeAccess, invoiceDueLabel, isDirectJob, officeFilters, officeLinks, officeRegisters,
+  officeRequest, officeTeamPath, type OfficeAccess, type OfficeJob, type OfficePage, type Register } from '@/lib/office';
+import { colours } from '@/lib/theme';
 import { dayLabel } from '@/lib/schedule';
 import { useBusinessApi } from '@/lib/use-business-api';
 import { useApp } from '@/providers/app-provider';
 
-type ViewName = Register | 'locate' | 'tools';
+type ViewName = Register | 'team' | 'locate' | 'tools';
 type Editor = { id: string; workNumber: string; kind: 'quote' | 'invoice' };
-const labels = { jobs: 'Jobs', customers: 'Customers', quotes: 'Quotes', invoices: 'Invoices', locate: 'Locate team', tools: 'More tools' };
+const labels = { jobs: 'Jobs', customers: 'Customers', quotes: 'Quotes', invoices: 'Invoices', team: 'Team', locate: 'Locate team', tools: 'More tools' };
 const currency = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' });
 const words = (value: string) => value.replaceAll('_', ' ').replace(/^./, first => first.toUpperCase());
 
@@ -41,6 +43,7 @@ function Office({ owner, memberId, name }: { owner: boolean; memberId: string; n
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [view, setView] = useState<ViewName>('jobs');
+  const [search, setSearch] = useState('');
   const [editor, setEditor] = useState<Editor>();
   const [notice, setNotice] = useState('');
   // A return from a portal or another screen must pick up permission changes.
@@ -63,15 +66,26 @@ function Office({ owner, memberId, name }: { owner: boolean; memberId: string; n
     if (AppState.currentState === 'active') load();
     const listener = AppState.addEventListener('change', state => {
       if (state === 'active') load();
-      else { controller?.abort(); setAccess(undefined); }
+      else { controller?.abort(); setAccess(undefined); setSearch(''); }
     });
-    return () => { controller?.abort(); listener.remove(); setAccess(undefined); };
+    return () => { controller?.abort(); listener.remove(); setAccess(undefined); setSearch(''); };
   }, [request, owner, memberId, attempt, sync.online, editor]));
 
   const views: ViewName[] = access ? officeRegisters(access) : [];
-  if (access?.isOwner || access?.canManageTeam) views.push('locate');
+  if (access && officeTeamPath(access)) views.push('team', 'locate');
   views.push('tools');
   const selected = views.includes(view) ? view : 'jobs';
+  function openView(tab: ViewName, query = '') {
+    if (tab === selected) return;
+    setNotice(''); setSearch(query); setView(tab);
+  }
+  async function openOfficeTool(path: string) {
+    try {
+      const result = await openBrowserAsync(API_BASE_URL + path, { dismissButtonStyle: 'done', createTask: false });
+      // iOS can dismiss the browser without changing AppState. Android returns on open.
+      if (result.type === 'cancel' || result.type === 'dismiss') setAttempt(value => value + 1);
+    } catch { Alert.alert('Could not open the website', 'Check your internet connection and try again.'); }
+  }
   return <SafeAreaView edges={['bottom']} style={styles.page}>
     <KeyboardAwareScrollView key={editor?.id || selected} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={styles.body}>
       <Text accessibilityRole="header" style={styles.name}>{name}</Text>
@@ -84,47 +98,38 @@ function Office({ owner, memberId, name }: { owner: boolean; memberId: string; n
         : !access ? <ActivityIndicator accessibilityLabel="Checking business access" color={colours.green} />
         : <>
           <View style={styles.row}>{views.map(tab => <Choice key={tab} label={labels[tab]} selected={selected === tab}
-            onPress={() => { setNotice(''); setView(tab); }} />)}</View>
+            onPress={() => openView(tab)} />)}</View>
           {notice && <Text accessibilityLiveRegion="polite" style={styles.title}>{notice}</Text>}
-          {selected === 'locate' ? <LocateTeam /> : selected === 'tools' ? <Tools access={access} /> :
-            <Records key={selected} register={selected} access={access} onEdit={setEditor} onNotice={setNotice} />}
+          {selected === 'team' ? <OfficeTeam access={access} onManage={openOfficeTool} /> :
+            selected === 'locate' ? <LocateTeam /> : selected === 'tools' ? <Tools access={access} onOpen={openOfficeTool} /> :
+            <Records key={selected} register={selected} access={access} onEdit={setEditor} onNotice={setNotice}
+              search={search} onSearch={setSearch} findJob={number => openView('jobs', number)} />}
         </>}
     </KeyboardAwareScrollView>
   </SafeAreaView>;
 }
 
-function Choice({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
-  return <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress}
-    style={({ pressed }) => [styles.chip, selected && styles.selected, pressed && styles.pressed]}>
-    <Text style={[styles.chipLabel, selected && styles.active]}>{label}</Text>
-  </Pressable>;
-}
-
-function Tools({ access }: { access: OfficeAccess }) {
-  async function open(path: string) {
-    try { await openBrowserAsync(API_BASE_URL + path, { dismissButtonStyle: 'done', createTask: false }); }
-    catch { Alert.alert('Could not open the website', 'Check your internet connection and try again.'); }
-  }
+function Tools({ access, onOpen }: { access: OfficeAccess; onOpen: (path: string) => void }) {
   return <>
     <Text style={styles.subtitle}>On this phone</Text>
     <FieldButton variant="secondary" onPress={() => router.push('/expenses')}>Expenses and mileage</FieldButton>
     <Text style={styles.subtitle}>In your browser</Text>
     <Text style={styles.hint}>Sign in if asked. Check the business name before making changes.</Text>
     <View style={styles.row}>{officeLinks(access).map(({ name, path }) =>
-      <Pressable key={name} accessibilityRole="link" onPress={() => void open(path)} style={[styles.chip, styles.tile]}>
+      <Pressable key={name} accessibilityRole="link" onPress={() => onOpen(path)} style={[styles.chip, styles.tile]}>
         <Text style={styles.chipLabel}>{name}</Text>
         <MaterialCommunityIcons name="open-in-new" size={17} color={colours.green} />
       </Pressable>)}</View>
   </>;
 }
 
-function Records({ register, access, onEdit, onNotice }: {
+function Records({ register, access, onEdit, onNotice, search, onSearch, findJob }: {
   register: Register; access: OfficeAccess; onEdit: (editor: Editor) => void; onNotice: (notice: string) => void;
+  search: string; onSearch: (value: string) => void; findJob: (workNumber: string) => void;
 }) {
   const { jobs, syncNow, sync, refreshLocal } = useApp();
   const request = useBusinessApi();
-  const [draft, setDraft] = useState('');
-  const [search, setSearch] = useState('');
+  const [draft, setDraft] = useState(search);
   const [filter, setFilter] = useState<string>(officeFilters[register][0][0]);
   const [cursors, setCursors] = useState<string[]>([]);
   const [attempt, setAttempt] = useState(0);
@@ -166,15 +171,11 @@ function Records({ register, access, onEdit, onNotice }: {
       {register === 'invoices' && p.canManageInvoices && <FieldButton onPress={() => router.push('/new-commercial?kind=invoice')}>New invoice</FieldButton>}
     </View>
     {filterItems.length > 1 && <View style={styles.row}>{filterItems.map(([value, label]) =>
-      <Choice key={value} label={label} selected={value === filter} onPress={() => { setFilter(value); reload(); }} />)}</View>}
-    <View style={styles.row}>
-      <TextInput style={[styles.input, styles.flex]} accessibilityLabel={'Search ' + register} maxLength={100}
-        placeholder={register === 'customers' ? 'Name, mobile or email' : register === 'quotes' ? 'Name, job or quote number' : 'Name, phone, email, address or job no.'}
-        value={draft} returnKeyType="search" autoCorrect={false} autoCapitalize="none" placeholderTextColor={colours.muted}
-        onChangeText={value => { setDraft(value); if (!value && search) { setSearch(''); reload(); } }}
-        onSubmitEditing={() => { setSearch(draft.trim()); reload(); }} />
-      <FieldButton variant="secondary" onPress={() => { setSearch(draft.trim()); reload(); }}>Search</FieldButton>
-    </View>
+      <Choice key={value} label={label} selected={value === filter} onPress={() => { setFilter(value); onSearch(draft.trim()); reload(); }} />)}</View>}
+    <OfficeSearch label={'Search ' + register} value={draft}
+      placeholder={register === 'customers' ? 'Name, mobile or email' : register === 'quotes' ? 'Name, job or quote number' : 'Name, phone, email, address or job no.'}
+      onChange={value => { setDraft(value); if (!value && search) { onSearch(''); reload(); } }}
+      onSearch={() => { onSearch(draft.trim()); reload(); }} />
     {search !== '' && <Text style={styles.hint}>Results for “{search}”</Text>}
     {error ? <><Text role="alert" style={styles.error}>{error}</Text><FieldButton onPress={() => reload('', cursors)}>Try again</FieldButton></>
       : !result ? <ActivityIndicator accessibilityLabel="Loading records" color={colours.green} />
@@ -185,7 +186,10 @@ function Records({ register, access, onEdit, onNotice }: {
         return <View key={item.id} style={styles.card}>
           <Text style={styles.title}>{item.displayName}</Text>
           <Text style={styles.hint}>{[item.customerNumber, item.suburb, item.addressState].filter(Boolean).join(' · ')}</Text>
-          <Text style={styles.hint}>{item.jobCount} {item.jobCount === 1 ? 'job' : 'jobs'}{item.latestJobNumber ? ' · Latest ' + item.latestJobNumber : ''}</Text>
+          <Text style={styles.hint}>{item.jobCount} {item.jobCount === 1 ? 'job' : 'jobs'}</Text>
+          {!!item.latestJobNumber && <Pressable accessibilityRole="button" style={styles.contact} onPress={() => findJob(item.latestJobNumber)}>
+            <Text style={styles.good}>Find latest job · {item.latestJobNumber}</Text>
+          </Pressable>}
           {phone && <Contact label={item.phone} href={'tel:' + phone} />}
           {item.email && <Contact label={item.email} href={'mailto:' + encodeURIComponent(item.email)} />}
         </View>;
@@ -195,11 +199,15 @@ function Records({ register, access, onEdit, onNotice }: {
         <Text style={styles.title}>{item.title}</Text>
         <Text style={styles.hint}>{words(item.status)}{item.totalCents !== null ? ' · ' + currency.format(item.totalCents / 100) : ''}</Text>
         {item.delivery && <Text style={styles.hint}>{item.delivery.label}</Text>}
-        {item.title !== 'Protected job' && <FieldButton variant="secondary" onPress={() => onEdit({ id: item.id, workNumber: item.workNumber, kind: 'quote' })}>Open quote</FieldButton>}
+        {item.title !== 'Protected job' && <View style={styles.row}>
+          <FieldButton style={styles.flex} variant="secondary" onPress={() => onEdit({ id: item.id, workNumber: item.workNumber, kind: 'quote' })}>Open quote</FieldButton>
+          {!!item.workNumber && <FieldButton style={styles.flex} variant="secondary" onPress={() => findJob(item.workNumber)}>Find job</FieldButton>}
+        </View>}
       </View>;
       const direct = isDirectJob(item);
       const downloaded = jobs.find(job => job.id === item.id);
       const finance = p.canViewInvoices && item.invoiceStatus !== 'restricted' && item.invoiceStatus !== 'not_started' && direct;
+      const due = finance && invoiceDueLabel(item, current);
       return <View key={item.id} style={styles.card}>
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: open === item.id }} style={styles.head}
           onPress={() => { setOpen(open === item.id ? '' : item.id); setReceipt(''); }}>
@@ -209,6 +217,7 @@ function Records({ register, access, onEdit, onNotice }: {
             {direct && p.canViewCustomers && !!item.customerDisplayName && <Text style={styles.hint}>{item.customerDisplayName}</Text>}
             <Text style={styles.hint}>{item.assigneeLabel || 'Unassigned'} · {dayLabel(item.scheduledStart)}</Text>
             {finance && <Text style={styles.amount}>{words(item.invoiceStatus)} · {currency.format(item.invoicedValueCents / 100)} invoiced · {currency.format((item.invoicedValueCents - item.paidValueCents) / 100)} owing</Text>}
+            {!!due && <Text style={item.invoiceStatus === 'overdue' ? styles.warning : styles.hint}>{due}</Text>}
           </View>
           <MaterialCommunityIcons name={open === item.id ? 'chevron-up' : 'chevron-down'} size={24} color={colours.green} />
         </Pressable>
@@ -247,29 +256,3 @@ function Contact({ label, href }: { label: string; href: string }) {
     <Text selectable style={styles.good}>{label}</Text>
   </Pressable>;
 }
-
-const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: colours.cream },
-  body: { padding: spacing.md, gap: spacing.sm, paddingBottom: spacing.xl },
-  row: { flexDirection: 'row', gap: spacing.xs, alignItems: 'center', flexWrap: 'wrap' },
-  head: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  flex: { flex: 1 }, copy: { gap: spacing.xs },
-  name: { color: colours.ink, fontSize: 22, fontWeight: '800' },
-  subtitle: { color: colours.ink, fontSize: 18, fontWeight: '700' },
-  title: { color: colours.ink, fontSize: 17, fontWeight: '700' },
-  good: { color: colours.green, fontSize: 15, fontWeight: '700' },
-  hint: { color: colours.muted, fontSize: 15, lineHeight: 21 },
-  error: { color: colours.red, fontSize: 16, lineHeight: 22 },
-  amount: { color: colours.ink, fontSize: 15, lineHeight: 21 },
-  refresh: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  chip: { paddingHorizontal: 12, paddingVertical: 8, minHeight: 44, backgroundColor: colours.mint, borderWidth: 1,
-    borderColor: colours.line, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center', flexGrow: 1 },
-  tile: { flexBasis: '46%', flexDirection: 'row', gap: spacing.xs, justifyContent: 'space-between' },
-  selected: { borderColor: colours.green, backgroundColor: colours.mintStrong },
-  chipLabel: { fontSize: 15, fontWeight: '700', flexShrink: 1, color: colours.ink },
-  active: { color: colours.green }, pressed: { opacity: 0.7 },
-  input: { color: colours.ink, backgroundColor: colours.surface, padding: spacing.sm, borderRadius: radius.sm,
-    borderWidth: 1, borderColor: colours.line, fontSize: 16, minHeight: 50 },
-  card: { padding: spacing.md, gap: spacing.sm, backgroundColor: colours.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colours.line },
-  contact: { minHeight: 44, justifyContent: 'center' },
-});
