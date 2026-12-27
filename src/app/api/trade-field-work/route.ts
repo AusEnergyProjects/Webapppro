@@ -524,6 +524,7 @@ export async function POST(request: Request) {
   if (!sameOrigin(request)) return adminJson({ ok: false, error: "Request origin was not accepted." }, 403);
   try {
     const access = await requireInstallerTeamAccess(request);
+    if (!access.canViewFieldEvidence) throw new Error("FIELD_EVIDENCE_VIEW_REQUIRED");
     if (!access.canManageFieldEvidence) throw new Error("FIELD_EVIDENCE_MANAGEMENT_REQUIRED");
     if ((request.headers.get("content-type") || "").includes("multipart/form-data")) return await upload(request, access);
     const parsedBody = await readBoundedJsonRequest(request);
@@ -596,6 +597,7 @@ export async function DELETE(request: Request) {
   if (!sameOrigin(request)) return adminJson({ ok: false, error: "Request origin was not accepted." }, 403);
   try {
     const access = await requireInstallerTeamAccess(request);
+    if (!access.canViewFieldEvidence) throw new Error("FIELD_EVIDENCE_VIEW_REQUIRED");
     if (!access.canManageFieldEvidence) throw new Error("FIELD_EVIDENCE_MANAGEMENT_REQUIRED");
     const id = cleanAdminText(new URL(request.url).searchParams.get("id"), 180);
     const record = await getD1().prepare(`SELECT m.object_key, m.work_order_id, m.source FROM trade_crm_job_media m
@@ -603,6 +605,7 @@ export async function DELETE(request: Request) {
       WHERE m.id = ? AND m.firebase_uid = ? AND w.firebase_uid = ? AND w.record_status = 'active'`)
       .bind(id, access.ownerUid, access.ownerUid).first<{ object_key: string; work_order_id: string; source: string }>();
     if (!record) return adminJson({ ok: false, error: "Job file not found." }, 404);
+    const job = await assignedJob(access, record.work_order_id);
     if (record.source === "accepted_public_lead") {
       return adminJson({ ok: false,
         error: "Customer-shared lead files are retained with the accepted job and cannot be deleted." }, 409);
@@ -627,7 +630,6 @@ export async function DELETE(request: Request) {
         error: "This file is retained with rental assessment history and cannot be deleted. Add a replacement file when the evidence changes.",
       }, 409);
     }
-    const job = await assignedJob(access, record.work_order_id);
     const now = new Date().toISOString(); const revision = nextJobRevision(job.revision);
     const cleanupAttemptId = crypto.randomUUID();
     const results = await getD1().batch([

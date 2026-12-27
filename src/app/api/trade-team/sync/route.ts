@@ -828,8 +828,8 @@ async function accessibleJobs(access: TeamAccess) {
         delivery.created_at customer_document_created_at, delivery.updated_at customer_document_updated_at
       FROM trade_work_orders w
       LEFT JOIN trade_crm_job_details d ON d.work_order_id = w.id AND d.firebase_uid = w.firebase_uid
-      LEFT JOIN trade_crm_customers c ON c.id = d.crm_customer_id AND c.firebase_uid = w.firebase_uid
-      LEFT JOIN trade_crm_service_sites ss ON ss.id = d.service_site_id AND ss.firebase_uid = w.firebase_uid
+      LEFT JOIN trade_crm_customers c ON c.id = d.crm_customer_id AND c.firebase_uid = w.firebase_uid AND c.record_status = 'active'
+      LEFT JOIN trade_crm_service_sites ss ON ss.id = d.service_site_id AND ss.firebase_uid = w.firebase_uid AND ss.record_status = 'active'
       LEFT JOIN trade_crm_appointments a ON a.id = (SELECT fa.id FROM trade_crm_appointments fa WHERE fa.work_order_id = w.id AND fa.firebase_uid = w.firebase_uid
         AND fa.status IN ('scheduled', 'en_route', 'arrived', 'in_progress', 'completed')
         AND (fa.assignee_member_id = ? OR ? = 1 OR (fa.assignee_member_id = '' AND w.assignee_member_id = ?
@@ -1252,7 +1252,7 @@ async function accessibleJobs(access: TeamAccess) {
           },
           permissions: {
             canEdit: access.canManageFieldEvidence && !terminal,
-            canIssue: access.canRunReports
+            canIssue: access.canRunReports && access.canManageFieldEvidence
               && access.memberId === String(rental.assessor_member_id || "")
               && access.memberId === String(row.assignee_member_id || "")
               && !terminal,
@@ -1494,15 +1494,21 @@ async function atomicActionBatch(
   }
 }
 
-async function replayResult(access: TeamAccess, action: OfflineAction, hash: string) {
+async function replayResult(access: TeamAccess, deviceId: string, action: OfflineAction, hash: string) {
   const clientActionId = cleanAdminText(action.clientActionId, 120);
-  const existing = await getD1().prepare(`SELECT id, payload_hash, action_type, entity_id, base_revision, result_revision,
+  const existing = await getD1().prepare(`SELECT id, actor_uid, member_id, device_id, payload_hash, action_type, entity_id, base_revision, result_revision,
       status, lease_until, error_code, created_at, updated_at
     FROM trade_offline_actions WHERE owner_uid = ? AND client_action_id = ?`)
     .bind(access.ownerUid, clientActionId).first<Record<string, unknown>>();
   if (!existing) return null;
-  if (existing.payload_hash !== hash) return { clientActionId, status: "rejected", code: "IDEMPOTENCY_MISMATCH",
-    error: "This action ID was already used for different content." };
+  if (existing.actor_uid !== access.actorUid || existing.member_id !== access.memberId
+    || existing.device_id !== deviceId || existing.payload_hash !== hash) {
+    return { clientActionId, status: "rejected", code: "IDEMPOTENCY_MISMATCH",
+      error: "This action ID is already in use. Refresh the job and record the change again if needed." };
+  }
+  // Every legacy receipt stores the parent job, including task and form saves.
+  const workOrderId = cleanAdminText(existing.entity_id, 180);
+  await assignedJob(access, workOrderId);
   if (existing.status === "processing") {
     const now = new Date().toISOString();
     if (String(existing.lease_until || "") <= now) {
@@ -1515,15 +1521,12 @@ async function replayResult(access: TeamAccess, action: OfflineAction, hash: str
   }
   if (existing.status === "conflict") {
     const actionType = String(existing.action_type || "");
-    const workOrderId = cleanAdminText(action.workOrderId, 180)
-      || cleanAdminText(existing.entity_id, 180);
-    if (workOrderId) await assignedJob(access, workOrderId);
     const childId = actionType === "set_task_status"
       ? cleanAdminText(action.taskId, 180)
       : actionType === "save_job_form"
         ? cleanAdminText(action.formId, 180)
         : "";
-    if (workOrderId && childId) {
+    if (childId) {
       const child = actionType === "set_task_status"
         ? await getD1().prepare(`SELECT task.revision child_revision,
               work_order.revision job_revision
@@ -1581,7 +1584,7 @@ async function reserveAction(access: TeamAccess, deviceId: string, action: Offli
       cleanAdminText(action.clientActionId, 120), hash, cleanAdminText(action.type, 40), entityId,
       baseRevision, leaseUntil, now, now).run();
   if (result.meta.changes) return null;
-  return replayResult(access, action, hash);
+  return replayResult(access, deviceId, action, hash);
 }
 
 async function releaseConflict(access: TeamAccess, action: OfflineAction, currentRevision: number, now: string) {
@@ -1787,7 +1790,7 @@ async function applyAction(access: TeamAccess, deviceId: string, action: Offline
   // Running the legacy replay/reservation path first would split that atomic
   // boundary and could report an action applied without its governed revision.
   if (!WORK_PACK_ACTIONS.has(actionType)) {
-    const replay = await replayResult(access, action, hash);
+    const replay = await replayResult(access, deviceId, action, hash);
     if (replay) return replay;
   }
   const db = getD1();
@@ -3157,6 +3160,7 @@ export async function POST(request: Request) {
   if (!sameOrigin(request)) return adminJson({ ok: false, error: "Request origin was not accepted." }, 403);
   try {
     const access = await requireInstallerTeamAccess(request);
+    if (!access.canViewFieldEvidence) throw new Error("FIELD_EVIDENCE_VIEW_REQUIRED");
     let parsedBody: unknown;
     try {
       parsedBody = await readBoundedJsonRequest(request, MAX_SYNC_JSON_BYTES);

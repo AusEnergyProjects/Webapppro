@@ -502,6 +502,7 @@ function routeHarness(database, storage, options = {}) {
     },
     "@/lib/trade-team-server": {
       assignedJob: async (_access, workOrderId) => {
+        if (options.assigned === false) throw new Error("JOB_NOT_ASSIGNED");
         const job = database.prepare(
           "SELECT stage, revision FROM trade_work_orders WHERE id = ? AND firebase_uid = ?",
         ).get(workOrderId, access.ownerUid);
@@ -944,6 +945,68 @@ test("field evidence source enforces guarded finalisation and pinned custody rul
     ),
     /access\.ownerUid|actor_uid = \?|device_id = \?/,
   );
+});
+
+test("completed upload retries cannot return media details once the job is reassigned", async t => {
+  const database = evidenceDatabase();
+  t.after(() => database.close());
+  const storage = evidenceBucket();
+  seedJobsAndCompliance(database);
+  seedUpload(database, storage, { id: "scope-check" });
+  const { route } = routeHarness(database, storage);
+  const request = { action: "complete", deviceId: "device-001", platform: "ios", appVersion: "1.0.0", sessionId: "scope-check" };
+  assert.equal((await post(route, request)).status, 201);
+  const denied = routeHarness(database, storage, { assigned: false }).route;
+  for (const response of [
+    await denied.GET(new Request("https://app.example/api/trade-team/media?deviceId=device-001&sessionId=scope-check")),
+    await post(denied, request),
+  ]) {
+    assert.equal(response.status, 403);
+    assert.doesNotMatch(await response.text(), /scope-check|mediaId|originalSha256/);
+  }
+  assert.equal(database.prepare("SELECT COUNT(*) n FROM trade_crm_job_media").get().n, 1);
+});
+
+test("initiating an upload again respects the original member, actor and device even after an abort", async t => {
+  const database = evidenceDatabase();
+  t.after(() => database.close());
+  const storage = evidenceBucket();
+  seedJobsAndCompliance(database);
+  const { route, access } = routeHarness(database, storage);
+  const request = { action: "initiate", deviceId: "device-001", platform: "ios", appVersion: "1.0.0",
+    clientUploadId: "same-upload", workOrderId: "job-legacy", fileName: "job-record.pdf",
+    contentType: "application/pdf", sizeBytes: 64, category: "document" };
+  const response = await post(route, request);
+  assert.equal(response.status, 201);
+  const { upload } = await response.json();
+  assert.equal((await (await post(route, request)).json()).duplicate, true);
+  for (const status of ["initiated", "aborted"]) {
+    if (status === "aborted") assert.equal((await (await remove(route, upload.id)).json()).aborted, true);
+    for (const patch of [{ actorUid: "other" }, { memberId: "other" }, { deviceId: "other-device" }]) {
+      const other = routeHarness(database, storage);
+      if (patch.actorUid) other.access.actorUid = patch.actorUid;
+      if (patch.memberId) other.access.memberId = patch.memberId;
+      const denied = await post(other.route, { ...request, deviceId: patch.deviceId || request.deviceId });
+      assert.equal(denied.status, 409);
+      assert.equal((await denied.json()).upload, undefined);
+    }
+    const row = database.prepare("SELECT status, actor_uid, member_id, device_id FROM trade_mobile_upload_sessions").get();
+    assert.deepEqual({ ...row }, { status, actor_uid: access.actorUid, member_id: access.memberId, device_id: request.deviceId });
+  }
+  assert.equal((await (await post(route, request)).json()).restarted, true);
+});
+
+test("revoked field visibility blocks a queued upload even when an edit flag remains", async t => {
+  const database = evidenceDatabase();
+  t.after(() => database.close());
+  const storage = evidenceBucket();
+  seedJobsAndCompliance(database);
+  seedUpload(database, storage, { id: "pending-upload" });
+  const { route, access } = routeHarness(database, storage);
+  access.canViewFieldEvidence = false;
+  const response = await post(route, { action: "complete", deviceId: "device-001", sessionId: "pending-upload" });
+  assert.equal(response.status, 403);
+  assert.equal(database.prepare("SELECT COUNT(*) n FROM trade_crm_job_media").get().n, 0);
 });
 
 test("concurrent completion creates one custody chain and returns a verified duplicate", async () => {

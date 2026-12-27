@@ -1064,6 +1064,10 @@ async function sweepTerminalUploadCleanup() {
 
 const RESTARTABLE_UPLOAD_STATUSES = new Set(["aborted", "rejected", "expired"]);
 
+function matchesUploadOrigin(session: UploadSession, access: TeamAccess, deviceId: string) {
+  return session.actor_uid === access.actorUid && session.member_id === access.memberId && session.device_id === deviceId;
+}
+
 async function restartTerminalUploadSession(input: {
   existing: UploadSession;
   access: TeamAccess;
@@ -1141,12 +1145,13 @@ async function restartTerminalUploadSession(input: {
   });
   try {
     const restarted = await getD1().prepare(`UPDATE trade_mobile_upload_sessions
-      SET actor_uid = ?, member_id = ?, device_id = ?, object_key = ?,
+      SET object_key = ?,
         upload_id = ?, file_name = ?, content_type = ?, size_bytes = ?,
         category = ?, caption = ?, evidence_envelope = ?, original_sha256 = ?,
         part_size_bytes = ?, status = 'initiated', media_id = '', expires_at = ?,
         completed_at = '', last_error = '', updated_at = ?
       WHERE id = ? AND owner_uid = ? AND client_upload_id = ?
+        AND actor_uid = ? AND member_id = ? AND device_id = ?
         AND metadata_hash = ? AND object_key = ? AND upload_id = ?
         AND status = ? AND status IN ('aborted', 'rejected', 'expired')
         AND media_id = ''
@@ -1159,9 +1164,6 @@ async function restartTerminalUploadSession(input: {
             AND device.device_id = ? AND device.status = 'active'
         )`)
       .bind(
-        input.access.actorUid,
-        input.access.memberId,
-        input.deviceId,
         objectKey,
         multipart.uploadId,
         input.fileName,
@@ -1177,6 +1179,9 @@ async function restartTerminalUploadSession(input: {
         existing.id,
         input.access.ownerUid,
         existing.client_upload_id,
+        input.access.actorUid,
+        input.access.memberId,
+        input.deviceId,
         input.metadataHash,
         existing.object_key,
         existing.upload_id,
@@ -1195,6 +1200,7 @@ async function restartTerminalUploadSession(input: {
         .bind(existing.id, input.access.ownerUid)
         .first<UploadSession>();
       if (current && current.metadata_hash === input.metadataHash
+        && matchesUploadOrigin(current, input.access, input.deviceId)
         && !RESTARTABLE_UPLOAD_STATUSES.has(current.status)) {
         return adminJson({
           ok: true,
@@ -1266,8 +1272,10 @@ async function initiate(request: Request, access: TeamAccess, body: Record<strin
   const existing = await getD1().prepare(`SELECT * FROM trade_mobile_upload_sessions WHERE owner_uid = ? AND client_upload_id = ?`)
     .bind(access.ownerUid, clientUploadId).first<UploadSession>();
   if (existing) {
-    if (existing.metadata_hash !== metadataHash) return adminJson({ ok: false, code: "IDEMPOTENCY_MISMATCH",
-      error: "This upload ID was already used for different file details." }, 409);
+    if (!matchesUploadOrigin(existing, access, deviceId) || existing.metadata_hash !== metadataHash) {
+      return adminJson({ ok: false, code: "IDEMPOTENCY_MISMATCH",
+        error: "This upload ID is already in use. Check the job files before starting a new upload." }, 409);
+    }
     const restarted = await restartTerminalUploadSession({
       existing,
       access,
@@ -1329,9 +1337,9 @@ async function uploadPart(request: Request, access: TeamAccess, form: FormData) 
   await sweepTerminalUploadCleanup();
   const session = await findSession(access, cleanAdminText(form.get("sessionId"), 180));
   if (session.device_id !== deviceId) return adminJson({ ok: false, error: "This upload belongs to a different device." }, 403);
+  await assignedJob(access, session.work_order_id);
   if (!["initiated", "uploading"].includes(session.status)) return adminJson({ ok: false, error: "This upload is no longer accepting parts." }, 409);
   if (session.expires_at <= new Date().toISOString()) return adminJson({ ok: false, code: "UPLOAD_EXPIRED", error: "This upload expired. Start it again." }, 410);
-  await assignedJob(access, session.work_order_id);
   const partNumber = Number(form.get("partNumber")); const part = form.get("file");
   const totalParts = Math.ceil(Number(session.size_bytes) / Number(session.part_size_bytes));
   if (!(part instanceof File) || !Number.isInteger(partNumber) || partNumber < 1 || partNumber > totalParts) {
@@ -2172,6 +2180,7 @@ async function complete(request: Request, access: TeamAccess, body: Record<strin
   await sweepTerminalUploadCleanup();
   let session = await findSession(access, cleanAdminText(body.sessionId, 180));
   if (session.device_id !== deviceId) return adminJson({ ok: false, error: "This upload belongs to a different device." }, 403);
+  await assignedJob(access, session.work_order_id);
   if (session.status === "completed") {
     const duplicate = await safeDuplicateResponse(access, session.id);
     return duplicate || adminJson({
@@ -2185,7 +2194,6 @@ async function complete(request: Request, access: TeamAccess, body: Record<strin
   }
   if (!["initiated", "uploading", "completing"].includes(session.status)) return adminJson({ ok: false, error: "This upload cannot be completed." }, 409);
   if (session.expires_at <= new Date().toISOString()) return adminJson({ ok: false, code: "UPLOAD_EXPIRED", error: "This upload expired. Start it again." }, 410);
-  await assignedJob(access, session.work_order_id);
   const parts = await sessionParts(session.id); const totalParts = Math.ceil(Number(session.size_bytes) / Number(session.part_size_bytes));
   if (parts.length !== totalParts || parts.reduce((sum, part) => sum + part.sizeBytes, 0) !== Number(session.size_bytes)) {
     return adminJson({ ok: false, code: "UPLOAD_INCOMPLETE", error: "Upload every file part before completing this file.",
@@ -2443,6 +2451,7 @@ export async function POST(request: Request) {
   if (!sameOrigin(request)) return adminJson({ ok: false, error: "Request origin was not accepted." }, 403);
   try {
     const access = await requireInstallerTeamAccess(request);
+    if (!access.canViewFieldEvidence) throw new Error("FIELD_EVIDENCE_VIEW_REQUIRED");
     if (!access.canManageFieldEvidence) throw new Error("FIELD_EVIDENCE_MANAGEMENT_REQUIRED");
     if ((request.headers.get("content-type") || "").includes("multipart/form-data")) {
       const form = await request.formData();

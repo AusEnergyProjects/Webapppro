@@ -364,6 +364,7 @@ test('verified named login supports assigned office drafts and a separate Credit
   assert.ok(quotes.items.every(item=>item.id==='office-job'));
   const schedule=await read(await office('trade-crm?mode=index&resource=jobs&filter=field_jobs&pageSize=25&total=0&search=%2B61%20491%20570%20006',null,auth,selected));
   assert.deepEqual(schedule.items.map(item=>item.id),['office-job']);
+  assert.equal('estimatedValueCents' in schedule.items[0],false);
   assert.ok(!JSON.stringify(schedule.items).includes('0491570006'));
   assert.equal((await office('trade-crm?mode=index&resource=customers',null,auth,selected)).status,403);
   assert.equal((await office('trade-fleet',null,auth,selected)).status,403);
@@ -475,6 +476,25 @@ test('verified named login supports assigned office drafts and a separate Credit
     lines:[{description:'Sample assessment',quantity:'1',unitPrice:'100',taxCode:'gst',lineType:'product',sectionHeading:'Included work'}],
     choices:[],terms:'Sample service',customerMessage:'Sample only',customerEmail:''}));
   assert.ok(draft.quote);
+  const invoiceTemplate=async ()=>(await read(await office('trade-quick-invoices?workOrderId=office-job'))).quoteTemplate;
+  const estimate=async ()=>(await read(await office('trade-crm?mode=index&resource=jobs',null,auth,selected)))
+    .items.find(item=>item.id==='office-job').estimatedValueCents;
+  await f.db.prepare("UPDATE trade_crm_job_details SET estimated_value_cents=42123 WHERE id='office-detail'").run();
+  assert.equal(await estimate(),42123);
+  assert.equal((await invoiceTemplate()).terms,'Sample service');
+  await f.db.prepare("UPDATE trade_team_members SET can_view_quotes=0,can_manage_quotes=0 WHERE id='office-review'").run();
+  assert.equal(await estimate(),0);
+  assert.equal(await invoiceTemplate(),null);
+  const deniedCopy=await commercial('trade-quick-invoices',{action:'create_from_quote',quoteVersionId:draft.quote.versions[0].id});
+  assert.equal(deniedCopy.status,403);
+  assert.match((await deniedCopy.json()).error,/permission to view quotes/);
+  await f.db.batch([
+    f.db.prepare("UPDATE trade_team_members SET can_view_quotes=1,can_manage_quotes=1 WHERE id='office-review'"),
+    f.db.prepare("UPDATE trade_crm_service_sites SET record_status='archived' WHERE id='office-site'"),
+  ]);
+  assert.equal(await invoiceTemplate(),null);
+  await f.db.prepare("UPDATE trade_crm_service_sites SET record_status='active' WHERE id='office-site'").run();
+  assert.equal((await invoiceTemplate()).terms,'Sample service');
   const bill=await read(await commercial('trade-quick-invoices',{action:'create_draft',dueAt:date,discountCents:0,
     lines:[{description:'Sample assessment',unitPriceCentsExGst:10000,taxCode:'gst',priceBookItemId:''}]}),201);
   assert.equal(bill.invoice.status,'draft');

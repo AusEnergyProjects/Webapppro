@@ -18,7 +18,8 @@ function errorResponse(error: unknown) {
   if (["ACCOUNT_INACTIVE", "INSTALLER_ONLY", "FULL_ACCESS_REQUIRED", "TEAM_ACCESS_REQUIRED", "TEAM_ACCESS_RECORD_REQUIRED"].includes(code)) {
     return adminJson({ ok: false, error: "An active verified installer account is required." }, 403);
   }
-  if (code === "PRICE_BOOK_MANAGEMENT_REQUIRED") return adminJson({ ok: false, error: "Only the owner, manager or coordinator can manage the price book." }, 403);
+  if (code === "PRICE_BOOK_VIEW_REQUIRED") return adminJson({ ok: false, error: "Ask the business owner for permission to view the price book." }, 403);
+  if (code === "PRICE_BOOK_MANAGEMENT_REQUIRED") return adminJson({ ok: false, error: "Ask the business owner for permission to manage the price book." }, 403);
   if (code === "PRICE_BOOK_ITEM_NOT_FOUND") return adminJson({ ok: false, error: "Price-book item not found." }, 404);
   if (code === "PRICE_BOOK_REQUEST_CONFLICT") return adminJson({ ok: false, error: "This item was already saved with different details or changed after saving. Open the price book to review it." }, 409);
   if (code === "PRICE_BOOK_LIMIT") return adminJson({ ok: false, error: "This workspace has reached its 5,000 item price-book limit." }, 409);
@@ -35,7 +36,7 @@ function errorResponse(error: unknown) {
 
 function requirePriceBookAccess(access: TeamAccess, manage = false) {
   if (manage ? !access.canManagePriceBook && !access.isOwner : !access.canViewPriceBook && !access.isOwner) {
-    throw new Error("PRICE_BOOK_MANAGEMENT_REQUIRED");
+    throw new Error(manage ? "PRICE_BOOK_MANAGEMENT_REQUIRED" : "PRICE_BOOK_VIEW_REQUIRED");
   }
 }
 
