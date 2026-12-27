@@ -5,49 +5,71 @@ import { AppState } from 'react-native';
 
 import { acknowledgeTeamDeliveries, messagesUnread } from '@/lib/messages-client';
 import { notificationResponseTarget } from '@/lib/notifications';
-import { resolveFieldAccessModes } from '@/lib/sync';
+import { verifyFieldAccess } from '@/lib/sync';
 import { teamNotificationTarget } from '@/lib/team-messages';
 import { useApp } from '@/providers/app-provider';
 
 export function NotificationNavigation() {
-  const { access, user, sync } = useApp();
+  const { access, user, sync, loading, choosingBusiness } = useApp();
   const navigation = useRootNavigationState();
   const handled = useRef('');
   const identity = user?.localOwnerKey;
+  const initialTradeTeam = access.messagePolling?.ownerKey === identity ? access.messagePolling?.tradeTeam : undefined;
   useEffect(() => {
-    if (access.status !== 'approved' || !identity || !sync.online) return;
-    const controller = new AbortController();
+    if (loading || choosingBusiness || access.status !== 'approved' || !identity || !sync.online) return;
     const delivered = new Map<string, number>();
-    let inFlight = false;
+    // Decide whether to poll once per foreground session. The server still
+    // authorises every unread request and receipt. Polling must not write sync settings.
+    let tradeTeam = initialTradeTeam;
+    let inFlight: AbortController | null = null;
+    const pause = () => {
+      tradeTeam = undefined;
+      inFlight?.abort();
+      inFlight = null;
+    };
     const refresh = async () => {
-      if (controller.signal.aborted || inFlight || AppState.currentState !== 'active') return;
-      inFlight = true;
+      if (inFlight || tradeTeam === false || AppState.currentState !== 'active') return;
       const request = new AbortController();
-      let finish = () => {};
-      const cancelled = new Promise<void>(resolve => { finish = resolve; });
-      const cancel = () => { request.abort(); finish(); };
-      controller.signal.addEventListener('abort', cancel, { once: true });
-      const timeout = setTimeout(cancel, 20000);
+      inFlight = request;
+      const cancelled = new Promise<void>(resolve => {
+        request.signal.addEventListener('abort', () => resolve(), { once: true });
+      });
+      const timeout = setTimeout(() => request.abort(), 20000);
       try {
         await Promise.race([cancelled, (async () => {
-          const modes = await resolveFieldAccessModes();
-          if (request.signal.aborted || !modes.includes('trade_team') || AppState.currentState !== 'active') return;
+          if (tradeTeam === undefined) {
+            const { modes } = await verifyFieldAccess(identity);
+            if (request.signal.aborted || AppState.currentState !== 'active') return;
+            tradeTeam = modes.includes('trade_team');
+          }
+          if (!tradeTeam) return;
           const unread = await messagesUnread(request.signal);
           if (request.signal.aborted || AppState.currentState !== 'active') return;
           await acknowledgeTeamDeliveries(unread.threads, delivered, request.signal);
         })()]);
-      } catch { /* No receipt is claimed until the acknowledgement succeeds; retry on refresh. */ }
-      finally { clearTimeout(timeout); controller.signal.removeEventListener('abort', cancel); request.abort(); inFlight = false; }
+      } catch {
+        request.abort(); // Recheck access on the next poll after a failed read.
+      } finally {
+        clearTimeout(timeout);
+        if (inFlight === request) {
+          if (request.signal.aborted) tradeTeam = undefined;
+          inFlight = null;
+        }
+        request.abort();
+      }
     };
     void refresh();
     const timer = setInterval(() => { void refresh(); }, 10000);
-    const app = AppState.addEventListener('change', () => { void refresh(); });
+    const app = AppState.addEventListener('change', state => {
+      if (state === 'active') void refresh();
+      else pause();
+    });
     const notification = Notifications.addNotificationReceivedListener(event => {
       const data = event.request.content.data;
       if (data?.type === 'team_message' && teamNotificationTarget(data)) void refresh();
     });
-    return () => { controller.abort(); clearInterval(timer); app.remove(); notification.remove(); };
-  }, [access.status, identity, sync.online]);
+    return () => { pause(); clearInterval(timer); app.remove(); notification.remove(); };
+  }, [access.status, identity, sync.online, loading, choosingBusiness, initialTradeTeam]);
   useEffect(() => {
     if (access.status !== 'approved' || !navigation?.key) return;
     function respond(response: Notifications.NotificationResponse) {

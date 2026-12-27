@@ -221,6 +221,19 @@ function BusinessSchedule() {
   const dayJobs = showingBacklog ? unscheduledJobs : scheduled.get(selectedKey) ?? [];
   const selectedLabel = selectedDate.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long' });
   const [createOpen, setCreateOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  async function pullToRefresh() {
+    if (refreshing || sync.running) return;
+    setRefreshing(true);
+    try {
+      await syncNow();
+    } catch {
+      Alert.alert('Could not refresh the schedule', 'Check your connection and try again. Open Sync for details.');
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   function appointmentSaved(action: AppointmentAction, result: AppointmentActionResult) {
     if (!actionJob) return;
@@ -240,12 +253,13 @@ function BusinessSchedule() {
 
   return (
     <SafeAreaView edges={['bottom']} style={styles.safe}>
-      <KeyboardAwareScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={sync.running} onRefresh={() => void syncNow()} tintColor={colours.green} />}>
+      <KeyboardAwareScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pullToRefresh} tintColor={colours.green} />}>
         <View style={styles.searchRow}><MaterialCommunityIcons name="magnify" size={24} color={colours.muted} /><TextInput accessibilityLabel={completed ? 'Search completed jobs' : 'Search jobs'} value={search} maxLength={100} onChangeText={value => { setSearch(value); setShown(20); }} placeholder="Name, phone, email, address or job no." placeholderTextColor={colours.muted} autoCorrect={false} autoCapitalize="none" returnKeyType="search" style={styles.searchInput} />{search ? <Pressable accessibilityRole="button" accessibilityLabel="Clear job search" onPress={() => setSearch('')} style={styles.iconButton}><MaterialCommunityIcons name="close" size={22} color={colours.ink} /></Pressable> : null}</View>
         {sync.message || !sync.online ? (
           <View style={[styles.syncNote, !sync.online && styles.offline]}>
             <MaterialCommunityIcons name={sync.online ? 'cloud-outline' : 'cloud-off-outline'} size={19} color={sync.online ? colours.muted : colours.amber} />
-            <Text style={styles.syncText}>{!sync.online ? 'Offline. ' : ''}{sync.message}</Text>
+            <Text style={styles.syncText}>{!sync.online ? 'Offline. ' : ''}{sync.running && sync.online && !jobs.length
+              ? 'Checking for jobs in the background...' : sync.message}</Text>
           </View>
         ) : null}
         {appointmentMessage ? <View style={styles.syncNote}><Text accessibilityLiveRegion="polite" style={styles.syncText}>{appointmentMessage}</Text><Pressable accessibilityRole="button" accessibilityLabel="Dismiss appointment update" onPress={() => setAppointmentMessage('')} style={styles.iconButton}><MaterialCommunityIcons name="close" size={20} color={colours.ink} /></Pressable></View> : null}

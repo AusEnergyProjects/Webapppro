@@ -1,7 +1,7 @@
 import { useBusinessApi } from '@/lib/use-business-api';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Linking, StyleSheet, Text, TextInput, View } from 'react-native';
-import { useNavigation } from 'expo-router';
+import { Alert, AppState, Linking, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useFocusEffect, useNavigation } from 'expo-router';
 import { usePreventRemove } from 'expo-router/react-navigation';
 import { defaultTradeQuoteTotal, persistedOverallDiscountUnitPrice, overallTradeQuoteDiscountKind } from '../../../src/lib/trade-quote';
 
@@ -21,6 +21,10 @@ type InvoiceLine = { description: string; unitPriceCentsExGst: number; taxCode: 
 type Invoice = { id: string; invoiceNumber: string; status: string; revision: number; lines: InvoiceLine[]; discountCents: number; dueAt: string; totalCents: number; deliveryStatus: string; deliveryEmail: string; canCorrect: boolean; canDownloadPdf: boolean };
 type InvoiceQuoteTemplate = { quoteId: string; quoteVersionId: string; quoteNumber: string; versionNumber: number; status: string; terms: string; lines: InvoiceLine[]; discountCents: number; totalCents: number };
 type InvoiceResult = { invoice: Invoice | null; acceptedInvoice: { invoiceNumber: string; status: string; totalCents: number; issueBlockerCode?: string } | null; quoteTemplate?: InvoiceQuoteTemplate | null; access?: { canManageInvoices: boolean; canViewPriceBook: boolean } };
+function currentVersion(quote: Quote | null) {
+  return quote?.versions.find(item => item.id === quote.editableDraft?.id)
+    || quote?.versions.find(item => item.versionNumber === quote.currentVersionNumber);
+}
 const blank = (): Line => ({ description: '', quantity: '1', unitPrice: '', taxCode: 'gst', lineType: 'product', sectionHeading: 'Included work' });
 const editLine = (line: SavedLine): Line => ({ ...line, quantity: String(line.quantityMilli / 1000), unitPrice: persistedOverallDiscountUnitPrice(line) });
 const money = (value: number) => new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' }).format(value / 100);
@@ -34,25 +38,51 @@ function futureDate(days: number) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
-export function FieldCommercialWorkspace({ workOrderId, selected, onSelect, online, protectedJob }: {
-  workOrderId: string; selected: string | null; onSelect: (value: string | null) => void; online: boolean; protectedJob: boolean;
+type CommercialAccess = {
+  permissions: FieldPermissions; signal: AbortSignal;
+  workOrderId: string; kind: 'quote' | 'invoice' | null; attempt: number;
+};
+
+export function FieldCommercialWorkspace({ workOrderId, workNumber, selected, onSelect, online, protectedJob }: {
+  workOrderId: string; workNumber?: string; selected: string | null; onSelect: (value: string | null) => void; online: boolean; protectedJob: boolean;
 }) {
   const apiRequest = useBusinessApi();
-  const [permissions, setPermissions] = useState<FieldPermissions | null>(null);
+  const [confirmed, setConfirmed] = useState<CommercialAccess>();
   const [accessError, setAccessError] = useState('');
   const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
+  const kind = selected === 'quote' || selected === 'invoice' ? selected : null;
+  const access = confirmed?.workOrderId === workOrderId && confirmed.kind === kind && confirmed.attempt === attempt
+    && !confirmed.signal.aborted ? confirmed : undefined;
+  useFocusEffect(useCallback(() => {
     if (!online || protectedJob) return;
-    const controller = new AbortController();
-    void apiRequest<{ permissions: FieldPermissions | null }>('/api/field/access', { signal: controller.signal })
-      .then((result) => { if (!controller.signal.aborted) { setPermissions(result.permissions); setAccessError(''); } })
-      .catch((error) => { if (!controller.signal.aborted) { setPermissions(null); setAccessError(error instanceof Error ? error.message : 'Could not check Team access.'); } });
-    return () => controller.abort();
-  }, [online, protectedJob, attempt, workOrderId]);
+    let controller: AbortController | undefined;
+    function check(state: string) {
+      controller?.abort();
+      setConfirmed(undefined);
+      setAccessError('');
+      if (state !== 'active') return;
+      controller = new AbortController();
+      const { signal } = controller;
+      void apiRequest<{ permissions: FieldPermissions | null }>('/api/field/access', { signal, cache: 'no-store' })
+        .then(({ permissions }) => {
+          if (signal.aborted) return;
+          if (kind && (kind === 'quote' ? permissions?.canViewQuotes : permissions?.canViewInvoices) !== true) {
+            setAccessError('You no longer have access to this ' + kind + '. Ask your business manager to check your permissions.');
+          } else if (permissions) setConfirmed({ permissions, signal, workOrderId, kind, attempt });
+        })
+        .catch(error => { if (!signal.aborted) setAccessError(error instanceof Error ? error.message : 'Could not check Team access.'); });
+    }
+    check(AppState.currentState);
+    const listener = AppState.addEventListener('change', check);
+    return () => { controller?.abort(); listener.remove(); setConfirmed(undefined); };
+  }, [apiRequest, online, protectedJob, attempt, workOrderId, kind]));
   if (protectedJob) return null;
+  const retry = () => setAttempt(value => value + 1);
+  if (kind) return <CommercialEditor key={`${workOrderId}:${kind}`} workOrderId={workOrderId} workNumber={workNumber} kind={kind}
+    onBack={() => onSelect(null)} online={online} access={online ? access : undefined} accessError={accessError} retry={retry} />;
   if (!online && !selected) return <Text style={styles.help}>Reconnect to check quoting and invoicing access.</Text>;
-  if (accessError && !selected) return <View style={styles.card}><Text style={styles.error}>{accessError}</Text><FieldButton variant="secondary" onPress={() => setAttempt((value) => value + 1)}>Check commercial access</FieldButton></View>;
-  if (selected === 'quote' || selected === 'invoice') return <CommercialEditor key={`${workOrderId}:${selected}`} workOrderId={workOrderId} kind={selected} onBack={() => onSelect(null)} online={online} permissions={permissions} />;
+  if (accessError && !selected) return <View style={styles.card}><Text style={styles.error}>{accessError}</Text><FieldButton variant="secondary" onPress={retry}>Check commercial access</FieldButton></View>;
+  const permissions = access?.permissions;
   if (selected || !permissions || (!permissions.canViewQuotes && !permissions.canViewInvoices)) return null;
   return <View style={styles.card}><Text style={styles.title}>Quotes and invoices</Text><View style={styles.row}>
     {permissions.canViewQuotes ? <FieldButton style={styles.flex} variant="secondary" onPress={() => onSelect('quote')}>Quote</FieldButton> : null}
@@ -60,10 +90,13 @@ export function FieldCommercialWorkspace({ workOrderId, selected, onSelect, onli
   </View></View>;
 }
 
-function CommercialEditor({ workOrderId, kind, onBack, online, permissions }: {
-  workOrderId: string; kind: 'quote' | 'invoice'; onBack: () => void; online: boolean; permissions: FieldPermissions | null;
+function CommercialEditor({ workOrderId, workNumber, kind, onBack, online, access, accessError, retry }: {
+  workOrderId: string; workNumber?: string; kind: 'quote' | 'invoice'; onBack: () => void; online: boolean;
+  access?: CommercialAccess; accessError: string; retry: () => void;
 }) {
   const apiRequest = useBusinessApi();
+  const permissions = access?.permissions;
+  const [checked, setChecked] = useState<{ signal: AbortSignal; error?: string; conflict?: boolean }>();
   const [quote, setQuote] = useState<Quote | null>(null);
   const [invoice, setInvoice] = useState<Invoice | null>(null);
   const [acceptedInvoice, setAcceptedInvoice] = useState<InvoiceResult['acceptedInvoice']>(null);
@@ -79,12 +112,11 @@ function CommercialEditor({ workOrderId, kind, onBack, online, permissions }: {
   const [message, setMessage] = useState('');
   const [date, setDate] = useState(() => futureDate(kind === 'quote' ? 30 : 14));
   const [dirty, setDirty] = useState(false);
-  const [busy, setBusy] = useState('load');
+  const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const [serverCanManage, setServerCanManage] = useState(false);
   const [serverCanSend, setServerCanSend] = useState(false);
-  const [loaded, setLoaded] = useState(false);
   const navigation = useNavigation();
   usePreventRemove(dirty || busy === 'save' || busy === 'send', ({ data }) => {
     if (busy) return Alert.alert('Please wait', 'Wait for this save or send to finish before leaving.');
@@ -94,54 +126,83 @@ function CommercialEditor({ workOrderId, kind, onBack, online, permissions }: {
     ]);
   });
   const endpoint = kind === 'quote' ? '/api/trade-quotes' : '/api/trade-quick-invoices';
-  const applyQuote = useCallback((result: QuoteResult) => {
+  const applyQuote = useCallback((result: QuoteResult, preserveEdits = false) => {
     setQuote(result.quote); setServerCanManage(result.access?.canManageQuotes === true); setServerCanSend(result.access?.canSendQuotes === true);
-    if (result.authorisedEmails) setEmailOptions(result.authorisedEmails);
-    if (result.priceBookItems) setPriceItems(result.priceBookItems);
-    const version = result.quote?.versions.find((item) => item.id === result.quote?.editableDraft?.id)
-      || result.quote?.versions.find((item) => item.versionNumber === result.quote?.currentVersionNumber);
+    setEmailOptions(result.authorisedEmails || []);
+    setPriceItems(result.priceBookItems || []);
+    const version = currentVersion(result.quote);
+    if (preserveEdits) {
+      setCustomerEmail(email => result.authorisedEmails?.includes(email) ? email : '');
+      return;
+    }
     setLines(version ? version.items.map(editLine) : [blank()]); setChoices(version?.choices || []);
     setCustomerEmail(version?.customerEmail || result.authorisedEmails?.[0] || '');
     setTerms(version?.terms || result.business?.quoteDefaultTerms || ''); setMessage(version?.customerMessage || '');
-    setDate(version?.validUntil || futureDate(30)); setDirty(false); setLoaded(true);
+    setDate(version?.validUntil || futureDate(30)); setDirty(false);
   }, []);
-  const applyInvoice = useCallback((result: InvoiceResult) => {
+  const applyInvoice = useCallback((result: InvoiceResult, preserveEdits = false) => {
     setInvoice(result.invoice); setAcceptedInvoice(result.acceptedInvoice); setServerCanManage(result.access?.canManageInvoices === true);
     setServerCanSend(result.access?.canManageInvoices === true);
     const quoteTemplate = !result.invoice && !result.acceptedInvoice ? result.quoteTemplate || null : null;
     const sourceLines = result.invoice?.lines || quoteTemplate?.lines;
-    setInvoiceQuoteTemplate(quoteTemplate); setUsingInvoiceQuote(Boolean(quoteTemplate));
+    setInvoiceQuoteTemplate(quoteTemplate);
+    if (preserveEdits) return;
+    setUsingInvoiceQuote(Boolean(quoteTemplate));
     setLines(sourceLines?.map((item) => ({ ...blank(), description: item.description, unitPrice: (item.unitPriceCentsExGst / 100).toFixed(2), taxCode: item.taxCode, priceBookItemId: item.priceBookItemId })) || [blank()]);
     setInvoiceDiscountCents(result.invoice?.discountCents || quoteTemplate?.discountCents || 0);
     setTerms(quoteTemplate?.terms || '');
-    setDate(result.invoice?.dueAt || futureDate(14)); setDirty(false); setLoaded(true);
+    setDate(result.invoice?.dueAt || futureDate(14)); setDirty(false);
   }, []);
-  const load = useCallback((signal?: AbortSignal) => {
+  const version = currentVersion(quote);
+  useEffect(() => {
+    // Never reveal a previous document until the server confirms current job scope too.
+    if (!access || access.signal.aborted || checked?.signal === access.signal || busy) return;
+    const { signal } = access;
     const path = `${endpoint}?workOrderId=${encodeURIComponent(workOrderId)}`;
-    const request = kind === 'quote'
-      ? apiRequest<QuoteResult>(path, { signal }).then((result) => { if (!signal?.aborted) applyQuote(result); })
-      : apiRequest<InvoiceResult>(path, { signal }).then((result) => { if (!signal?.aborted) applyInvoice(result); });
-    return request.catch((caught) => { if (!signal?.aborted) setError(caught instanceof Error ? caught.message : 'Could not open this document.'); })
-      .finally(() => { if (!signal?.aborted) setBusy(''); });
-  }, [workOrderId, kind, endpoint, applyQuote, applyInvoice]);
-  useEffect(() => { const controller = new AbortController(); void load(controller.signal); return () => controller.abort(); }, [load]);
-  const version = quote?.versions.find((item) => item.id === quote.editableDraft?.id)
-    || quote?.versions.find((item) => item.versionNumber === quote.currentVersionNumber);
+    const conflict = () => setChecked({ signal, conflict: true, error: 'The saved document or your editing access changed. Your unsaved edits are hidden. Discard them to open the latest copy.' });
+    async function load() {
+      try {
+        if (kind === 'quote') {
+          const result = await apiRequest<QuoteResult>(path, { signal, cache: 'no-store' });
+          if (signal.aborted) return;
+          const fresh = currentVersion(result.quote);
+          if (dirty && (!result.access?.canManageQuotes || version?.id !== fresh?.id || version?.updatedAt !== fresh?.updatedAt
+            || (!permissions?.canViewPriceBook && lines.some(line => line.priceBookItemId)))) return conflict();
+          applyQuote(result, dirty);
+        } else {
+          const result = await apiRequest<InvoiceResult>(path, { signal, cache: 'no-store' });
+          if (signal.aborted) return;
+          if (dirty && (!result.access?.canManageInvoices || result.acceptedInvoice || (result.invoice && !result.invoice.canCorrect)
+            || invoice?.id !== result.invoice?.id || invoice?.revision !== result.invoice?.revision
+            || invoiceQuoteTemplate?.quoteVersionId !== result.quoteTemplate?.quoteVersionId)) return conflict();
+          applyInvoice(result, dirty);
+        }
+        setError(''); setStatus(''); setChecked({ signal });
+      } catch (caught) {
+        if (!signal.aborted) setChecked({ signal, error: caught instanceof Error && caught.message || 'Could not open this document.' });
+      }
+    }
+    void load();
+  }, [access, apiRequest, checked, busy, endpoint, workOrderId, kind, dirty, applyQuote, applyInvoice, permissions, lines,
+    version?.id, version?.updatedAt, invoice?.id, invoice?.revision, invoiceQuoteTemplate?.quoteVersionId]);
+  const verified = access && checked?.signal === access.signal && !checked.error && !access.signal.aborted && AppState.currentState === 'active';
+  const current = () => verified && !access.signal.aborted && AppState.currentState === 'active';
   const savedTotal = kind === 'quote' ? defaultTradeQuoteTotal(version?.totalCents || 0, version?.choices || []) : invoice?.totalCents || (usingInvoiceQuote ? invoiceQuoteTemplate?.totalCents || 0 : 0);
-  const canEdit = online && loaded && serverCanManage && !busy && !acceptedInvoice && (kind === 'quote' || !invoice || invoice.canCorrect);
+  const canEdit = online && serverCanManage && !busy && !acceptedInvoice && (kind === 'quote' || !invoice || invoice.canCorrect);
   function change(index: number, patch: Partial<Line>) {
     setLines((current) => current.map((line, i) => i === index ? { ...line, ...patch } : line));
     if (kind === 'invoice') { setUsingInvoiceQuote(false); setInvoiceDiscountCents(0); }
     setDirty(true); setStatus('');
   }
   async function save() {
-    if (!canEdit) return;
+    if (!canEdit || !current()) return;
     setBusy('save'); setError(''); setStatus('');
     try {
       if (kind === 'quote') {
         const result = await apiRequest<QuoteResult>(endpoint, { method: 'POST', body: JSON.stringify({ action: 'save_draft', workOrderId, lines,
           expectedVersionId: version?.id || '', expectedUpdatedAt: version?.updatedAt || '',
           choices: choices.map(({ items, ...choice }) => ({ ...choice, lines: items.map(editLine) })), customerEmail, terms, customerMessage: message, validUntil: date }) });
+        if (!current()) return;
         applyQuote({ ...result, authorisedEmails: emailOptions, priceBookItems: priceItems });
       } else {
         const createFromQuote = !invoice && usingInvoiceQuote && invoiceQuoteTemplate;
@@ -149,6 +210,7 @@ function CommercialEditor({ workOrderId, kind, onBack, online, permissions }: {
           quoteVersionId: createFromQuote ? invoiceQuoteTemplate.quoteVersionId : undefined,
           expectedRevision: invoice?.revision, dueAt: date, discountCents: invoiceDiscountCents,
           lines: lines.map((line) => ({ description: line.description, unitPriceCentsExGst: cents(line.unitPrice), taxCode: line.taxCode, priceBookItemId: line.priceBookItemId || '' })) }) });
+        if (!current()) return;
         applyInvoice(result);
       }
       setStatus('Draft saved. Review the saved totals before sending.');
@@ -156,20 +218,23 @@ function CommercialEditor({ workOrderId, kind, onBack, online, permissions }: {
     finally { setBusy(''); }
   }
   async function send() {
-    if (dirty || !online || !serverCanSend || busy) return;
+    if (dirty || !online || !serverCanSend || busy || !current()) return;
     const recipient = kind === 'quote' ? version?.customerEmail : invoice?.deliveryEmail;
     if (!recipient) return setError('An authorised customer email is required before sending.');
     Alert.alert(`Send ${kind}`, `Send the saved ${kind} for ${money(savedTotal)} to ${recipient}?${choices.length ? '\nThis total includes the default options. The customer can choose from the saved alternatives.' : ''}\nOnly continue if the customer requested it.`, [
       { text: 'Review again', style: 'cancel' }, { text: 'Confirm and send', onPress: () => { void (async () => {
+        if (!current()) return;
         setBusy('send'); setError('');
         try {
           if (kind === 'quote') {
             const action = version?.status === 'draft' ? 'issue_quote' : 'send_quote';
             const result = await apiRequest<QuoteResult>(endpoint, { method: 'POST', body: JSON.stringify({ action, workOrderId, quoteVersionId: version?.id, expectedUpdatedAt: version?.updatedAt, consentConfirmed: true }) });
+            if (!current()) return;
             applyQuote({ ...result, authorisedEmails: emailOptions, priceBookItems: priceItems });
             setStatus(result.delivery?.message || `Email status: ${result.delivery?.status || result.quote?.deliveries[0]?.status || 'Check the saved delivery record'}.`);
           } else {
             const result = await apiRequest<InvoiceResult>(endpoint, { method: 'POST', body: JSON.stringify({ action: 'retry_delivery', workOrderId, invoiceId: invoice?.id, expectedRevision: invoice?.revision, expectedRecipient: recipient, consentConfirmed: true }) });
+            if (!current()) return;
             applyInvoice(result); setStatus(`Email status: ${result.invoice?.deliveryStatus || 'Check the saved delivery record'}.`);
           }
         } catch (caught) { setError(caught instanceof Error ? caught.message : 'Delivery could not be confirmed. Reload before trying again.'); }
@@ -178,11 +243,11 @@ function CommercialEditor({ workOrderId, kind, onBack, online, permissions }: {
     ]);
   }
   async function savePriceItem(line: Line) {
-    if (!permissions?.canManagePriceBook || !canEdit) return;
+    if (!permissions?.canManagePriceBook || !canEdit || !current()) return;
     setBusy('price'); setError('');
     try {
       const result = await apiRequest<{ item: PriceItem }>('/api/trade-price-book', { method: 'POST', body: JSON.stringify({ action: 'create', name: line.description, description: line.description, itemType: line.lineType === 'labour' ? 'labour' : 'material', unitLabel: 'each', supplierCost: '0', sellPrice: line.unitPrice, taxCode: line.taxCode }) });
-      setPriceItems((current) => [...current, result.item]); setStatus('Item saved in your price book.');
+      if (current()) { setPriceItems(items => [...items, result.item]); setStatus('Item saved in your price book.'); }
     } catch (caught) { setError(caught instanceof Error ? caught.message : 'The price-book item was not saved.'); }
     finally { setBusy(''); }
   }
@@ -201,13 +266,25 @@ function CommercialEditor({ workOrderId, kind, onBack, online, permissions }: {
     setInvoiceDiscountCents(invoiceQuoteTemplate.discountCents); setTerms(invoiceQuoteTemplate.terms); setDate(futureDate(14)); setDirty(false);
     setError(''); setStatus(`${invoiceQuoteTemplate.quoteNumber} is ready to invoice.`);
   }
+  if (!verified) {
+    const failure = access && checked?.signal === access.signal ? checked : undefined;
+    const reason = !online ? 'Reconnect to check access to this document.' : accessError || failure?.error;
+    return <View style={styles.card}>
+      <FieldButton variant="secondary" disabled={Boolean(busy)} onPress={back}>Job</FieldButton>
+      <Text accessibilityLiveRegion="polite" style={reason ? styles.error : styles.help}>{reason || 'Checking access to this document...'}</Text>
+      {online && reason && <FieldButton onPress={retry}>Check commercial access</FieldButton>}
+      {failure?.conflict && <FieldButton variant="quiet" onPress={() => Alert.alert('Discard unsaved edits?', 'This will open the saved copy instead.', [
+        { text: 'Cancel', style: 'cancel' }, { text: 'Discard edits', style: 'destructive', onPress: () => { setDirty(false); retry(); } },
+      ])}>Discard edits and reload</FieldButton>}
+    </View>;
+  }
   return <View style={styles.card}>
     <FieldButton variant="secondary" disabled={Boolean(busy)} onPress={back}>Job</FieldButton>
+    {workNumber ? <Text style={styles.label}>{workNumber} · {kind === 'quote' ? 'Quote' : 'Invoice'}</Text> : null}
     <Text style={styles.title}>{kind === 'quote' ? quote?.quoteNumber || 'Quick quote' : invoice?.invoiceNumber || acceptedInvoice?.invoiceNumber || 'Quick invoice'}</Text>
-    {busy === 'load' ? <Text style={styles.help}>Opening saved records...</Text> : null}
     {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
     {status ? <Text accessibilityLiveRegion="polite" style={styles.help}>{status}</Text> : null}
-    {acceptedInvoice ? <><Text style={styles.text}>Invoice from the accepted quote: {money(acceptedInvoice.totalCents)} | {acceptedInvoice.status}</Text><Text style={styles.help}>This job already has its invoice. A second invoice cannot be created.</Text></> : loaded ? <>
+    {acceptedInvoice ? <><Text style={styles.text}>Invoice from the accepted quote: {money(acceptedInvoice.totalCents)} | {acceptedInvoice.status}</Text><Text style={styles.help}>This job already has its invoice. A second invoice cannot be created.</Text></> : <>
       {kind === 'invoice' && !invoice && invoiceQuoteTemplate ? <View style={styles.line}>
         <Text style={styles.label}>{usingInvoiceQuote ? `Using latest quote ${invoiceQuoteTemplate.quoteNumber}` : 'Blank invoice selected'}</Text>
         {usingInvoiceQuote ? <>
@@ -243,8 +320,8 @@ function CommercialEditor({ workOrderId, kind, onBack, online, permissions }: {
       {version || invoice ? <View style={styles.line}><Text style={styles.label}>{dirty ? 'Previously saved total' : choices.length ? 'Saved total with default options, including GST' : 'Saved total including GST'}</Text><Text style={styles.total}>{money(savedTotal)}</Text><Text style={styles.help}>{kind === 'quote' ? version?.status : `${invoice?.status} | email ${invoice?.deliveryStatus}`}</Text></View> : null}
       {serverCanSend && (version || invoice) ? <FieldButton disabled={dirty || Boolean(busy) || !online} onPress={() => void send()}>Review and send saved {kind}</FieldButton> : null}
       {kind === 'quote' && quote?.link?.pdfUrl ? <FieldButton variant="secondary" onPress={() => void Linking.openURL(quote.link!.pdfUrl)}>Open issued PDF</FieldButton> : null}
-    </> : null}
-    <FieldButton variant="quiet" disabled={Boolean(busy) || dirty || !online} onPress={() => { setBusy('load'); setError(''); void load(); }}>Reload saved record</FieldButton>
+    </>}
+    <FieldButton variant="quiet" disabled={Boolean(busy) || dirty || !online} onPress={retry}>Reload saved record</FieldButton>
   </View>;
 }
 function Input({ label, value, onChange, editable, numeric = false, multiline = false }: { label: string; value: string; onChange: (value: string) => void; editable: boolean; numeric?: boolean; multiline?: boolean }) {

@@ -109,8 +109,18 @@ function mileageProblem() {
   DeviceEventEmitter.emit(SHIFT_CHANGED, { result: 'mileage-error' });
 }
 
-async function clearLocal(session: Session | null) {
+async function clearLocal(session: Session | null, reason?: 'stop') {
   try {
+    // A manual shift can run across the start of scheduled hours. Record a stop
+    // before dropping its session so foreground refresh cannot start a new one.
+    const now = Date.now();
+    if (reason === 'stop' && session && !session.day && session.endsAt > now) {
+      const saved = await readPlan();
+      if (saved?.owner === session.owner) {
+        const window = shiftWindow(saved.plan, now);
+        if (window && saved.skipDay !== window.day) await savePlan({ ...saved, skipDay: window.day });
+      }
+    }
     await SecureStore.deleteItemAsync(KEY, STORE);
   } finally {
     await unregister();
@@ -119,15 +129,23 @@ async function clearLocal(session: Session | null) {
   if (session?.mileageId) await finishMileage(session.owner, session.mileageId).catch(mileageProblem);
 }
 
-async function endSession(keepOwner?: string, onlyId?: string) {
-  const stopped = await serial(async () => {
-    const current = await readSession();
+function stopLocalSession(keepOwner?: string, onlyId?: string) {
+  return serial(async () => {
+    const current = await readSession().catch(async error => {
+      // Even locked storage must not leave native location updates running.
+      await unregister();
+      throw error;
+    });
     if (onlyId && current && current.id !== onlyId) return null;
     if (current && current.owner === keepOwner && current.endsAt > Date.now()) return null;
-    if (current) await clearLocal(current);
+    if (current) await clearLocal(current, 'stop');
     else await unregister();
     return current;
   });
+}
+
+async function endSession(keepOwner?: string, onlyId?: string) {
+  const stopped = await stopLocalSession(keepOwner, onlyId);
   return stopped && stopped.endsAt > Date.now() ? send(stopped, { action: 'stop' }) : null;
 }
 
@@ -391,6 +409,8 @@ async function report(locations: Location.LocationObject[] | undefined, error: b
       await clearLocal(current);
       return null;
     }
+    // A queued fix can outlive unregistration if locked storage retained the token.
+    if (!await Location.hasStartedLocationUpdatesAsync(TASK)) return null;
     if (!error && current.mileageId && Array.isArray(locations)) {
       await trackMileage(current.owner, current.mileageId, current.startedAt, current.endsAt, locations).catch(mileageProblem);
     }
@@ -409,9 +429,7 @@ async function report(locations: Location.LocationObject[] | undefined, error: b
   lastAttempt = { id: session.id, at: now };
   const result = await send(session, fix);
   if (result === 'ended') {
-    await serial(async () => {
-      if ((await readSession())?.id === session.id) await clearLocal(session);
-    });
+    await stopLocalSession(undefined, session.id);
   } else {
     DeviceEventEmitter.emit(SHIFT_CHANGED, { id: session.id, result });
   }

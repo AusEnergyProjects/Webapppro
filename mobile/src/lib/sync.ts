@@ -1,3 +1,4 @@
+import type { User } from 'firebase/auth';
 import { ApiError, apiRequest } from '@/lib/api';
 import { firebaseAuth, firebaseSignOut } from '@/lib/auth';
 import { clearFieldSession, getFieldPrincipal } from '@/lib/field-session';
@@ -37,17 +38,19 @@ function isFieldAccessMode(value: unknown): value is FieldAccessMode {
   return value === 'trade_team' || value === 'creditex_manual';
 }
 
-export async function verifyFieldAccess(expectedBusinessKey?: string) {
+export async function verifyFieldAccess(expectedBusinessKey?: string, restoringUser?: User) {
   const response = await apiRequest<{
     mode: FieldAccessMode;
     modes?: FieldAccessMode[];
     fieldUsername?: string;
     ownerUid?: string;
     memberId?: string;
+    isOwner?: boolean;
     businessName?: string;
     displayName?: string;
     permissions?: { canCreateJobs: boolean; canManageCustomers: boolean; canViewCustomers: boolean };
-  }>('/api/field/access', {}, undefined, { expectedBusinessKey });
+  }>('/api/field/access', { cache: 'no-store' }, restoringUser,
+    { expectedBusinessKey, operation: restoringUser ? 'restore-access' : undefined });
   const modes = [...new Set((response.modes?.length ? response.modes : [response.mode])
     .filter(isFieldAccessMode))];
   if (!modes.length) {

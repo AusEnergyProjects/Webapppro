@@ -53,10 +53,17 @@ function harness(platform = 'android') {
     },
     'expo-secure-store': {
       AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 9,
-      getItemAsync: async key => key.includes('schedule') ? state.plan : state.store,
+      getItemAsync: async key => {
+        if (state.failRead) throw new Error('locked');
+        return key.includes('schedule') ? state.plan : state.store;
+      },
       setItemAsync: async (_key, value, options) => {
         assert.deepEqual(options, { keychainAccessible: 9 });
-        if (_key.includes('schedule')) { state.plan = value; return; }
+        if (_key.includes('schedule')) {
+          if (state.failPlanWrite) throw new Error('locked');
+          state.plan = value;
+          return;
+        }
         state.store = value; state.writes.push(JSON.parse(value));
       },
       deleteItemAsync: async key => {
@@ -96,7 +103,11 @@ function harness(platform = 'android') {
 
 test('native location is isolated to the new runtime and configured before the router mounts', () => {
   const { expo } = JSON.parse(read('app.json'));
-  assert.equal(expo.version, '1.3.7');
+  assert.equal(expo.version, '1.3.8');
+  assert.equal(JSON.parse(read('package.json')).version, expo.version);
+  const lock = JSON.parse(read('package-lock.json'));
+  assert.equal(lock.version, expo.version);
+  assert.equal(lock.packages[''].version, expo.version);
   assert.deepEqual(expo.runtimeVersion, { policy: 'appVersion' });
   assert.equal(expo.android.runtimeVersion, undefined);
   const [, plugin] = expo.plugins.find(item => item[0] === 'expo-location');
@@ -446,6 +457,84 @@ test('a sick day stays paused across restores, starts tomorrow, and logout cance
   await api.setShiftSchedule(office, weekdays);
   await api.setShiftSchedule(office, null);
   assert.equal(await api.startScheduledShift(office), null);
+});
+
+test('stopping an overlapping manual shift pauses today until explicitly re-enabled', async () => {
+  for (const owner of [field, null]) {
+    const { state, api } = harness();
+    const plan = { ...weekdays, share: true };
+    state.clock = monday(6);
+    await api.setShiftSchedule(field, plan);
+    const manual = await api.startShift(field, 4);
+    state.clock = monday(8);
+    await api.stopShift(owner, manual.id);
+    assert.equal(state.registered, false);
+    assert.deepEqual(await api.scheduleStatus(field), { plan, paused: true });
+    assert.equal(await api.startScheduledShift(field), null);
+    assert.equal(state.starts, 1);
+    await api.setShiftSchedule(field, plan);
+    assert.equal((await api.startScheduledShift(field)).endsAt, monday(19));
+  }
+});
+
+test('manual revocation or interruption in scheduled hours cannot restart tracking until the next day', async () => {
+  for (const cause of ['manager', 'permission', 'interrupted']) {
+    const { state, api, deliver } = harness('ios');
+    state.clock = monday(6);
+    await api.setShiftSchedule(office, { ...weekdays, share: true });
+    await api.startShift(office, 4);
+    state.clock = monday(8);
+    if (cause === 'manager') {
+      state.status = 410;
+      await deliver(fix(state.clock));
+      state.status = 200;
+    } else {
+      if (cause === 'permission') state.background = false;
+      else state.registered = false;
+      assert.equal(await api.localShift(office), null);
+      state.background = true;
+    }
+    assert.equal(state.registered, false);
+    assert.equal(await api.startScheduledShift(office), null);
+    assert.equal(state.starts, 1);
+    state.clock = monday(8, 0, 5);
+    assert.equal((await api.scheduleStatus(office)).paused, false);
+    assert.ok(await api.startScheduledShift(office));
+  }
+});
+
+test('a manual stop leaves a future window or a different business schedule untouched', async () => {
+  for (const owner of [field, office]) {
+    const { state, api } = harness();
+    state.clock = monday(6);
+    await api.setShiftSchedule(field, weekdays);
+    const manual = await api.startShift(owner, 4);
+    state.clock = owner === field ? monday(6, 45) : monday(8);
+    await api.stopShift(owner, manual.id);
+    assert.deepEqual(await api.scheduleStatus(field), { plan: weekdays, paused: false });
+    state.clock = monday(9);
+    assert.equal((await api.startScheduledShift(field)).localOnly, true);
+  }
+});
+
+test('locked storage cannot leave the service running or lose an overlapping manual stop', async () => {
+  for (const failure of ['failRead', 'failPlanWrite', 'failDelete']) {
+    const { state, api, deliver } = harness();
+    state.clock = monday(6);
+    await api.setShiftSchedule(field, { ...weekdays, share: true });
+    const manual = await api.startShift(field, 4);
+    state.clock = monday(8);
+    state[failure] = true;
+    await assert.rejects(api.stopShift(field, manual.id), /locked/);
+    assert.equal(state.registered, false);
+    state[failure] = false;
+    assert.equal(await api.startScheduledShift(field), null);
+    await deliver(fix(state.clock));
+    assert.equal(state.sends.some(item => item.body.action === 'point'), false);
+    assert.equal(await api.localShift(field), null);
+    assert.equal((await api.scheduleStatus(field)).paused, true);
+    assert.equal(await api.startScheduledShift(field), null);
+  }
 });
 
 test('scheduled sharing has a hard cutoff, no duplicate start, and manager revocation stops both channels today', async () => {

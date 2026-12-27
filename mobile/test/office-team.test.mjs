@@ -37,6 +37,41 @@ test('the phone exposes role-specific Team editors without sending identifiers o
   assert.equal(teamRoster({ ...page, access: editor }, editor, 'all', 1).canEditPermissions, true);
 });
 
+test('a named role shows personal changes only to an owner or a current permissions editor', () => {
+  const editor = { ...access, permissions: { ...permissions, canEditTeamPermissions: true } };
+  const base = { ...none, canViewFieldEvidence: true, canManageFieldEvidence: true };
+  const accessRole = { name: 'Subcontractor', id: 'private', permissions: base };
+  const saved = { ...base, canViewQuotes: true, canManageQuotes: true, canSendQuotes: true };
+  const response = { ...page, members: [{ ...member, accessRole, permissions: saved }] };
+  for (const actor of [editor, { ...access, isOwner: true }]) {
+    const result = teamRoster({ ...response, access: actor }, actor, 'all', 1).members[0];
+    assert.deepEqual(result.role, { name: 'Subcontractor', changes: ['Quotes added · View, Edit, Send'] });
+    assert.equal(result.rows.find(row => row.label === 'Invoices').on, '');
+    assert.equal(result.rows.find(row => row.label === 'Pricing').on, '');
+    assert.doesNotMatch(JSON.stringify(result), /private/);
+  }
+  assert.equal(teamRoster(response, editor, 'all', 1).members[0].role, undefined);
+  const roster = (permissions, role = accessRole) => teamRoster({ ...page, access: editor,
+    members: [{ ...member, permissions, accessRole: role }] }, editor, 'all', 1).members[0];
+  assert.deepEqual(roster(base).role.changes, []);
+  assert.deepEqual(roster({ ...base, jobScope: 'team', scheduleScope: 'team', canManageFieldEvidence: false }).role.changes,
+    ['All team jobs', 'Whole team schedule', 'Field evidence removed · Edit forms and photos']);
+  for (const bad of [null, { name: 'Anything', permissions: {} }, { name: '', permissions: base }]) {
+    assert.throws(() => roster(saved, bad), /check the saved role/);
+  }
+});
+
+test('crew position stays separate from the saved grants and an unknown position fails closed', () => {
+  const read = crewPosition => teamRoster({ ...page, members: [{ ...member, crewPosition }] }, access, 'all', 1).members[0];
+  for (const position of ['lead', 'member']) {
+    const result = read(position);
+    assert.equal(result.crewPosition, position);
+    assert.equal(result.rows.find(row => row.label === 'Quotes').on, 'View');
+  }
+  assert.equal(read(undefined).crewPosition, undefined);
+  assert.throws(() => read('unknown'), /record could not be checked/);
+});
+
 test('old grants, other accounts, crew scope and malformed permissions cannot open Team', () => {
   for (const bad of [{ canManageTeam: false }, { canManageTeam: 'true' }, { crewId: 'restricted' }]) {
     const denied = { ...access, ...bad };

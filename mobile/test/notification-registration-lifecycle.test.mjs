@@ -200,6 +200,69 @@ test('business discovery overlaps background shutdown but activation waits for p
   assert.equal(h.state.user, principal);
 });
 
+test('a returning worker checks membership and field access together without opening early', async () => {
+  const discovery = deferred(), access = deferred(), events = [];
+  const h = harness({
+    apiRequest: async path => { events.push(path); return discovery.promise; },
+    verifyFieldAccess: async (key, user) => {
+      assert.equal(user, identity); events.push(key); return access.promise;
+    },
+    syncNow: async launch => { events.push(launch); },
+  });
+  const restoring = h.api.discover(identity, principal.localOwnerKey);
+  await settle();
+  assert.deepEqual(events.sort(), ['/api/trade-businesses', principal.localOwnerKey]);
+  discovery.resolve({ businesses: [business] });
+  await settle();
+  assert.equal(h.state.user, undefined);
+  const verified = { ownerUid: business.ownerUid, memberId: business.memberId, isOwner: false, modes: ['trade_team'] };
+  access.resolve(verified);
+  await restoring;
+  assert.deepEqual(events[2], { key: principal.localOwnerKey, generation: 1, result: { status: 'fulfilled', value: verified } });
+  assert.equal(h.state.access.status, 'checking');
+});
+
+test('a chooser, new business or changed identity cannot use the previous business check', async () => {
+  for (const scenario of ['multiple', 'new', 'different member', 'changed sign-in']) {
+    const access = deferred(), checks = [];
+    const h = harness({
+      apiRequest: async () => ({ businesses: scenario === 'multiple' ? [business, { ...business, ownerUid: 'another' }] : [business] }),
+      verifyFieldAccess: () => access.promise,
+      syncNow: async launch => { checks.push(launch); },
+    });
+    const task = h.api.discover(identity, scenario === 'new' ? 'other-key' : principal.localOwnerKey);
+    await settle();
+    if (scenario === 'changed sign-in') h.authGeneration.current++;
+    access.resolve({ ownerUid: business.ownerUid, memberId: scenario === 'different member' ? 'another' : business.memberId, isOwner: false });
+    await task;
+    assert.deepEqual(checks, scenario === 'new' || scenario === 'different member' ? [undefined] : [], scenario);
+  }
+});
+
+test('the one-time launch check cannot replace storage approval, suppress denial or authorise a future sync', async () => {
+  const verified = { ownerUid: business.ownerUid, memberId: business.memberId, modes: ['trade_team'] };
+  const events = [];
+  const h = harness({
+    networkAvailable: async () => true,
+    verifyFieldAccess: async () => { events.push('verify'); return verified; },
+    prepareLocalDataOwner: async () => { events.push('owner'); },
+    setAccess: access => events.push(access.status),
+    runSync: async () => { events.push('sync'); return {}; },
+    handleAccessError: async () => { events.push('denied'); return true; },
+    listJobs: async () => [],
+  });
+  const sync = new Function(...Object.keys(h.dependencies), compile(`return ${callbacks.get('syncNow')};`))(...Object.values(h.dependencies));
+  const launch = { key: principal.localOwnerKey, generation: 1, result: { status: 'fulfilled', value: verified } };
+  await sync(launch);
+  assert.deepEqual(events.splice(0), ['owner', 'approved', 'sync']);
+  await sync({ ...launch, result: { status: 'rejected', reason: new Error('Revoked') } });
+  assert.deepEqual(events.splice(0), ['denied']);
+  for (const stale of [undefined, { ...launch, key: 'someone-else' }, { ...launch, generation: 0 }]) {
+    await sync(stale);
+    assert.deepEqual(events.splice(0), ['verify', 'owner', 'approved', 'sync']);
+  }
+});
+
 test('failed discovery cannot offer a retry before sync stops or activate a fallback business', async () => {
   const draining = deferred(), errors = [];
   const h = harness({
@@ -240,6 +303,8 @@ test('sign-in and approval ignore replays of the network snapshot but sync after
   await h.api.activateBusiness(identity, business);
   h.api.tokenEffect()();
   const cleanup = h.api.tokenEffect();
+  assert.equal(calls, 1);
+  listener({ ...network });
   assert.equal(calls, 1);
   listener({ isConnected: false, isInternetReachable: false });
   assert.equal(h.state.sync.online, false);

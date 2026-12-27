@@ -11,7 +11,8 @@ TLink is the native iOS and Android app for technicians, trades and assessors us
 - Explicit notification permission setup, phone-settings recovery, per-device mute and safe team-conversation routing from notification taps.
 - A worker-specific week calendar, day schedule, assigned-job cards and one-tap workflow launch.
 - **Schedule > Business** lets authorised email users find the latest job from a customer or the linked job from a quote. Both actions search the current business’s visible jobs. Outstanding invoices show their saved due date when available.
-- **Business > Team** lets owners and team managers search people, check invitations and suspensions, and expand a person to review saved permissions and setup guidance. **Extra access** lists active people other than the owner with saved access beyond assigned jobs, their own schedule and field evidence. Crew restrictions and training checks still apply. **Renewals** appears when the server supplies shared document expiry information. The training summary may omit people outside the server’s first 100 active records. Editing access, invitations and files opens the business’s existing Team editor in the browser. Check the selected business there before saving.
+- **Business > Team** lets owners and team managers search people, check invitations and suspensions, and expand a person to review saved permissions, crew limits and setup guidance. Owners and permission editors also see a saved role and changes from that role at assignment. **Extra access** lists active people other than the owner with saved access beyond assigned jobs, their own schedule and field evidence. Crew restrictions and training checks still apply. **Renewals** appears when the server supplies shared document expiry information. The training summary may omit people outside the server’s first 100 active records. Editing access, invitations and files opens the business’s existing Team editor in the browser. Check the selected business there before saving.
+- Quotes and invoices recheck access to the document when you return. If a draft has changed elsewhere or editing access has changed, review the warning before discarding any unsaved edits.
 - A New Job flow with explicit worker assignment and text search across available rental assessments, official safety checks, PIESA, Creditex activities and supporting business forms.
 - Selected forms attach with the job in one transaction. Worker service eligibility, current licences, business access and form publication are checked again when saving.
 - Completed rental answers can be reopened before issue. Issued reports use a separate correction draft with retained answers and evidence, fresh completion, and a new immutable report revision. Previous PDFs and delivery receipts remain available, and sending a corrected report is an explicit action.
@@ -23,7 +24,8 @@ TLink is the native iOS and Android app for technicians, trades and assessors us
 - Camera and PDF or image document capture.
 - Audit-supporting evidence envelopes with exact queued-file SHA-256, app-observed UTC and timezone, available EXIF, foreground location state and safe app/device provenance.
 - Resumable multipart field uploads that continue after a network drop or restart.
-- Automatic foreground, reconnect, notification-open and operating-system scheduled background sync.
+- A returning email user’s previous business and current access are checked together. A different membership or a business chooser requires a fresh check. Jobs stay protected while access is being verified.
+- Automatic foreground, reconnect, notification-open and operating-system scheduled background sync. Schedule shows the refresh spinner only when you pull down manually.
 - Immediate local purge on sign-out, unassignment tombstones or remote device revocation.
 - A 24-hour maximum cache for direct-customer street addresses. Australian Energy Assessments protected jobs remain region-only.
 
@@ -73,7 +75,9 @@ The capture envelope and hash support Creditex review. They do not prove that ev
 
 ## Shift location
 
-Install the 1.3.7 native build for recurring shifts and mileage, or 1.3.5 or later for one-off shifts. Older installations cannot acquire this capability through an over-the-air update. In a trade business, open Schedule and choose **Share location for a shift**. Check the business, pick 1, 4, 8 or 12 hours and tap **Start sharing**. Android uses a visible location foreground service with a notification. On iOS, allow location while using the app, then Always for background updates. The optional shift is independent of evidence capture and time records.
+Recurring shifts and mileage require Android 1.3.7 or iOS 1.3.8 or later. One-off shifts require 1.3.5 or later. In a trade business, open Schedule and choose **Share location for a shift**. Check the business, pick 1, 4, 8 or 12 hours and tap **Start sharing**. Android uses a visible location foreground service with a notification. On iOS, allow location while using the app, then Always for background updates. The optional shift is independent of evidence capture and time records.
+
+From 1.3.8, ending a manual shift during scheduled hours also pauses that business’s schedule for today. This applies when the phone receives a manager’s stop too. Turn **Today** back on to resume.
 
 For recurring shifts, choose **Set hours** in Schedule. Set local days and times, then enable mileage, manager sharing or both. Both are off initially. Opting in allows automatic starts when this business is open on screen within your hours. Tap the start reminder or open TLink if it was closed or in the background. Starting late never extends the finish. **Stop today** pauses until the next selected day. Use **Today** to resume, or **Edit** to disable the schedule. Changing business or signing out clears the schedule and pending mileage. Review the estimated kilometres in Expenses & mileage before switching accounts or exporting. Estimates may miss travel between fixes and include non-driving movement. Mileage alone sends no positions to the team map.
 

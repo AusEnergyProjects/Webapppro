@@ -57,14 +57,39 @@ function apiHarness() {
     'expo-crypto': {}, 'expo/fetch': {}, '@/lib/config': { API_BASE_URL: 'https://tlink.test', APP_VERSION: '1.0.2', MOBILE_PLATFORM: 'android' },
     '@/lib/device': { getDeviceId: async () => 'phone-1' }, '@/lib/auth': { firebaseAuth: { currentUser: user } },
     '@/lib/field-session': { getFieldSessionToken: async () => state.field },
-    '@/lib/business-session': { getBusinessSession: async () => state.session, businessSessionRevision: () => state.revision },
+    '@/lib/business-session': { getBusinessSession: async (uid, includePaused) =>
+      uid === user.uid && (!state.paused || includePaused) ? state.session : null, businessSessionRevision: () => state.revision },
   };
   const exports = {};
   new Function('require', 'exports', 'fetch', compile(read('../src/lib/api.ts')))(id => {
     assert.ok(dependencies[id], id); return dependencies[id];
   }, exports, async (url, init) => { state.requests.push({ url, init }); return new Response('{"ok":true}'); });
-  return { ...exports, state };
+  return { ...exports, state, user };
 }
+
+test('launch can only check access for its own saved business while discovery pauses all record requests', async () => {
+  const h = apiHarness();
+  const key = 'firebase:alex:business-a:member-1';
+  const restore = { expectedBusinessKey: key, operation: 'restore-access' };
+  h.state.session = { business: choice('business-a'), principal: { localOwnerKey: key } };
+  h.state.paused = true;
+  await assert.rejects(h.apiRequest('/api/field/access'), { code: 'BUSINESS_SELECTION_REQUIRED' });
+  for (const [path, init] of [['/api/trade-team', {}], ['/api/field/access', { method: 'POST' }],
+    ['/api/field/access', { body: '{}' }]]) {
+    await assert.rejects(h.apiRequest(path, init, h.user, restore), { code: 'BUSINESS_SELECTION_REQUIRED' });
+  }
+  await assert.rejects(h.apiRequest('/api/field/access', {}, { ...h.user, uid: 'other' }, restore), { code: 'BUSINESS_CHANGED' });
+  await assert.rejects(h.apiRequest('/api/field/access', {}, h.user, { ...restore, expectedBusinessKey: 'other' }), { code: 'BUSINESS_CHANGED' });
+  h.state.field = 'field-token';
+  await assert.rejects(h.apiRequest('/api/field/access', {}, h.user, restore), { code: 'BUSINESS_CHANGED' });
+  h.state.field = '';
+  assert.equal(h.state.requests.length, 0);
+  await h.apiRequest('/api/field/access', {}, h.user, restore);
+  assert.equal(h.state.requests[0].init.headers.get('X-TLink-Business'), 'business-a');
+  h.state.beforeToken = () => h.state.revision++;
+  await assert.rejects(h.apiRequest('/api/field/access', {}, h.user, restore), { code: 'BUSINESS_CHANGED' });
+  assert.equal(h.state.requests.length, 1);
+});
 
 test('authenticated mobile API requires choice, while discovery is allowed without one', async () => {
   const h = apiHarness();

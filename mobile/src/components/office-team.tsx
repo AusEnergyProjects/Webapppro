@@ -90,11 +90,15 @@ export function OfficeTeam({ access, onManage }: { access: OfficeAccess; onManag
         {roster.members.map(member => {
           const step = teamOnboardingStep(member, training?.get(member.id));
           const expanded = open === member.id;
+          const crew = member.crewPosition === 'lead' ? 'Crew lead' : member.crewPosition === 'member' ? 'Crew member' : '';
+          const restricted = !!crew || member.status === 'suspended';
           return <View key={member.id} style={styles.card}>
             <Pressable accessibilityRole="button" accessibilityState={{ expanded }} style={styles.head}
               onPress={() => setOpen(expanded ? '' : member.id)}>
               <View style={[styles.flex, styles.copy]}>
                 <Text style={styles.title}>{member.name}{member.id === access.memberId ? ' (you)' : ''}</Text>
+                {!!crew && <Text style={styles.chipLabel}>{crew}</Text>}
+                {member.role && <Text style={styles.hint}>{member.role.name}{member.role.changes.length > 0 && ' + changes'}</Text>}
                 <Text style={step.kind === 'current' ? styles.good : styles.hint}>{step.label}</Text>
                 {!!member.renewal && <Text style={styles.warning}>{member.renewal}</Text>}
               </View>
@@ -103,17 +107,25 @@ export function OfficeTeam({ access, onManage }: { access: OfficeAccess; onManag
             {expanded && <>
               <Text style={styles.hint}>{step.detail}</Text>
               <Text style={styles.chipLabel}>{member.fileCount} shared {member.fileCount === 1 ? 'document' : 'documents'}</Text>
+              {!!crew && <Text style={styles.warning}>
+                {member.crewPosition === 'lead' ? 'Crew leads can see their crew’s work.' : 'Crew members see assigned work only.'}
+                {' '}Crew rules block quotes, invoices, prices, customer records, leads, SMS and team management, even if saved below.
+              </Text>}
+              {member.role && member.role.changes.length > 0 && <View style={styles.copy}>
+                <Text accessibilityRole="header" style={styles.title}>Changes from {member.role.name}</Text>
+                {member.role.changes.map(change => <Text key={change} style={styles.amount}>{change}</Text>)}
+              </View>}
               <Text accessibilityRole="header" style={styles.title}>Saved permissions</Text>
               <Text style={styles.hint}>{member.status === 'suspended' ? 'Suspended. Saved permissions are inactive.'
                 : member.isOwner ? 'The business owner has full access regardless of these settings.'
-                  : 'Crew restrictions can limit these permissions. Training and job requirements still apply.'}</Text>
+                  : 'Training and job requirements still apply.'}</Text>
               {member.rows.map(({ label, scope, on, off }) => <View key={label} style={styles.rule} accessible>
                 <View style={styles.flex}>
                   <Text style={styles.chipLabel}>{label}</Text>
                   {!!scope && <Text style={styles.hint}>{scope}</Text>}
                 </View>
                 <View style={styles.grants}>
-                  {!!on && <Text style={styles.good}>On · {on}</Text>}
+                  {!!on && <Text style={restricted ? styles.hint : styles.good}>{restricted ? 'Saved' : 'On'} · {on}</Text>}
                   {!!off && <Text style={styles.hint}>Off · {off}</Text>}
                 </View>
               </View>)}

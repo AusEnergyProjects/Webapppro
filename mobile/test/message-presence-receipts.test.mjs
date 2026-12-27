@@ -296,6 +296,7 @@ function navigationHarness() {
   const h = hooks(), pushes = new Set(), responses = new Set(), requests = [];
   const state = {
     app: { user: { localOwnerKey: 'owner:member' }, access: { status: 'approved' }, sync: { online: true } },
+    accessChecks: [], verify: async () => ({ modes: state.modes }),
     modes: ['trade_team'], unread: async () => ({ threads: [{ id: 'thread-1234', sequence: 2 }] }),
     acknowledge: async () => ({ ok: true }),
   };
@@ -306,7 +307,10 @@ function navigationHarness() {
   const component = load('../src/components/notification-navigation.tsx', {
     ...h.dependencies, '@/lib/messages-client': clients,
     '@/lib/notifications': { notificationResponseTarget: () => null }, '@/lib/team-messages': load('../src/lib/team-messages.ts', {}),
-    '@/lib/sync': { resolveFieldAccessModes: async () => state.modes }, '@/providers/app-provider': { useApp: () => state.app },
+    '@/lib/sync': { verifyFieldAccess: async identity => {
+      state.accessChecks.push(identity);
+      return state.verify();
+    } }, '@/providers/app-provider': { useApp: () => state.app },
     'expo-notifications': {
       getLastNotificationResponse: () => null,
       addNotificationResponseReceivedListener: fn => { responses.add(fn); return { remove: () => responses.delete(fn) }; },
@@ -335,6 +339,79 @@ test('global receipts are gated by authentication, trade access, network and for
   for (const configure of [f => { f.state.app.user = null; }, f => { f.state.app.access.status = 'pending'; }, f => { f.state.app.sync.online = false; }, f => { f.state.modes = ['creditex_manual']; }, f => f.h.appState('background')]) {
     const f = navigationHarness(); configure(f); await f.settle(); assert.equal(f.requests.length, 0); f.h.unmount();
   }
+});
+
+test('message polling uses the launch check only for the same identity and rechecks on return', async t => {
+  const f = navigationHarness(); t.after(f.h.unmount);
+  f.state.app.access.messagePolling = { ownerKey: 'owner:member', tradeTeam: true };
+  await f.settle();
+  assert.deepEqual(f.state.accessChecks, []);
+  assert.equal(f.requests.at(-1).body.action, 'delivered');
+  const count = f.requests.length;
+  f.h.appState('background');
+  f.state.modes = ['creditex_manual'];
+  f.h.appState('active'); await f.settle();
+  assert.deepEqual(f.state.accessChecks, ['owner:member']);
+  assert.equal(f.requests.length, count);
+  f.state.app.user = { localOwnerKey: 'other:member' };
+  await f.settle();
+  assert.deepEqual(f.state.accessChecks, ['owner:member', 'other:member']);
+  assert.equal(f.requests.length, count);
+});
+
+test('receipt polls reuse only the current foreground trade check and reverify after a switch', async t => {
+  const f = navigationHarness(); t.after(f.h.unmount);
+  await f.settle();
+  f.h.poll(); await f.settle();
+  f.push({ type: 'team_message', threadId: 'thread-1234' }); await f.settle();
+  assert.deepEqual(f.state.accessChecks, ['owner:member']);
+  assert.equal(f.requests.filter(request => !request.body).length, 3);
+  const count = f.requests.length;
+  f.h.appState('background');
+  f.state.modes = ['creditex_manual'];
+  f.h.appState('active'); await f.settle();
+  f.h.poll(); await f.settle();
+  assert.equal(f.requests.length, count);
+  assert.deepEqual(f.state.accessChecks, ['owner:member', 'owner:member']);
+  f.state.app.choosingBusiness = true;
+  f.state.app.user = { localOwnerKey: 'other:member' };
+  f.state.modes = ['trade_team'];
+  await f.settle();
+  assert.equal(f.requests.length, count);
+  f.state.app.choosingBusiness = false;
+  await f.settle();
+  assert.deepEqual(f.state.accessChecks, ['owner:member', 'owner:member', 'other:member']);
+  assert.equal(f.requests.at(-1).body.action, 'delivered');
+});
+
+test('a delayed check cannot restore a former foreground grant or block a fresh check', async t => {
+  const f = navigationHarness(); t.after(f.h.unmount);
+  let release;
+  f.state.verify = () => new Promise(resolve => { release = resolve; });
+  f.render();
+  f.h.appState('background');
+  f.state.verify = async () => ({ modes: ['creditex_manual'] });
+  f.h.appState('active'); await f.settle();
+  assert.equal(f.state.accessChecks.length, 2);
+  release({ modes: ['trade_team'] }); await f.settle();
+  f.h.poll(); await f.settle();
+  assert.equal(f.requests.length, 0);
+});
+
+test('failed access and unread requests require a fresh trade check before polling again', async t => {
+  const f = navigationHarness(); t.after(f.h.unmount);
+  const verify = f.state.verify;
+  f.state.verify = async () => { throw new Error('offline'); };
+  await f.settle();
+  assert.equal(f.requests.length, 0);
+  f.state.verify = verify;
+  f.state.unread = async () => { throw new Error('no longer allowed'); };
+  f.h.poll(); await f.settle();
+  f.state.modes = ['creditex_manual'];
+  f.h.poll(); await f.settle();
+  assert.equal(f.state.accessChecks.length, 3);
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.requests[0].body, undefined);
 });
 
 test('a whole-refresh deadline releases a stalled unread request and ignores its late response', async t => {

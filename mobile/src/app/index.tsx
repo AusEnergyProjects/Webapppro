@@ -1,7 +1,7 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import * as Application from 'expo-application';
 import { Redirect } from 'expo-router';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Keyboard, Linking, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { FieldButton } from '@/components/field-button';
@@ -98,6 +98,23 @@ function StartupSettings() {
   );
 }
 
+function AccessCheck({ online }: { online: boolean }) {
+  const [delayed, setDelayed] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setDelayed(true), 4000);
+    return () => clearTimeout(timer);
+  }, []);
+  return <View style={styles.loading}>
+    <Image accessibilityLabel="TLink" alt="TLink" source={tlinkIcon} style={styles.mark} />
+    <Text style={styles.cardTitle}>Checking your access</Text>
+    <ActivityIndicator color={colours.green} />
+    {(!online || delayed) && <Text accessibilityLiveRegion="polite" style={styles.waitNote}>
+      {online ? 'Still waiting for TLink to confirm your access. Check your connection if this continues.'
+        : 'You’re offline. Reconnect to Wi-Fi or mobile data so TLink can check your access.'}
+    </Text>}
+  </View>;
+}
+
 export default function SignInScreen() {
   const workspace = useNativeWorkspace();
   const { user, loading, access, sync, syncNow, pinSignIn, signOut, businesses, choosingBusiness,
@@ -111,7 +128,7 @@ export default function SignInScreen() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
 
-  if (loading) return <View style={styles.loading}><ActivityIndicator size="large" color={colours.green} /><Text style={styles.intro}>Checking secure trade access...</Text></View>;
+  if (loading || (user && !choosingBusiness && access.status === 'checking' && sync.running)) return <AccessCheck online={sync.online} />;
   if (choosingBusiness) return <Screen>
     <View style={styles.brand}>
       <Image accessibilityLabel="TLink" alt="TLink" source={tlinkIcon} style={styles.mark} />
@@ -238,6 +255,7 @@ const styles = StyleSheet.create({
   activeMethodText: { color: colours.forest },
   signInCard: { padding: spacing.md },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md, backgroundColor: colours.cream },
+  waitNote: { color: colours.muted, textAlign: 'center', fontSize: 16, lineHeight: 23, maxWidth: 380, paddingHorizontal: spacing.lg },
   topActions: { minHeight: 44, alignItems: 'flex-end', justifyContent: 'center' },
   settingsButton: { width: 44, height: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: colours.forest, borderWidth: 1, borderColor: colours.line },
   pressed: { opacity: 0.72 },

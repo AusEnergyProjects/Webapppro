@@ -12,7 +12,7 @@ const JSON_REQUEST_TIMEOUT_MS = 20_000;
 const REPORT_REQUEST_TIMEOUT_MS = 120_000;
 const MULTIPART_REQUEST_TIMEOUT_MS = 120_000;
 
-export type ApiRequestOptions = { operation?: 'report'; expectedBusinessKey?: string };
+export type ApiRequestOptions = { operation?: 'report' | 'restore-access'; expectedBusinessKey?: string };
 
 export class ApiError extends Error {
   constructor(
@@ -34,14 +34,17 @@ async function bearer(user?: User | null) {
   return active.getIdToken();
 }
 
-async function authenticatedHeaders(init: RequestInit, user?: User | null, discovery = false, expectedBusinessKey?: string) {
+async function authenticatedHeaders(init: RequestInit, user?: User | null, discovery = false, expectedBusinessKey?: string, restoring = false) {
   const deviceId = await getDeviceId();
   const headers = new Headers(init.headers);
   const fieldToken = await getFieldSessionToken();
   headers.delete('X-TLink-Business');
+  if (restoring && (fieldToken || !expectedBusinessKey || !user || firebaseAuth.currentUser?.uid !== user.uid)) {
+    throw new ApiError('Your sign-in changed. Open TLink again.', 409, 'BUSINESS_CHANGED');
+  }
   if (!fieldToken && !discovery) {
     const active = user || firebaseAuth.currentUser;
-    const session = active ? await getBusinessSession(active.uid) : null;
+    const session = active ? await getBusinessSession(active.uid, restoring) : null;
     if (!session) throw new ApiError('Choose a business to continue.', 409, 'BUSINESS_SELECTION_REQUIRED');
     if (expectedBusinessKey && session.principal.localOwnerKey !== expectedBusinessKey) {
       throw new ApiError('Your business changed. Reopen this item before continuing.', 409, 'BUSINESS_CHANGED');
@@ -133,10 +136,18 @@ async function responseBody(response: Response): Promise<Record<string, unknown>
 
 export async function apiRequest<T>(path: string, init: RequestInit = {}, user?: User | null, options: ApiRequestOptions = {}) {
   const revision = businessSessionRevision();
+  // Only the read-only access check for the last signed-in business may
+  // overlap discovery. All data requests remain paused until selection.
+  const restoring = options.operation === 'restore-access';
+  if (restoring && (path !== '/api/field/access' || (init.method ?? 'GET') !== 'GET' || init.body != null)) {
+    throw new ApiError('Choose a business to continue.', 409, 'BUSINESS_SELECTION_REQUIRED');
+  }
   const headers = await authenticatedHeaders(init, user,
-    path === '/api/trade-businesses' || path === '/api/trade-businesses/restore-cache', options.expectedBusinessKey);
+    path === '/api/trade-businesses' || path === '/api/trade-businesses/restore-cache', options.expectedBusinessKey, restoring);
   const assertBusiness = () => {
-    if (revision !== businessSessionRevision()) throw new ApiError('Your business changed. Reopen this item before continuing.', 409, 'BUSINESS_CHANGED');
+    if (revision !== businessSessionRevision() || (restoring && firebaseAuth.currentUser?.uid !== user?.uid)) {
+      throw new ApiError('Your business changed. Reopen this item before continuing.', 409, 'BUSINESS_CHANGED');
+    }
   };
   assertBusiness();
   if (init.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json');

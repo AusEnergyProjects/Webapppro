@@ -63,7 +63,7 @@ type UploadInput = {
 type AppValue = {
   user: FieldPrincipal | null;
   loading: boolean;
-  access: FieldAccessState;
+  access: FieldAccessState & { messagePolling?: { ownerKey: string; tradeTeam: boolean } };
   jobs: FieldJob[];
   sync: SyncOutcome & { running: boolean; online: boolean };
   refreshLocal: () => Promise<void>;
@@ -97,6 +97,11 @@ const emptySync: AppValue['sync'] = {
 };
 
 const AppContext = createContext<AppValue | null>(null);
+type LaunchCheck = {
+  key: string;
+  generation: number;
+  result: PromiseSettledResult<Awaited<ReturnType<typeof verifyFieldAccess>>>;
+};
 const NETWORK_STATUS_TIMEOUT_MS = 1_500;
 
 async function networkAvailable() {
@@ -124,7 +129,7 @@ function isConfirmedFieldAccessLoss(error: unknown): error is ApiError {
 export function AppProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<FieldPrincipal | null>(null);
   const [loading, setLoading] = useState(true);
-  const [access, setAccess] = useState<FieldAccessState>(signedOutAccess);
+  const [access, setAccess] = useState<AppValue['access']>(signedOutAccess);
   const [jobs, setJobs] = useState<FieldJob[]>([]);
   const [sync, setSync] = useState(emptySync);
   const [businesses, setBusinesses] = useState<BusinessChoice[]>([]);
@@ -197,17 +202,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return true;
   }, [stopNotificationRegistration]);
 
-  const syncNow = useCallback(async () => {
+  const syncNow = useCallback(async (launch?: LaunchCheck) => {
     if (switching.current) return;
+    const generation = authGeneration.current;
     const fieldPrincipal = await getFieldPrincipal();
     const currentUser = firebaseAuth.currentUser;
     if (!fieldPrincipal && !currentUser) return;
     const business = currentUser ? await getBusinessSession(currentUser.uid) : null;
     const principal = fieldPrincipal || business?.principal;
-    if (!principal || switching.current) return;
-    const generation = authGeneration.current;
+    if (!principal || switching.current || generation !== authGeneration.current) return;
     const localOwnerKey = principal.localOwnerKey;
-    const online = await networkAvailable();
+    const checked = !fieldPrincipal && launch?.key === localOwnerKey && launch.generation === generation
+      ? launch.result : undefined;
+    const network = lastNetwork.current;
+    const online = checked?.status === 'fulfilled' || (network?.isConnected && network.isInternetReachable) || await networkAvailable();
     if (generation !== authGeneration.current || switching.current) return;
     if (!online) {
       const local = await prepareLocalDataOwner(localOwnerKey)
@@ -224,7 +232,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setSync((value) => ({ ...value, running: true, online: true, message: 'Syncing secure field work...' }));
     let storageReady = false;
     try {
-      const verified = await verifyFieldAccess(principal.localOwnerKey);
+      if (checked?.status === 'rejected') throw checked.reason;
+      const verified = checked?.value ?? await verifyFieldAccess(principal.localOwnerKey);
       if (generation !== authGeneration.current || switching.current) return;
       if (fieldPrincipal && verified.displayName) {
         const updatedPrincipal = await updateFieldPrincipalDisplayName(verified.displayName, localOwnerKey,
@@ -249,7 +258,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       await prepareLocalDataOwner(localOwnerKey);
       if (generation !== authGeneration.current || switching.current) return;
       storageReady = true;
-      setAccess(approvedAccess);
+      setAccess({ ...approvedAccess, messagePolling: { ownerKey: localOwnerKey, tradeTeam: verified.modes.includes('trade_team') } });
       const result = await runSync(verified.modes);
       if (generation !== authGeneration.current || switching.current) return;
       setSync((value) => ({ ...value, ...result, running: false, online: true }));
@@ -288,7 +297,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [handleAccessError, stopNotificationRegistration]);
 
-  const activateBusiness = useCallback(async (identity: FirebaseUser, choice: BusinessChoice) => {
+  const activateBusiness = useCallback(async (identity: FirebaseUser, choice: BusinessChoice, launch?: LaunchCheck) => {
     const principal = businessPrincipal(identity.uid, identity.email || '', choice);
     await stopShiftOutside(principal.localOwnerKey);
     const legacy = await legacyLocalWork(identity.uid);
@@ -333,11 +342,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setUser(principal);
     setJobs([]);
     setAccess(checkingAccess);
+    void syncNow(launch);
     await registerBackgroundSync().catch(() => undefined);
-    void syncNow();
   }, [stopNotificationRegistration, syncNow]);
 
-  const loadBusinesses = useCallback(async (identity: FirebaseUser) => {
+  const loadBusinesses = useCallback(async (identity: FirebaseUser, previousKey?: string) => {
     switching.current = true;
     pauseBusinessSession(true);
     setLoading(true);
@@ -346,6 +355,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const generation = authGeneration.current;
     const current = () => generation === authGeneration.current && firebaseAuth.currentUser?.uid === identity.uid;
     try {
+      // Recheck the last business with the server while discovering memberships.
+      // This result lives for this launch only. A chooser or different account
+      // always starts a fresh check after selection.
+      const pending = previousKey ? Promise.allSettled([verifyFieldAccess(previousKey, identity)]) : null;
       // Discovery has no business header. Start it immediately but finish the old
       // sync before changing tenant, touching its cache or allowing a retry.
       const [discovery] = await Promise.allSettled([
@@ -356,8 +369,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (discovery.status === 'rejected') throw discovery.reason;
       const result = discovery.value;
       setBusinesses(result.businesses);
-      if (result.businesses.length === 1) await activateBusiness(identity, result.businesses[0]);
-      else if (!result.businesses.length) {
+      if (result.businesses.length === 1) {
+        const choice = result.businesses[0];
+        let launch: LaunchCheck | undefined;
+        if (pending && previousKey && businessPrincipal(identity.uid, identity.email || '', choice).localOwnerKey === previousKey) {
+          const [check] = await pending;
+          if (!current()) return;
+          if (check.status === 'rejected' || (check.value.ownerUid === choice.ownerUid &&
+              check.value.memberId === choice.memberId && check.value.isOwner === (choice.role === 'owner'))) {
+            launch = { key: previousKey, generation, result: check };
+          }
+        }
+        await activateBusiness(identity, choice, launch);
+      } else if (!result.businesses.length) {
         // Existing assigned compliance-only accounts retain their separate field lane.
         await activateBusiness(identity, { ownerUid: `compliance:${identity.uid}`, memberId: identity.uid,
           businessName: 'Compliance work', displayName: identity.displayName || identity.email || 'Team member', role: 'member', manualOnly: true });
@@ -452,7 +476,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!fieldPrincipal && nextUser) {
       setUser(null);
       setJobs([]);
-      await loadBusinesses(nextUser);
+      await loadBusinesses(nextUser, previous?.business.manualOnly ? undefined : previous?.principal.localOwnerKey);
       return;
     }
     setUser(fieldPrincipal);
@@ -558,12 +582,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const network = NetInfo.addEventListener((state) => {
       const online = state.isConnected !== false && state.isInternetReachable !== false;
-      setSync((value) => ({ ...value, online }));
-      // NetInfo replays its latest snapshot when sign-in or approval rebinds
-      // the listeners. Activation already starts sync with a fresh access check.
-      if (lastNetwork.current === state) return;
+      // NetInfo may replay an equivalent snapshot as a new object on resume.
+      const previous = lastNetwork.current;
       lastNetwork.current = state;
-      if (online && signedIn) void syncNow();
+      if (previous && previous.isConnected === state.isConnected &&
+          previous.isInternetReachable === state.isInternetReachable && previous.type === state.type) return;
+      setSync((value) => value.online === online ? value : { ...value, online });
+      if (online && signedIn && (!previous || previous.isConnected === false ||
+        previous.isInternetReachable === false || previous.type !== state.type)) void syncNow();
     });
     const response = Notifications.addNotificationResponseReceivedListener(() => { void syncNow(); });
     const foreground = AppState.addEventListener('change', (state) => {
@@ -739,6 +765,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return result.name;
   }, [user]);
 
+  const requestSync = useCallback(() => syncNow(), [syncNow]);
   const value = useMemo<AppValue>(() => ({
     user,
     loading,
@@ -746,7 +773,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     jobs,
     sync,
     refreshLocal,
-    syncNow,
+    syncNow: requestSync,
     findJob: getJob,
     saveAction,
     saveActionInBackground,
@@ -756,7 +783,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     updatePersonalName,
     waitForNotificationRegistrations,
     businesses, choosingBusiness, businessError, chooseBusiness, openBusinessChooser, cancelBusinessChooser, retryBusinesses,
-  }), [user, loading, access, jobs, sync, refreshLocal, syncNow, saveAction, saveActionInBackground, saveUpload, pinSignIn, signOut, updatePersonalName,
+  }), [user, loading, access, jobs, sync, refreshLocal, requestSync, saveAction, saveActionInBackground, saveUpload, pinSignIn, signOut, updatePersonalName,
     businesses, choosingBusiness, businessError, chooseBusiness, openBusinessChooser, cancelBusinessChooser, retryBusinesses, waitForNotificationRegistrations]);
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

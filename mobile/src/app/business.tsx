@@ -48,6 +48,7 @@ function Office({ owner, memberId, name }: { owner: boolean; memberId: string; n
   const [notice, setNotice] = useState('');
   // A return from a portal or another screen must pick up permission changes.
   useFocusEffect(useCallback(() => {
+    // The shared editor checks its own job and document grants on every return.
     if (editor || !sync.online) return;
     let controller: AbortController | undefined;
     function load() {
@@ -89,11 +90,9 @@ function Office({ owner, memberId, name }: { owner: boolean; memberId: string; n
   return <SafeAreaView edges={['bottom']} style={styles.page}>
     <KeyboardAwareScrollView key={editor?.id || selected} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={styles.body}>
       <Text accessibilityRole="header" style={styles.name}>{name}</Text>
-      {editor ? <>
-        <Text style={styles.subtitle}>{editor.workNumber} · {words(editor.kind)}</Text>
-        <FieldCommercialWorkspace workOrderId={editor.id} online={sync.online} selected={editor.kind} protectedJob={false}
-          onSelect={() => setEditor(undefined)} />
-      </> : !sync.online ? <Text style={styles.hint}>Reconnect to see current business records. Downloaded jobs are available in Schedule.</Text>
+      {editor ? <FieldCommercialWorkspace workOrderId={editor.id} workNumber={editor.workNumber} online={sync.online}
+        selected={editor.kind} protectedJob={false} onSelect={() => setEditor(undefined)} />
+        : !sync.online ? <Text style={styles.hint}>Reconnect to see current business records. Downloaded jobs are available in Schedule.</Text>
         : error ? <><Text role="alert" style={styles.error}>{error}</Text><FieldButton onPress={() => setAttempt(value => value + 1)}>Check access again</FieldButton></>
         : !access ? <ActivityIndicator accessibilityLabel="Checking business access" color={colours.green} />
         : <>

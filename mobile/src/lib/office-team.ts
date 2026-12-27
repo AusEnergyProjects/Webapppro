@@ -38,6 +38,8 @@ type SavedPermissions = Record<Grant, boolean> & {
 type TeamMember = {
   id: string; email: string; displayName: string; status: 'active' | 'suspended'; isOwner: boolean;
   hasLogin: boolean; lastActiveAt: string; invitePending: boolean; permissions: SavedPermissions;
+  crewPosition?: 'lead' | 'member';
+  accessRole?: { name: string; permissions: SavedPermissions };
   fileCount: number; fileExpiryStatus?: 'expired' | 'expiring' | 'current' | 'no_expiry';
 };
 
@@ -45,6 +47,33 @@ export type TeamResponse = {
   ok: boolean; access: OfficeAccess; members: TeamMember[];
   roster: { page: number; total: number; totalPages: number; status: TeamFilter };
 };
+
+function validPermissions(p: SavedPermissions | undefined) {
+  return !!p && ['own', 'team'].includes(p.jobScope) && ['own', 'team'].includes(p.scheduleScope)
+    && groups.every(([, grants]) => grants.every(([key]) => typeof p[key] === 'boolean'));
+}
+
+// Compare against the role at assignment. Changing a business template later
+// does not change any member's grants.
+function roleSummary(role: TeamMember['accessRole'], p: SavedPermissions) {
+  if (role === undefined) return;
+  if (typeof role?.name !== 'string' || !role.name.trim() || role.name.length > 60 || !validPermissions(role.permissions)) {
+    throw new Error('Could not check the saved role. Refresh Team or open Permissions in your browser.');
+  }
+  const changes: string[] = [];
+  const base = role.permissions;
+  if (base.jobScope !== p.jobScope) changes.push(p.jobScope === 'team' ? 'All team jobs' : 'Assigned jobs only');
+  if (base.scheduleScope !== p.scheduleScope) changes.push(p.scheduleScope === 'team' ? 'Whole team schedule' : 'Own schedule only');
+  for (const [label, grants] of groups) {
+    const added: string[] = [], removed: string[] = [];
+    for (const [key, name] of grants) {
+      if (p[key] !== base[key]) (p[key] ? added : removed).push(name);
+    }
+    if (added.length) changes.push(label + ' added · ' + added.join(', '));
+    if (removed.length) changes.push(label + ' removed · ' + removed.join(', '));
+  }
+  return { name: role.name.trim(), changes };
+}
 
 function savedAccess(p: SavedPermissions) {
   const scopes = { jobScope: p.jobScope === 'team' ? 'Team' : 'Assigned', scheduleScope: p.scheduleScope === 'team' ? 'Team' : 'Own' };
@@ -66,6 +95,7 @@ export function teamRoster(data: TeamResponse, actor: OfficeAccess, status: Team
   const access = checkOfficeAccess(data.access, actor.memberId, actor.isOwner);
   const path = officeTeamPath(access);
   if (!officeTeamPath(actor) || !path) throw new Error('Your team access has changed. Reopen Business to check your permissions.');
+  const canEditPermissions = access.isOwner || access.permissions.canEditTeamPermissions === true;
   const roster = data.roster;
   if (data.ok !== true || !Array.isArray(data.members) || roster?.page !== page || roster.status !== status ||
       !Number.isSafeInteger(roster.total) || roster.total < 0 || !Number.isSafeInteger(roster.totalPages) || roster.totalPages < 1) {
@@ -77,8 +107,7 @@ export function teamRoster(data: TeamResponse, actor: OfficeAccess, status: Team
         !['active', 'suspended'].includes(member.status) || typeof member.isOwner !== 'boolean' ||
         typeof member.hasLogin !== 'boolean' || typeof member.invitePending !== 'boolean' ||
         !Number.isSafeInteger(member.fileCount) || member.fileCount < 0 ||
-        !['own', 'team'].includes(p?.jobScope) || !['own', 'team'].includes(p.scheduleScope) ||
-        groups.some(([, grants]) => grants.some(([key]) => typeof p[key] !== 'boolean'))) {
+        (member.crewPosition !== undefined && !['lead', 'member'].includes(member.crewPosition)) || !validPermissions(p)) {
       throw new Error('A team record could not be checked. Refresh the list before making changes.');
     }
     const expiry = member.status === 'active' ? member.fileExpiryStatus : undefined;
@@ -90,11 +119,12 @@ export function teamRoster(data: TeamResponse, actor: OfficeAccess, status: Team
     return {
       id: member.id, name: member.displayName || member.email || 'Team member', status: member.status, isOwner: member.isOwner,
       hasLogin: member.hasLogin, lastActiveAt: member.lastActiveAt, invitePending: member.invitePending,
+      crewPosition: member.crewPosition, role: canEditPermissions ? roleSummary(member.accessRole, p) : undefined,
       email: member.email, fileCount: member.fileCount, renewal, rows: savedAccess(p),
     };
   });
   return {
-    path, canEditPermissions: access.isOwner || access.permissions.canEditTeamPermissions === true,
+    path, canEditPermissions,
     supportsRenewals: data.members.some(member => member.fileExpiryStatus !== undefined),
     members, total: roster.total, pages: roster.totalPages,
   };
