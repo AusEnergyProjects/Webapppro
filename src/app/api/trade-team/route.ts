@@ -332,6 +332,65 @@ function memberCreateActorGuard(access: TeamAccess, permissions: MemberPermissio
   };
 }
 
+// A saved role is a starting point. Only the checked, audited member columns grant access.
+function rolePermissions(input: unknown) {
+  const values = permissionInput({ permissions: input });
+  if (Object.keys(values).length !== PERMISSION_KEYS.size) throw new Error("PERMISSIONS_INVALID");
+  return memberPermissions(values);
+}
+
+async function accessRoles(access: TeamAccess) {
+  if (!canManageTeam(access) || !(access.isOwner || access.canEditTeamPermissions)) throw new Error("PERMISSION_EDIT_REQUIRED");
+  const roles = await getD1().prepare(`SELECT id, name, revision, permissions_json FROM trade_access_roles
+    WHERE owner_uid = ? ORDER BY name COLLATE NOCASE`).bind(access.ownerUid)
+    .all<{ id: string; name: string; revision: number; permissions_json: string }>();
+  return roles.results.map(({ id, name, revision, permissions_json }) => ({
+    id, name, revision, permissions: rolePermissions(JSON.parse(permissions_json)),
+  }));
+}
+
+async function selectedRole(access: TeamAccess, body: Record<string, unknown>) {
+  if (!body.accessRoleId) return;
+  if (!hasPermissionMutation(body)) throw new Error("PERMISSIONS_INVALID");
+  const role = (await accessRoles(access)).find(item => item.id === body.accessRoleId);
+  if (!role || role.revision !== body.accessRoleRevision) throw new Error("ROLE_CONFLICT");
+  assertPermissionGrant(access, role.permissions);
+  return role;
+}
+
+async function changeRole(access: TeamAccess, body: Record<string, unknown>, remove: boolean) {
+  const roles = await accessRoles(access);
+  const current = roles.find(role => role.id === body.accessRoleId);
+  if ((body.accessRoleId !== undefined || remove) && (!current || current.revision !== body.accessRoleRevision)) {
+    throw new Error("ROLE_CONFLICT");
+  }
+  if (current) assertPermissionGrant(access, current.permissions);
+  const db = getD1();
+  const id = current?.id ?? crypto.randomUUID();
+  const permissions = remove && current ? current.permissions : rolePermissions(body.permissions);
+  assertPermissionGrant(access, permissions);
+  const name = remove ? current?.name : cleanAdminText(body.name, 61).normalize("NFKC").replace(/\s+/g, " ").trim();
+  if (!name || name.length > 60) return adminJson({ok:false, error:"Enter a role name of up to 60 characters."}, 400);
+  if (!remove && roles.some(role => role.id !== id && role.name.toLowerCase() === name.toLowerCase())) {
+    return adminJson({ok:false, error:"That role name is in use. Select the saved role to update it or choose a different name."}, 409);
+  }
+  if (!current && roles.length >= 50) return adminJson({ok:false, error:"This business has 50 roles. Remove an unused role before adding another."}, 409);
+  const guard = memberCreateActorGuard(access, permissions, true);
+  const now = new Date().toISOString();
+  const result = remove
+    ? await db.prepare(`DELETE FROM trade_access_roles WHERE owner_uid=? AND id=? AND revision=? AND ${guard.sql}`)
+      .bind(access.ownerUid, id, current?.revision, ...guard.bindings).run()
+    : current
+      ? await db.prepare(`UPDATE OR IGNORE trade_access_roles SET name=?,permissions_json=?,updated_by=?,updated_at=?,revision=revision+1
+        WHERE owner_uid=? AND id=? AND revision=? AND ${guard.sql}`)
+        .bind(name, JSON.stringify(permissions), access.actorUid, now, access.ownerUid, id, current.revision, ...guard.bindings).run()
+      : await db.prepare(`INSERT OR IGNORE INTO trade_access_roles (owner_uid,id,name,permissions_json,updated_by,updated_at)
+        SELECT ?,?,?,?,?,? WHERE (SELECT count(*) FROM trade_access_roles WHERE owner_uid=?) < 50 AND ${guard.sql}`)
+        .bind(access.ownerUid, id, name, JSON.stringify(permissions), access.actorUid, now, access.ownerUid, ...guard.bindings).run();
+  if (!result.meta.changes) throw new Error("ROLE_CONFLICT");
+  return adminJson({ ok: true, roles: await accessRoles(access), savedId: remove ? null : id });
+}
+
 function conditionalMemberAuditStatement(db: D1Database, access: TeamAccess, memberId: string,
   eventType: string, metadata: Record<string, unknown>, updatedAt: string, afterPreviousChange = false) {
   return db.prepare(`INSERT INTO trade_team_member_events
@@ -418,6 +477,7 @@ function errorResponse(error: unknown, assignment = false) {
   if (code === "INSTALLER_ONLY") return adminJson({ ok: false, error: "Team operations are available to installer accounts only." }, 403);
   if (code === "OWNER_REQUIRED") return adminJson({ ok: false, error: "Only the business owner can manage team accounts." }, 403);
   if (code === "PERMISSION_EDIT_REQUIRED") return adminJson({ ok: false, error: "Your account cannot change team access permissions." }, 403);
+  if (code === "ROLE_CONFLICT") return adminJson({ ok: false, error: "This role or your access changed. Reopen Permissions, check the current role and try again." }, 409);
   if (code === "PERMISSION_SELF_EDIT") return adminJson({ ok: false, error: "Team members cannot change their own access permissions." }, 403);
   if (code === "MEMBER_SELF_LIFECYCLE") return adminJson({ ok: false, error: "Team members cannot deactivate or reactivate their own access." }, 403);
   if (code === "PERMISSION_ESCALATION") return adminJson({ ok: false, error: "You cannot grant or remove access beyond your own permissions or scopes. Ask the business owner to make this change." }, 403);
@@ -554,6 +614,11 @@ async function teamPayload(access: TeamAccess, options: RosterOptions = {}) {
       can_reschedule_jobs, can_manage_team, can_edit_team_permissions,
       can_view_field_evidence, can_manage_field_evidence, can_manage_forms, can_run_reports, can_search_customers, can_view_leads, can_manage_leads,
       invited_at, accepted_at, last_active_at, updated_at,
+      (SELECT json_extract(event.metadata, '$.accessRole') FROM trade_team_member_events event
+        WHERE event.owner_uid = trade_team_members.owner_uid AND event.team_member_id = trade_team_members.id
+          AND event.event_type IN ('member.created','member.updated','member.invitation_updated','member.invited')
+          AND (event.event_type <> 'member.updated' OR json_extract(event.metadata, '$.permissionsChanged') = 1)
+        ORDER BY event.created_at DESC, event.rowid DESC LIMIT 1) saved_access_role,
       CASE WHEN status = 'active' THEN ${tradeTeamPresenceStatusSql("trade_team_members.id", "trade_team_members.owner_uid")} ELSE NULL END presence,
       (SELECT COUNT(*) FROM trade_team_member_files file WHERE ${memberFiles}) file_count,
       CASE WHEN status = 'active' THEN (SELECT MIN(file.expires_at) FROM trade_team_member_files file WHERE ${datedFiles}) END first_document_expiry,
@@ -609,6 +674,7 @@ async function teamPayload(access: TeamAccess, options: RosterOptions = {}) {
         canViewLeads: access.isOwner || access.canViewLeads, canManageLeads: access.isOwner || access.canManageLeads,
         canSearchCustomers: access.canSearchCustomers } },
     members: memberRows.results.map((row) => ({ id: row.id, email: row.email, displayName: row.display_name,
+      accessRole: row.saved_access_role && (access.isOwner || access.canEditTeamPermissions) ? JSON.parse(String(row.saved_access_role)) : undefined,
       firstName: row.first_name, lastName: row.last_name, phone: row.phone, fieldUsername: row.field_username,
       scheduleColour: row.schedule_colour,
       capabilities: savedMemberCapabilities(row.capabilities), staffCode: String(row.id).slice(0, 8).toUpperCase(),
@@ -702,6 +768,7 @@ export async function GET(request: Request) {
   try {
     const access = await requireInstallerTeamAccess(request);
     const search = new URL(request.url).searchParams;
+    if (search.get("view") === "access_roles") return adminJson({ ok: true, roles: await accessRoles(access) });
     return adminJson({ ok: true, ...(await teamPayload(access, {
       page: Number(search.get("page") || 1), pageSize: Number(search.get("pageSize") || ROSTER_PAGE_SIZE),
       search: search.get("search") || "", status: search.get("status") || "all",
@@ -730,6 +797,7 @@ export async function POST(request: Request) {
 
     const access = await requireInstallerTeamAccess(request);
     if (!canManageTeam(access)) throw new Error("OWNER_REQUIRED");
+    if (action === "save_access_role" || action === "remove_access_role") return await changeRole(access, body, action === "remove_access_role");
     if (!["add_member", "invite_member", "reissue_invite"].includes(action)) return adminJson({ ok: false, error: "Unsupported team action." }, 400);
     const db = getD1(); const now = new Date().toISOString();
     const inviteId = crypto.randomUUID();
@@ -752,6 +820,7 @@ export async function POST(request: Request) {
     const requestedPermissions = permissionInput(body);
     let permissions = memberPermissions(requestedPermissions);
     if (hasPermissionMutation(body)) assertPermissionGrant(access, permissions);
+    const accessRole = await selectedRole(access, body);
     let capabilities = memberCapabilities(body.capabilities);
     let serviceStates = await memberServiceStates(db, access.ownerUid, body.serviceStates);
     if (action === "add_member") {
@@ -787,7 +856,7 @@ export async function POST(request: Request) {
           .bind(memberId, access.ownerUid, email, displayName, firstName, lastName, phone, appUsername.username, appUsername.normalized, scheduleColour, JSON.stringify(capabilities), "field",
             ...permissionBindings(permissions), now, now, serviceStates, ...createGuard.bindings),
         conditionalMemberAuditStatement(db, access, memberId, "member.created", {
-          hasLoginEmail: Boolean(email), permissions, serviceStates: serviceStates === null ? null : JSON.parse(serviceStates),
+          hasLoginEmail: Boolean(email), permissions, accessRole, serviceStates: serviceStates === null ? null : JSON.parse(serviceStates),
         }, now),
         ...(email ? inviteReplacementStatements(db, access, memberId, inviteId,
           inviteTokenHash, inviteExpiresAt, now) : []),
@@ -1042,7 +1111,7 @@ export async function PATCH(request: Request) {
             ...permissionBindings(permissions), now, memberId, access.ownerUid, current.updated_at, ...actorGuard.bindings),
         conditionalMemberAuditStatement(db, access, memberId, "member.updated", {
           status, capabilities, serviceStates: serviceStates === null ? null : JSON.parse(serviceStates), permissionsBefore: beforePermissions, permissionsAfter: permissions,
-          permissionsChanged, fieldUsernameChanged: usernameChanged,
+          permissionsChanged, fieldUsernameChanged: usernameChanged, accessRole: await selectedRole(access, body),
         }, now),
         ...(email !== String(current.email || "") ? [
           db.prepare(`DELETE FROM trade_team_invites

@@ -155,6 +155,7 @@ function fixture() {
     CREATE TABLE trade_work_orders (id text PRIMARY KEY, firebase_uid text NOT NULL, assignee_member_id text NOT NULL);
   `);
   database.exec(fs.readFileSync(new URL("../drizzle/0231_trade_crews.sql", import.meta.url), "utf8"));
+  database.exec(fs.readFileSync(new URL("../drizzle/0269_trade_access_roles.sql", import.meta.url), "utf8"));
   const columns = permissionColumns.join(", ");
   database.exec(fs.readFileSync(new URL("../drizzle/0219_trade_team_presence.sql", import.meta.url), "utf8"));
   const zeros = permissionColumns.map(() => "0").join(", ");
@@ -1055,6 +1056,55 @@ for (const revocation of ["can_receive_customer_qa_notifications=0", "can_edit_t
   });
 }
 
+
+test("custom roles stay inside the business and retain an individual quote add-on without granting invoices or prices", async t => {
+  const database = fixture(); t.after(() => database.close());
+  const owner = loadRoute(database, [], { ...managerAccess, isOwner: true, actorUid: "owner-1", memberId: "owner-member" });
+  const other = loadRoute(database, [], { ...managerAccess, isOwner: true, ownerUid: "owner-2", actorUid: "owner-2", memberId: "other" });
+  const limited = loadRoute(database, [], managerAccess);
+  const list = route => route.GET(new Request("https://test/api/trade-team?view=access_roles"));
+  const roster = async () => (await (await owner.GET(new Request("https://test/api/trade-team"))).json()).members;
+  const member = async () => (await roster()).find(m => m.id === "target-1");
+  const base = { ...(await member()).permissions, jobScope:"own",scheduleScope:"own",canViewFieldEvidence:true,canManageFieldEvidence:true };
+  const create = {action:"save_access_role",name:"Service subcontractor",permissions:base};
+  assert.equal((await list(limited)).status, 403);
+  assert.equal((await post(limited, create)).status, 403);
+  for (const permissions of [{...base,canViewPriceBook:"yes"}, {...base,role:"owner"}, {}, []]) {
+    assert.equal((await post(owner, {...create,permissions})).status, 400);
+  }
+  const saved = await post(owner, create);
+  assert.equal(saved.status, 200);
+  const role = (await saved.json()).roles[0];
+  assert.equal(role.name, create.name);
+  const ref = {accessRoleId:role.id,accessRoleRevision:role.revision};
+  assert.equal((await post(owner, {...create,name:create.name.toUpperCase()})).status, 409);
+  assert.deepEqual((await (await list(other)).json()).roles, []);
+  assert.equal((await post(other, {...create,...ref})).status, 409);
+  assert.equal((await post(other, create)).status, 200);
+  const delegate = loadRoute(database, [], { ...managerAccess, canEditTeamPermissions:true });
+  assert.equal((await post(delegate, {...create,...ref})).status, 403);
+  const apply = async reference => patch(owner, {action:"update_member",memberId:"target-1",expectedUpdatedAt:(await member()).updatedAt,
+    permissions:{...base, canViewQuotes:true,canManageQuotes:true,canSendQuotes:true},...reference});
+  assert.equal((await apply(ref)).status, 200);
+  const assigned = await member();
+  assert.deepEqual(assigned.accessRole, role);
+  assert.equal(assigned.permissions.canSendQuotes,true);
+  assert.equal(assigned.permissions.canViewInvoices,false);
+  assert.equal(assigned.permissions.canViewPriceBook,false);
+  assert.equal(assigned.permissions.canSearchCustomers,false);
+  assert.equal(assigned.permissions.jobScope,"own");
+  assert.equal((await member()).accessRole.permissions.canSendQuotes,false);
+  assert.equal((await (await list(owner)).json()).roles[0].permissions.canSendQuotes,false);
+  const updated = await post(owner, {...create,...ref,permissions:{...base,canViewInvoices:true}});
+  assert.equal(updated.status,200);
+  assert.equal((await apply(ref)).status,409);
+  assert.equal((await post(owner,{...create,...ref})).status,409);
+  assert.deepEqual(await member(),assigned);
+  assert.equal((await post(owner,{action:"remove_access_role",...ref,accessRoleRevision:2})).status,200);
+  assert.deepEqual((await (await list(owner)).json()).roles,[]);
+  assert.deepEqual(await member(),assigned);
+  assert.equal((await (await list(other)).json()).roles.length,1);
+});
 
 test("all 25 switches and both scopes persist independently, and removing a prerequisite clears its dependents", async t => {
   const database = fixture(); t.after(() => database.close());

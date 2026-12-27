@@ -739,6 +739,22 @@ export const tradeTeamDocumentExpiryWarnings = sqliteTable("trade_team_document_
   check("trade_team_document_expiry_warnings_time_check", sql`datetime(${table.createdAt}) IS NOT NULL AND datetime(${table.updatedAt}) IS NOT NULL`),
 ]);
 
+export const tradeAccessRoles = sqliteTable("trade_access_roles", {
+  ownerUid: text("owner_uid").notNull(),
+  id: text("id").notNull(),
+  name: text("name").notNull(),
+  permissionsJson: text("permissions_json").notNull(),
+  revision: integer("revision").notNull().default(1),
+  updatedBy: text("updated_by").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, table => [
+  primaryKey({ columns: [table.ownerUid, table.id] }),
+  uniqueIndex("trade_access_roles_name_idx").on(table.ownerUid, sql`lower(${table.name})`),
+  check("trade_access_roles_name", sql`length(trim(${table.name})) BETWEEN 1 AND 60`),
+  check("trade_access_roles_permissions", sql`json_valid(${table.permissionsJson}) AND json_type(${table.permissionsJson}) = 'object'`),
+  check("trade_access_roles_revision", sql`${table.revision} >= 1`),
+]);
+
 export const tradeTeamMemberEvents = sqliteTable("trade_team_member_events", {
   id: text("id").primaryKey(),
   ownerUid: text("owner_uid").notNull(),

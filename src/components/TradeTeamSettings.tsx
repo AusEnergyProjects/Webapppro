@@ -19,6 +19,7 @@ import { ENERGY_SERVICE_CATALOGUE } from "@/lib/energy-service-catalogue.mjs";
 import type { TLinkCommandTarget } from "./TLinkCommandCentre";
 import styles from "./TradeTeamSettings.module.css";
 import { TradeCrewWorkspace } from "./TradeCrewWorkspace";
+import { TradeTeamRolePicker, type AccessRole } from "./TradeTeamRolePicker";
 import { TradeTeamTimeWorkspace } from "./TradeTeamTimeWorkspace";
 import TradeTeamStatusDot from "./TradeTeamStatusDot";
 import type { TradeTeamPresenceStatus } from "@/lib/trade-team-presence";
@@ -88,6 +89,7 @@ export type TradeTeamMember = {
   lastActiveAt?: string;
   updatedAt: string;
   permissions: TradeTeamPermissions;
+  accessRole?: AccessRole;
 };
 
 type MemberFile = {
@@ -367,6 +369,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
   const [editing, setEditing] = useState<TradeTeamMember | "new" | null>(null);
   const [permissionQuery, setPermissionQuery] = useState("");
   const [formPermissions, setFormPermissions] = useState(subcontractorPermissions);
+  const [selectedRole, setSelectedRole] = useState<AccessRole>();
   const [memberServices, setMemberServices] = useState<string[]>([]);
   const [businessServiceStates, setBusinessServiceStates] = useState<string[]>([]);
   const [memberServiceStates, setMemberServiceStates] = useState<string[] | null>(null);
@@ -600,6 +603,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
     restoreFocusRef.current = document.activeElement as HTMLElement | null;
     setPermissionQuery(""); setOnboardingTarget("");
     setFormPermissions(isOwner ? subcontractorPermissions : permittedPreset(subcontractorPermissions, actorPermissions)); setEditing("new");
+    setSelectedRole(undefined);
     setMemberDetailTab("profile"); setEngagementOpened(false); setEngagementDirty(false); setEngagementBusy(false);
     setFieldUsernameDraft(""); setFieldUsernameDirty(false); setFieldSetup(undefined);
     setMemberServices([]);
@@ -626,6 +630,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
     setInviteUrl(""); setInviteDelivery(undefined);
     if (!menu) restoreFocusRef.current = document.activeElement as HTMLElement | null;
     setPermissionQuery(""); setFormPermissions(normalizePermissions(member.permissions));
+    setSelectedRole(member.accessRole);
     setEditing(member); setMenu(null);
     setMemberDetailTab(target === "permissions" && canChangeAccess(member) ? "permissions" : "profile");
     setEngagementOpened(false); setEngagementDirty(false); setEngagementBusy(false);
@@ -638,6 +643,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
   function applyPreset(presetId: string) {
     const preset = accessPresets.find((item) => item.id === presetId);
     if (!preset || !showAccessEditor) return;
+    setSelectedRole(undefined);
     setPermissionQuery("");
     setFormPermissions(isOwner ? preset.permissions : permittedPreset(preset.permissions, actorPermissions, savedPermissions));
   }
@@ -697,7 +703,13 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
         capabilities: memberServices,
         serviceStates: memberServiceStates,
       });
-      if (mayChangeAccess) body.permissions = formPermissions;
+      if (mayChangeAccess) {
+        body.permissions = formPermissions;
+        if (selectedRole) {
+          body.accessRoleId = selectedRole.id;
+          body.accessRoleRevision = selectedRole.revision;
+        }
+      }
       const response = await fetch("/api/trade-team", { method: isNew ? "POST" : "PATCH", headers: { "Content-Type": "application/json", ...(await tokenHeaders()) }, body: JSON.stringify(body) });
       if (!isNew && await handleMemberConflict(response)) return;
       const result = await response.json().catch(() => ({})) as TeamResult;
@@ -715,6 +727,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
       if (savedMember) {
         setEditing(savedMember);
         setFormPermissions(normalizePermissions(savedMember.permissions));
+        setSelectedRole(savedMember.accessRole);
         if (isNew) setMemberDetailTab("profile");
         setFieldUsernameDraft(savedMember.fieldUsername);
         setFieldUsernameDirty(false);
@@ -966,7 +979,11 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
   const showAccessEditor = editing === "new" ? canEditPermissions : Boolean(editing && canChangeAccess(editing));
   const savedPermissions = editing && editing !== "new" ? normalizePermissions(editing.permissions) : undefined;
   const pendingAccess = showAccessEditor && savedPermissions ? permissionChanges(savedPermissions, formPermissions) : [];
-  const preset = matchingPreset(formPermissions);
+  const savedRole = editing && editing !== "new" ? editing.accessRole : undefined;
+  if (showAccessEditor && savedPermissions && (savedRole?.id !== selectedRole?.id || savedRole?.revision !== selectedRole?.revision)) {
+    pendingAccess.push(selectedRole ? "Apply role " + selectedRole.name : "Remove role label and keep the selected permissions");
+  }
+  const preset = selectedRole ? undefined : matchingPreset(formPermissions);
   const filteredPermissions = findPermissions(permissionQuery);
   const locked = !isOwner && showAccessEditor ? lockedPermissions(actorPermissions, savedPermissions) : undefined;
   function memberTools(member: TradeTeamMember) {
@@ -1148,6 +1165,15 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
         {showAccessEditor && memberDetailTab === "permissions" &&
           <section className={styles.permissionEditor} aria-label="Team and app permissions">
           <p className={styles.hint}>These permissions apply in the web portal and mobile app where each tool is available. Set up invitations and app PINs under Details &amp; sign-in.</p>
+          <TradeTeamRolePicker headers={tokenHeaders} busy={Boolean(busy)} setBusy={setBusy} draft={formPermissions}
+            selected={selectedRole} changes={selectedRole ? permissionChanges(selectedRole.permissions, formPermissions) : []}
+            onSelect={role => {
+              setSelectedRole(role);
+              if (role) {
+                setPermissionQuery("");
+                setFormPermissions(isOwner ? role.permissions : permittedPreset(role.permissions, actorPermissions, savedPermissions));
+              }
+            }} />
           <div className={styles.presets} role="group" aria-label="Quick access preset">
             {accessPresets.map(item => <button type="button" key={item.id} disabled={Boolean(busy)}
               className={preset?.id === item.id ? styles.primary : styles.secondary} aria-pressed={preset?.id === item.id}
@@ -1191,7 +1217,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
         {pendingAccess.length > 0 && <section className={styles.memberSetup} aria-label="Unsaved permission changes">
           <strong role="status">{pendingAccess.length} unsaved permission {pendingAccess.length === 1 ? "change" : "changes"} for {editing !== "new" && memberLabel(editing)}</strong>
           <ul className={styles.changes}>{pendingAccess.map(change => <li key={change}>{change}</li>)}</ul>
-          <button type="button" className={styles.secondary} disabled={Boolean(busy)} onClick={() => { if (savedPermissions) setFormPermissions(savedPermissions); setPermissionQuery(""); }}>Undo permission changes</button>
+          <button type="button" className={styles.secondary} disabled={Boolean(busy)} onClick={() => { if (savedPermissions) setFormPermissions(savedPermissions); setSelectedRole(savedRole); setPermissionQuery(""); }}>Undo permission changes</button>
         </section>}
         <div className={memberDetailTab === "permissions" ? styles.permissionActions : styles.actions}><button type="submit" className={styles.primary} disabled={busy === "member"}>{busy === "member" ? "Saving..." : editing === "new" ? "Add team member" : editingOwner ? "Save my details" : "Save changes"}</button><button type="button" className={styles.secondary} disabled={Boolean(busy)} onClick={closeMemberDialog}>{editing === "new" || pendingAccess.length ? "Cancel" : "Done"}</button></div>
       </form>}</div>

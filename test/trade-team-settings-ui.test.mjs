@@ -525,6 +525,7 @@ function renderTeam(overrides = {}) {
     ENERGY_SERVICE_CATALOGUE: [], visibleMembers: [], members: [], isOwner: true,
     memberLabel, isCurrentMember: member => member.id === "self", statusName: member => member.status,
     TradeTeamStatusDot() {}, scheduleColours: [], menu: null, filesMember: null,
+    TradeTeamRolePicker() {}, tokenHeaders() {}, setBusy() {}, selectedRole: undefined, savedRole: undefined, setSelectedRole() {},
     deviceRoster: { total: 0, totalPages: 1 }, devices: [], pendingPushEvents: 0, deviceQuery: "", deviceStatus: "", deviceMemberId: "", devicesLoading: false,
     openNew() {}, searchMembers() {}, closeMemberDialog() {}, dialogRef: {}, filesDialogRef: {}, closeFiles() {},
     filesLoading: false, files: [], preview: null, bytesLabel: value => `${value} bytes`,
@@ -707,6 +708,7 @@ test("profile saves omit unchanged permissions and only send reviewed grants wit
     const save = teamHandler("saveMember", {
       editing: member, showAccessEditor: allowed, pendingAccess: helpers.permissionChanges(member.permissions, draft),
       formPermissions: draft, fieldUsernameDraft: member.fieldUsername, memberServiceStates: null, memberServices: [],
+      selectedRole: undefined, setSelectedRole() {},
       FormData: class { get(key) { return member[key] ?? ""; } },
       tokenHeaders: async () => ({}), handleMemberConflict: async () => false, setBusy() {}, setMessage() {},
       setError: error => { if (error) errors.push(error); },
