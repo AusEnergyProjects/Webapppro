@@ -389,7 +389,8 @@ test("the customer index aggregates owned job facts once without crossing the pr
   assert.match(route, /JOIN candidate_customers matched ON matched\.id = d\.crm_customer_id AND matched\.firebase_uid = d\.firebase_uid/);
   assert.match(route, /WHERE d\.firebase_uid = \? AND w\.record_status = 'active'/);
   assert.match(route, /const sortNeedsJobSummary = CUSTOMER_JOB_DERIVED_SORTS\.has/);
-  assert.match(route, /sortNeedsJobSummary[\s\S]*\[\.\.\.bindings, identity\.uid, \.\.\.\(cursorFilter\?\.bindings \|\| \[\]\), pageSize \+ 1\][\s\S]*\[\.\.\.bindings, \.\.\.\(cursorFilter\?\.bindings \|\| \[\]\), pageSize \+ 1, identity\.uid\]/);
+  assert.match(route, /const historyBindings = assignedOnly \? \[identity\.uid, identity\.memberId\] : \[identity\.uid\]/);
+  assert.match(route, /sortNeedsJobSummary[\s\S]*\[\.\.\.bindings, \.\.\.historyBindings, \.\.\.\(cursorFilter\?\.bindings \|\| \[\]\), pageSize \+ 1\][\s\S]*\[\.\.\.bindings, \.\.\.\(cursorFilter\?\.bindings \|\| \[\]\), pageSize \+ 1, \.\.\.historyBindings\]/);
   assert.match(route, /\.bind\(\.\.\.rowBindings\)/);
 });
 

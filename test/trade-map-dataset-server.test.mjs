@@ -10,6 +10,10 @@ import * as sorts from "../src/lib/trade-crm-register-sort-sql.ts";
 import { creditexWholeJobLifecycleSql } from "../src/lib/creditex-job-lifecycle-projection.ts";
 import { TRADE_CRM_CURRENT_APPOINTMENT_JOIN_SQL } from "../src/lib/trade-crm-job-index-sql.ts";
 import { jobMemberSql } from "../src/lib/trade-job-collaboration.ts";
+import { DATAFORCE_JOB_CSV_HEADERS, projectInstallerWorkOrderToDataforceRecord } from "../src/lib/creditex-dataforce-job-csv.ts";
+import { visibleDataforceSource } from "../src/lib/trade-dataforce-source.ts";
+import { loadTradeQuoteIndex } from "../src/lib/trade-crm-quote-index-server.ts";
+import { decodeKeysetCursor } from "../src/lib/keyset-pagination.ts";
 import { loadTradeMapDataset, tradeMapAddressSql } from "../src/lib/trade-map-dataset-server.ts";
 import { claimTradeMapLocations, saveTradeMapLocations } from "../src/lib/trade-map-location-cache.ts";
 
@@ -20,7 +24,9 @@ const constantsText = route.slice(route.indexOf("const JOB_REGISTER_QUOTE_TOTAL_
 const constantDeps = { ...lifecycle, ...register, ...sorts, creditexWholeJobLifecycleSql };
 const constants = new Function(...Object.keys(constantDeps), `${transpile(constantsText)}; return {
   JOB_REGISTER_QUOTE_TOTAL_SQL, JOB_EFFECTIVE_SCHEDULE_SQL, JOB_REGISTER_ASSIGNEE_SEARCH_SQL,
-  JOB_REGISTER_LIFECYCLE_SQL, JOB_SORTS
+  JOB_REGISTER_LIFECYCLE_SQL, JOB_SORTS, JOB_REGISTER_QUOTE_SORT_SQL, JOB_REGISTER_VEEC_COUNT_SQL,
+  JOB_REGISTER_IMPORTED_VEEC_SQL, JOB_REGISTER_VEEC_SORT_SQL, JOB_REGISTER_AUDIT_OUTCOME_SQL,
+  JOB_REGISTER_HAS_PROGRESS_SQL, JOB_REGISTER_ACTIVITY_SQL, JOB_REGISTER_STATUS_RANK_SQL
 };`)(...Object.values(constantDeps));
 const indexText = route.slice(route.indexOf("async function crmIndex("), route.indexOf("async function crmDetail("));
 const indexDeps = {
@@ -54,6 +60,7 @@ const now = "2026-10-01T00:00:00.000Z";
 const mapQuery = (resource, filters = "", identity = owner) => crmIndex(identity, new URL(`https://example.test/api/trade-crm?resource=${resource}&${filters}`), resource, true);
 const queryRows = (db, query) => db.prepare(query.sql).all(...query.bindings);
 const d1 = sqlite => ({
+  batch: statements => Promise.all(statements.map(async item => ({ success: true, ...await item.all() }))),
   prepare(sql) {
     const statement = sqlite.prepare(sql);
     return { bind: (...values) => ({
@@ -61,6 +68,141 @@ const d1 = sqlite => ({
       all: async () => ({ results: statement.all(...values) }),
     }) };
   },
+});
+
+// Exercise the same GET handler for map, list and direct reads. Replace identity,
+// transport and unrelated panels, leaving the route's own access checks and SQL intact.
+function crmReader(sqlite) {
+  const source = route.slice(route.indexOf("function cleanList("), route.indexOf("async function crmSummary("))
+    + route.slice(route.indexOf("async function hasCustomerDetailAccess("), route.indexOf("export async function POST("))
+      .replace("export async function GET", "async function GET");
+  const deps = {
+    ...indexDeps, projectInstallerWorkOrderToDataforceRecord, visibleDataforceSource, loadTradeQuoteIndex, decodeKeysetCursor,
+    getD1: () => d1(sqlite), SERVICE_LABELS: {}, PAGE_SIZES: new Set([25, 50, 100]),
+    sameOrigin: () => true, crmIdentity: request => request.identity, assignedJob: () => {},
+    errorResponse: error => { throw error; },
+    adminJson: data => ({ ...data, headers: new Headers() }), performanceJson: data => data,
+    routeTimer: () => ({ database: promise => promise }),
+    loadTradeMapDataset: (_db, _uid, query) => ({ items: queryRows(sqlite, query), pending: 0 }),
+    loadJobSalesOutcomes: () => ({}), tradeJobScheduleEligibilitySql: () => "1",
+    crewScheduleMemberIds: access => access.isOwner ? null : ["member"],
+    selectedScheduledActivityCustomerDocumentAppointment: () => "", currentScheduledActivityCustomerDocumentDelivery: () => null,
+  };
+  const get = new Function(...Object.keys(deps), `${transpile(source)}; return GET;`)(...Object.values(deps));
+  return (query, access = {}) => get({
+    url: `https://example.test/api/trade-crm?${query}`,
+    identity: { uid: "owner", memberId: "member", access: {
+      isOwner: false, jobScope: "own", canViewCustomers: false, canSearchCustomers: false,
+      canViewQuotes: false, canViewInvoices: false, canViewPriceBook: false, ...access,
+    } },
+  });
+}
+
+function seedJobScope(db) {
+  const base = { firebase_uid: "owner", created_at: now, updated_at: now };
+  insert(db, "trade_crm_customers", { ...base, id: "client", customer_number: "C1", first_name: "Alex", phone: "0400000001",
+    address_line_1: "Private billing", business_number: "Private tax", tags: '["Private customer"]', private_notes: "Private note" });
+  insert(db, "trade_crm_customers", { ...base, id: "unrelated", customer_number: "C2", first_name: "Private unrelated" });
+  for (const [id, assignee, address, service, pipeline] of [
+    ["assigned", "member", "3 Job Street", "electrical", "enquiry"],
+    ["unassigned", "other", "Private site", "plumbing", "imported"],
+  ]) {
+    insert(db, "trade_crm_service_sites", { ...base, id, customer_id: "client", address_line_1: address });
+    insert(db, "trade_crm_customer_contacts", { ...base, id, customer_id: "client", first_name: id === "assigned" ? "Sam" : "Private contact" });
+    insert(db, "trade_crm_site_contacts", { ...base, id, service_site_id: id, customer_contact_id: id });
+    insert(db, "trade_work_orders", { ...base, id, partner_type: "installer", work_number: id, title: id, stage: "backlog",
+      source_type: "direct", assignee_member_id: assignee, service_category: service });
+    insert(db, "trade_crm_job_details", { ...base, id, work_order_id: id, crm_customer_id: "client", customer_source: "trade_owned",
+      service_site_id: id, pipeline_stage: pipeline, estimated_value_cents: 817651, quoted_value_cents: 817652,
+      invoiced_value_cents: 817653, paid_value_cents: 817654, quote_status: "issued", invoice_status: "paid" });
+  }
+  const source = Object.fromEntries(DATAFORCE_JOB_CSV_HEADERS.map(header => [header, "Private import"]));
+  insert(db, "trade_dataforce_sources", { id: "import", firebase_uid: "owner", created_at: now, work_order_id: "assigned",
+    customer_id: "client", service_site_id: "assigned", source_job_id: "original", row_sha256: "a".repeat(64),
+    raw_json: JSON.stringify(source), import_batch_id: "batch", import_row_id: "row", customer_key: "key", site_key: "site" });
+}
+
+test("assigned-only workers can reach the job's contact and site without seeing private profiles, other jobs or financials", async () => {
+  const db = schema();
+  try {
+    seedJobScope(db);
+    const read = crmReader(db);
+    const bootstrap = await read("mode=bootstrap");
+    assert.deepEqual(bootstrap.teamMembers, []);
+    assert.doesNotMatch(JSON.stringify(bootstrap), /Alex|Private|assigned|81765/i);
+    for (const mode of ["index", "map"]) {
+      await assert.rejects(read(`mode=${mode}&resource=customers`), /CUSTOMER_SEARCH_REQUIRED/);
+      const jobs = await read(`mode=${mode}&resource=jobs&filter=all`);
+      assert.deepEqual(jobs.items.map(row => row.id), ["assigned"]);
+      assert.doesNotMatch(JSON.stringify(jobs), /Private|unassigned|81765/i);
+      await assert.rejects(read(`mode=${mode}&resource=jobs&quoteTotalMin=10`), /QUOTE_VIEW_REQUIRED/);
+      await assert.rejects(read(`mode=${mode}&resource=jobs&invoiceStatus=paid`), /INVOICE_VIEW_REQUIRED/);
+    }
+    await assert.rejects(read("mode=index&resource=quotes"), /QUOTE_VIEW_REQUIRED/);
+    await assert.rejects(read("mode=detail&resource=customer&id=client"), /CUSTOMER_VIEW_REQUIRED/);
+    await assert.rejects(read("mode=detail&resource=customer&id=unrelated"), /CUSTOMER_VIEW_REQUIRED/);
+    await assert.rejects(read("mode=detail&resource=job&id=unassigned"), /JOB_NOT_FOUND/);
+    const query = "mode=detail&resource=job&id=assigned";
+    const detail = await read(query);
+    assert.equal(detail.customer.phone, "0400000001");
+    assert.deepEqual(detail.sites.map(row => row.addressLine1), ["3 Job Street"]);
+    assert.deepEqual(detail.sites[0].contacts.map(contact => contact.displayName), ["Sam"]);
+    assert.equal(detail.job.estimatedValueCents, 0);
+    assert.equal(detail.job.quoteStatus, "restricted");
+    assert.equal(detail.job.invoiceStatus, "restricted");
+    assert.equal(detail.customer.privateNotes, "");
+    assert.deepEqual(detail.customer.tags, []);
+    assert.equal(detail.job.importedDataforce, null);
+    assert.doesNotMatch(JSON.stringify(detail), /Private |unassigned|81765/i);
+    const granted = await read(query, { canViewCustomers: true, canViewQuotes: true });
+    assert.equal(granted.customer.privateNotes, "Private note");
+    assert.equal(granted.sites.length, 2);
+    assert.equal(granted.job.estimatedValueCents, 817651);
+    assert.equal(granted.job.importedDataforce.Balance, "Restricted");
+    assert.equal(granted.job.invoicedValueCents, 0);
+    const crew = await read(query, { canViewCustomers: true, crewId: "crew" });
+    assert.deepEqual(crew.sites, detail.sites);
+    assert.equal(crew.customer.privateNotes, "");
+    db.exec("UPDATE trade_work_orders SET assignee_member_id='other' WHERE id='assigned'");
+    const shared = await read(query, { jobScope: "team", canViewCustomers: true });
+    assert.deepEqual(shared.sites, detail.sites);
+    assert.equal(shared.customer.privateNotes, "");
+    db.exec("UPDATE trade_work_orders SET assignee_member_id='member' WHERE id='assigned'");
+    db.exec("UPDATE trade_work_orders SET source_type='opportunity' WHERE id='assigned'");
+    const protectedJob = await read(query, { canViewCustomers: true, canSearchCustomers: true });
+    assert.equal(protectedJob.customer, null);
+    assert.deepEqual(protectedJob.sites, []);
+    assert.equal(protectedJob.job.importedDataforce, null);
+  } finally { db.close(); }
+});
+
+test("customer directory search does not grant access to other workers' job activity or filters", async () => {
+  const db = schema();
+  try {
+    seedJobScope(db);
+    const read = crmReader(db);
+    const access = { canViewCustomers: true, canSearchCustomers: true };
+    for (const mode of ["index", "map"]) {
+      for (const filter of ["service=plumbing", "jobId=unassigned", "pipeline=imported"]) {
+        const query = `mode=${mode}&resource=customers&${filter}`;
+        assert.deepEqual((await read(query, access)).items, []);
+        assert.equal((await read(query, { ...access, jobScope: "team" })).items.length, 1);
+      }
+    }
+    for (const sort of ["name-asc", "latest-job-desc"]) {
+      const query = `mode=index&resource=customers&service=electrical&pipeline=enquiry&sort=${sort}`;
+      const { items, pagination } = await read(query, access);
+      assert.equal(pagination.total, 1);
+      assert.equal(items[0].jobCount, 1);
+      assert.equal(items[0].latestJobNumber, "assigned");
+      assert.deepEqual(items[0].activities, ["electrical"]);
+      assert.equal((await read(query, { ...access, jobScope: "team" })).items[0].jobCount, 2);
+    }
+    const profile = await read("mode=detail&resource=customer&id=client", access);
+    assert.equal(profile.customer.jobCount, 1);
+    assert.deepEqual(profile.jobs.map(job => job.id), ["assigned"]);
+    await assert.rejects(read("mode=detail&resource=customer&id=unrelated", { canViewCustomers: true }), /CUSTOMER_VIEW_REQUIRED/);
+  } finally { db.close(); }
 });
 
 test("map SQL matches the existing customer address projection and ignores list cursors/page sizes", async () => {

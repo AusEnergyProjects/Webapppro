@@ -706,7 +706,8 @@ function indexedJob(row: Record<string, unknown>, access: Pick<TeamAccess, "canV
     customerDisplayName: protectedCustomer ? "Australian Energy Assessments protected customer" : String(row.customer_name || ""),
     pipelineStage: row.pipeline_stage || (sourceType === "opportunity" ? "qualifying" : "enquiry"), buildingType: row.building_type || "not_sure",
     description: protectedCustomer ? "" : row.description || "", customerReference: protectedCustomer ? String(row.source_reference || row.work_number) : String(row.customer_reference || ""),
-    nextAction: row.next_action || "", tags: storedList(row.job_tags), estimatedValueCents: Number(row.estimated_value_cents || 0),
+    nextAction: row.next_action || "", tags: storedList(row.job_tags),
+    estimatedValueCents: access.canViewQuotes ? Number(row.estimated_value_cents || 0) : 0,
     quotedValueCents: access.canViewQuotes ? Number(row.quoted_value_cents || 0) : 0,
     scheduleReady: Boolean(row.schedule_ready),
     invoicedValueCents: access.canViewInvoices ? Number(row.invoiced_value_cents || 0) : 0,
@@ -1158,24 +1159,21 @@ async function crmIndex(identity: CrmIdentity, url: URL, resource: string, forMa
   if (suburb) { conditions.push("LOWER(c.suburb) LIKE ?"); bindings.push(`%${suburb}%`); }
   const state = cleanAdminText(url.searchParams.get("state"), 12).toUpperCase();
   if (state) { conditions.push("UPPER(c.address_state) = ?"); bindings.push(state); }
+  // Access to the customer directory does not expand the worker's job history.
+  const assignedOnly = !identity.access.isOwner && identity.access.jobScope === "own";
+  const addJobFilter = (predicate: string, value: string) => {
+    conditions.push(`EXISTS (SELECT 1 FROM trade_crm_job_details fd JOIN trade_work_orders fw ON fw.id = fd.work_order_id AND fw.firebase_uid = fd.firebase_uid
+      WHERE fd.crm_customer_id = c.id AND fd.firebase_uid = c.firebase_uid AND fw.record_status = 'active'
+        AND fw.partner_type = 'installer' AND ${predicate} ${assignedOnly ? `AND ${jobMemberSql("fw")}` : ""})`);
+    bindings.push(value);
+    if (assignedOnly) bindings.push(identity.memberId);
+  };
   const service = cleanAdminText(url.searchParams.get("service"), 40);
-  if (SERVICE_CATEGORIES.has(service)) {
-    conditions.push(`EXISTS (SELECT 1 FROM trade_crm_job_details fd JOIN trade_work_orders fw ON fw.id = fd.work_order_id AND fw.firebase_uid = fd.firebase_uid
-      WHERE fd.crm_customer_id = c.id AND fd.firebase_uid = c.firebase_uid AND fw.record_status = 'active' AND fw.service_category = ?)`);
-    bindings.push(service);
-  }
+  if (SERVICE_CATEGORIES.has(service)) addJobFilter("fw.service_category = ?", service);
   const jobId = cleanAdminText(url.searchParams.get("jobId"), 80).toLowerCase();
-  if (jobId) {
-    conditions.push(`EXISTS (SELECT 1 FROM trade_crm_job_details fd JOIN trade_work_orders fw ON fw.id = fd.work_order_id AND fw.firebase_uid = fd.firebase_uid
-      WHERE fd.crm_customer_id = c.id AND fd.firebase_uid = c.firebase_uid AND fw.record_status = 'active' AND LOWER(fw.work_number) LIKE ?)`);
-    bindings.push(`%${jobId}%`);
-  }
+  if (jobId) addJobFilter("LOWER(fw.work_number) LIKE ?", `%${jobId}%`);
   const pipeline = cleanAdminText(url.searchParams.get("pipeline"), 30);
-  if (PIPELINE_STAGES.has(pipeline)) {
-    conditions.push(`EXISTS (SELECT 1 FROM trade_crm_job_details fd JOIN trade_work_orders fw ON fw.id = fd.work_order_id AND fw.firebase_uid = fd.firebase_uid
-      WHERE fd.crm_customer_id = c.id AND fd.firebase_uid = c.firebase_uid AND fw.record_status = 'active' AND fd.pipeline_stage = ?)`);
-    bindings.push(pipeline);
-  }
+  if (PIPELINE_STAGES.has(pipeline)) addJobFilter("fd.pipeline_stage = ?", pipeline);
   const createdFromUtc = dateValue(url.searchParams.get("createdFromUtc"));
   const createdToUtc = dateValue(url.searchParams.get("createdToUtc"));
   if (createdFromUtc && createdToUtc && Date.parse(createdFromUtc) >= Date.parse(createdToUtc)) throw new Error("INVALID_DATE_RANGE");
@@ -1206,9 +1204,10 @@ async function crmIndex(identity: CrmIdentity, url: URL, resource: string, forMa
   const resultWindowSql = sortNeedsJobSummary
     ? `WHERE ${cursorWhere} ORDER BY ${selectedSort.orderBy} LIMIT ?`
     : `ORDER BY ${selectedSort.orderBy}`;
+  const historyBindings = assignedOnly ? [identity.uid, identity.memberId] : [identity.uid];
   const rowBindings = sortNeedsJobSummary
-    ? [...bindings, identity.uid, ...(cursorFilter?.bindings || []), pageSize + 1]
-    : [...bindings, ...(cursorFilter?.bindings || []), pageSize + 1, identity.uid];
+    ? [...bindings, ...historyBindings, ...(cursorFilter?.bindings || []), pageSize + 1]
+    : [...bindings, ...(cursorFilter?.bindings || []), pageSize + 1, ...historyBindings];
   const [countRow, rows] = await Promise.all([
     includeTotal ? db.prepare(`SELECT COUNT(*) total FROM trade_crm_customers c WHERE ${where}`).bind(...bindings).first<Record<string, unknown>>() : Promise.resolve(null),
     db.prepare(`WITH matching_customers AS (
@@ -1220,7 +1219,8 @@ async function crmIndex(identity: CrmIdentity, url: URL, resource: string, forMa
         ROW_NUMBER() OVER (PARTITION BY d.crm_customer_id ORDER BY w.updated_at DESC, w.id DESC) latest_rank
       FROM trade_crm_job_details d JOIN trade_work_orders w ON w.id = d.work_order_id AND w.firebase_uid = d.firebase_uid
       JOIN candidate_customers matched ON matched.id = d.crm_customer_id AND matched.firebase_uid = d.firebase_uid
-      WHERE d.firebase_uid = ? AND w.record_status = 'active'
+      WHERE d.firebase_uid = ? AND w.record_status = 'active' AND w.partner_type = 'installer'
+        ${assignedOnly ? `AND ${jobMemberSql("w")}` : ""}
     ), customer_job_summary AS (
       SELECT crm_customer_id, COUNT(*) job_count,
         SUM(CASE WHEN stage NOT IN ('imported', 'completed', 'cancelled') THEN 1 ELSE 0 END) active_job_count,
@@ -1265,8 +1265,8 @@ async function crmDetail(identity: CrmIdentity, resource: string, id: string) {
   const scheduleIds = crewScheduleMemberIds(identity.access);
   if (resource === "customer") {
     const row = await db.prepare(`SELECT c.*,
-      (SELECT COUNT(*) FROM trade_crm_job_details d JOIN trade_work_orders w ON w.id = d.work_order_id
-        WHERE d.crm_customer_id = c.id AND d.firebase_uid = c.firebase_uid AND w.record_status = 'active'
+      (SELECT COUNT(*) FROM trade_crm_job_details d JOIN trade_work_orders w ON w.id = d.work_order_id AND w.firebase_uid = d.firebase_uid
+        WHERE d.crm_customer_id = c.id AND d.firebase_uid = c.firebase_uid AND w.record_status = 'active' AND w.partner_type = 'installer'
           AND (? = 'team' OR ${jobMemberSql("w")})) job_count
       FROM trade_crm_customers c WHERE c.id = ? AND c.firebase_uid = ? AND c.record_status = 'active'`)
       .bind(identity.access.isOwner ? "team" : identity.access.jobScope, identity.memberId,
@@ -1279,7 +1279,7 @@ async function crmDetail(identity: CrmIdentity, resource: string, id: string) {
       CASE WHEN c.business_name <> '' THEN c.business_name ELSE TRIM(c.first_name || ' ' || c.last_name) END customer_name
       FROM trade_work_orders w JOIN trade_crm_job_details d ON d.work_order_id = w.id AND d.firebase_uid = w.firebase_uid
       LEFT JOIN trade_crm_customers c ON c.id = d.crm_customer_id AND c.firebase_uid = w.firebase_uid
-       WHERE d.crm_customer_id = ? AND w.firebase_uid = ? AND w.record_status = 'active'
+       WHERE d.crm_customer_id = ? AND w.firebase_uid = ? AND w.record_status = 'active' AND w.partner_type = 'installer'
          AND (? = 'team' OR ${jobMemberSql("w")})
        ORDER BY w.updated_at DESC LIMIT 200`)
         .bind(id, identity.uid, identity.access.isOwner ? "team" : identity.access.jobScope,
@@ -1317,8 +1317,12 @@ async function crmDetail(identity: CrmIdentity, resource: string, id: string) {
     .bind(id, identity.uid, identity.access.isOwner ? "team" : identity.access.jobScope,
       identity.memberId).first<Record<string, unknown>>();
   if (!row) throw new Error("JOB_NOT_FOUND");
-  const protectedCustomer = String(row.customer_source || "") === "platform_private";
+  const protectedCustomer = String(row.customer_source || "") === "platform_private" || row.source_type === "opportunity";
   const customerId = protectedCustomer ? "" : String(row.crm_customer_id || "");
+  // A job assignment includes the site and working contact, not the billing address
+  // or every site and private note on that customer's profile.
+  const fullProfile = !identity.access.crewId && !protectedCustomer
+    && await hasCustomerDetailAccess(identity, customerId, identity.access.jobScope === "own");
   // Keep only the task, visit, note and compliance reads on protected jobs.
   // D1 executes this set in one transaction instead of queuing one request per panel.
   const statements = [
@@ -1345,22 +1349,28 @@ async function crmDetail(identity: CrmIdentity, resource: string, id: string) {
       .bind(id, identity.uid),
   ];
   if (customerId) {
+    const columns = fullProfile ? "*" : `id, customer_number, customer_type, first_name, last_name, business_name,
+      phone, email, created_at, updated_at, '' business_number, '' address_line_1, '' address_line_2,
+      '' suburb, '' address_state, '' postcode, '[]' tags, '' private_notes`;
+    const siteId = String(row.service_site_id || "");
     statements.push(
-      db.prepare("SELECT * FROM trade_crm_customers WHERE id = ? AND firebase_uid = ? AND record_status = 'active'")
+      db.prepare(`SELECT ${columns} FROM trade_crm_customers WHERE id = ? AND firebase_uid = ? AND record_status = 'active'`)
         .bind(customerId, identity.uid),
-      db.prepare("SELECT * FROM trade_crm_service_sites WHERE customer_id = ? AND firebase_uid = ? AND record_status = 'active' ORDER BY is_primary DESC, site_label")
-        .bind(customerId, identity.uid),
+      db.prepare(`SELECT * FROM trade_crm_service_sites WHERE customer_id = ? AND firebase_uid = ? AND record_status = 'active'
+          AND (? = 1 OR id = ?) ORDER BY is_primary DESC, site_label`)
+        .bind(customerId, identity.uid, Number(fullProfile), siteId),
       db.prepare(`SELECT sc.*, TRIM(cc.first_name || ' ' || cc.last_name) contact_name, cc.email, cc.phone
           FROM trade_crm_site_contacts sc JOIN trade_crm_customer_contacts cc
             ON cc.id = sc.customer_contact_id AND cc.firebase_uid = sc.firebase_uid
           JOIN trade_crm_service_sites ss ON ss.id = sc.service_site_id AND ss.firebase_uid = sc.firebase_uid
-          WHERE ss.customer_id = ? AND sc.firebase_uid = ? AND sc.record_status = 'active' AND cc.record_status = 'active'`)
-        .bind(customerId, identity.uid),
+          WHERE ss.customer_id = ? AND sc.firebase_uid = ? AND sc.record_status = 'active' AND cc.record_status = 'active'
+            AND ss.record_status = 'active' AND cc.customer_id = ss.customer_id AND (? = 1 OR ss.id = ?)`)
+        .bind(customerId, identity.uid, Number(fullProfile), siteId),
     );
   }
   if (!protectedCustomer) {
-    statements.push(db.prepare("SELECT raw_json, source_job_id FROM trade_dataforce_sources WHERE work_order_id = ? AND firebase_uid = ?")
-      .bind(id, identity.uid));
+    statements.push(db.prepare("SELECT CASE WHEN ? = 1 THEN raw_json END raw_json, source_job_id FROM trade_dataforce_sources WHERE work_order_id = ? AND firebase_uid = ?")
+      .bind(Number(fullProfile), id, identity.uid));
   }
   const [detail, formIndex, salesOutcomes, scheduledDocumentAppointmentId] = await Promise.all([
     db.batch<Record<string, unknown>>(statements),
@@ -1394,8 +1404,8 @@ async function crmDetail(identity: CrmIdentity, resource: string, id: string) {
     recipientEmail: String(customer?.email || ""),
     activities: scheduledDocumentActivities,
   });
-  return { customer: customer ? indexedCustomer(identity.access.crewId ? { ...customer, private_notes: "", tags: "[]" } : customer) : null,
-    sites: sites.results.filter(site => !identity.access.crewId || site.id === row.service_site_id).map((site: Record<string, unknown>) => indexedServiceSite(site, siteContacts.results)), job: { ...job, formIndex,
+  return { customer: customer ? indexedCustomer(customer) : null,
+    sites: sites.results.map((site: Record<string, unknown>) => indexedServiceSite(site, siteContacts.results)), job: { ...job, formIndex,
     sourceReference: importedSource?.source_job_id || "",
     importedDataforce: visibleDataforceSource(importedSource?.raw_json, { protectedCustomer, canViewInvoices: identity.access.canViewInvoices }),
     tasks: tasks.results.map((item: Record<string, unknown>) => ({ id: item.id, title: item.title, dueAt: item.due_at, status: item.status, completedAt: item.completed_at })),
@@ -1739,15 +1749,20 @@ function tradeCrmScheduleMemberGuardStatement(
     );
 }
 
-async function assertCustomerDetailAccess(identity: CrmIdentity, customerId: string) {
-  if (!identity.access.canViewCustomers) throw new Error("CUSTOMER_VIEW_REQUIRED");
-  if (identity.access.isOwner || identity.access.canSearchCustomers) return;
+async function hasCustomerDetailAccess(identity: CrmIdentity, customerId: string, assignedJobVerified = false) {
+  if (!identity.access.canViewCustomers) return false;
+  if (identity.access.isOwner || identity.access.canSearchCustomers || assignedJobVerified) return true;
+  if (!customerId) return false;
   const linked = await getD1().prepare(`SELECT 1 allowed FROM trade_crm_job_details d
     JOIN trade_work_orders w ON w.id = d.work_order_id AND w.firebase_uid = d.firebase_uid
     WHERE d.crm_customer_id = ? AND w.firebase_uid = ? AND w.partner_type = 'installer'
       AND w.record_status = 'active' AND ${jobMemberSql("w")} LIMIT 1`)
     .bind(customerId, identity.uid, identity.memberId).first();
-  if (!linked) throw new Error("CUSTOMER_VIEW_REQUIRED");
+  return Boolean(linked);
+}
+
+async function assertCustomerDetailAccess(identity: CrmIdentity, customerId: string) {
+  if (!await hasCustomerDetailAccess(identity, customerId)) throw new Error("CUSTOMER_VIEW_REQUIRED");
 }
 
 export async function GET(request: Request) {
