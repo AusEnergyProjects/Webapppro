@@ -44,7 +44,7 @@ const recordChecks = `${base}, checks AS MATERIALIZED (
     CASE WHEN ?=1 AND j.stage='in_progress' THEN (
       SELECT COUNT(*) FROM (
         SELECT 'business:' || id form_key FROM trade_job_forms
-          WHERE firebase_uid=j.firebase_uid AND work_order_id=j.id AND status='draft'
+          WHERE firebase_uid=j.firebase_uid AND work_order_id=j.id AND status<>'complete'
         UNION ALL SELECT 'safety:' || id FROM trade_safety_checks
           WHERE owner_uid=j.firebase_uid AND work_order_id=j.id AND status='draft'
         UNION ALL SELECT 'piesa:' || id FROM trade_veu_electrical_assessments
