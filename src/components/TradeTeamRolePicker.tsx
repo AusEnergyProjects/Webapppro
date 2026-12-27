@@ -73,7 +73,7 @@ export function TradeTeamRolePicker({ headers, busy, setBusy, draft, selected, c
         aria-pressed={role.id === selected?.id && !stale} className={role.id === selected?.id && !stale ? styles.primary : styles.secondary}
         onClick={() => { setName(""); setMessage(""); onSelect(role); }}>{role.name}</button>)}
     </div> : null}
-    {restricted && <p className={styles.hint}>Only the owner or someone with all the access in a role can save or apply it. You can still adjust individual switches within your authority.</p>}
+    {restricted && <p className={styles.hint}>Roles outside your permissions or this person&apos;s crew access are unavailable. You can still adjust the permitted switches.</p>}
     {selected && <div className={styles.hint}>
       <strong>{selected.name}</strong> · {changes.length ? "Individual changes" : "No individual changes"}
       {changes.length > 0 && <ul className={styles.changes}>{changes.map(item => <li key={item}>{item}</li>)}</ul>}

@@ -235,7 +235,7 @@ const permissionGroups: Array<{ label: string; items: Array<{ key: BooleanPermis
     { key: "canManageCustomers", label: "Update customers", detail: "Edit customer records they can access." },
     { key: "canSearchCustomers", label: "Search all customers and contacts", detail: "Includes people outside their assigned jobs." },
     { key: "canSendSms", label: "Send and receive job SMS", detail: "Use the shared business number on accessible jobs. Provider charges apply." },
-    { key: "canReceiveCustomerQaNotifications", label: "Receive customer Q&A notifications", detail: "Get shared answers on leads marked Interested. Requires View customer records and access to the job. This does not grant access or permission to ask questions." },
+    { key: "canReceiveCustomerQaNotifications", label: "Receive customer Q&A notifications", detail: "Get shared answers on leads marked Interested. Requires View customer records and access to the job. Opening the quote conversation also requires View quotes. This does not grant access or permission to ask questions." },
   ] },
   { label: "Quotes and invoices", items: [
     { key: "canViewQuotes", label: "View quotes", detail: "Open quotes and PDFs." },
@@ -291,6 +291,19 @@ function permissionChanges(before: TradeTeamPermissions, after: TradeTeamPermiss
 
 function matchingPreset(permissions: TradeTeamPermissions) {
   return accessPresets.find(preset => !permissionChanges(preset.permissions, permissions).length);
+}
+
+function crewAllows(position: TradeTeamMember["crewPosition"], key: BooleanPermissionKey) {
+  if (!position) return true;
+  if (key === "canAssignJobs" || key === "canRescheduleJobs") return position === "lead";
+  return key === "canManageJobs" || key === "canViewFieldEvidence" || key === "canManageFieldEvidence"
+    || key === "canManageForms" || key === "canRunReports";
+}
+
+function crewAllowsRole(position: TradeTeamMember["crewPosition"], permissions: TradeTeamPermissions) {
+  if (!position) return true;
+  return permissions.jobScope === "own" && permissions.scheduleScope === "own"
+    && permissionGroups.every(group => group.items.every(item => !permissions[item.key] || crewAllows(position, item.key)));
 }
 
 function lockedPermissions(actor: TradeTeamPermissions, saved?: TradeTeamPermissions) {
@@ -981,6 +994,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
   const savedPermissions = editing && editing !== "new" ? normalizePermissions(editing.permissions) : undefined;
   const pendingAccess = showAccessEditor && savedPermissions ? permissionChanges(savedPermissions, formPermissions) : [];
   const savedRole = editing && editing !== "new" ? editing.accessRole : undefined;
+  const crewPosition = editing && editing !== "new" ? editing.crewPosition : undefined;
   if (showAccessEditor && savedPermissions && (savedRole?.id !== selectedRole?.id || savedRole?.revision !== selectedRole?.revision)) {
     pendingAccess.push(selectedRole ? "Apply role " + selectedRole.name : "Remove role label");
   }
@@ -1171,12 +1185,12 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
         {showAccessEditor && memberDetailTab === "permissions" &&
           <section className={styles.permissionEditor} aria-label="Team and app permissions">
           <p className={styles.hint}>These permissions apply in the web portal and mobile app where each tool is available. Set up invitations and app PINs under Details &amp; sign-in.</p>
-          {editing !== "new" && editing.crewPosition && <p className={styles.status} role="status">
-            {editing.crewPosition === "lead" ? "This crew lead can see the crew’s work." : "This crew member can see assigned work only."}
-            {" "}Crew rules block quotes, invoices, prices, customer records, leads, SMS and team management even if saved here. These grants can take effect if the person leaves the crew.
+          {crewPosition && <p className={styles.status} role="status">
+            {crewPosition === "lead" ? "This crew lead can see the crew’s work." : "This crew member can see assigned work only."}
+            {" "}Crew rules block quotes, invoices, prices, customer records, leads, SMS and team management. Only independent team members can be given quote access. The owner manages crew membership under Crews.
           </p>}
           <TradeTeamRolePicker headers={tokenHeaders} busy={Boolean(busy)} setBusy={setBusy} draft={formPermissions}
-            canGrant={role => isOwner || !permissionChanges(role, permittedPreset(role, actorPermissions)).length}
+            canGrant={role => crewAllowsRole(crewPosition, role) && (isOwner || !permissionChanges(role, permittedPreset(role, actorPermissions)).length)}
             selected={selectedRole} changes={selectedRole ? permissionChanges(selectedRole.permissions, formPermissions) : []}
             onSelect={role => {
               setSelectedRole(role);
@@ -1186,17 +1200,17 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
               }
             }} />
           <div className={styles.presets} role="group" aria-label="Quick access preset">
-            {accessPresets.map(item => <button type="button" key={item.id} disabled={Boolean(busy)}
+            {accessPresets.map(item => <button type="button" key={item.id} disabled={Boolean(busy) || !crewAllowsRole(crewPosition, item.permissions)}
               className={preset?.id === item.id ? styles.primary : styles.secondary} aria-pressed={preset?.id === item.id}
               title={item.description} onClick={() => applyPreset(item.id)}>{item.name}</button>)}
           </div>
           <small className={styles.hint} role="status">{preset?.description || "Custom access. Check the individual switches below."}{!isOwner && " A preset keeps existing permissions outside your control and only adds access you have."} Changes apply when you save. Adding access cancels unused setup PINs.</small>
           <div className={styles.grid}>
             <label>Jobs<select value={formPermissions.jobScope} disabled={Boolean(busy) || (!isOwner && actorPermissions.jobScope !== "team")} onChange={event => setPermission("jobScope", event.target.value as Scope)}>
-              <option value="own">Assigned jobs only</option><option value="team" disabled={!isOwner && actorPermissions.jobScope !== "team"}>All team jobs</option>
+              <option value="own">Assigned jobs only</option><option value="team" disabled={Boolean(crewPosition) || (!isOwner && actorPermissions.jobScope !== "team")}>All team jobs</option>
             </select></label>
             <label>Schedule<select value={formPermissions.scheduleScope} disabled={Boolean(busy) || (!isOwner && actorPermissions.scheduleScope !== "team")} onChange={event => setPermission("scheduleScope", event.target.value as Scope)}>
-              <option value="own">Own schedule only</option><option value="team" disabled={!isOwner && actorPermissions.scheduleScope !== "team"}>Whole team schedule</option>
+              <option value="own">Own schedule only</option><option value="team" disabled={Boolean(crewPosition) || (!isOwner && actorPermissions.scheduleScope !== "team")}>Whole team schedule</option>
             </select></label>
           </div>
           <p className={styles.hint}>Crew leads can also see their crew&apos;s jobs and schedule. Assignment and rescheduling have separate permissions.</p>
@@ -1217,9 +1231,10 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
               {group.items.map(item => {
                 const restricted = !isOwner && !actorPermissions[item.key];
                 const required = !restricted && locked?.[item.key];
+                const crewBlocked = !crewAllows(crewPosition, item.key);
                 return <label className={styles.check} key={item.key}>
-                  <input type="checkbox" disabled={Boolean(busy || restricted || required)} checked={Boolean(formPermissions[item.key])} onChange={event => setPermission(item.key, event.target.checked)} />
-                  <span>{item.label}<small>{item.detail}{restricted && " You cannot grant access you do not have."}{required && " Required by another permission only the owner or a manager with that access can change."}</small></span>
+                  <input type="checkbox" disabled={Boolean(busy || restricted || required || (crewBlocked && !formPermissions[item.key]))} checked={Boolean(formPermissions[item.key])} onChange={event => setPermission(item.key, event.target.checked)} />
+                  <span>{item.label}<small>{item.detail}{crewBlocked && " Unavailable in this crew position."}{restricted && " You cannot grant access you do not have."}{required && " Required by another permission only the owner or a manager with that access can change."}</small></span>
                 </label>;
               })}
             </details>

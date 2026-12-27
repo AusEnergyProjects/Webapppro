@@ -506,7 +506,7 @@ test("archived records cannot issue invitations, PINs, profile edits or document
 const settingsRender = settingsComponent.body.statements.filter(ts.isReturnStatement).at(-1).expression.getText(settingsAst);
 const accessFunctions = settings.slice(settings.indexOf("const fullPermissions"), settings.indexOf("function bytesLabel"));
 const helpers = runInNewContext(ts.transpileModule(accessFunctions, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText +
-  "; ({ orderedFiles, matchingPreset, permittedPreset, lockedPermissions, findPermissions, enforcePermissionDependencies, permissionChanges, fieldPermissions, officePermissions, fullPermissions })");
+  "; ({ orderedFiles, matchingPreset, permittedPreset, lockedPermissions, findPermissions, enforcePermissionDependencies, permissionChanges, fieldPermissions, officePermissions, fullPermissions, crewAllows, crewAllowsRole })");
 const memberTools = settingsComponent.body.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "memberTools").getText(settingsAst);
 const changeAccess = settingsComponent.body.statements.find(node => ts.isVariableStatement(node) && node.getText(settingsAst).startsWith("const canChangeAccess =")).getText(settingsAst);
 const settingsRenderScript = ts.transpileModule(`function renderFixture() { ${changeAccess} ${memberTools} return (${settingsRender}); }`, {
@@ -526,6 +526,7 @@ function renderTeam(overrides = {}) {
     memberLabel, isCurrentMember: member => member.id === "self", statusName: member => member.status,
     TradeTeamStatusDot() {}, scheduleColours: [], menu: null, filesMember: null,
     TradeTeamRolePicker() {}, tokenHeaders() {}, setBusy() {}, selectedRole: undefined, savedRole: undefined, setSelectedRole() {},
+    crewPosition: overrides.editing?.crewPosition, crewAllows: helpers.crewAllows, crewAllowsRole: helpers.crewAllowsRole,
     deviceRoster: { total: 0, totalPages: 1 }, devices: [], pendingPushEvents: 0, deviceQuery: "", deviceStatus: "", deviceMemberId: "", devicesLoading: false,
     openNew() {}, searchMembers() {}, closeMemberDialog() {}, dialogRef: {}, filesDialogRef: {}, closeFiles() {},
     filesLoading: false, files: [], preview: null, bytesLabel: value => `${value} bytes`,
@@ -614,12 +615,20 @@ test("quick presets preview their actual grants without submitting the member fo
 });
 
 test("one worker can add sending quotes to a saved role without changing the role or other business permissions", () => {
-  const context = permissionFixture({memberDetailTab:"permissions", editing:{...archiveMember,crewPosition:"member"}});
+  const context = permissionFixture({memberDetailTab:"permissions", editing:archiveMember});
   const base = context.accessPresets.find(item => item.id === "subcontractor").permissions;
   let draft, selection;
   const role = {id:"custom-1",name:"My subcontractor",revision:1,permissions:base};
   const rendered = renderTeam({...context, setPermissionQuery() {}, setFormPermissions: p => {draft=p;}, setSelectedRole: r => {selection=r;}});
-  assert.match(textContent(rendered), /Crew rules block quotes/);
+  const crew = renderTeam({...context, editing:{...archiveMember,crewPosition:"member"},formPermissions:base});
+  assert.match(textContent(crew), /Crew rules block quotes/);
+  const quoteSwitch = view => elements(elements(view).find(element => element.type === "label" && textContent(element).startsWith("Send quotes"))).find(element => element.type === "input");
+  assert.equal(quoteSwitch(crew).props.disabled,true);
+  assert.equal(quoteSwitch(rendered).props.disabled,false);
+  assert.equal(helpers.crewAllows("lead","canAssignJobs"),true);
+  assert.equal(helpers.crewAllows("member","canAssignJobs"),false);
+  assert.equal(helpers.crewAllowsRole("lead",helpers.officePermissions),false);
+  assert.equal(helpers.crewAllowsRole("member",base),true);
   const picker = elements(rendered).find(el => typeof el.props.onSelect === "function" && el.props.draft);
   picker.props.onSelect(role);
   assert.equal(selection,role);
