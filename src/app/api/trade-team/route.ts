@@ -31,7 +31,7 @@ export const runtime = "edge";
 
 const MEMBER_LIFECYCLE_STATUSES = new Set(["active", "suspended"]);
 const ROSTER_STATUS_FILTERS = new Set(["active", "invited", "suspended", "archived"]);
-const ACTIVE_ROSTER_REVIEWS = new Set(["documents", "not_joined", "team_managers", "access_managers"]);
+const ACTIVE_ROSTER_REVIEWS = new Set(["documents", "not_joined", "team_managers", "access_managers", "extended_access"]);
 const WORK_STAGES = new Set(["backlog", "ready", "scheduled", "in_progress", "blocked", "completed", "cancelled"]);
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_ALLOWED_PATTERN = /^[+0-9() .-]+$/;
@@ -493,8 +493,18 @@ async function teamPayload(access: TeamAccess, options: RosterOptions = {}) {
     bindings.push(now.toISOString().slice(0, 10), WARNING_WINDOW_DAYS);
   }
   if (rosterStatus === "not_joined") conditions.push("member_uid = '' AND last_active_at = ''");
-  if (rosterStatus === "team_managers") conditions.push("(member_uid = owner_uid OR can_manage_team = 1)");
-  if (rosterStatus === "access_managers") conditions.push("(member_uid = owner_uid OR can_edit_team_permissions = 1)");
+  if (rosterStatus === "team_managers" || rosterStatus === "access_managers") {
+    const column = rosterStatus === "team_managers" ? "can_manage_team" : "can_edit_team_permissions";
+    conditions.push(`(member_uid = owner_uid OR (${column} = 1 AND NOT EXISTS (
+      SELECT 1 FROM trade_crew_members membership JOIN trade_crews crew
+        ON crew.id = membership.crew_id AND crew.owner_uid = membership.owner_uid
+      WHERE membership.owner_uid = trade_team_members.owner_uid AND membership.member_id = trade_team_members.id)))`);
+  }
+  if (rosterStatus === "extended_access") {
+    const extra = BOOLEAN_PERMISSION_KEYS.filter(key => key !== "canViewFieldEvidence" && key !== "canManageFieldEvidence");
+    conditions.push(`member_uid <> owner_uid AND (job_scope = 'team' OR schedule_scope = 'team'
+      OR ${extra.map(key => PERMISSION_COLUMNS[key] + " = 1").join(" OR ")})`);
+  }
   if (rosterStatus === "suspended") { conditions.push("status = 'suspended'"); }
   if (rosterStatus === "invited") {
     conditions.push(`status = 'active' AND EXISTS (SELECT 1 FROM trade_team_invites pending_invite

@@ -277,6 +277,15 @@ test("access reviews include active members and the owner, excluding inactive or
     UPDATE trade_team_members SET can_edit_team_permissions=1 WHERE id='manager-1'`);
   assert.deepEqual(await members("not_joined"), ["target-1"]);
   assert.deepEqual(await members("access_managers"), ["manager-1", "owner-member"]);
+  database.exec(`INSERT INTO trade_crews (owner_uid,id,name,lead_member_id,created_at,updated_at)
+      VALUES ('owner-1','crew-a','Test crew','manager-1','','');
+    INSERT INTO trade_crew_members VALUES ('owner-1','crew-a','manager-1','');
+    UPDATE trade_team_members SET job_scope='own',schedule_scope='own',can_view_field_evidence=1,can_manage_field_evidence=1 WHERE id='target-1'`);
+  assert.deepEqual(await members("access_managers"), ["owner-member"]);
+  assert.deepEqual(await members("team_managers"), ["owner-member"]);
+  assert.deepEqual(await members("extended_access"), ["manager-1"]);
+  database.exec("UPDATE trade_team_members SET can_view_price_book=1 WHERE id='target-1'");
+  assert.deepEqual(await members("extended_access"), ["manager-1","target-1"]);
   database.exec(`UPDATE trade_team_members SET last_active_at='2026-12-01' WHERE id='target-1';
     UPDATE trade_team_members SET status='archived' WHERE id='manager-1';
     UPDATE trade_team_members SET owner_uid='other' WHERE id='owner-member'`);
