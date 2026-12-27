@@ -6,6 +6,7 @@ import * as catalogue from '../../src/lib/australian-government-program-catalogu
 import * as onboarding from '../../src/lib/creditex-onboarding-server.ts';
 import * as energyServices from '../../src/lib/energy-service-catalogue.mjs';
 import * as teamServiceStates from '../../src/lib/trade-team-service-states.ts';
+import * as teamDocumentExpiry from '../../src/lib/trade-team-document-expiry-server.ts';
 import * as trainingSections from '../../src/lib/training-service-sections.mjs';
 import * as aeaRouting from '../../src/lib/aea-trade-routing.mjs';
 import * as publicPlanConsent from '../../src/lib/public-plan-enquiry.mjs';
@@ -25,6 +26,7 @@ const runtimeModules = {
   'creditex-schema-guards': { ensureCreditexSchemaGuards: unavailableRuntime },
 };
 const modules = { 'node:crypto': crypto, 'creditex-training-curriculum': curriculum,
+  'trade-team-document-expiry-server': teamDocumentExpiry,
   'australian-government-program-catalogue': catalogue, 'creditex-onboarding-server': onboarding, 'energy-service-catalogue.mjs': energyServices, 'trade-team-service-states': teamServiceStates, 'training-service-sections.mjs': trainingSections,
   'aea-trade-routing.mjs': aeaRouting, 'public-plan-enquiry.mjs': publicPlanConsent, 'public-site': publicSite, 'trade-abn': tradeAbn, 'firebase-mfa': firebaseMfa, 'myob-security-audit': myobSecurityAudit, 'trade-business-branding': tradeBusinessBranding };
 export function certificateTestDependency(specifier) {

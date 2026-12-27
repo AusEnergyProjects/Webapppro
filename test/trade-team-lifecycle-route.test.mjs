@@ -211,6 +211,79 @@ for (const [requestedCapability, storedCapability] of [
   });
 }
 
+test("roster search accepts domestic or international phone formatting and treats symbols literally", async t => {
+  const database = fixture(); t.after(() => database.close());
+  database.exec(`UPDATE trade_team_members SET phone='+61412345678', email='t_eam@test.invalid' WHERE id='target-1';
+    UPDATE trade_team_members SET phone='(03) 9000 1000' WHERE id='manager-1';`);
+  const route = loadRoute(database, []);
+  const search = async value => {
+    const response = await route.GET(new Request("https://test/api/trade-team?search=" + encodeURIComponent(value)));
+    assert.equal(response.status, 200);
+    return (await response.json()).members.map(member => member.id);
+  };
+  for (const value of ["0412 345 678", "+61 (412) 345-678", "0412", "T_Eam", "_"]) assert.deepEqual(await search(value), ["target-1"]);
+  assert.deepEqual(await search("+61 3 9000 1000"), ["manager-1"]);
+  assert.deepEqual(await search("%"), []);
+});
+
+test("document review pages use only the active business's shared, active, dated records", async t => {
+  const database = fixture(); t.after(() => database.close());
+  const route = loadRoute(database, []);
+  const roster = async (params, api = route) => {
+    const response = await api.GET(new Request("https://test/api/trade-team?" + params));
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const date = days => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+  const insert = database.prepare(`INSERT INTO trade_team_member_files
+    (id, owner_uid, team_member_id, status, created_at, owner_private, expires_at) VALUES (?, ?, ?, ?, '', ?, ?)`);
+  insert.run("private", "owner-1", "owner-member", "active", 1, date(-10));
+  insert.run("deleted", "owner-1", "owner-member", "deleted", 0, date(-10));
+  insert.run("foreign", "owner-2", "owner-member", "active", 0, date(-10));
+  insert.run("invalid", "owner-1", "owner-member", "active", 0, "2026-02-30");
+  insert.run("current", "owner-1", "owner-member", "active", 0, date(31));
+  insert.run("expiring", "owner-1", "manager-1", "active", 0, date(30));
+  insert.run("today", "owner-1", "target-1", "active", 0, date(0));
+  insert.run("expired", "owner-1", "target-1", "active", 0, date(-1));
+  const first = await roster("status=documents&pageSize=1");
+  assert.equal(first.roster.total, 2);
+  assert.equal(first.roster.totalPages, 2);
+  assert.deepEqual(first.members.map(m => [m.id, m.fileExpiryStatus]), [["manager-1", "expiring"]]);
+  const second = await roster("status=documents&pageSize=1&page=2");
+  assert.deepEqual(second.members.map(m => [m.id, m.fileExpiryStatus]), [["target-1", "expired"]]);
+  const all = await roster("status=all");
+  assert.equal(all.members.find(m => m.id === "owner-member").fileExpiryStatus, "current");
+  assert.equal((await roster("status=documents&search=target")).roster.total, 1);
+  const unprivileged = loadRoute(database, [], { ...managerAccess, canManageTeam: false, canAssignJobs: true });
+  const hidden = await roster("status=documents", unprivileged);
+  assert.equal(hidden.roster.total, 0);
+  assert.deepEqual(hidden.members, []);
+  assert.ok(hidden.assignees.length && hidden.assignees.every(m => !("fileExpiryStatus" in m)));
+  database.exec("UPDATE trade_team_members SET status='suspended' WHERE id='manager-1'; DELETE FROM trade_team_member_files WHERE id = 'expired'");
+  const active = await roster("status=documents");
+  assert.deepEqual(active.members.map(m => [m.id, m.fileExpiryStatus]), [["target-1", "expiring"]]);
+});
+
+test("access reviews include active members and the owner, excluding inactive or other business records", async t => {
+  const database = fixture(); t.after(() => database.close());
+  const route = loadRoute(database, []);
+  const members = async status => {
+    const response = await route.GET(new Request("https://test/api/trade-team?status=" + status));
+    return (await response.json()).members.map(m => m.id);
+  };
+  assert.deepEqual(await members("team_managers"), ["manager-1", "owner-member"]);
+  assert.deepEqual(await members("access_managers"), ["owner-member"]);
+  database.exec(`UPDATE trade_team_members SET member_uid='' WHERE id='target-1';
+    UPDATE trade_team_members SET can_edit_team_permissions=1 WHERE id='manager-1'`);
+  assert.deepEqual(await members("not_joined"), ["target-1"]);
+  assert.deepEqual(await members("access_managers"), ["manager-1", "owner-member"]);
+  database.exec(`UPDATE trade_team_members SET last_active_at='2026-12-01' WHERE id='target-1';
+    UPDATE trade_team_members SET status='archived' WHERE id='manager-1';
+    UPDATE trade_team_members SET owner_uid='other' WHERE id='owner-member'`);
+  assert.deepEqual(await members("not_joined"), []);
+  assert.deepEqual(await members("access_managers"), []);
+});
+
 test('team payload inherits only the authorised employer theme without changing permissions', async () => {
   const database = fixture();
   try {
