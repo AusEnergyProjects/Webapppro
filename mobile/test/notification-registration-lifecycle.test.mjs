@@ -32,6 +32,7 @@ function harness(overrides = {}) {
     networkVerificationRequired: { status: 'network_verification_required' },
     deviceRegistration: async options => { state.registrations.push(options); return { pushToken: 'message-token', voipPushToken: 'call-token', nativeCallCapable: true }; },
     resolveFieldAccessModes: async () => state.modes,
+    isSyncInProgress: () => false,
     apiRequest: async (path, init = {}, _user, options) => {
       const body = init.body ? JSON.parse(init.body) : {};
       state.requests.push({ path, body, options, method: init.method });
@@ -327,7 +328,7 @@ test('failed business switch restarts device sync on the original business', asy
 });
 
 test('approved launch leaves device registration to sync unless permission may have changed', async () => {
-  const h = harness();
+  const h = harness({ isSyncInProgress: () => true });
   const cleanup = h.api.permissionEffect(); await settle();
   assert.equal(h.state.registrations.length, 0);
   h.state.foreground('active'); await settle();
@@ -337,6 +338,33 @@ test('approved launch leaves device registration to sync unless permission may h
   const dispose = prompted.api.permissionEffect(); await settle();
   assert.equal(prompted.state.registrations.length, 1);
   dispose();
+});
+
+test('one active event refreshes the device through one normal sync without a duplicate settings write', async () => {
+  const listeners = new Set();
+  let syncs = 0;
+  const h = harness({
+    AppState: { currentState: 'active', addEventListener: (_, listener) => {
+      listeners.add(listener); return { remove: () => listeners.delete(listener) };
+    } },
+    syncNow: async () => {
+      syncs++;
+      await h.dependencies.persistDeviceRegistration(registration =>
+        h.dependencies.apiRequest('/api/trade-team/devices', { method: 'POST', body: JSON.stringify(registration) }));
+    },
+  });
+  const stopPermissions = h.api.permissionEffect(), stopTokens = h.api.tokenEffect();
+  await settle();
+  for (const listener of listeners) listener('background');
+  assert.equal(syncs, 0);
+  for (const listener of listeners) listener('active');
+  await settle();
+  assert.equal(syncs, 1);
+  assert.equal(h.state.registrations.length, 1);
+  assert.equal(h.state.requests.length, 1);
+  assert.equal(h.state.serverToken, 'message-token');
+  stopTokens(); stopPermissions();
+  assert.equal(listeners.size, 0);
 });
 
 test('same-business cold start retains pending system ringing while restoring the principal', async () => {

@@ -24,7 +24,7 @@ TLink is the native iOS and Android app for technicians, trades and assessors us
 - Camera and PDF or image document capture.
 - Audit-supporting evidence envelopes with exact queued-file SHA-256, app-observed UTC and timezone, available EXIF, foreground location state and safe app/device provenance.
 - Resumable multipart field uploads that continue after a network drop or restart.
-- A returning email user’s previous business and current access are checked together. A different membership or a business chooser requires a fresh check. Jobs stay protected while access is being verified.
+- Pick a day or week while TLink checks access. The selected day carries through to Schedule. Job counts, business details and job data stay protected until access is verified. Returning email users have their previous business and current access checked together. A different membership or a business chooser requires a fresh check.
 - Automatic foreground, reconnect, notification-open and operating-system scheduled background sync. Schedule shows the refresh spinner only when you pull down manually.
 - Immediate local purge on sign-out, unassignment tombstones or remote device revocation.
 - A 24-hour maximum cache for direct-customer street addresses. Australian Energy Assessments protected jobs remain region-only.

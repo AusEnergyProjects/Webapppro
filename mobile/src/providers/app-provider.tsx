@@ -45,7 +45,7 @@ import {
   updateFieldPrincipalDisplayName,
   type FieldPrincipal,
 } from '@/lib/field-session';
-import { localSyncOutcome, resolveFieldAccessModes, runSync, verifyFieldAccess, waitForActiveSync, type SyncOutcome } from '@/lib/sync';
+import { isSyncInProgress, localSyncOutcome, resolveFieldAccessModes, runSync, verifyFieldAccess, waitForActiveSync, type SyncOutcome } from '@/lib/sync';
 import type { FieldAccessMode, FieldJob, OfflineAction } from '@/lib/types';
 
 type UploadInput = {
@@ -63,6 +63,8 @@ type UploadInput = {
 type AppValue = {
   user: FieldPrincipal | null;
   loading: boolean;
+  openingDay: Date | null;
+  setOpeningDay: (date: Date | null) => void;
   access: FieldAccessState & { messagePolling?: { ownerKey: string; tradeTeam: boolean } };
   jobs: FieldJob[];
   sync: SyncOutcome & { running: boolean; online: boolean };
@@ -129,6 +131,9 @@ function isConfirmedFieldAccessLoss(error: unknown): error is ApiError {
 export function AppProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<FieldPrincipal | null>(null);
   const [loading, setLoading] = useState(true);
+  // The router can replace the entry screen as soon as access is granted.
+  // Keep the pending date here until Schedule has mounted.
+  const [openingDay, setOpeningDay] = useState<Date | null>(null);
   const [access, setAccess] = useState<AppValue['access']>(signedOutAccess);
   const [jobs, setJobs] = useState<FieldJob[]>([]);
   const [sync, setSync] = useState(emptySync);
@@ -555,10 +560,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const generation = authGeneration.current;
     const prepare = async (foreground: boolean) => {
       if (AppState.currentState !== 'active' || switching.current) return;
+      // An ordinary foreground sync reads current notification settings and
+      // registers the device. A sync already running may have sampled the old
+      // settings, so in that case queue a separate registration behind it.
+      const alreadySyncing = foreground && isSyncInProgress();
+      if (foreground) void syncNow();
       const prompted = await requestNotificationPermissionOnce();
-      // Initial sync registers the device. Only a permission prompt can change that
-      // registration on first approval. Returning from system settings always refreshes it.
-      if (!foreground && !prompted) return;
+      if (!alreadySyncing && !prompted) return;
       if (!cancelled && generation === authGeneration.current && !switching.current) await registerNotificationDevice();
     };
     const request = (foreground: boolean) => void prepare(foreground).catch(() => {
@@ -567,7 +575,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     request(false);
     const foreground = AppState.addEventListener('change', state => { if (state === 'active') request(true); });
     return () => { cancelled = true; foreground.remove(); };
-  }, [access.status, registerNotificationDevice, signedIn]);
+  }, [access.status, registerNotificationDevice, signedIn, syncNow]);
 
   useEffect(() => {
     if (!signedIn) return;
@@ -593,7 +601,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
     const response = Notifications.addNotificationResponseReceivedListener(() => { void syncNow(); });
     const foreground = AppState.addEventListener('change', (state) => {
-      if (state === 'active' && signedIn) void syncNow();
+      if (state === 'active' && signedIn && access.status !== 'approved') void syncNow();
     });
     const token = Notifications.addPushTokenListener(async (nextToken) => {
       if (!signedIn || switching.current) return;
@@ -615,7 +623,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }).catch(() => undefined);
     });
     return () => { network(); response.remove(); foreground.remove(); token.remove(); nativeToken(); };
-  }, [registerNotificationDevice, signedIn, syncNow]);
+  }, [access.status, registerNotificationDevice, signedIn, syncNow]);
 
   const savedWorkOwner = useCallback(async () => {
     const expected = user?.localOwnerKey;
@@ -769,6 +777,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AppValue>(() => ({
     user,
     loading,
+    openingDay,
+    setOpeningDay,
     access,
     jobs,
     sync,
@@ -783,7 +793,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     updatePersonalName,
     waitForNotificationRegistrations,
     businesses, choosingBusiness, businessError, chooseBusiness, openBusinessChooser, cancelBusinessChooser, retryBusinesses,
-  }), [user, loading, access, jobs, sync, refreshLocal, requestSync, saveAction, saveActionInBackground, saveUpload, pinSignIn, signOut, updatePersonalName,
+  }), [user, loading, openingDay, access, jobs, sync, refreshLocal, requestSync, saveAction, saveActionInBackground, saveUpload, pinSignIn, signOut, updatePersonalName,
     businesses, choosingBusiness, businessError, chooseBusiness, openBusinessChooser, cancelBusinessChooser, retryBusinesses, waitForNotificationRegistrations]);
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

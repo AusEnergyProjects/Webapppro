@@ -247,6 +247,8 @@ export function runSync(verifiedModes?: FieldAccessMode[]) {
   return activeSync;
 }
 
+export function isSyncInProgress() { return activeSync !== null; }
+
 export async function waitForActiveSync() { await activeSync; }
 
 export async function localSyncOutcome(message?: string) {

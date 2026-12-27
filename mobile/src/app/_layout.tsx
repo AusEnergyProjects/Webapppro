@@ -32,7 +32,7 @@ function AppNavigation() {
       }}>
         <Stack.Screen name="index" options={{ headerShown: false }} />
         <Stack.Protected guard={access.status === 'approved'}>
-          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          <Stack.Screen name="(tabs)" options={{ headerShown: false, animation: 'none' }} />
           <Stack.Screen name="business" options={{ title: 'Business', headerBackTitle: 'Schedule' }} />
           <Stack.Screen name="job/[id]" options={{ title: 'Job details', headerBackTitle: 'Work', animation: Platform.OS === 'android' ? 'none' : 'default' }} />
           <Stack.Screen name="new-job" options={{ title: 'New field job', headerBackTitle: 'Schedule' }} />

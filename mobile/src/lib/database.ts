@@ -199,28 +199,18 @@ async function openDatabase() {
   if (!uploadColumns.some((column) => column.name === 'client_upload_id')) {
     await db.execAsync("ALTER TABLE upload_queue ADD COLUMN client_upload_id TEXT NOT NULL DEFAULT '';");
   }
-  const existingJobs = await db.getAllAsync<{ id: string; payload: string }>('SELECT id, payload FROM jobs');
-  for (const row of existingJobs) {
-    let lane: FieldAccessMode = 'trade_team';
-    try {
-      lane = fieldLane((JSON.parse(row.payload) as FieldJob).fieldLane);
-    } catch {
-      // A malformed cached row remains isolated in the trade lane until the
-      // next authoritative bootstrap replaces it.
-    }
-    await db.runAsync('UPDATE jobs SET field_lane = ? WHERE id = ?', lane, row.id);
-  }
+  // Repair interrupted upgrades in SQLite without copying every job to JS or
+  // rewriting correct rows. Malformed and unknown payloads stay in the trade lane.
+  const jobLane = `CASE
+    WHEN json_extract(CASE WHEN json_valid(payload) THEN payload END, '$.fieldLane') = 'creditex_manual'
+    THEN 'creditex_manual' ELSE 'trade_team' END`;
+  const queuedLane = `COALESCE(
+    (SELECT jobs.field_lane FROM jobs WHERE jobs.id = queued.work_order_id), 'trade_team'
+  )`;
   await db.execAsync(`
-    UPDATE action_queue
-      SET field_lane = COALESCE(
-        (SELECT jobs.field_lane FROM jobs WHERE jobs.id = action_queue.work_order_id),
-        'trade_team'
-      );
-    UPDATE upload_queue
-      SET field_lane = COALESCE(
-        (SELECT jobs.field_lane FROM jobs WHERE jobs.id = upload_queue.work_order_id),
-        'trade_team'
-      );
+    UPDATE jobs SET field_lane = ${jobLane} WHERE field_lane IS NOT ${jobLane};
+    UPDATE action_queue AS queued SET field_lane = ${queuedLane} WHERE field_lane IS NOT ${queuedLane};
+    UPDATE upload_queue AS queued SET field_lane = ${queuedLane} WHERE field_lane IS NOT ${queuedLane};
     UPDATE upload_queue SET client_upload_id = id WHERE client_upload_id = '';
     CREATE INDEX IF NOT EXISTS jobs_field_lane_schedule_idx
       ON jobs(field_lane, scheduled_start, work_number);

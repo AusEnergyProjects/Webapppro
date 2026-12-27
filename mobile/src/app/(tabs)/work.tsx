@@ -3,6 +3,7 @@ import { JobToolsButton } from '@/components/trade-tools';
 import { useBusinessApi } from '@/lib/use-business-api';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { router, useFocusEffect } from 'expo-router';
+import { ScheduleWeek } from '@/components/schedule-week';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, AppState, Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { KeyboardAwareScrollView } from '@/components/keyboard-aware-scroll-view';
@@ -13,7 +14,7 @@ import type { FieldPermissions } from '@/components/job-work-selection';
 
 import { appointmentContactLinks, appointmentSavedMessage, type AppointmentAction, type AppointmentActionResult } from '@/lib/appointment-actions';
 import { activeOffice, scheduleSearchPage, scheduleSearchRequest, type ScheduleSearchPage, type ScheduleSearchResponse } from '@/lib/office';
-import { addDays, completedJobs, dailyAgenda, dayLabel, effectiveJobStart, isUnscheduledJob, isVisibleScheduleJob, localWorkDate, matchesJobSearch, scheduledJobsByDay, startOfWeek } from '@/lib/schedule';
+import { completedJobs, dailyAgenda, dayLabel, effectiveJobStart, isUnscheduledJob, isVisibleScheduleJob, localWorkDate, matchesJobSearch, scheduledJobsByDay } from '@/lib/schedule';
 import { colours, radius, spacing } from '@/lib/theme';
 import type { FieldJob } from '@/lib/types';
 import { useApp } from '@/providers/app-provider';
@@ -161,11 +162,12 @@ function JobSearchResults({ query, completed, online, jobs, deleted, onActions }
 }
 
 export default function WorkScreen() {
-  const { user } = useApp();
-  return <BusinessSchedule key={user?.localOwnerKey} />;
+  const { user, openingDay, setOpeningDay } = useApp();
+  useEffect(() => { if (openingDay) setOpeningDay(null); }, [openingDay, setOpeningDay]);
+  return <BusinessSchedule key={user?.localOwnerKey} day={openingDay} />;
 }
 
-function BusinessSchedule() {
+function BusinessSchedule({ day }: { day: Date | null }) {
   const { jobs, sync, syncNow, refreshLocal, user, access, businesses, choosingBusiness } = useApp();
   // Load the job screen code after the schedule paints. Do not mount a job,
   // start a time entry or read any customer records before a tap.
@@ -187,7 +189,7 @@ function BusinessSchedule() {
     return patch && (patch.revision ?? 0) > job.revision ? { ...job, ...patch } : job;
   }).filter(isVisibleScheduleJob), [jobs, jobPatches, deletedJobs]);
   const [now, setNow] = useState(() => new Date());
-  const [pickedDate, setPickedDate] = useState<Date | null>(null);
+  const [pickedDate, setPickedDate] = useState(() => day && localWorkDate(day) !== localWorkDate() ? day : null);
   const [filter, setFilter] = useState<'day' | 'unscheduled' | 'todo'>('day');
   useFocusEffect(useCallback(() => {
     const refreshTime = () => setNow(new Date());
@@ -209,10 +211,6 @@ function BusinessSchedule() {
   const onlineSearch = sync.online && access.status === 'approved' && !choosingBusiness
     && (user?.authMode === 'field_pin' || !!activeOffice(user, businesses, true, false));
   const finished = useMemo(() => completed ? completedJobs(visibleJobs) : [], [completed, visibleJobs]);
-  const week = useMemo(() => {
-    const start = startOfWeek(selectedDate);
-    return Array.from({ length: 7 }, (_, index) => addDays(start, index));
-  }, [selectedDate]);
   const scheduled = useMemo(() => scheduledJobsByDay(visibleJobs), [visibleJobs]);
   const unscheduledJobs = useMemo(() => visibleJobs.filter(isUnscheduledJob), [visibleJobs]);
   const showingBacklog = filter === 'unscheduled' && unscheduledJobs.length > 0;
@@ -273,29 +271,8 @@ function BusinessSchedule() {
             <Text style={styles.toggleText}>Show more completed jobs</Text>
           </Pressable>}
         </> : <>
-        <View style={styles.calendarCard}>
-          <View style={styles.calendarTop}>
-            <Pressable accessibilityRole="button" accessibilityLabel="Previous week" onPress={() => selectDay(addDays(selectedDate, -7))} style={styles.iconButton}><MaterialCommunityIcons name="chevron-left" size={26} color={colours.ink} /></Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel="Jump to today" onPress={() => selectDay(new Date())} style={styles.monthButton}>
-              <Text style={styles.month}>{selectedDate.toLocaleDateString('en-AU', { month: 'long', year: 'numeric' })}</Text>
-              <Text style={styles.todayLink}>Jump to today</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel="Next week" onPress={() => selectDay(addDays(selectedDate, 7))} style={styles.iconButton}><MaterialCommunityIcons name="chevron-right" size={26} color={colours.ink} /></Pressable>
-          </View>
-          <View style={styles.dayStrip}>{week.map((date) => {
-            const key = localWorkDate(date);
-            const active = key === selectedKey && showingDay;
-            const count = scheduled.get(key)?.length ?? 0;
-            const label = date.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long' });
-            return <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected: active }}
-              accessibilityLabel={`${label}, ${count} ${count === 1 ? 'job' : 'jobs'}`}
-              onPress={() => selectDay(date)} style={[styles.day, active && styles.dayActive]}>
-              <Text style={[styles.dayName, active && styles.dayTextActive]}>{date.toLocaleDateString('en-AU', { weekday: 'narrow' })}</Text>
-              <Text style={[styles.dayNumber, active && styles.dayTextActive]}>{date.getDate()}</Text>
-              <View style={[styles.jobDot, count > 0 && (active ? styles.jobDotActive : styles.jobDotAvailable)]} />
-            </Pressable>;
-          })}</View>
-        </View>
+        <ScheduleWeek selectedDate={selectedDate} selectDay={selectDay} showingDay={showingDay}
+          scheduled={sync.running && !jobs.length ? undefined : scheduled} />
         {showingDay && selectedKey === today && next ? <NextVisit job={next} /> : null}
         <View style={styles.dayHeading}>
           <Text accessibilityRole="header" style={styles.section}>{showingTasks ? 'To do' : showingBacklog ? 'Unscheduled' : today === selectedKey ? 'Today' : selectedLabel} ({showingTasks ? due.length : dayJobs.length})</Text>
@@ -406,21 +383,7 @@ const styles = StyleSheet.create({
   offline: { backgroundColor: colours.amberSoft },
   syncNote: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.sm },
   syncText: { flex: 1, color: colours.muted, fontSize: 13, lineHeight: 18 },
-  calendarCard: { backgroundColor: colours.surface, borderWidth: 1, borderColor: colours.line, borderRadius: radius.lg, padding: spacing.sm, gap: spacing.sm },
-  calendarTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   iconButton: { width: 42, height: 42, borderRadius: 14, backgroundColor: colours.mint, alignItems: 'center', justifyContent: 'center' },
-  monthButton: { flex: 1, minHeight: 44, justifyContent: 'center' },
-  month: { color: colours.ink, fontWeight: '800', fontSize: 17, textAlign: 'center' },
-  todayLink: { color: colours.green, fontWeight: '700', fontSize: 12, textAlign: 'center', marginTop: 2 },
-  dayStrip: { flexDirection: 'row', justifyContent: 'space-between', gap: 4 },
-  day: { flex: 1, minHeight: 60, alignItems: 'center', justifyContent: 'center', borderRadius: 14, gap: 3 },
-  dayActive: { backgroundColor: colours.green },
-  dayName: { color: colours.muted, fontSize: 12, fontWeight: '800' },
-  dayNumber: { color: colours.ink, fontSize: 18, fontWeight: '800' },
-  dayTextActive: { color: colours.forest },
-  jobDot: { width: 6, height: 6, borderRadius: 3 },
-  jobDotActive: { backgroundColor: colours.forest },
-  jobDotAvailable: { backgroundColor: colours.green },
   dayHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xs },
   scheduleToggle: { minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.sm, backgroundColor: colours.mint, borderRadius: radius.sm },
   toggleText: { color: colours.green, fontWeight: '700' },

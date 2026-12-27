@@ -6,6 +6,7 @@ import { ActivityIndicator, Alert, Image, Keyboard, Linking, Modal, Pressable, S
 
 import { FieldButton } from '@/components/field-button';
 import { Screen } from '@/components/screen';
+import { ScheduleWeek } from '@/components/schedule-week';
 import { emailSignIn, resetPassword } from '@/lib/auth';
 import { API_BASE_URL, APP_VERSION, MOBILE_PLATFORM } from '@/lib/config';
 import { colours, radius, spacing } from '@/lib/theme';
@@ -98,26 +99,29 @@ function StartupSettings() {
   );
 }
 
-function AccessCheck({ online }: { online: boolean }) {
+function AccessCheck({ online, day, selectDay }: { online: boolean; day: Date | null; selectDay: (day: Date) => void }) {
   const [delayed, setDelayed] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setDelayed(true), 4000);
     return () => clearTimeout(timer);
   }, []);
-  return <View style={styles.loading}>
-    <Image accessibilityLabel="TLink" alt="TLink" source={tlinkIcon} style={styles.mark} />
-    <Text style={styles.cardTitle}>Checking your access</Text>
-    <ActivityIndicator color={colours.green} />
+  return <Screen>
+    <Text accessibilityRole="header" style={styles.title}>Schedule</Text>
+    <ScheduleWeek selectedDate={day ?? new Date()} selectDay={selectDay} />
+    <View style={styles.checking}>
+      <ActivityIndicator color={colours.green} />
+      <Text style={styles.intro}>Checking your access</Text>
+    </View>
     {(!online || delayed) && <Text accessibilityLiveRegion="polite" style={styles.waitNote}>
       {online ? 'Still waiting for TLink to confirm your access. Check your connection if this continues.'
         : 'You’re offline. Reconnect to Wi-Fi or mobile data so TLink can check your access.'}
     </Text>}
-  </View>;
+  </Screen>;
 }
 
 export default function SignInScreen() {
   const workspace = useNativeWorkspace();
-  const { user, loading, access, sync, syncNow, pinSignIn, signOut, businesses, choosingBusiness,
+  const { user, loading, openingDay, setOpeningDay, access, sync, syncNow, pinSignIn, signOut, businesses, choosingBusiness,
     businessError, chooseBusiness, cancelBusinessChooser, retryBusinesses } = useApp();
   const [displayName, setDisplayName] = useState('');
   const [pin, setPin] = useState('');
@@ -128,7 +132,11 @@ export default function SignInScreen() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
 
-  if (loading || (user && !choosingBusiness && access.status === 'checking' && sync.running)) return <AccessCheck online={sync.online} />;
+  // Only the selected calendar date crosses the access check. The protected
+  // route, job counts, searches and business tools still wait for approval.
+  if (loading || (user && !choosingBusiness && access.status === 'checking')) {
+    return <AccessCheck online={sync.online} day={openingDay} selectDay={setOpeningDay} />;
+  }
   if (choosingBusiness) return <Screen>
     <View style={styles.brand}>
       <Image accessibilityLabel="TLink" alt="TLink" source={tlinkIcon} style={styles.mark} />
@@ -163,7 +171,7 @@ export default function SignInScreen() {
           <Text style={styles.cardTitle}>Signed in as</Text>
           <Text style={styles.account}>{user.displayName || user.email || 'Work account'}</Text>
           <Text style={styles.guidance}>{access.guidance}</Text>
-          <FieldButton loading={sync.running || access.status === 'checking'} onPress={() => void syncNow()}>
+          <FieldButton loading={sync.running} onPress={() => void syncNow()}>
             Check access again
           </FieldButton>
           <FieldButton variant="danger" onPress={() => confirmSignOut(user, signOut)}>Sign out and remove local work</FieldButton>
@@ -254,7 +262,7 @@ const styles = StyleSheet.create({
   activeMethod: { backgroundColor: colours.green },
   activeMethodText: { color: colours.forest },
   signInCard: { padding: spacing.md },
-  loading: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md, backgroundColor: colours.cream },
+  checking: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
   waitNote: { color: colours.muted, textAlign: 'center', fontSize: 16, lineHeight: 23, maxWidth: 380, paddingHorizontal: spacing.lg },
   topActions: { minHeight: 44, alignItems: 'flex-end', justifyContent: 'center' },
   settingsButton: { width: 44, height: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: colours.forest, borderWidth: 1, borderColor: colours.line },

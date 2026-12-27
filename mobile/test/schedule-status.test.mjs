@@ -22,15 +22,78 @@ test('slow sign-in explains the wait, shows offline help immediately and clears 
     useEffect: fn => { dispose ??= fn(); },
     setTimeout: (callback, ms) => { assert.equal(ms, 4000); tick = callback; return 42; },
     clearTimeout: id => { assert.equal(id, 42); tick = null; },
-    View: 'view', Text: 'text', Image: 'image', ActivityIndicator: 'indicator', styles: {}, colours: {}, tlinkIcon: {},
+    View: 'view', Text: 'text', Screen: 'screen', ScheduleWeek: 'calendar', ActivityIndicator: 'indicator', styles: {}, colours: {},
   };
   const render = Function(...Object.keys(scope), compiled + '\nreturn AccessCheck;')(...Object.values(scope));
-  assert.equal(render({ online: true }), 'Checking your access');
+  assert.equal(render({ online: true }), 'Schedule Checking your access');
   assert.match(render({ online: false }), /offline.*Reconnect/);
   tick();
   assert.match(render({ online: true }), /Still waiting.*connection/);
   dispose();
   assert.equal(tick, null);
+});
+
+test('the opening week selects local dates without requesting or announcing any jobs before approval', () => {
+  const module = read('../src/components/schedule-week.tsx');
+  const fragment = module.slice(module.indexOf('export function ScheduleWeek('), module.indexOf('const styles')).replace('export ', '');
+  const js = ts.transpileModule(fragment, {
+    compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const buttons = [];
+  const scope = {
+    ...dates, React: { createElement(type, props) { if (type === 'button') buttons.push(props); return type; } },
+    useMemo: fn => fn(), View: 'view', Pressable: 'button', MaterialCommunityIcons: 'icon', Text: 'text', colours: {}, styles: {},
+  };
+  const render = Function(...Object.keys(scope), js + '\nreturn ScheduleWeek;')(...Object.values(scope));
+  let chosen = null;
+  const now = new Date(2026, 11, 28);
+  render({ selectedDate: now, selectDay: date => { chosen = date; } });
+  const week = buttons.filter(button => button.accessibilityState);
+  assert.equal(week.length, 7);
+  assert.ok(week.every(button => !/job/.test(button.accessibilityLabel)));
+  week[5].onPress();
+  const day = dates.localWorkDate(chosen);
+  assert.equal(day, '2027-01-02');
+  buttons.length = 0;
+  render({ selectedDate: chosen, scheduled: new Map([[day, [{}]]]) });
+  assert.match(buttons.find(button => button.accessibilityState?.selected).accessibilityLabel, /Saturday.*1 job$/);
+});
+
+test('the first protected schedule takes the chosen day once and keeps it after clearing the pending choice', () => {
+  const source = schedule.slice(schedule.indexOf('export default function WorkScreen('), schedule.indexOf('function NewActions('))
+    .replace('export default ', '');
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const choice = dates.addDays(new Date(), 8);
+  const app = { openingDay: choice, setOpeningDay(value) { app.openingDay = value; },
+    jobs: [], sync: { online: true, running: true }, access: { status: 'approved' }, user: { localOwnerKey: 'one', authMode: 'field_pin' } };
+  const state = [];
+  let cursor = 0, mounted, selected;
+  const scope = {
+    ...dates, React: { createElement(type, props) {
+      if (typeof type === 'function') return type(props);
+      if (type === 'calendar') selected = props.selectedDate;
+      return type;
+    } },
+    useApp: () => app,
+    useState(initial) {
+      const i = cursor++;
+      if (!(i in state)) state[i] = typeof initial === 'function' ? initial() : initial;
+      return [state[i], next => { state[i] = next; }];
+    },
+    useMemo: fn => fn(), useCallback: fn => fn, useEffect: fn => { mounted ??= fn; }, useFocusEffect() {},
+    styles: {}, colours: {}, SafeAreaView: 'safe', KeyboardAwareScrollView: 'scroll', RefreshControl: 'refresh', View: 'view',
+    MaterialCommunityIcons: 'icon', TextInput: 'input', Text: 'text', Pressable: 'button', JobToolsButton: 'tools', ScheduleWeek: 'calendar',
+  };
+  const render = Function(...Object.keys(scope), compiled + '\nreturn WorkScreen;')(...Object.values(scope));
+  render();
+  assert.equal(selected, choice);
+  mounted();
+  assert.equal(app.openingDay, null);
+  cursor = 0;
+  render();
+  assert.equal(selected, choice);
 });
 
 test('only pulling the schedule starts its spinner and it clears on success or failure', async () => {
@@ -54,12 +117,12 @@ test('only pulling the schedule starts its spinner and it clears on success or f
     useMemo: fn => fn(), useCallback: fn => fn, useEffect() {}, useFocusEffect() {},
     Alert: { alert: title => alerts.push(title) }, styles: {}, colours: {},
     SafeAreaView: 'safe', KeyboardAwareScrollView: 'scroll', RefreshControl: 'refresh', View: 'view',
-    MaterialCommunityIcons: 'icon', TextInput: 'input', Text: 'text', Pressable: 'button', JobToolsButton: 'tools',
+    MaterialCommunityIcons: 'icon', TextInput: 'input', Text: 'text', Pressable: 'button', JobToolsButton: 'tools', ScheduleWeek: 'calendar',
   };
   const render = Function(...Object.keys(scope), compiled + '\nreturn BusinessSchedule;')(...Object.values(scope));
   function refresh() {
     cursor = 0;
-    return render().children[0].props.refreshControl.props;
+    return render({ day: null }).children[0].props.refreshControl.props;
   }
   assert.equal(refresh().refreshing, false);
   await refresh().onRefresh();

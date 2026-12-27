@@ -40,6 +40,8 @@ test('a PIN user is warned about losing local work and needing another PIN, canc
 test('the two sign-in choices precede the fields, clear secrets when switching and do not share form state', () => {
   let i = 0;
   const state = [];
+  const session = { loading: false, user: null, sync: { online: true }, access: { status: 'signed_out' },
+    openingDay: null, setOpeningDay: day => { session.openingDay = day; } };
   const { default: Login } = load('app/index.tsx', {
     'react/jsx-runtime': jsx, react: { useState(value) {
       const key = i++;
@@ -48,12 +50,13 @@ test('the two sign-in choices precede the fields, clear secrets when switching a
     }, useRef: () => ({ current: null }) },
     'react-native': { StyleSheet: { create: styles => styles }, Keyboard: { dismiss() {} },
       View: 'View', Text: 'Text', TextInput: 'Input', Pressable: 'Pressable', Image: 'Image' },
-    'expo-application': {}, 'expo-router': {}, '@expo/vector-icons/MaterialCommunityIcons': {},
+    'expo-application': {}, 'expo-router': { Redirect: 'Redirect' }, '@expo/vector-icons/MaterialCommunityIcons': {},
+    '@/components/schedule-week': { ScheduleWeek: 'Calendar' },
     '@/components/screen': { Screen: 'Screen' }, '@/components/field-button': { FieldButton: 'Button' },
     '@/lib/auth': {}, '@/lib/config': {}, '@/lib/updates': {}, '@/lib/confirm-sign-out': {},
     '@/lib/theme': { colours: {}, spacing: {}, radius: {} }, '../../assets/images/icon.png': {},
     '@/providers/native-workspace-provider': { useNativeWorkspace: () => ({}) },
-    '@/providers/app-provider': { useApp: () => ({ loading: false, user: null }) },
+    '@/providers/app-provider': { useApp: () => session },
   });
   function walk(element) {
     if (Array.isArray(element)) return element.flatMap(walk);
@@ -77,4 +80,17 @@ test('the two sign-in choices precede the fields, clear secrets when switching a
   assert.deepEqual(inputs().map(input => input.value), ['Sam', '']);
   tabs()[1].props.onPress();
   assert.equal(inputs()[1].value, '');
+  session.loading = true;
+  const opening = render()[0];
+  assert.equal(opening.props.day, null);
+  opening.props.selectDay(new Date(2027, 0, 3));
+  session.loading = false;
+  session.user = { displayName: 'Example team member' };
+  session.access.status = 'checking';
+  assert.equal(render()[0].type, opening.type);
+  session.access.status = 'denied';
+  assert.equal(render().some(node => node.type === 'Redirect'), false);
+  session.access.status = 'approved';
+  assert.equal(render()[0].props.href, '/(tabs)/work');
+  assert.deepEqual(session.openingDay, new Date(2027, 0, 3));
 });
