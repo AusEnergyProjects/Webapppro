@@ -219,6 +219,79 @@ async function openForms(h) {
   return h.render();
 }
 
+const site = { id: "site-a", addressLine1: "12 Test Street", addressLine2: "Unit 1", suburb: "Example",
+  addressState: "VIC", postcode: "3000", siteLabel: "Home", isPrimary: true };
+const secondSite = { ...site, id: "site-b", addressLine2: "Unit 2", isPrimary: false };
+const duplicate = { customerId: "customer", customerNumber: "C1", displayName: "Sample", reasons: ["email"], serviceSiteId: site.id };
+const addressIn = tree => nodes(tree, node => node.type?.name === "AddressFields")[0];
+const emailIn = tree => nodes(tree, node => node.props?.name === "email")[0];
+function matchingWizard(onMatch, sites = [site, secondSite]) {
+  const fetch = async (url, init) => url === "/api/trade-crm" ? onMatch(init)
+    : Response.json({ customer: { id: "customer", displayName: "Sample" }, sites });
+  const h = wizard({ allowCustomerSearch: true }, { "./TradeBusinessProvider": { useTradeBusinessFetch: () => fetch } });
+  button(h.render(), "Add customer").props.onClick();
+  emailIn(h.render()).props.onChange({ target: { value: "example@example.test" } });
+  return h;
+}
+
+test("matching a repeat customer groups their sites and confirms the exact unit before opening forms", async () => {
+  const h = matchingWizard(init => {
+    const payload = JSON.parse(init.body);
+    assert.equal(payload.action, "find_customer_duplicates");
+    assert.equal(payload.email, "example@example.test");
+    assert.equal(payload.selectionProof, undefined);
+    return Response.json({ duplicateCandidates: [duplicate, { ...duplicate, serviceSiteId: secondSite.id, reasons: ["email", "phone"] }] });
+  });
+  addressIn(h.render()).props.onChange({ ...secondSite, selectionProof: "local" });
+  button(h.render(), "Choose forms").props.onClick();
+  let tree = await h.settle();
+  assert.equal(nodes(tree, node => node.type === "button" && text(node) === "Use this customer").length, 1);
+  assert.match(text(tree), /matched email, phone/);
+  button(tree, "Use this customer").props.onClick();
+  tree = await h.settle();
+  assert.equal(nodes(tree, node => node.props?.["data-step"] === "2")[0].props.hidden, false);
+  assert.equal(inputValue(tree, "serviceSiteId"), secondSite.id);
+  assert.match(text(tree), /Unit 2, 12 Test Street/);
+  button(tree, "Choose forms").props.onClick();
+  assert.equal(nodes(await h.settle(), node => node.props?.["data-step"] === "3")[0].props.hidden, false);
+});
+
+test("a different unit never silently inherits a primary site and the address draft survives changing sites", async () => {
+  const h = matchingWizard(() => Response.json({ duplicateCandidates: [duplicate] }));
+  const address = { ...site, addressLine2: "Unit 4", selectionProof: "proof" };
+  addressIn(h.render()).props.onChange(address);
+  button(h.render(), "Choose forms").props.onClick();
+  button(await h.settle(), "Use this customer").props.onClick();
+  let tree = await h.settle();
+  assert.equal(inputValue(tree, "serviceSiteId"), "");
+  button(tree, "Choose forms").props.onClick();
+  assert.match(text(h.render()), /Choose an existing service site/);
+  for (let i = 0; i < 2; i++) {
+    button(h.render(), "Use the address I entered for a new site").props.onClick();
+    tree = h.render();
+    assert.deepEqual(addressIn(tree).props.value, address);
+    button(tree, "Use an existing service site").props.onClick();
+  }
+});
+
+test("failed or obsolete repeat-customer checks cannot advance or replace a newer contact", async () => {
+  let finish;
+  const h = matchingWizard(() => new Promise(resolve => { finish = resolve; }));
+  button(h.render(), "Choose forms").props.onClick();
+  await tick();
+  emailIn(h.render()).props.onChange({ target: { value: "other@example.test" } });
+  finish(Response.json({ duplicateCandidates: [duplicate] }));
+  let tree = await h.settle();
+  assert.equal(button(tree, "Use this customer"), undefined);
+  button(tree, "Choose forms").props.onClick();
+  await tick();
+  finish(Response.json({ error: "Directory unavailable" }, { status: 503 }));
+  tree = await h.settle();
+  assert.match(text(tree), /Directory unavailable/);
+  assert.equal(nodes(tree, node => node.props?.["data-step"] === "2")[0].props.hidden, false);
+  assert.equal(button(tree, "Choose forms").props.disabled, false);
+});
+
 test("desktop wizard exposes Add form beside Add activity and includes exact selection in create payload and review", async () => {
   const h = wizard();
   let tree = await openForms(h);

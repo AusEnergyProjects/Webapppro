@@ -49,7 +49,18 @@ type Site = {
 };
 type TeamMember = { id: string; displayName: string; status: string; isOwner?: boolean; isSelf?: boolean };
 type AssigneeRoster = { page: number; pageSize: number; total: number; totalPages: number; search: string; capability: string };
-type DuplicateCandidate = { customerId: string; customerNumber: string; displayName: string; serviceSiteId: string; siteLabel: string; reasons: string[] };
+type DuplicateCandidate = { customerId: string; customerNumber: string; displayName: string; reasons: string[] };
+
+// Matching runs per service site. A phone number identifies a possible customer,
+// never the property for this job.
+function customerMatches(rows: DuplicateCandidate[]) {
+  const byCustomer = new Map<string, DuplicateCandidate>();
+  for (const { customerId, customerNumber, displayName, reasons } of rows) {
+    const combined = new Set([...(byCustomer.get(customerId)?.reasons || []), ...reasons]);
+    byCustomer.set(customerId, { customerId, customerNumber, displayName, reasons: [...combined] });
+  }
+  return [...byCustomer.values()];
+}
 type PlannedComplianceActivity = {
   programTemplateId: string;
   activityTemplateId: string;
@@ -68,6 +79,15 @@ type AddressValue = {
   formattedAddress: string;
   selectionProof: string;
 };
+const addressParts = ["addressLine1", "addressLine2", "suburb", "addressState", "postcode"] as const;
+
+function matchedSiteId(sites: Site[], draft: AddressValue) {
+  if (!addressParts.some(field => draft[field].trim())) return sites.length === 1 ? sites[0].id : "";
+  if (!draft.addressLine1.trim() || !draft.suburb.trim() || !draft.addressState || !draft.postcode) return "";
+  const exact = sites.filter(site => addressParts.every(field =>
+    (site[field] || "").trim().toLowerCase() === draft[field].trim().toLowerCase()));
+  return exact.length === 1 ? exact[0].id : "";
+}
 const serviceOptions = [
   ...ENERGY_SERVICE_OPTIONS,
   ["rental-inspection", "Rental inspection"],
@@ -233,6 +253,9 @@ export function TradeNewJobForm({
   const [duplicates, setDuplicates] = useState<DuplicateCandidate[]>([]);
   const [duplicateReviewed, setDuplicateReviewed] = useState(false);
   const [checkingDuplicates, setCheckingDuplicates] = useState(false);
+  const matchRequest = useRef<AbortController | null>(null);
+  const matchedAddress = useRef<AddressValue | null>(null);
+  useEffect(() => () => matchRequest.current?.abort(), [fetch, user, allowCustomerSearch, step]);
   const [appointmentType, setAppointmentType] = useState("site_visit");
   const selfMember = teamMembers.find((member) => member.isSelf) || teamMembers[0];
   const canChooseTeamAssignee = canAssignJobs && assignmentScope === "team";
@@ -448,14 +471,28 @@ export function TradeNewJobForm({
         if (!response.ok || !customer) {
           throw new Error(result.error || "The customer and service sites could not be loaded.");
         }
+        if (customer.id !== customerId || !Array.isArray(result.sites)) throw new Error("We could not confirm this customer's sites. Retry before choosing an address.");
         return { customer, sites: result.sites };
       })
       .then((result) => {
         if (!active) return;
-        const next = result.sites || [];
+        const next = result.sites;
         const seededSiteId = customerId === initial?.customerId ? initial?.serviceSiteId || "" : "";
         setSelectedCustomer(result.customer);
         setSites(next);
+        if (matchedAddress.current) {
+          const siteId = matchedSiteId(next, matchedAddress.current);
+          setServiceSiteId(siteId);
+          // The saved site already has this address. An additional site must start blank.
+          if (siteId) setNewAddress(emptyAddress);
+          setNewSite(!next.length);
+          setSiteLoadError("");
+          setMessage(!next.length ? "Customer attached. Check the address for their first site."
+            : siteId ? "Customer attached. Check the job address before continuing."
+              : "Customer attached. Choose the correct job address below.");
+          matchedAddress.current = null;
+          return;
+        }
         setServiceSiteId((current) =>
           next.some((site) => site.id === current)
             ? current
@@ -479,15 +516,26 @@ export function TradeNewJobForm({
     return () => { active = false; };
   }, [fetch, customerId, initial?.createNewSite, initial?.customerId, initial?.serviceSiteId, siteLoadRetry, user]);
 
-  function selectCustomer(id: string) {
+  function resetCustomerMatch() {
+    matchRequest.current?.abort();
+    matchRequest.current = null;
+    setCheckingDuplicates(false);
+    setDuplicates([]);
+    setDuplicateReviewed(false);
+    setMessage("");
+  }
+
+  function selectCustomer(id: string, retainedAddress: AddressValue | null = null) {
+    resetCustomerMatch();
+    matchedAddress.current = retainedAddress;
     const changed = id !== customerId;
-    setCustomerId(id); setDuplicates([]); setDuplicateReviewed(false);
+    setCustomerId(id);
     if (!changed) return;
     setSelectedCustomer(null);
     setSites([]);
     setServiceSiteId(id === initial?.customerId ? initial?.serviceSiteId || "" : "");
     setNewSite(Boolean(id && id === initial?.customerId && initial?.createNewSite));
-    setNewAddress(emptyAddress);
+    setNewAddress(retainedAddress || emptyAddress);
     setLoadingSites(Boolean(id));
     setSiteLoadError("");
     clearCompliancePlan();
@@ -510,19 +558,36 @@ export function TradeNewJobForm({
     return true;
   }
 
-  async function checkDuplicates() {
-    if (!allowCustomerSearch || customerMode !== "new" || !formRef.current || duplicateReviewed) return [];
-    const data = new FormData(formRef.current);
-    if (!String(data.get("phone") || "").trim() && !String(data.get("email") || "").trim()) return [];
-    setCheckingDuplicates(true);
+  async function checkDuplicates(continuing = false) {
+    if (!allowCustomerSearch || customerMode !== "new" || duplicateReviewed) return [];
+    const phone = newCustomerPhone.trim(), email = newCustomerEmail.trim();
+    if (!phone && !email) return [];
+    matchRequest.current?.abort();
+    const controller = new AbortController();
+    matchRequest.current = controller;
+    const { signal } = controller;
+    setCheckingDuplicates(continuing);
     try {
       const token = await user.getIdToken();
-      const response = await fetch("/api/trade-crm", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: "find_customer_duplicates", ...Object.fromEntries(data) }) });
+      if (signal.aborted) return null;
+      const { addressLine1, suburb, addressState, postcode } = newAddress;
+      const response = await fetch("/api/trade-crm", { method: "POST", signal, headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ action: "find_customer_duplicates", phone, email, addressLine1, suburb, addressState, postcode }) });
       const result = await response.json() as { duplicateCandidates?: DuplicateCandidate[]; error?: string };
-      if (!response.ok) throw new Error(result.error || "Customer matching is unavailable.");
-      const matches = result.duplicateCandidates || []; setDuplicates(matches); return matches;
-    } catch (error) { setMessage(error instanceof Error ? error.message : "Customer matching is unavailable."); return []; }
-    finally { setCheckingDuplicates(false); }
+      if (signal.aborted) return null;
+      if (!response.ok || !Array.isArray(result.duplicateCandidates)) {
+        setMessage(result.error || "Could not check for an existing customer. Select Choose forms to retry.");
+        return null;
+      }
+      const matches = customerMatches(result.duplicateCandidates);
+      setDuplicates(matches);
+      return matches;
+    } catch {
+      if (!signal.aborted) setMessage("Could not check for an existing customer. Check your connection and select Choose forms to retry.");
+      return null;
+    } finally {
+      if (matchRequest.current === controller) { matchRequest.current = null; setCheckingDuplicates(false); }
+    }
   }
 
   async function continueFromCustomer() {
@@ -538,14 +603,15 @@ export function TradeNewJobForm({
       return;
     }
     if (!validateVisibleStep()) return;
-    const matches = await checkDuplicates();
+    const matches = await checkDuplicates(true);
+    if (!matches) return;
     if (matches.length) { setMessage("We found an existing customer. Use the match below or confirm this is a different person."); return; }
     showStep(3);
   }
 
   function attachDuplicate(candidate: DuplicateCandidate) {
-    setCustomerMode("existing"); selectCustomer(candidate.customerId); setServiceSiteId(candidate.serviceSiteId);
-    setDuplicates([]); setMessage(`${candidate.displayName} attached. Choose whether this work has a certificate program.`); showStep(3);
+    setCustomerMode("existing");
+    selectCustomer(candidate.customerId, newAddress);
   }
 
   const newCustomerName = customerType === "business" ? businessName : `${firstName} ${lastName}`.trim();
@@ -848,7 +914,7 @@ export function TradeNewJobForm({
       <fieldset className="crm-customer-lookup"><legend>Your customer</legend>
         {customerMode === "existing" ? <>
           <div className="crm-inline-heading"><strong>Find an existing customer</strong><button type="button" className="crm-text-action" onClick={() => { setCustomerMode("new"); selectCustomer(""); clearCompliancePlan(); }}>Create new customer</button></div>
-          <SearchableLookup label="Find and select a customer" value={customerId} placeholder="Name, number, phone, suburb or postcode" required load={loadCustomers} onChange={selectCustomer} />
+          <SearchableLookup label="Find and select a customer" value={customerId} placeholder="Name, number, phone, suburb or postcode" required load={loadCustomers} onChange={id => selectCustomer(id)} />
         </> : <>
           <div className="crm-inline-heading"><strong>New customer</strong>{allowCustomerSearch && <button type="button" className="crm-text-action" onClick={() => { setCustomerMode("existing"); selectCustomer(""); clearCompliancePlan(); }}>Find existing customer</button>}</div>
           <div className="crm-form-grid">
@@ -859,20 +925,20 @@ export function TradeNewJobForm({
                 <label><span>First name</span><input name="firstName" required={step === 2} maxLength={80} value={firstName} onChange={(event) => setFirstName(event.target.value)} /></label>
                 <label><span>Last name</span><input name="lastName" maxLength={80} value={lastName} onChange={(event) => setLastName(event.target.value)} /></label>
               </>}
-            <label><span>Mobile</span><input type="tel" name="phone" required={step === 2} autoComplete="tel" maxLength={40} value={newCustomerPhone} onChange={(event) => { setNewCustomerPhone(event.target.value); setDuplicates([]); setDuplicateReviewed(false); }} onBlur={() => void checkDuplicates()} /></label>
-            <label><span>Email</span><input type="email" name="email" required={step === 2} autoComplete="email" maxLength={180} value={newCustomerEmail} onChange={(event) => { setNewCustomerEmail(event.target.value); setDuplicates([]); setDuplicateReviewed(false); }} onBlur={() => void checkDuplicates()} /></label>
+            <label><span>Mobile</span><input type="tel" name="phone" required={step === 2} autoComplete="tel" maxLength={40} value={newCustomerPhone} onChange={(event) => { setNewCustomerPhone(event.target.value); resetCustomerMatch(); setHighestStep(2); }} onBlur={() => void checkDuplicates()} /></label>
+            <label><span>Email</span><input type="email" name="email" required={step === 2} autoComplete="email" maxLength={180} value={newCustomerEmail} onChange={(event) => { setNewCustomerEmail(event.target.value); resetCustomerMatch(); setHighestStep(2); }} onBlur={() => void checkDuplicates()} /></label>
           </div>
         </>}
         <small>{allowCustomerSearch ? "Australian Energy Assessments protected leads use their authorised workflow and cannot become direct customer records here." : "Your access allows creating this job and customer. Searching the wider customer directory is restricted."}</small>
       </fieldset>
-      {duplicates.length > 0 && <div className="crm-duplicate-match" role="alert"><strong>Customer already found</strong><p>Use the existing record so the customer and job history stay together.</p>{duplicates.map((candidate) => <div key={candidate.customerId}><span><b>{candidate.displayName}</b><small>{candidate.customerNumber} | matched {candidate.reasons.join(", ")}</small></span><button type="button" onClick={() => attachDuplicate(candidate)}>Use this customer</button></div>)}<button type="button" className="crm-text-action" onClick={() => { setDuplicateReviewed(true); setDuplicates([]); setMessage("Continuing as a different customer."); }}>This is a different customer</button></div>}
+      {duplicates.length > 0 && <div className="crm-duplicate-match" role="alert"><strong>Possible customer match</strong><p>Choose a customer to check the job address and keep their history together.</p>{duplicates.map((candidate) => <div key={candidate.customerId}><span><b>{candidate.displayName}</b><small>{candidate.customerNumber} | matched {candidate.reasons.join(", ")}</small></span><button type="button" onClick={() => attachDuplicate(candidate)}>Use this customer</button></div>)}<button type="button" className="crm-text-action" onClick={() => { resetCustomerMatch(); setDuplicateReviewed(true); setMessage("Continuing as a different customer."); }}>This is a different customer</button></div>}
       {(customerMode === "new" || customerId) && <fieldset className="crm-service-site"><legend>Job address</legend>
         {customerMode === "existing" && customerId && loadingSites && <p role="status">Loading customer service sites...</p>}
-        {customerMode === "existing" && customerId && siteLoadError && !newSite && <div className="crm-wizard-message" role="alert"><strong>Customer sites are unavailable</strong><p>{siteLoadError}</p><div className="crm-wizard-actions"><button type="button" onClick={() => { setLoadingSites(true); setSiteLoadError(""); setSiteLoadRetry((current) => current + 1); }}>Retry customer sites</button><button type="button" onClick={() => { setNewSite(true); setServiceSiteId(""); setNewAddress(emptyAddress); clearCompliancePlan(); }}>Add a new service site instead</button></div></div>}
-        {customerMode === "existing" && customerId && !loadingSites && !siteLoadError && !newSite && sites.length > 0 && <label><span>Existing service site</span><select value={serviceSiteId} onChange={(event) => { setServiceSiteId(event.target.value); clearCompliancePlan(); }}>{sites.map((site) => <option key={site.id} value={site.id}>{site.siteLabel} | {[site.addressLine1, site.suburb, site.addressState, site.postcode].filter(Boolean).join(", ")}</option>)}</select></label>}
-        {customerMode === "existing" && customerId && !loadingSites && !siteLoadError && sites.length > 0 && <button type="button" className="crm-text-action" onClick={() => { setNewSite((value) => !value); setNewAddress(emptyAddress); clearCompliancePlan(); }}>{newSite ? "Use an existing service site" : "Add a new service site"}</button>}
+        {customerMode === "existing" && customerId && siteLoadError && !newSite && <div className="crm-wizard-message" role="alert"><strong>Customer sites are unavailable</strong><p>{siteLoadError}</p><div className="crm-wizard-actions"><button type="button" onClick={() => { setLoadingSites(true); setSiteLoadError(""); setSiteLoadRetry((current) => current + 1); }}>Retry customer sites</button><button type="button" onClick={() => { setNewSite(true); setServiceSiteId(""); clearCompliancePlan(); }}>Add a new service site instead</button></div></div>}
+        {customerMode === "existing" && customerId && !loadingSites && !siteLoadError && !newSite && sites.length > 0 && <label><span>Existing service site</span><select value={serviceSiteId} onChange={(event) => { setServiceSiteId(event.target.value); setMessage(""); clearCompliancePlan(); }}>{!serviceSiteId && <option value="">Choose the job address</option>}{sites.map((site) => <option key={site.id} value={site.id}>{site.siteLabel} | {[site.addressLine2, site.addressLine1, site.suburb, site.addressState, site.postcode].filter(Boolean).join(", ")}</option>)}</select></label>}
+        {customerMode === "existing" && customerId && !loadingSites && !siteLoadError && sites.length > 0 && <button type="button" className="crm-text-action" onClick={() => { setNewSite((value) => !value); setMessage(""); clearCompliancePlan(); }}>{newSite ? "Use an existing service site" : newAddress.addressLine1 ? "Use the address I entered for a new site" : "Add a new service site"}</button>}
         {(customerMode === "new" || newSite) && <div className="crm-form-grid"><AddressFields user={user} value={newAddress} onChange={(value) => {
-          setNewAddress(value);
+          setNewAddress(value); resetCustomerMatch();
           clearCompliancePlan();
         }} /></div>}
       </fieldset>}
