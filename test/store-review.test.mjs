@@ -462,8 +462,17 @@ test('verified named login supports assigned office drafts and a separate Credit
   for (const action of ['find_quick_quote_customers','create_quick_quote_job']) {
     assert.equal((await office('trade-crm',{action},auth,selected)).status,403);
   }
+  await f.db.batch([
+    f.db.prepare(`INSERT INTO trade_crm_customer_contacts (id,firebase_uid,customer_id,email,created_at,updated_at)
+      VALUES ('linked','store-review','office-customer','linked@example.invalid','',''),
+        ('unlinked','store-review','office-customer','unlinked@example.invalid','','')`),
+    f.db.prepare(`INSERT INTO trade_crm_site_contacts (id,firebase_uid,service_site_id,customer_contact_id,created_at,updated_at)
+      VALUES ('assigned-link','store-review','office-site','linked','','')`),
+  ]);
   const quoteEditor=await read(await office('trade-quotes?workOrderId=office-job',null,auth,selected));
   assert.equal(quoteEditor.access.canManageQuotes,true);
+  assert.deepEqual(quoteEditor.authorisedEmails,['linked@example.invalid','sample@example.invalid']);
+  assert.doesNotMatch(JSON.stringify(quoteEditor),/unlinked@example\.invalid/);
   const commercial=(route,body)=>office(route,{workOrderId:'office-job',...body});
   for (const route of ['trade-quotes','trade-quick-invoices']) {
     await read(await office(route+'?workOrderId=office-job'));
@@ -472,9 +481,17 @@ test('verified named login supports assigned office drafts and a separate Credit
     }
   }
   const date=new Date(Date.now()+14*86400000).toISOString().slice(0,10);
-  const draft=await read(await commercial('trade-quotes',{action:'save_draft',validUntil:date,
+  const draftDetails={action:'save_draft',validUntil:date,
     lines:[{description:'Sample assessment',quantity:'1',unitPrice:'100',taxCode:'gst',lineType:'product',sectionHeading:'Included work'}],
-    choices:[],terms:'Sample service',customerMessage:'Sample only',customerEmail:''}));
+    choices:[],terms:'Sample service',customerMessage:'Sample only',customerEmail:''};
+  const expectRestrictedRecipient=async email=>{
+    const denial=await read(await commercial('trade-quotes',{...draftDetails,customerEmail:email}),400);
+    assert.match(denial.error,/contact linked to this property/);
+  };
+  await expectRestrictedRecipient('unlinked@example.invalid');
+  await f.db.prepare("UPDATE trade_crm_site_contacts SET record_status='archived' WHERE id='assigned-link'").run();
+  await expectRestrictedRecipient('linked@example.invalid');
+  const draft=await read(await commercial('trade-quotes',draftDetails));
   assert.ok(draft.quote);
   const invoiceTemplate=async ()=>(await read(await office('trade-quick-invoices?workOrderId=office-job'))).quoteTemplate;
   const estimate=async ()=>(await read(await office('trade-crm?mode=index&resource=jobs',null,auth,selected)))

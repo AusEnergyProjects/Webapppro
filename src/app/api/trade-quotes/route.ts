@@ -161,6 +161,7 @@ function errorResponse(error: unknown) {
   if (code === "AUTH_REQUIRED") return adminJson({ ok: false, error: "Sign in to continue." }, 401);
   if (["ACCOUNT_INACTIVE", "INSTALLER_ONLY", "FULL_ACCESS_REQUIRED", "TEAM_ACCESS_REQUIRED", "TEAM_ACCESS_RECORD_REQUIRED"].includes(code)) return adminJson({ ok: false, error: "An active verified installer account is required." }, 403);
   if (code === "QUOTE_VIEW_REQUIRED") return adminJson({ ok: false, error: "Your team access does not include customer quotes." }, 403);
+  if (code === "QUOTE_PDF_RECIPIENT_RESTRICTED") return adminJson({ ok: false, error: "This PDF includes a recipient outside your job contacts. Ask the office to check the quote." }, 403);
   if (code === "QUOTE_MANAGEMENT_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow quote changes." }, 403);
   if (code === "QUOTE_SEND_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow customer quote delivery." }, 403);
   if (code === "QUOTE_DELIVERY_CONSENT_REQUIRED") return adminJson({ ok: false, error: "Confirm that this customer asked to receive the current quote by email." }, 400);
@@ -296,18 +297,31 @@ async function currentPublicLeadJob(
   return current;
 }
 
-async function authorisedEmails(ownerUid: string, customerId: string, acceptedPublicEmail = "") {
-  const acceptedEmail = acceptedPublicEmail.trim().toLowerCase();
+function siteContactsOnly(access: TeamAccess) {
+  return !access.isOwner && !access.canViewCustomers;
+}
+
+async function authorisedEmails(access: TeamAccess, job: Row) {
+  const acceptedEmail = acceptedPublicEmail(job).trim().toLowerCase();
   if (acceptedEmail) {
     return EMAIL_PATTERN.test(acceptedEmail) ? [acceptedEmail] : [];
   }
-  const rows = await getD1().prepare(`SELECT email FROM trade_crm_customers WHERE id = ? AND firebase_uid = ? AND record_status = 'active' AND email != ''
-    UNION SELECT email FROM trade_crm_customer_contacts WHERE customer_id = ? AND firebase_uid = ? AND record_status = 'active' AND email != ''`)
-    .bind(customerId, ownerUid, customerId, ownerUid).all<Row>();
-  return [...new Set([
-    ...rows.results.map((row) => String(row.email || "").trim().toLowerCase()),
-    acceptedEmail,
-  ].filter((email) => EMAIL_PATTERN.test(email)))].sort();
+  if (job.public_lead_enquiry) return [];
+  const restricted = siteContactsOnly(access);
+  const rows = await getD1().prepare(`SELECT email FROM trade_crm_customers
+      WHERE id = ? AND firebase_uid = ? AND record_status = 'active' AND email != ''
+    UNION SELECT contact.email FROM trade_crm_customer_contacts contact
+      WHERE contact.customer_id = ? AND contact.firebase_uid = ? AND contact.record_status = 'active' AND contact.email != ''
+      ${restricted ? `AND EXISTS (
+        SELECT 1 FROM trade_crm_site_contacts link
+        JOIN trade_crm_service_sites site ON site.id = link.service_site_id AND site.firebase_uid = link.firebase_uid
+          AND site.customer_id = contact.customer_id AND site.record_status = 'active'
+        WHERE link.customer_contact_id = contact.id AND link.firebase_uid = contact.firebase_uid
+          AND link.service_site_id = ? AND link.record_status = 'active')` : ""}`)
+    .bind(job.crm_customer_id, access.ownerUid, job.crm_customer_id, access.ownerUid,
+      ...(restricted ? [job.service_site_id] : [])).all<Row>();
+  return [...new Set(rows.results.map(row => String(row.email || "").trim().toLowerCase())
+    .filter(email => EMAIL_PATTERN.test(email)))].sort();
 }
 
 function acceptedPublicEmail(job: Row) {
@@ -348,10 +362,19 @@ function itemPayload(item: Row, includeInternal: boolean) {
   return payload;
 }
 
-async function quotePayload(ownerUid: string, workOrderId: string, includeInternal = true, origin = "", supportReadOnly = false) {
+async function quotePayload(access: TeamAccess, job: Row, origin: string, recipients?: string[]) {
+  const { ownerUid } = access;
+  const workOrderId = String(job.id);
+  const supportReadOnly = Boolean(access.supportWorkOrderId);
+  const includeInternal = quoteAccessPayload(access).canViewInternal;
   const db = getD1();
   const quote = await db.prepare(`SELECT * FROM trade_crm_quotes WHERE work_order_id = ? AND firebase_uid = ?`).bind(workOrderId, ownerUid).first<Row>();
   if (!quote) return null;
+  const visible = siteContactsOnly(access) ? recipients ?? await authorisedEmails(access, job) : null;
+  const visibleEmail = (value: unknown) => {
+    const email = String(value || "").trim();
+    return !visible || visible.includes(email.toLowerCase()) ? email : "";
+  };
   const versions = await db.prepare(`SELECT * FROM trade_crm_quote_versions WHERE quote_id = ? AND firebase_uid = ? ORDER BY version_number DESC`).bind(quote.id, ownerUid).all<Row>();
   const versionIds = versions.results.map((row) => String(row.id));
   const placeholders = versionIds.map(() => "?").join(",");
@@ -359,6 +382,8 @@ async function quotePayload(ownerUid: string, workOrderId: string, includeIntern
   const choices = versionIds.length ? await db.prepare(`SELECT * FROM trade_crm_quote_choices WHERE firebase_uid = ? AND quote_version_id IN (${placeholders}) ORDER BY quote_version_id, position`).bind(ownerUid, ...versionIds).all<Row>() : { results: [] as Row[] };
   const acceptances = versionIds.length ? await db.prepare(`SELECT * FROM trade_crm_quote_acceptances WHERE firebase_uid = ? AND quote_version_id IN (${placeholders})`).bind(ownerUid, ...versionIds).all<Row>() : { results: [] as Row[] };
   const currentVersion = versions.results.find((row) => Number(row.version_number) === Number(quote.current_version_number));
+  const currentRecipient = visibleEmail(currentVersion?.acceptance_email);
+  const hideRecipient = Boolean(currentVersion?.acceptance_email && !currentRecipient);
   const editableDraft = versions.results.find((row) => row.status === "draft");
   let link = currentVersion ? await db.prepare("SELECT * FROM trade_crm_quote_links WHERE quote_version_id = ? AND firebase_uid = ?").bind(currentVersion.id, ownerUid).first<Row>() : null;
   if (link && link.status === "active" && String(link.expires_at) <= new Date().toISOString()) {
@@ -378,7 +403,7 @@ async function quotePayload(ownerUid: string, workOrderId: string, includeIntern
     db.prepare("SELECT id, channel, provider, status, recipient_preview, attempts, provider_status, last_error, sent_at, delivered_at, next_attempt_at, failure_code, retry_of_delivery_id, delivery_generation, updated_at, created_at FROM trade_crm_quote_deliveries WHERE quote_version_id = ? AND firebase_uid = ? ORDER BY delivery_generation DESC, created_at DESC, id DESC").bind(currentVersion.id, ownerUid).all<Row>(),
   ]) : [{ results: [] as Row[] }, { results: [] as Row[] }, { results: [] as Row[] }];
   let shareUrl = ""; let pdfUrl = "";
-  if (!supportReadOnly && link && link.status === "active" && link.token_hash && origin) {
+  if (!supportReadOnly && !hideRecipient && link && link.status === "active" && link.token_hash && origin) {
     try {
       const secret = await recoverQuoteLinkSecret(String(link.encrypted_token), String(link.id), Number(link.token_issue), String(link.token_hash));
       const token = encodeURIComponent(`${String(link.id)}.${secret}`);
@@ -395,17 +420,17 @@ async function quotePayload(ownerUid: string, workOrderId: string, includeIntern
       updatedAt: String(editableDraft.updated_at),
     } : null,
     link: link ? { id: String(link.id), status: String(link.status), expiresAt: String(link.expires_at), tokenIssue: Number(link.token_issue), shareUrl, pdfUrl,
-      recipientPreview: maskPhotoRequestEmail(String(currentVersion?.acceptance_email || "")) } : null,
+      recipientPreview: currentRecipient ? maskPhotoRequestEmail(currentRecipient) : "" } : null,
     timeline: events.results.map((event) => ({ type: String(event.event_type), actorType: String(event.actor_type), summary: String(event.summary), occurredAt: String(event.occurred_at) })),
     questions: questions.results.map((question) => ({ id: String(question.id), question: String(question.question), answer: String(question.answer || ""), status: String(question.status), askedAt: String(question.asked_at), answeredAt: String(question.answered_at || "") })),
-    deliveries: deliveries.results.map((delivery) => ({ id: String(delivery.id), channel: String(delivery.channel), provider: String(delivery.provider), status: String(delivery.status), recipientPreview: String(delivery.recipient_preview), attempts: Number(delivery.attempts), generation: Number(delivery.delivery_generation || 1), retryOfDeliveryId: String(delivery.retry_of_delivery_id || ""), providerStatus: String(delivery.provider_status || ""), lastError: String(delivery.last_error || ""), sentAt: String(delivery.sent_at || ""), deliveredAt: String(delivery.delivered_at || ""), nextAttemptAt: String(delivery.next_attempt_at || ""), updatedAt: String(delivery.updated_at || ""), createdAt: String(delivery.created_at), presentation: tradeQuoteDeliveryPresentation(String(delivery.status), Number(delivery.attempts), String(delivery.next_attempt_at || ""), String(delivery.failure_code || ""), Number(delivery.delivery_generation || 1)) })),
+    deliveries: deliveries.results.map((delivery) => ({ id: String(delivery.id), channel: String(delivery.channel), provider: String(delivery.provider), status: String(delivery.status), recipientPreview: hideRecipient ? "" : String(delivery.recipient_preview), attempts: Number(delivery.attempts), generation: Number(delivery.delivery_generation || 1), retryOfDeliveryId: String(delivery.retry_of_delivery_id || ""), providerStatus: String(delivery.provider_status || ""), lastError: String(delivery.last_error || ""), sentAt: String(delivery.sent_at || ""), deliveredAt: String(delivery.delivered_at || ""), nextAttemptAt: String(delivery.next_attempt_at || ""), updatedAt: String(delivery.updated_at || ""), createdAt: String(delivery.created_at), presentation: tradeQuoteDeliveryPresentation(String(delivery.status), Number(delivery.attempts), String(delivery.next_attempt_at || ""), String(delivery.failure_code || ""), Number(delivery.delivery_generation || 1)) })),
     versions: versions.results.map((version) => {
       const versionItems = items.results.filter((item) => item.quote_version_id === version.id);
       const versionChoices = choices.results.filter((choice) => choice.quote_version_id === version.id);
       const acceptance = acceptances.results.find((item) => item.quote_version_id === version.id);
       const internalCostCents = versionItems.reduce((sum, item) => sum + Math.round(Number(item.quantity_milli) * Number(item.unit_cost_cents_ex_gst || 0) / 1000), 0);
       return {
-        id: String(version.id), versionNumber: Number(version.version_number), status: String(version.status), customerEmail: String(version.acceptance_email || ""),
+        id: String(version.id), versionNumber: Number(version.version_number), status: String(version.status), customerEmail: visibleEmail(version.acceptance_email),
         subtotalCents: Number(version.subtotal_cents), taxCents: Number(version.tax_cents), totalCents: Number(version.total_cents), terms: String(version.terms || ""), customerMessage: String(version.customer_message || ""),
         validUntil: String(version.valid_until || ""), consentStatement: String(version.consent_statement || ""), issuedAt: String(version.issued_at || ""),
         createdAt: String(version.created_at), updatedAt: String(version.updated_at),
@@ -421,8 +446,8 @@ async function quotePayload(ownerUid: string, workOrderId: string, includeIntern
         ...(includeInternal ? { internalSummary: { costCentsExGst: internalCostCents,
           sellCentsExGst: versionItems.reduce((sum, item) => sum + Number(item.subtotal_cents), 0),
           marginCentsExGst: versionItems.reduce((sum, item) => sum + Number(item.subtotal_cents), 0) - internalCostCents } } : {}),
-        acceptance: acceptance ? { decision: String(acceptance.decision), actorEmail: String(acceptance.actor_email), decidedAt: String(acceptance.decided_at),
-          actorType: String(acceptance.actor_type || "verified_account"), signerName: String(acceptance.signer_name || ""), consentStatement: String(acceptance.consent_statement),
+        acceptance: acceptance ? { decision: String(acceptance.decision), actorEmail: visibleEmail(acceptance.actor_email), decidedAt: String(acceptance.decided_at),
+          actorType: String(acceptance.actor_type || "verified_account"), signerName: acceptance.actor_email && !visibleEmail(acceptance.actor_email) ? "" : String(acceptance.signer_name || ""), consentStatement: String(acceptance.consent_statement),
           selectionSummary: String(acceptance.selection_summary || ""), selectedTotalCents: Number(acceptance.selected_total_cents || 0) } : null,
       };
     }),
@@ -477,7 +502,7 @@ function quoteAccessPayload(access: TeamAccess) {
   return {
     canManageQuotes: access.isOwner || access.canManageQuotes,
     canSendQuotes: access.isOwner || access.canSendQuotes,
-    canManageCustomers: access.isOwner || access.canManageCustomers,
+    canManageCustomers: access.isOwner || Boolean(access.canViewCustomers && access.canManageCustomers),
     canViewPriceBook: access.isOwner || access.canViewPriceBook,
     canViewInternal: Boolean(access.supportWorkOrderId) || access.isOwner || access.canViewPriceBook,
     canApplyDiscounts: access.isOwner || access.canApplyDiscounts,
@@ -489,19 +514,27 @@ export async function GET(request: Request) {
   try {
     const access = await installerAccess(request, "view"); const url = new URL(request.url); const workOrderId = cleanAdminText(url.searchParams.get("workOrderId"), 180);
     await assignedJob(access, workOrderId);
-    const job = await directJob(access.ownerUid, workOrderId); const emails = await authorisedEmails(access.ownerUid, String(job.crm_customer_id), acceptedPublicEmail(job));
+    const job = await directJob(access.ownerUid, workOrderId);
+    const emails = await authorisedEmails(access, job);
     if (url.searchParams.get("media") === "pdf") {
       const versionId = cleanAdminText(url.searchParams.get("versionId"), 180);
-      const version = await getD1().prepare(`SELECT version.status, version.document_snapshot_json, version.updated_at
+      const version = await getD1().prepare(`SELECT version.status, version.document_snapshot_json, version.updated_at, version.acceptance_email
         FROM trade_crm_quote_versions version JOIN trade_crm_quotes quote
           ON quote.id = version.quote_id AND quote.firebase_uid = version.firebase_uid
         WHERE version.id = ? AND version.firebase_uid = ? AND quote.work_order_id = ? LIMIT 1`)
         .bind(versionId, access.ownerUid, workOrderId).first<Row>();
       if (!version) return adminJson({ ok: false, error: "Quote PDF not found." }, 404);
+      if (siteContactsOnly(access) && version.acceptance_email && !emails.includes(String(version.acceptance_email).trim().toLowerCase())) {
+        throw new Error("QUOTE_PDF_RECIPIENT_RESTRICTED");
+      }
       if (version.status === "draft" && url.searchParams.has("expectedUpdatedAt") && url.searchParams.get("expectedUpdatedAt") !== version.updated_at) return adminJson({ ok: false, error: "This draft changed. Reload and review it before sending." }, 409);
       const snapshot = version.status === "draft" ? await buildTradeQuoteDocumentSnapshot(access.ownerUid, versionId)
         : parseTradeQuoteDocumentSnapshot(version.document_snapshot_json);
       if (!snapshot || snapshot.work.id !== workOrderId || snapshot.quoteVersionId !== versionId) throw new Error("QUOTE_DOCUMENT_INVALID");
+      if (siteContactsOnly(access) && [snapshot.acceptanceEmail, snapshot.customer?.email].some(email =>
+        email && !emails.includes(email.trim().toLowerCase()))) {
+        throw new Error("QUOTE_PDF_RECIPIENT_RESTRICTED");
+      }
       const bytes = version.status === "draft" ? await renderQuotePdfOrThrow(snapshot, url.origin, "draft_pdf_preview")
         : (await issuedTradeQuotePdf({ ownerUid: access.ownerUid, quoteVersionId: versionId, snapshot, origin: url.origin, allowBackfill: !access.supportWorkOrderId })).bytes;
       return new Response(new Uint8Array(bytes).buffer, { headers: {
@@ -559,7 +592,7 @@ export async function GET(request: Request) {
       authorisedEmails: emails,
       priceBookItems: canViewInternal && !access.supportWorkOrderId ? await priceBookItemsForQuote(access.ownerUid) : [],
       jobPackets: canViewInternal && !access.supportWorkOrderId ? await jobPacketsForQuote(access.ownerUid) : [],
-      quote: await quotePayload(access.ownerUid, workOrderId, canViewInternal, new URL(request.url).origin, Boolean(access.supportWorkOrderId)) });
+      quote: await quotePayload(access, job, url.origin, emails) });
   } catch (error) { return errorResponse(error); }
 }
 
@@ -587,7 +620,7 @@ export async function POST(request: Request) {
       return adminJson({ ok: false, error: "Reopen this opportunity before changing or sending its quote." }, 409);
     }
     if (action === "add_quote_recipient") {
-      if (!access.isOwner && !access.canManageCustomers) throw new Error("CUSTOMER_MANAGEMENT_REQUIRED");
+      if (!quoteAccessPayload(access).canManageCustomers) throw new Error("CUSTOMER_MANAGEMENT_REQUIRED");
       if (job.public_lead_enquiry) {
         return adminJson({ ok: false, error: "Use the email currently released by this customer for this lead." }, 409);
       }
@@ -605,7 +638,7 @@ export async function POST(request: Request) {
           VALUES (?, ?, ?, ?, ?, 'Quote recipient', ?, '', 0, 'active', ?, ?)`)
           .bind(crypto.randomUUID(), access.ownerUid, job.crm_customer_id, firstName, lastName, email, now, now).run();
       }
-      return adminJson({ ok: true, authorisedEmails: await authorisedEmails(access.ownerUid, String(job.crm_customer_id), acceptedPublicEmail(job)) }, existing || primaryEmailMatch ? 200 : 201);
+      return adminJson({ ok: true, authorisedEmails: await authorisedEmails(access, job) }, existing || primaryEmailMatch ? 200 : 201);
     }
     if (action === "save_draft") {
       const choiceInputs = normaliseQuoteChoices(body.choices, (value, maximum = 500) => cleanAdminText(value, maximum));
@@ -673,8 +706,11 @@ export async function POST(request: Request) {
           }
         }
       }
-      const customerEmail = cleanAdminText(body.customerEmail, 180).toLowerCase(); const emails = await authorisedEmails(access.ownerUid, String(job.crm_customer_id), acceptedPublicEmail(job));
-      if (customerEmail && !emails.includes(customerEmail)) return adminJson({ ok: false, error: "Choose an email from this customer's authorised contacts." }, 400);
+      const customerEmail = cleanAdminText(body.customerEmail, 180).toLowerCase();
+      const emails = await authorisedEmails(access, job);
+      if (customerEmail && !emails.includes(customerEmail)) return adminJson({ ok: false, error: siteContactsOnly(access) && !job.public_lead_enquiry
+        ? "Choose the customer's main email or a contact linked to this property. Ask the office to link a missing contact."
+        : "Choose an email from this customer's authorised contacts." }, 400);
       const storedCustomerEmail = job.public_lead_enquiry ? "" : customerEmail;
       const validUntil = cleanAdminText(body.validUntil, 10); if (validUntil && !DATE_PATTERN.test(validUntil)) return adminJson({ ok: false, error: "Choose a valid quote expiry date." }, 400);
       const terms = cleanAdminText(body.terms, 4000); const customerMessage = cleanAdminText(body.customerMessage, 1200);
@@ -869,8 +905,7 @@ export async function POST(request: Request) {
         draftVersionId: versionId,
         draftVersionNumber: versionNumber,
         access: quoteAccessPayload(access),
-        quote: await quotePayload(access.ownerUid, workOrderId,
-          access.isOwner || access.canViewPriceBook, new URL(request.url).origin),
+        quote: await quotePayload(access, job, new URL(request.url).origin, emails),
       });
     }
     if (action === "issue_quote") {
@@ -893,6 +928,9 @@ export async function POST(request: Request) {
         return adminJson({ ok: false, code: "REVISION_CONFLICT", error: "This quote changed after your preview. Reload and review it before sending." }, 409);
       }
       if (requestedVersion.status === "issued") {
+        if (siteContactsOnly(access) && !(await authorisedEmails(access, job)).includes(String(requestedVersion.acceptance_email || "").trim().toLowerCase())) {
+          return adminJson({ ok: false, error: "The original recipient is outside your job contacts. Ask the office to check the quote." }, 409);
+        }
         const delivery = await latestTradeQuoteDeliveryStatus(
           db,
           requestedVersionId,
@@ -912,8 +950,7 @@ export async function POST(request: Request) {
           deliveryState: delivery.status,
           delivery,
           access: quoteAccessPayload(access),
-          quote: await quotePayload(access.ownerUid, workOrderId,
-            access.isOwner || access.canViewPriceBook, new URL(request.url).origin),
+          quote: await quotePayload(access, job, new URL(request.url).origin),
         }, accepted ? 200 : 202), String(delivery.id));
       }
       if (requestedVersion.status !== "draft" && requestedVersion.status !== "issuing") {
@@ -945,7 +982,7 @@ export async function POST(request: Request) {
       const customerEmail = job.public_lead_enquiry
         ? acceptedPublicEmail(job).trim().toLowerCase()
         : String(version.acceptance_email || "").trim().toLowerCase();
-      const emails = await authorisedEmails(access.ownerUid, String(job.crm_customer_id), acceptedPublicEmail(job));
+      const emails = await authorisedEmails(access, job);
       if (!customerEmail || !emails.includes(customerEmail)) return adminJson({ ok: false, error: "Choose an authorised customer email before issuing this quote." }, 400);
       const priorOptOut = await db.prepare(`SELECT 1 stopped
         FROM trade_crm_quote_deliveries
@@ -1218,7 +1255,7 @@ export async function POST(request: Request) {
           deliveryState: delivery.status,
           delivery,
           access: quoteAccessPayload(access),
-          quote: await quotePayload(access.ownerUid, workOrderId, access.isOwner || access.canViewPriceBook, origin),
+          quote: await quotePayload(access, job, origin),
         }, 202), String(delivery.id));
       } catch (error) {
         const canonical = await db.prepare(`SELECT version.status, link.id link_id,
@@ -1264,8 +1301,7 @@ export async function POST(request: Request) {
               deliveryState: delivery.status,
               delivery,
               access: quoteAccessPayload(access),
-              quote: await quotePayload(access.ownerUid, workOrderId,
-                access.isOwner || access.canViewPriceBook, origin),
+              quote: await quotePayload(access, job, origin),
             }, 202), String(delivery.id));
           } catch (recoveryError) {
             if (
@@ -1395,7 +1431,7 @@ export async function POST(request: Request) {
         const priorOptOut = await db.prepare("SELECT 1 stopped FROM trade_crm_quote_deliveries WHERE firebase_uid = ? AND crm_customer_id = ? AND channel = 'email' AND status IN ('complained', 'opted_out') LIMIT 1").bind(access.ownerUid, job.crm_customer_id).first<Row>();
         if (priorOptOut) return adminJson({ ok: false, error: "This customer has opted out of quote email delivery." }, 409);
         const email = String(version.acceptance_email || "").trim().toLowerCase();
-        const currentEmails = await authorisedEmails(access.ownerUid, String(job.crm_customer_id), acceptedPublicEmail(job));
+        const currentEmails = await authorisedEmails(access, job);
         if (!email || !currentEmails.includes(email)) {
           return adminJson({ ok: false, error: "The quote recipient is no longer an authorised customer contact. Create a replacement quote version with the current address." }, 409);
         }
@@ -1464,8 +1500,7 @@ export async function POST(request: Request) {
             deliveryAccepted: retryAccepted,
             delivery: retryDelivery,
             access: quoteAccessPayload(access),
-            quote: await quotePayload(access.ownerUid, workOrderId,
-              access.isOwner || access.canViewPriceBook, new URL(request.url).origin),
+            quote: await quotePayload(access, job, new URL(request.url).origin),
           }, retryAccepted ? 200 : 202), String(retryDelivery?.id || ""));
         }
         if (action === "send_quote" && existingLeaf
@@ -1493,12 +1528,11 @@ export async function POST(request: Request) {
             deliveryAccepted: leafAccepted,
             delivery: leafDelivery,
             access: quoteAccessPayload(access),
-            quote: await quotePayload(access.ownerUid, workOrderId,
-              access.isOwner || access.canViewPriceBook, new URL(request.url).origin),
+            quote: await quotePayload(access, job, new URL(request.url).origin),
           }, leafAccepted ? 200 : 202), String(leafDelivery?.id || ""));
         }
         if (existing && ["provider_accepted", "sent", "delivered"].includes(String(existing.status))) {
-          return adminJson({ ok: true, delivery: await tradeQuoteDeliveryStatus(db, String(existing.id), access.ownerUid), access: quoteAccessPayload(access), quote: await quotePayload(access.ownerUid, workOrderId, access.isOwner || access.canViewPriceBook, new URL(request.url).origin) });
+          return adminJson({ ok: true, delivery: await tradeQuoteDeliveryStatus(db, String(existing.id), access.ownerUid), access: quoteAccessPayload(access), quote: await quotePayload(access, job, new URL(request.url).origin) });
         }
         if (existing?.status === "reconciliation_required") {
           return adminJson({
@@ -1525,8 +1559,7 @@ export async function POST(request: Request) {
             deliveryAccepted: false,
             delivery: queuedDelivery,
             access: quoteAccessPayload(access),
-            quote: await quotePayload(access.ownerUid, workOrderId,
-              access.isOwner || access.canViewPriceBook, new URL(request.url).origin),
+            quote: await quotePayload(access, job, new URL(request.url).origin),
           }, 202), String(queuedDelivery?.id || ""));
         }
         if (existing && existing.status === "sending" && Date.parse(String(existing.updated_at || "")) > Date.now() - 10 * 60 * 1000) {
@@ -1535,7 +1568,7 @@ export async function POST(request: Request) {
             String(existing.id),
             access.ownerUid,
           );
-          return withTradeQuoteDeliveryDispatch(adminJson({ ok: true, delivery: sendingDelivery, access: quoteAccessPayload(access), quote: await quotePayload(access.ownerUid, workOrderId, access.isOwner || access.canViewPriceBook, new URL(request.url).origin) }, 202), String(sendingDelivery?.id || ""));
+          return withTradeQuoteDeliveryDispatch(adminJson({ ok: true, delivery: sendingDelivery, access: quoteAccessPayload(access), quote: await quotePayload(access, job, new URL(request.url).origin) }, 202), String(sendingDelivery?.id || ""));
         }
         if (action === "send_quote" && existing?.status === "failed" && !existing.next_attempt_at) {
           return adminJson({
@@ -1700,11 +1733,10 @@ export async function POST(request: Request) {
           deliveryAccepted: accepted,
           delivery,
           access: quoteAccessPayload(access),
-          quote: await quotePayload(access.ownerUid, workOrderId,
-            access.isOwner || access.canViewPriceBook, origin),
+          quote: await quotePayload(access, job, origin),
         }, accepted ? 200 : 202), authoritativeDeliveryId);
       }
-      return adminJson({ ok: true, access: quoteAccessPayload(access), quote: await quotePayload(access.ownerUid, workOrderId, access.isOwner || access.canViewPriceBook, new URL(request.url).origin) });
+      return adminJson({ ok: true, access: quoteAccessPayload(access), quote: await quotePayload(access, job, new URL(request.url).origin) });
     }
     return adminJson({ ok: false, error: "Unsupported quote action." }, 400);
   } catch (error) { return errorResponse(error); }
