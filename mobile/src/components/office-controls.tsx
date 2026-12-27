@@ -52,7 +52,7 @@ export const styles = StyleSheet.create({
   action: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 48, padding: spacing.sm,
     borderWidth: 1, borderRadius: radius.sm, borderColor: colours.green },
   rule: { flexDirection: 'row', gap: spacing.sm, borderTopWidth: 1, borderColor: colours.line, paddingTop: spacing.sm },
-  value: { flex: 2, textAlign: 'right' },
+  grants: { flex: 2, gap: spacing.xs },
   warning: { color: colours.amber, fontSize: 15, lineHeight: 21 },
   card: { padding: spacing.md, gap: spacing.sm, backgroundColor: colours.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colours.line },
   contact: { minHeight: 44, justifyContent: 'center' },

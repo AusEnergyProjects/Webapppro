@@ -1,11 +1,12 @@
 import type { TeamOnboardingTraining } from '../../../src/lib/trade-team-onboarding.ts';
 import { checkOfficeAccess, officeTeamPath, type OfficeAccess } from './office.ts';
 
-export const teamFilters = {
-  all: 'Everyone', invited: 'Invited', suspended: 'Suspended', documents: 'Renewals',
-};
+export const teamFilters = [
+  ['all', 'Everyone'], ['invited', 'Invited'], ['suspended', 'Suspended'],
+  ['documents', 'Renewals'], ['extended_access', 'Extra access'],
+] as const;
 
-export type TeamFilter = keyof typeof teamFilters;
+export type TeamFilter = typeof teamFilters[number][0];
 
 export function teamRequest(status: TeamFilter, search: string, page: number) {
   const params = new URLSearchParams({
@@ -14,10 +15,24 @@ export function teamRequest(status: TeamFilter, search: string, page: number) {
   return '/api/trade-team?' + params.toString();
 }
 
-type SavedPermissions = Pick<OfficeAccess['permissions'], 'jobScope' | 'canCreateJobs' | 'canManageJobs' |
-  'canRescheduleJobs' | 'canViewQuotes' | 'canManageQuotes' | 'canViewInvoices' | 'canManageInvoices' |
-  'canEditTeamPermissions'> & {
-  canAssignJobs: boolean; canSendQuotes: boolean; canManageTeam: boolean; scheduleScope: 'team' | 'own';
+// Each switch is a separate saved grant. Show it as received, without inferring
+// related permissions from the role or from a stronger grant.
+const groups = [
+  ['Jobs', [['canCreateJobs', 'Create'], ['canManageJobs', 'Edit'], ['canAssignJobs', 'Assign']], 'jobScope'],
+  ['Schedule', [['canRescheduleJobs', 'Reschedule']], 'scheduleScope'],
+  ['Field evidence', [['canViewFieldEvidence', 'View and sync'], ['canManageFieldEvidence', 'Edit forms and photos']]],
+  ['Customers', [['canViewCustomers', 'View'], ['canManageCustomers', 'Edit'], ['canSearchCustomers', 'Search all']]],
+  ['Messages', [['canSendSms', 'Job SMS'], ['canReceiveCustomerQaNotifications', 'Customer Q&A alerts']]],
+  ['Leads', [['canViewLeads', 'View'], ['canManageLeads', 'Manage']]],
+  ['Quotes', [['canViewQuotes', 'View'], ['canManageQuotes', 'Edit'], ['canSendQuotes', 'Send']]],
+  ['Invoices', [['canViewInvoices', 'View'], ['canManageInvoices', 'Edit']]],
+  ['Pricing', [['canViewPriceBook', 'View price book'], ['canManagePriceBook', 'Edit price book'], ['canApplyDiscounts', 'Apply discounts']]],
+  ['Business', [['canRunReports', 'Run reports'], ['canManageForms', 'Manage form templates']]],
+  ['Team', [['canManageTeam', 'Manage people'], ['canEditTeamPermissions', 'Edit permissions']]],
+] as const;
+type Grant = typeof groups[number][1][number][0];
+type SavedPermissions = Record<Grant, boolean> & {
+  jobScope: 'team' | 'own'; scheduleScope: 'team' | 'own';
 };
 
 type TeamMember = {
@@ -31,18 +46,20 @@ export type TeamResponse = {
   roster: { page: number; total: number; totalPages: number; status: TeamFilter };
 };
 
-function savedAccess(member: TeamMember) {
-  if (member.isOwner) return [['Business owner', 'Full access']];
+function savedAccess(p: SavedPermissions) {
+  const scopes = { jobScope: p.jobScope === 'team' ? 'Team' : 'Assigned', scheduleScope: p.scheduleScope === 'team' ? 'Team' : 'Own' };
+  return groups.map(([label, grants, scope]) => {
+    const on: string[] = [], off: string[] = [];
+    for (const [key, name] of grants) (p[key] ? on : off).push(name);
+    return { label, scope: scope ? scopes[scope] : '', on: on.join(' · '), off: off.join(' · ') };
+  });
+}
+
+function hasExtraAccess(member: TeamMember) {
   const p = member.permissions;
-  const jobs = [p.jobScope === 'team' ? 'Team' : 'Assigned', p.canCreateJobs && 'Create', p.canManageJobs && 'Edit',
-    p.canAssignJobs && 'Assign'].filter(Boolean);
-  return [
-    ['Jobs', jobs.join(' · ')],
-    ['Schedule', (p.scheduleScope === 'team' ? 'Team' : 'Own') + (p.canRescheduleJobs ? ' · Reschedule' : '')],
-    ['Quotes', p.canSendQuotes ? 'Edit and send' : p.canManageQuotes ? 'Edit' : p.canViewQuotes ? 'View' : 'No access'],
-    ['Invoices', p.canManageInvoices ? 'Edit' : p.canViewInvoices ? 'View' : 'No access'],
-    ['Team', p.canEditTeamPermissions ? 'Edit permissions' : p.canManageTeam ? 'Manage people' : 'No management access'],
-  ];
+  return !member.isOwner && member.status === 'active' && (p.jobScope === 'team' || p.scheduleScope === 'team'
+    || groups.some(([, grants]) => grants.some(([key]) =>
+      key !== 'canViewFieldEvidence' && key !== 'canManageFieldEvidence' && p[key])));
 }
 
 export function teamRoster(data: TeamResponse, actor: OfficeAccess, status: TeamFilter, page: number) {
@@ -61,18 +78,19 @@ export function teamRoster(data: TeamResponse, actor: OfficeAccess, status: Team
         typeof member.hasLogin !== 'boolean' || typeof member.invitePending !== 'boolean' ||
         !Number.isSafeInteger(member.fileCount) || member.fileCount < 0 ||
         !['own', 'team'].includes(p?.jobScope) || !['own', 'team'].includes(p.scheduleScope) ||
-        [p.canCreateJobs, p.canManageJobs, p.canAssignJobs, p.canRescheduleJobs, p.canViewQuotes, p.canManageQuotes,
-          p.canSendQuotes, p.canViewInvoices, p.canManageInvoices, p.canEditTeamPermissions, p.canManageTeam]
-          .some(value => typeof value !== 'boolean')) {
+        groups.some(([, grants]) => grants.some(([key]) => typeof p[key] !== 'boolean'))) {
       throw new Error('A team record could not be checked. Refresh the list before making changes.');
     }
     const expiry = member.status === 'active' ? member.fileExpiryStatus : undefined;
     const renewal = expiry === 'expired' ? 'Expired document' : expiry === 'expiring' ? 'Expires within 30 days' : '';
     if (status === 'documents' && !renewal) throw new Error('Could not confirm document renewals. Choose Everyone and check Team in your browser.');
+    if (status === 'extended_access' && !hasExtraAccess(member)) {
+      throw new Error('Could not confirm extra access. Choose Everyone and check Team in your browser.');
+    }
     return {
-      id: member.id, name: member.displayName || member.email || 'Team member', status: member.status,
+      id: member.id, name: member.displayName || member.email || 'Team member', status: member.status, isOwner: member.isOwner,
       hasLogin: member.hasLogin, lastActiveAt: member.lastActiveAt, invitePending: member.invitePending,
-      email: member.email, fileCount: member.fileCount, renewal, rows: savedAccess(member),
+      email: member.email, fileCount: member.fileCount, renewal, rows: savedAccess(p),
     };
   });
   return {

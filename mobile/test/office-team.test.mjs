@@ -2,13 +2,23 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { teamOnboardingStep } from '../../src/lib/trade-team-onboarding.ts';
 import { officeLinks, officeTeamPath } from '../src/lib/office.ts';
-import { teamRequest, teamRoster, teamTraining } from '../src/lib/office-team.ts';
+import { teamFilters, teamRequest, teamRoster, teamTraining } from '../src/lib/office-team.ts';
 
-const permissions = {
-  jobScope: 'own', scheduleScope: 'own', canCreateJobs: true, canManageJobs: true, canAssignJobs: false,
-  canRescheduleJobs: false, canManageTeam: false, canEditTeamPermissions: false, canViewQuotes: true,
-  canManageQuotes: false, canSendQuotes: false, canViewInvoices: false, canManageInvoices: false,
+const grants = {
+  canCreateJobs: ['Jobs', 'Create'], canManageJobs: ['Jobs', 'Edit'], canAssignJobs: ['Jobs', 'Assign'],
+  canRescheduleJobs: ['Schedule', 'Reschedule'], canManageTeam: ['Team', 'Manage people'],
+  canEditTeamPermissions: ['Team', 'Edit permissions'], canViewQuotes: ['Quotes', 'View'],
+  canManageQuotes: ['Quotes', 'Edit'], canSendQuotes: ['Quotes', 'Send'], canViewInvoices: ['Invoices', 'View'],
+  canManageInvoices: ['Invoices', 'Edit'], canManageForms: ['Business', 'Manage form templates'],
+  canViewLeads: ['Leads', 'View'], canManageLeads: ['Leads', 'Manage'], canViewCustomers: ['Customers', 'View'],
+  canManageCustomers: ['Customers', 'Edit'], canSearchCustomers: ['Customers', 'Search all'],
+  canSendSms: ['Messages', 'Job SMS'], canReceiveCustomerQaNotifications: ['Messages', 'Customer Q&A alerts'],
+  canViewPriceBook: ['Pricing', 'View price book'], canManagePriceBook: ['Pricing', 'Edit price book'],
+  canApplyDiscounts: ['Pricing', 'Apply discounts'], canRunReports: ['Business', 'Run reports'],
+  canViewFieldEvidence: ['Field evidence', 'View and sync'], canManageFieldEvidence: ['Field evidence', 'Edit forms and photos'],
 };
+const none = { jobScope: 'own', scheduleScope: 'own', ...Object.fromEntries(Object.keys(grants).map(key => [key, false])) };
+const permissions = { ...none, canCreateJobs: true, canManageJobs: true, canViewQuotes: true };
 const access = { memberId: 'manager', isOwner: false, canManageTeam: true, permissions };
 const member = { id: 'one', displayName: 'Example', email: 'worker@example.test', hasLogin: true, invitePending: false,
   permissions, status: 'active', isOwner: false, fileCount: 2, phone: 'private', fieldUsername: 'private' };
@@ -53,10 +63,59 @@ test('roster search is server-paged and literal, with mismatched pages and unsup
   assert.throws(() => teamRoster(page, access, 'all', 2), /team list/);
   const original = teamRoster(page, access, 'all', 1);
   assert.equal(original.supportsRenewals, false);
-  assert.deepEqual(original.members[0].rows, [
-    ['Jobs', 'Assigned · Create · Edit'], ['Schedule', 'Own'], ['Quotes', 'View'],
-    ['Invoices', 'No access'], ['Team', 'No management access'],
+  assert.deepEqual(original.members[0].rows.slice(0, 2), [
+    { label: 'Jobs', scope: 'Assigned', on: 'Create · Edit', off: 'Assign' },
+    { label: 'Schedule', scope: 'Own', on: '', off: 'Reschedule' },
   ]);
+  assert.deepEqual(original.members[0].rows.filter(row => ['Quotes', 'Invoices', 'Team'].includes(row.label)), [
+    { label: 'Quotes', scope: '', on: 'View', off: 'Edit · Send' },
+    { label: 'Invoices', scope: '', on: '', off: 'View · Edit' },
+    { label: 'Team', scope: '', on: '', off: 'Manage people · Edit permissions' },
+  ]);
+});
+
+function review(saved, status = 'all', change = {}) {
+  return teamRoster({ ...page, roster: { ...page.roster, status }, members: [{ ...member, ...change, permissions: saved }] },
+    access, status, 1).members[0].rows;
+}
+
+test('every saved grant is independent and a missing or non-boolean grant cannot be shown as off', () => {
+  assert.equal(Object.keys(grants).length, 25);
+  for (const [key, expected] of Object.entries(grants)) {
+    const rows = review({ ...none, [key]: true });
+    assert.deepEqual(rows.filter(row => row.on).map(row => [row.label, row.on]), [expected], key);
+    assert.equal(rows.flatMap(row => row.off ? row.off.split(' · ') : []).length, 24);
+    for (const malformed of [undefined, 'false']) {
+      assert.throws(() => review({ ...none, [key]: malformed }), /record could not be checked/, key);
+    }
+  }
+});
+
+test('Extra access uses the server filter and confirms active members, both scopes and each extra grant', () => {
+  const status = 'extended_access';
+  assert.equal(new Map(teamFilters).get(status), 'Extra access');
+  const query = new URL(teamRequest(status, 'Alex', 2), 'https://example.test').searchParams;
+  assert.equal(query.get('status'), status);
+  assert.equal(query.get('page'), '2');
+  assert.equal(query.get('search'), 'Alex');
+  assert.throws(() => teamRoster(page, access, status, 1), /team list/);
+  for (const key of Object.keys(grants)) {
+    const saved = { ...none, [key]: true };
+    if (key === 'canViewFieldEvidence' || key === 'canManageFieldEvidence') {
+      assert.throws(() => review(saved, status), /confirm extra access/);
+    } else {
+      assert.deepEqual(review(saved, status), review(saved), key);
+    }
+  }
+  const field = { ...none, canViewFieldEvidence: true, canManageFieldEvidence: true };
+  for (const saved of [none, field]) assert.throws(() => review(saved, status), /confirm extra access/);
+  for (const [scope, index] of [['jobScope', 0], ['scheduleScope', 1]]) {
+    assert.equal(review({ ...field, [scope]: 'team' }, status)[index].scope, 'Team');
+    assert.throws(() => review({ ...field, [scope]: 'unknown' }), /record could not be checked/);
+  }
+  for (const change of [{ isOwner: true }, { status: 'suspended' }]) {
+    assert.throws(() => review(permissions, status, change), /confirm extra access/);
+  }
 });
 
 test('renewals highlight only active staff with a current warning from the server', () => {

@@ -68,11 +68,12 @@ export function OfficeTeam({ access, onManage }: { access: OfficeAccess; onManag
       onChange={value => { setDraft(value); if (!value && query.search) show(query.status, ''); }}
       onSearch={() => show(query.status, draft)} />
     <View style={styles.row}>
-      {(['all', 'invited', 'suspended', 'documents'] as const).map(key => key === 'documents' && !renewals ? null :
-        <Choice key={key} label={teamFilters[key]} selected={query.status === key} onPress={() => show(key, draft)} />)}
+      {teamFilters.map(([key, label]) => key === 'documents' && !renewals ? null :
+        <Choice key={key} label={label} selected={query.status === key} onPress={() => show(key, draft)} />)}
     </View>
     {!!query.search && <Text style={styles.hint}>Results for “{query.search}”</Text>}
     {query.status === 'documents' && <Text style={styles.hint}>Active people with shared documents that expired or are due within 30 days.</Text>}
+    {query.status === 'extended_access' && <Text style={styles.hint}>Active team members with access beyond assigned jobs, their own schedule and field evidence. Owners are excluded.</Text>}
     {error ? <><Text role="alert" style={styles.warning}>{error}</Text><FieldButton onPress={reload}>Try again</FieldButton></>
       : !roster ? <ActivityIndicator accessibilityLabel="Loading team" color={colours.green} />
       : <>
@@ -80,11 +81,12 @@ export function OfficeTeam({ access, onManage }: { access: OfficeAccess; onManag
           <Text style={[styles.good, styles.flex]}>{roster.canEditPermissions ? 'Manage people, permissions and files' : 'Manage people and files'}</Text>
           <MaterialCommunityIcons name="open-in-new" size={19} color={colours.green} />
         </Pressable>
-        <Text style={styles.hint}>Opens Team in your browser. Check the business before you save.</Text>
+        <Text style={styles.hint}>Opens Team in your browser. {roster.canEditPermissions && 'Use Permissions to change roles or individual settings. '}Check the business before you save.</Text>
         {training === undefined && <Text accessibilityLiveRegion="polite" style={styles.hint}>Checking training...</Text>}
         {training === null && <Text style={styles.warning}>Could not check training. Refresh Team or check in your browser.</Text>}
-        {!roster.members.length && <Text style={styles.hint}>{query.status === 'documents' && !query.search && !roster.total
-          ? 'No shared documents are flagged for renewal.' : 'No people found. Clear your search or choose Everyone.'}</Text>}
+        {!roster.members.length && <Text style={styles.hint}>{!query.search && !roster.total && query.status === 'documents'
+          ? 'No shared documents are flagged for renewal.' : !query.search && !roster.total && query.status === 'extended_access'
+            ? 'No extra access found.' : 'No people found. Clear your search or choose Everyone.'}</Text>}
         {roster.members.map(member => {
           const step = teamOnboardingStep(member, training?.get(member.id));
           const expanded = open === member.id;
@@ -101,12 +103,20 @@ export function OfficeTeam({ access, onManage }: { access: OfficeAccess; onManag
             {expanded && <>
               <Text style={styles.hint}>{step.detail}</Text>
               <Text style={styles.chipLabel}>{member.fileCount} shared {member.fileCount === 1 ? 'document' : 'documents'}</Text>
-              <Text style={styles.chipLabel}>Saved permissions</Text>
-              {member.rows.map(([key, value]) => <View key={key} style={styles.rule}>
-                <Text style={[styles.hint, styles.flex]}>{key}</Text><Text style={[styles.chipLabel, styles.value]}>{value}</Text>
-              </View>)}
+              <Text accessibilityRole="header" style={styles.title}>Saved permissions</Text>
               <Text style={styles.hint}>{member.status === 'suspended' ? 'Suspended. Saved permissions are inactive.'
-                : 'Crew limits, training and job requirements still apply.'}</Text>
+                : member.isOwner ? 'The business owner has full access regardless of these settings.'
+                  : 'Crew restrictions can limit these permissions. Training and job requirements still apply.'}</Text>
+              {member.rows.map(({ label, scope, on, off }) => <View key={label} style={styles.rule} accessible>
+                <View style={styles.flex}>
+                  <Text style={styles.chipLabel}>{label}</Text>
+                  {!!scope && <Text style={styles.hint}>{scope}</Text>}
+                </View>
+                <View style={styles.grants}>
+                  {!!on && <Text style={styles.good}>On · {on}</Text>}
+                  {!!off && <Text style={styles.hint}>Off · {off}</Text>}
+                </View>
+              </View>)}
             </>}
           </View>;
         })}
