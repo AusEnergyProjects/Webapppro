@@ -114,7 +114,9 @@ test("revoking field access atomically clears native call delivery only for the 
     INSERT INTO trade_mobile_devices VALUES ('owner','worker','active','message-token','call-token',1,'','','',''),
       ('owner','other','active','other-message','other-call',1,'','','',''),
       ('another-owner','worker','active','private-message','private-call',1,'','','','');`);
-  await loadServer(database).revokeMemberFieldAccess('owner', 'worker', 'manager');
+  await assert.rejects(loadServer(database).revokeMemberFieldAccess('owner', 'worker', 'manager'), /MEMBER_SIGN_IN_RESTRICTED/);
+  const signInCheck = d1(database).prepare("SELECT id FROM trade_team_members WHERE id=? AND owner_uid=?").bind("worker", "owner");
+  await loadServer(database).revokeMemberFieldAccess('owner', 'worker', 'manager', signInCheck);
   assert.deepEqual({ ...database.prepare("SELECT status,push_token,voip_push_token,native_call_capable,revoked_by_uid FROM trade_mobile_devices WHERE owner_uid='owner' AND member_id='worker'").get() },
     { status: 'revoked', push_token: '', voip_push_token: '', native_call_capable: 0, revoked_by_uid: 'manager' });
   assert.equal(database.prepare("SELECT COUNT(*) count FROM trade_mobile_devices WHERE status='active' AND native_call_capable=1 AND voip_push_token<>''").get().count, 2);

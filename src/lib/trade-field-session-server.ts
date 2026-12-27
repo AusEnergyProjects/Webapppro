@@ -165,7 +165,9 @@ export async function issueFieldSetupPin(input: {
   ownerUid: string;
   actorUid: string;
   teamMemberId: string;
+  signInCheck?: D1PreparedStatement;
 }) {
+  if (input.actorUid !== input.ownerUid && !input.signInCheck) throw new Error("MEMBER_SIGN_IN_RESTRICTED");
   const db = getD1();
   const member = await db.prepare(`SELECT id, email, display_name, field_username, field_username_normalized, status FROM trade_team_members
     WHERE id = ? AND owner_uid = ?`).bind(input.teamMemberId, input.ownerUid)
@@ -185,6 +187,7 @@ export async function issueFieldSetupPin(input: {
   const expiresAt = new Date(now.getTime() + FIELD_SETUP_PIN_TTL_MS).toISOString();
   const id = crypto.randomUUID();
   await db.batch([
+    ...(input.signInCheck ? [input.signInCheck] : []),
     db.prepare(`UPDATE trade_field_access_codes SET status = 'revoked', updated_at = ?
       WHERE owner_uid = ? AND team_member_id = ? AND status = 'active'`)
       .bind(nowIso, input.ownerUid, input.teamMemberId),
@@ -377,13 +380,15 @@ export async function revokeCurrentFieldSession(request: Request) {
   ]);
 }
 
-export async function revokeMemberFieldAccess(ownerUid: string, teamMemberId: string, actorUid: string) {
+export async function revokeMemberFieldAccess(ownerUid: string, teamMemberId: string, actorUid: string, signInCheck?: D1PreparedStatement) {
   const now = new Date().toISOString();
   const db = getD1();
   const member = await db.prepare(`SELECT id FROM trade_team_members WHERE id = ? AND owner_uid = ?`)
     .bind(teamMemberId, ownerUid).first();
   if (!member) throw new Error("MEMBER_NOT_FOUND");
+  if (actorUid !== ownerUid && !signInCheck) throw new Error("MEMBER_SIGN_IN_RESTRICTED");
   await db.batch([
+    ...(signInCheck ? [signInCheck] : []),
     db.prepare(`UPDATE trade_field_access_codes SET status = 'revoked', updated_at = ?
       WHERE owner_uid = ? AND team_member_id = ? AND status = 'active'`).bind(now, ownerUid, teamMemberId),
     db.prepare(`UPDATE trade_field_sessions SET status = 'revoked', revoked_at = ?, updated_at = ?
