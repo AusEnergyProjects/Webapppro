@@ -1,5 +1,6 @@
 import { crewMutationGuard } from "@/lib/trade-crews";
 import { tradeTeamPresenceStatusSql } from "@/lib/trade-team-presence";
+import { tradeTeamDocumentExpiryStatus, WARNING_WINDOW_DAYS } from "@/lib/trade-team-document-expiry-server";
 import { CreditexComplianceError, creditexMutationConflict } from "@/lib/creditex-onboarding-server";
 import { getD1 } from "../../../../db";
 import { assertCertificateJobEligibility, certificateJobEligibilityGuards } from "@/lib/trade-certificate-eligibility";
@@ -30,6 +31,7 @@ export const runtime = "edge";
 
 const MEMBER_LIFECYCLE_STATUSES = new Set(["active", "suspended"]);
 const ROSTER_STATUS_FILTERS = new Set(["active", "invited", "suspended", "archived"]);
+const ACTIVE_ROSTER_REVIEWS = new Set(["documents", "not_joined", "team_managers", "access_managers"]);
 const WORK_STAGES = new Set(["backlog", "ready", "scheduled", "in_progress", "blocked", "completed", "cancelled"]);
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_ALLOWED_PATTERN = /^[+0-9() .-]+$/;
@@ -453,13 +455,17 @@ async function teamPayload(access: TeamAccess, options: RosterOptions = {}) {
   const page = Math.max(1, Math.floor(Number(options.page) || 1));
   const pageSize = Math.min(ROSTER_PAGE_SIZE_MAX, Math.max(1, Math.floor(Number(options.pageSize) || ROSTER_PAGE_SIZE)));
   const rosterSearch = cleanAdminText(options.search, 120).toLowerCase();
-  const rosterStatus = ROSTER_STATUS_FILTERS.has(String(options.status)) ? String(options.status) : "all";
+  const now = new Date();
+  const requestedStatus = String(options.status || "");
+  const rosterStatus = ROSTER_STATUS_FILTERS.has(requestedStatus) || ACTIVE_ROSTER_REVIEWS.has(requestedStatus) ? requestedStatus : "all";
   const rosterCapability = cleanAdminText(options.capability, 80);
   const rosterMemberId = cleanAdminText(options.memberId, 180);
   const assigneePage = Math.max(1, Math.floor(Number(options.assigneePage) || 1));
   const assigneePageSize = Math.min(50, Math.max(1, Math.floor(Number(options.assigneePageSize) || 25)));
   const assigneeSearch = cleanAdminText(options.assigneeSearch, 120).toLowerCase();
   const assigneeCapability = cleanAdminText(options.assigneeCapability, 80);
+  const memberFiles = "file.owner_uid = trade_team_members.owner_uid AND file.team_member_id = trade_team_members.id AND file.status = 'active' AND file.owner_private = 0";
+  const datedFiles = memberFiles + " AND file.expires_at <> '' AND date(file.expires_at, '+0 days') = file.expires_at";
   const conditions = ["owner_uid = ?", rosterStatus === "archived" ? "status = 'archived'" : "status <> 'archived'"];
   const bindings: unknown[] = [access.ownerUid];
   if (rosterMemberId) {
@@ -467,24 +473,43 @@ async function teamPayload(access: TeamAccess, options: RosterOptions = {}) {
     bindings.push(rosterMemberId);
   }
   if (rosterSearch) {
-    conditions.push("(lower(display_name) LIKE ? OR lower(email) LIKE ? OR lower(first_name || ' ' || last_name) LIKE ? OR lower(phone) LIKE ? OR field_username_normalized LIKE ?)");
-    const pattern = `%${rosterSearch.replaceAll("%", "\\%").replaceAll("_", "\\_")}%`;
-    bindings.push(pattern, pattern, pattern, pattern, pattern);
+    const matches = ["instr(lower(display_name), ?)", "instr(lower(email), ?)", "instr(lower(first_name || ' ' || last_name), ?)", "instr(field_username_normalized, ?)"];
+    bindings.push(rosterSearch, rosterSearch, rosterSearch, rosterSearch);
+    const digits = PHONE_ALLOWED_PATTERN.test(rosterSearch) ? rosterSearch.replace(/\D/g, "") : "";
+    if (digits) {
+      const phone = "replace(replace(replace(replace(replace(replace(phone, '+', ''), ' ', ''), '-', ''), '(', ''), ')', ''), '.', '')";
+      const numbers = [digits];
+      if (/^0[23478]/.test(digits)) numbers.push("61" + digits.slice(1));
+      if (/^61[23478]/.test(digits)) numbers.push("0" + digits.slice(2));
+      for (const number of numbers) {
+        matches.push("instr(" + phone + ", ?)");
+        bindings.push(number);
+      }
+    }
+    conditions.push("(" + matches.join(" OR ") + ")");
   }
+  if (ACTIVE_ROSTER_REVIEWS.has(rosterStatus)) conditions.push("status = 'active'");
+  if (rosterStatus === "documents") {
+    conditions.push("EXISTS (SELECT 1 FROM trade_team_member_files file WHERE " + datedFiles + " AND file.expires_at <= date(?, '+' || ? || ' days'))");
+    bindings.push(now.toISOString().slice(0, 10), WARNING_WINDOW_DAYS);
+  }
+  if (rosterStatus === "not_joined") conditions.push("member_uid = '' AND last_active_at = ''");
+  if (rosterStatus === "team_managers") conditions.push("(member_uid = owner_uid OR can_manage_team = 1)");
+  if (rosterStatus === "access_managers") conditions.push("(member_uid = owner_uid OR can_edit_team_permissions = 1)");
   if (rosterStatus === "suspended") { conditions.push("status = 'suspended'"); }
   if (rosterStatus === "invited") {
     conditions.push(`status = 'active' AND EXISTS (SELECT 1 FROM trade_team_invites pending_invite
       WHERE pending_invite.team_member_id = trade_team_members.id
         AND pending_invite.owner_uid = trade_team_members.owner_uid
         AND pending_invite.consumed_at = '' AND pending_invite.expires_at > ?)`);
-    bindings.push(new Date().toISOString());
+    bindings.push(now.toISOString());
   }
   if (rosterStatus === "active") {
     conditions.push(`status = 'active' AND NOT EXISTS (SELECT 1 FROM trade_team_invites pending_invite
       WHERE pending_invite.team_member_id = trade_team_members.id
         AND pending_invite.owner_uid = trade_team_members.owner_uid
         AND pending_invite.consumed_at = '' AND pending_invite.expires_at > ?)`);
-    bindings.push(new Date().toISOString());
+    bindings.push(now.toISOString());
   }
   if (rosterCapability) {
     conditions.push("EXISTS (SELECT 1 FROM json_each(trade_team_members.capabilities) WHERE value IN (SELECT value FROM json_each(?)))");
@@ -504,14 +529,13 @@ async function teamPayload(access: TeamAccess, options: RosterOptions = {}) {
       can_view_field_evidence, can_manage_field_evidence, can_manage_forms, can_run_reports, can_search_customers, can_view_leads, can_manage_leads,
       invited_at, accepted_at, last_active_at, updated_at,
       CASE WHEN status = 'active' THEN ${tradeTeamPresenceStatusSql("trade_team_members.id", "trade_team_members.owner_uid")} ELSE NULL END presence,
-      (SELECT COUNT(*) FROM trade_team_member_files file
-        WHERE file.owner_uid = trade_team_members.owner_uid AND file.team_member_id = trade_team_members.id
-          AND file.status = 'active' AND file.owner_private = 0) file_count,
+      (SELECT COUNT(*) FROM trade_team_member_files file WHERE ${memberFiles}) file_count,
+      CASE WHEN status = 'active' THEN (SELECT MIN(file.expires_at) FROM trade_team_member_files file WHERE ${datedFiles}) END first_document_expiry,
       EXISTS(SELECT 1 FROM trade_team_invites i WHERE i.team_member_id = trade_team_members.id AND i.consumed_at = '' AND i.expires_at > ?) invite_pending
     FROM trade_team_members WHERE ${where}
     ORDER BY status = 'active' DESC, display_name COLLATE NOCASE, email COLLATE NOCASE, id
     LIMIT ? OFFSET ?`)
-    .bind(new Date().toISOString(), ...bindings, pageSize, offset).all<Record<string, unknown>>();
+    .bind(now.toISOString(), ...bindings, pageSize, offset).all<Record<string, unknown>>();
   const assigneeConditions = ["owner_uid = ?", "status = 'active'"];
   const assigneeBindings: unknown[] = [access.ownerUid];
   if (access.crewId) {
@@ -568,6 +592,7 @@ async function teamPayload(access: TeamAccess, options: RosterOptions = {}) {
       invitedAt: row.invited_at, acceptedAt: row.accepted_at,
       lastActiveAt: row.last_active_at, updatedAt: row.updated_at, hasLogin: Boolean(row.member_uid),
       invitePending: Boolean(row.invite_pending), isOwner: row.member_uid === access.ownerUid,
+      fileExpiryStatus: tradeTeamDocumentExpiryStatus(String(row.first_document_expiry || ""), now),
       fileCount: Number(row.file_count || 0), permissions: {
         canCreateJobs: Boolean(row.can_create_jobs), canManageJobs: Boolean(row.can_manage_jobs),
         canAssignJobs: Boolean(row.can_assign_jobs),

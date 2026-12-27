@@ -504,7 +504,12 @@ test("archived records cannot issue invitations, PINs, profile edits or document
 // Evaluate the production JSX with plain element nodes. This exercises the same
 // branches used on desktop and mobile without network requests or a browser.
 const settingsRender = settingsComponent.body.statements.filter(ts.isReturnStatement).at(-1).expression.getText(settingsAst);
-const settingsRenderScript = ts.transpileModule(`function renderFixture() { return (${settingsRender}); }`, {
+const accessFunctions = settings.slice(settings.indexOf("const fullPermissions"), settings.indexOf("function bytesLabel"));
+const helpers = runInNewContext(ts.transpileModule(accessFunctions, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText +
+  "; ({ orderedFiles, matchingPreset, permittedPreset, lockedPermissions, findPermissions, enforcePermissionDependencies, permissionChanges, fieldPermissions, officePermissions, fullPermissions })");
+const memberTools = settingsComponent.body.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "memberTools").getText(settingsAst);
+const changeAccess = settingsComponent.body.statements.find(node => ts.isVariableStatement(node) && node.getText(settingsAst).startsWith("const canChangeAccess =")).getText(settingsAst);
+const settingsRenderScript = ts.transpileModule(`function renderFixture() { ${changeAccess} ${memberTools} return (${settingsRender}); }`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
 }).outputText;
 function renderTeam(overrides = {}) {
@@ -512,6 +517,7 @@ function renderTeam(overrides = {}) {
     React: { createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity).filter(child => child !== false && child != null) }) },
     styles: new Proxy({}, { get: (_, key) => key }),
     archivedView: false, busy: "", error: "", message: "", editing: null, invitationPanel: null,
+    trainingReviews: [], appliedQuery: "", orderedFiles: helpers.orderedFiles, canEditPermissions: true, pendingAccess: [],
     onboardingLoading: false, onboardingError: "", joinedOnPage: 0, onboardingCurrentOnPage: 0, canOpenSchedule: false,
     memberOnboarding: member => teamOnboardingStep(member), openOnboarding() {},
     memberDetailTab: "profile", engagementOpened: false, engagementBusy: false, engagementDirty: false,
@@ -544,7 +550,9 @@ function permissionFixture(overrides = {}) {
     fieldUsernameDraft: archiveMember.fieldUsername, fieldUsernameDirty: false, fieldSetup: null,
     trainingTodos: null, memberServices: [], memberServiceStates: null, businessServiceStates: [],
     formPermissions: definitions.fieldPermissions, actorPermissions: definitions.fullPermissions,
-    formPreset: "field", saveMember() {}, setOnboardingTarget() {}, ...overrides,
+    preset: helpers.matchingPreset(overrides.formPermissions || definitions.fieldPermissions),
+    permissionQuery: "", filteredPermissions: helpers.findPermissions(overrides.permissionQuery || ""), locked: undefined,
+    saveMember() {}, setOnboardingTarget() {}, ...overrides,
   };
 }
 
@@ -588,6 +596,166 @@ test("app permission groups preserve delegated, read-only and self-edit limits",
     assert.ok(!restricted.some(node => node.props["aria-label"] === "Team and app permissions"));
     assert.ok(!restricted.some(node => node.type === "button" && textContent(node) === "Permissions"));
   }
+});
+
+test("removing a prerequisite turns off dependent grants and enabling a child restores only its parents", () => {
+  const edges = [
+    ["canViewQuotes", "canManageQuotes", "canSendQuotes"],
+    ["canManageQuotes", "canSendQuotes"],
+    ["canViewLeads", "canManageLeads"],
+    ["canViewInvoices", "canManageInvoices"],
+    ["canViewCustomers", "canManageCustomers"],
+    ["canViewPriceBook", "canManagePriceBook"],
+    ["canViewFieldEvidence", "canManageFieldEvidence"],
+    ["canManageTeam", "canEditTeamPermissions"],
+  ];
+  let permissions;
+  const update = teamHandler("setPermission", {
+    enforcePermissionDependencies: helpers.enforcePermissionDependencies,
+    setFormPermissions: fn => { permissions = fn(permissions); },
+  });
+  for (const [key, ...children] of edges) {
+    permissions = { ...helpers.fullPermissions };
+    update(key, false);
+    for (const permission of [key, ...children]) assert.equal(permissions[permission], false, permission);
+    assert.equal(helpers.permissionChanges(helpers.fullPermissions, permissions).length, children.length + 1);
+    update(children.at(-1), true);
+    assert.equal(helpers.matchingPreset(permissions)?.id, "manager");
+  }
+  permissions = { ...helpers.fieldPermissions };
+  update("canManageQuotes", true);
+  assert.equal(permissions.canViewQuotes, true);
+  assert.equal(permissions.canSendQuotes, false);
+  assert.equal(helpers.matchingPreset(permissions), undefined);
+});
+
+test("delegated presets only grant the actor's rights and preserve locked saved settings", () => {
+  const actor = { ...helpers.fieldPermissions, canManageTeam: true, canEditTeamPermissions: true };
+  const limited = helpers.permittedPreset(helpers.fullPermissions, actor);
+  assert.equal(limited.canRunReports, false);
+  assert.equal(limited.jobScope, "own");
+  assert.equal(limited.scheduleScope, "own");
+  assert.equal(limited.canViewInvoices, false);
+  const preserved = helpers.permittedPreset(helpers.fieldPermissions, actor, helpers.fullPermissions);
+  assert.equal(preserved.canRunReports, true);
+  assert.equal(preserved.jobScope, "team");
+  assert.equal(preserved.canManageTeam, false);
+  const editor = { ...helpers.officePermissions, canSendQuotes: false };
+  const locked = helpers.lockedPermissions(editor, helpers.fullPermissions);
+  assert.equal(locked.canManageQuotes, true);
+  assert.equal(locked.canViewQuotes, true);
+  assert.equal(locked.canViewInvoices, false);
+  assert.equal(helpers.matchingPreset(helpers.officePermissions).id, "office");
+});
+
+test("permission search reveals matches and undo restores saved grants without saving other edits", () => {
+  let restored; let query;
+  const modified = { ...helpers.fieldPermissions, canManageTeam: true };
+  const context = permissionFixture({
+    permissionQuery: "edit invoices", memberDetailTab: "permissions", savedPermissions: helpers.fieldPermissions,
+    formPermissions: modified, pendingAccess: helpers.permissionChanges(helpers.fieldPermissions, modified),
+    setFormPermissions: value => { restored = value; }, setPermissionQuery: value => { query = value; },
+  });
+  const view = elements(renderTeam(context));
+  const editor = view.find(node => node.props["aria-label"] === "Team and app permissions");
+  const sections = elements(editor).filter(node => node.type === "details");
+  assert.equal(sections.length, 1);
+  assert.equal(sections[0].props.open, true);
+  assert.match(textContent(sections[0]), /Create and edit invoices/);
+  assert.doesNotMatch(textContent(sections[0]), /Apply discounts/);
+  const review = view.find(node => node.props["aria-label"] === "Unsaved permission changes");
+  assert.match(textContent(review), /On · Manage team members/);
+  elements(review).find(node => node.type === "button").props.onClick();
+  assert.equal(restored, helpers.fieldPermissions);
+  assert.equal(query, "");
+});
+
+test("profile saves omit unchanged permissions and only send reviewed grants with the saved revision", async () => {
+  for (const [allowed, changed] of [[false, true], [true, false], [true, true]]) {
+    const bodies = [];
+    const member = { ...archiveMember, permissions: helpers.fieldPermissions };
+    const draft = changed ? helpers.officePermissions : helpers.fieldPermissions;
+    const errors = [];
+    const save = teamHandler("saveMember", {
+      editing: member, showAccessEditor: allowed, pendingAccess: helpers.permissionChanges(member.permissions, draft),
+      formPermissions: draft, fieldUsernameDraft: member.fieldUsername, memberServiceStates: null, memberServices: [],
+      FormData: class { get(key) { return member[key] ?? ""; } },
+      tokenHeaders: async () => ({}), handleMemberConflict: async () => false, setBusy() {}, setMessage() {},
+      setError: error => { if (error) errors.push(error); },
+      fetch: async (url, options) => {
+        assert.equal(url, "/api/trade-team"); assert.equal(options.method, "PATCH");
+        bodies.push(JSON.parse(options.body));
+        return { ok: true, json: async () => ({ ok: true }) };
+      },
+      load: async () => ({ members: [member] }),
+      setEditing() {}, setFormPermissions() {}, normalizePermissions: p => p, setFieldUsernameDraft() {},
+      setFieldUsernameDirty() {}, setMemberServices() {}, setMemberServiceStates() {}, setTrainingRevision() {},
+    });
+    await save({ preventDefault() {}, currentTarget: {} });
+    assert.deepEqual(errors, []);
+    assert.equal(bodies.length, 1);
+    assert.equal(bodies[0].expectedUpdatedAt, member.updatedAt);
+    assert.equal(Object.hasOwn(bodies[0], "permissions"), allowed && changed);
+    assert.ok(!Object.keys(bodies[0]).some(key => key.startsWith("can") || key.endsWith("Scope")));
+    if (allowed && changed) assert.deepEqual(bodies[0].permissions, { ...draft });
+  }
+});
+
+test("both roster layouts open the exact member's documents and show permitted access actions", () => {
+  const opened = [];
+  const member = { ...archiveMember, fileExpiryStatus: "expired" };
+  const rows = options => elements(renderTeam({
+    visibleMembers: [member], openEdit: (m, tab) => opened.push([m.id, tab]), openFiles: m => opened.push([m.id, "files"]), ...options,
+  }));
+  const actions = rows().filter(node => node.type === "button" && /^(Permissions|Documents) for/.test(node.props["aria-label"]));
+  assert.equal(actions.length, 4);
+  for (const button of actions) {
+    if (button.props["aria-label"].startsWith("Documents")) assert.match(textContent(button), /Expired/);
+    button.props.onClick();
+  }
+  assert.deepEqual(opened, [[member.id, "permissions"], [member.id, "files"], [member.id, "permissions"], [member.id, "files"]]);
+  for (const options of [{ canEditPermissions: false }, { visibleMembers: [{ ...member, isOwner: true }] },
+    { visibleMembers: [{ ...member, id: "self" }] }, { visibleMembers: [{ ...member, status: "archived" }] }]) {
+    assert.equal(rows(options).some(node => /^Permissions for/.test(node.props["aria-label"])), false);
+  }
+});
+
+test("the document vault prioritises expired and upcoming documents and displays upload errors inside it", () => {
+  const files = [
+    { title: "Insurance", expiryStatus: "no_expiry" },
+    { title: "Card", expiryStatus: "expiring", expiresAt: "2027-01-01" },
+    { title: "Licence", expiryStatus: "expired", expiresAt: "2026-11-01" },
+  ];
+  assert.deepEqual(Array.from(helpers.orderedFiles(files), f => f.title), ["Licence", "Card", "Insurance"]);
+  assert.equal(files[0].title, "Insurance");
+  const ui = renderTeam({ filesMember: archiveMember, files, uploadRentalGate: "", uploadCategory: "other", isSresCredential: false, uploadFile() {}, error: "Invalid expiry" });
+  const dialog = elements(ui).find(node => node.props["aria-labelledby"] === "member-files-title");
+  assert.ok(elements(dialog).some(node => node.props.role === "alert" && textContent(node) === "Invalid expiry"));
+});
+
+test("a delayed file list cannot replace another person's documents after switching members", async () => {
+  const declaration = settingsComponent.body.statements.find(node => ts.isVariableStatement(node) && node.getText(settingsAst).startsWith("const openFiles ="));
+  const script = ts.transpileModule(declaration.getText(settingsAst), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const requests = []; let files; let selected; let loading;
+  const open = runInNewContext(script + "; openFiles", {
+    useCallback: callback => callback, AbortController, filesRequest: { current: null }, restoreFocusRef: { current: null },
+    document: { activeElement: null }, menu: null, editing: null, preview: null,
+    tokenHeaders: async () => ({}), fetch: (url, { signal }) => new Promise(resolve => requests.push({ signal, resolve })),
+    setMenu() {}, setFilesMember: m => { selected = m; }, setFilesLoading: value => { loading = value; },
+    setUploadCategory() {}, setUploadRentalGate() {}, setError() {}, setMessage() {}, setFiles: value => { files = value; },
+  });
+  const old = open({ id: "first" });
+  await Promise.resolve();
+  const next = open({ id: "second" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requests[0].signal.aborted, true);
+  requests[1].resolve({ ok: true, json: async () => ({ ok: true, files: [{ memberId: "second" }] }) });
+  await next;
+  requests[0].resolve({ ok: true, json: async () => ({ ok: true, files: [{ memberId: "first" }] }) });
+  await old;
+  assert.equal(loading, false);
+  assert.equal(selected.id, "second");
+  assert.deepEqual(files, [{ memberId: "second" }]);
 });
 
 test("team onboarding offers optional crews and a permitted schedule handoff without sending invitations", () => {

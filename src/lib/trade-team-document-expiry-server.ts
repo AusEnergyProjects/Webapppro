@@ -7,7 +7,7 @@ export function tradeTeamDocumentExpiryStatus(expiresAt: string, now = new Date(
   return days < 0 ? "expired" : days <= WARNING_WINDOW_DAYS ? "expiring" : "current";
 }
 
-const WARNING_WINDOW_DAYS = 30;
+export const WARNING_WINDOW_DAYS = 30;
 const CLAIM_TIMEOUT_MS = 10 * 60 * 1000;
 const TEAM_WORKSPACE_URL =
   "https://ausenergyassessments.com/direct-trade/dashboard?workspace=team";

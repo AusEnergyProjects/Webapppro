@@ -29,7 +29,7 @@ const TradeMemberEngagementPanel = dynamic(() => import("./TradeMemberEngagement
 
 type Scope = "own" | "team";
 type MemberStatus = "active" | "suspended" | "archived";
-type RosterStatus = "all" | "active" | "invited" | "suspended" | "archived";
+type RosterStatus = "all" | "active" | "invited" | "suspended" | "archived" | "documents" | "not_joined" | "team_managers" | "access_managers";
 type ScheduleColour = "emerald" | "teal" | "blue" | "violet" | "amber" | "rose";
 type AccessPreset = "manager" | "office" | "field";
 
@@ -81,6 +81,7 @@ export type TradeTeamMember = {
   invitePending: boolean;
   isOwner: boolean;
   fileCount: number;
+  fileExpiryStatus?: MemberFile["expiryStatus"];
   capabilities?: string[];
   serviceStates?: string[];
   assignedServiceStates?: string[] | null;
@@ -256,21 +257,68 @@ function normalizePermissions(value?: Partial<TradeTeamPermissions>): TradeTeamP
 function enforcePermissionDependencies(input: TradeTeamPermissions): TradeTeamPermissions {
   const next = { ...input };
   if (next.canManageLeads) next.canViewLeads = true;
-  if (!next.canViewLeads) next.canManageLeads = false;
   if (next.canSendQuotes) next.canManageQuotes = true;
   if (next.canManageQuotes) next.canViewQuotes = true;
-  if (!next.canViewQuotes) { next.canManageQuotes = false; next.canSendQuotes = false; }
   if (next.canManageInvoices) next.canViewInvoices = true;
-  if (!next.canViewInvoices) next.canManageInvoices = false;
   if (next.canManageCustomers) next.canViewCustomers = true;
-  if (!next.canViewCustomers) next.canManageCustomers = false;
   if (next.canManagePriceBook) next.canViewPriceBook = true;
-  if (!next.canViewPriceBook) next.canManagePriceBook = false;
   if (next.canManageFieldEvidence) next.canViewFieldEvidence = true;
-  if (!next.canViewFieldEvidence) next.canManageFieldEvidence = false;
   if (next.canEditTeamPermissions) next.canManageTeam = true;
-  if (!next.canManageTeam) next.canEditTeamPermissions = false;
   return next;
+}
+
+function permissionChanges(before: TradeTeamPermissions, after: TradeTeamPermissions) {
+  const changes: string[] = [];
+  if (before.jobScope !== after.jobScope) changes.push(after.jobScope === "team" ? "All team jobs" : "Assigned jobs only");
+  if (before.scheduleScope !== after.scheduleScope) changes.push(after.scheduleScope === "team" ? "Whole team schedule" : "Own schedule only");
+  for (const group of permissionGroups) {
+    for (const { key, label } of group.items) {
+      if (Boolean(before[key]) !== Boolean(after[key])) changes.push(`${after[key] ? "On" : "Off"} · ${label}`);
+    }
+  }
+  return changes;
+}
+
+function matchingPreset(permissions: TradeTeamPermissions) {
+  return accessPresets.find(preset => !permissionChanges(preset.permissions, permissions).length);
+}
+
+function lockedPermissions(actor: TradeTeamPermissions, saved?: TradeTeamPermissions) {
+  const locked = { ...actor };
+  for (const group of permissionGroups) {
+    for (const { key } of group.items) {
+      locked[key] = !actor[key] && Boolean(saved?.[key]);
+    }
+  }
+  // For example, a manager who cannot change Send quotes must also preserve its prerequisites.
+  return enforcePermissionDependencies(locked);
+}
+
+function permittedPreset(preset: TradeTeamPermissions, actor: TradeTeamPermissions, saved?: TradeTeamPermissions) {
+  const next = { ...preset };
+  const locked = lockedPermissions(actor, saved);
+  for (const group of permissionGroups) {
+    for (const { key } of group.items) {
+      next[key] = locked[key] || (actor[key] && preset[key]);
+    }
+  }
+  if (actor.jobScope !== "team") next.jobScope = saved?.jobScope ?? "own";
+  if (actor.scheduleScope !== "team") next.scheduleScope = saved?.scheduleScope ?? "own";
+  return enforcePermissionDependencies(next);
+}
+
+function findPermissions(query: string) {
+  const terms = query.toLowerCase().trim().split(/\s+/);
+  return permissionGroups.map(group => ({ ...group, items: group.items.filter(item => {
+    const text = [group.label, item.label, item.detail].join(" ").toLowerCase();
+    return terms.every(term => text.includes(term));
+  }) })).filter(group => group.items.length);
+}
+
+function orderedFiles(files: MemberFile[]) {
+  // Show the nearest renewal first and retain the original order for undated records.
+  const due = (file: MemberFile) => file.expiryStatus === "expired" || file.expiryStatus === "expiring";
+  return [...files].sort((a, b) => due(a) && due(b) ? a.expiresAt.localeCompare(b.expiresAt) : Number(due(b)) - Number(due(a)));
 }
 
 function bytesLabel(value: number) {
@@ -310,7 +358,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<TradeTeamMember | "new" | null>(null);
-  const [formPreset, setFormPreset] = useState<AccessPreset | "custom">("field");
+  const [permissionQuery, setPermissionQuery] = useState("");
   const [formPermissions, setFormPermissions] = useState(fieldPermissions);
   const [memberServices, setMemberServices] = useState<string[]>([]);
   const [businessServiceStates, setBusinessServiceStates] = useState<string[]>([]);
@@ -353,6 +401,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
   const [pendingPushEvents, setPendingPushEvents] = useState(0);
   const dialogRef = useRef<HTMLDivElement>(null);
   const filesDialogRef = useRef<HTMLDivElement>(null);
+  const filesRequest = useRef<AbortController | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
   const handledNavigationNonceRef = useRef(0);
@@ -456,17 +505,23 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
   }, [fetch, appliedDeviceQuery, deviceMemberId, devicePage, deviceStatus, tokenHeaders]);
 
   const openFiles = useCallback(async (member: TradeTeamMember) => {
-    if (!restoreFocusRef.current) restoreFocusRef.current = document.activeElement as HTMLElement | null;
-    setMenu(null); setFilesMember(member); setFilesLoading(true); setFiles([]); setUploadRentalGate(""); setUploadCategory("other"); setError("");
+    filesRequest.current?.abort();
+    const request = new AbortController();
+    filesRequest.current = request;
+    if (!menu && !editing) restoreFocusRef.current = document.activeElement as HTMLElement | null;
+    setMenu(null); setFilesMember(member); setFilesLoading(true); setFiles([]); setUploadRentalGate(""); setUploadCategory("other"); setError(""); setMessage("");
     if (preview) { URL.revokeObjectURL(preview.url); setPreview(null); }
     try {
-      const response = await fetch(`/api/trade-team/member-files?memberId=${encodeURIComponent(member.id)}`, { headers: await tokenHeaders(), cache: "no-store" });
+      const response = await fetch(`/api/trade-team/member-files?memberId=${encodeURIComponent(member.id)}`, { headers: await tokenHeaders(), cache: "no-store", signal: request.signal });
       const result = await response.json().catch(() => ({})) as { ok?: boolean; files?: MemberFile[]; error?: string };
+      if (request.signal.aborted) return;
       if (!response.ok || !result.ok) throw new Error(result.error || "Member files could not be loaded.");
       setFiles(result.files || []);
-    } catch (caught) { setError(caught instanceof Error ? caught.message : "Member files could not be loaded."); }
-    finally { setFilesLoading(false); }
-  }, [fetch, preview, tokenHeaders]);
+    } catch (caught) { if (!request.signal.aborted) setError(caught instanceof Error ? caught.message : "Member files could not be loaded."); }
+    finally { if (!request.signal.aborted) setFilesLoading(false); }
+  }, [editing, fetch, menu, preview, tokenHeaders]);
+
+  useEffect(() => () => filesRequest.current?.abort(), []);
 
   useEffect(() => {
     let active = true;
@@ -513,7 +568,11 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
     return () => { document.body.style.overflow = previous; };
   }, [editing, filesMember]);
 
-  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
+  useEffect(() => {
+    if (!preview) return;
+    filesDialogRef.current?.querySelector<HTMLElement>('[aria-label="Member document preview"]')?.focus();
+    return () => URL.revokeObjectURL(preview.url);
+  }, [preview]);
 
   useEffect(() => {
     if (!navigationTarget || navigationTarget.workspace !== "team" || navigationTarget.kind !== "team"
@@ -532,7 +591,8 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
     setError(""); setMessage("");
     setInviteUrl(""); setInviteDelivery(undefined);
     restoreFocusRef.current = document.activeElement as HTMLElement | null;
-    setFormPreset("field"); setFormPermissions(fieldPermissions); setEditing("new");
+    setPermissionQuery(""); setOnboardingTarget("");
+    setFormPermissions(isOwner ? fieldPermissions : permittedPreset(fieldPermissions, actorPermissions)); setEditing("new");
     setMemberDetailTab("profile"); setEngagementOpened(false); setEngagementDirty(false); setEngagementBusy(false);
     setFieldUsernameDraft(""); setFieldUsernameDirty(false); setFieldSetup(undefined);
     setMemberServices([]);
@@ -553,46 +613,46 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
     setError(""); setMessage("");
   }
 
-  function openEdit(member: TradeTeamMember, target: TeamOnboardingTarget = "") {
+  function openEdit(member: TradeTeamMember, target: TeamOnboardingTarget | "permissions" = "") {
     if (busy) return;
     setError(""); setMessage("");
     setInviteUrl(""); setInviteDelivery(undefined);
     if (!menu) restoreFocusRef.current = document.activeElement as HTMLElement | null;
-    setFormPreset("custom"); setFormPermissions(normalizePermissions(member.permissions));
+    setPermissionQuery(""); setFormPermissions(normalizePermissions(member.permissions));
     setEditing(member); setMenu(null);
-    setMemberDetailTab("profile"); setEngagementOpened(false); setEngagementDirty(false); setEngagementBusy(false);
-    setOnboardingTarget(target);
+    setMemberDetailTab(target === "permissions" && canChangeAccess(member) ? "permissions" : "profile");
+    setEngagementOpened(false); setEngagementDirty(false); setEngagementBusy(false);
+    setOnboardingTarget(target === "permissions" ? "" : target);
     setFieldUsernameDraft(member.fieldUsername || memberLabel(member)); setFieldUsernameDirty(!member.fieldUsername); setFieldSetup(undefined);
     setMemberServices(member.capabilities || []);
     setMemberServiceStates(member.assignedServiceStates ?? null);
   }
 
-  function applyPreset(presetId: AccessPreset) {
-    const preset = accessPresets.find((item) => item.id === presetId) || accessPresets[2];
-    setFormPreset(presetId);
-    const next = { ...preset.permissions };
-    const actor = teamAccess?.permissions;
-    if (actor && !teamAccess?.isOwner) {
-      for (const group of permissionGroups) {
-        for (const item of group.items) {
-          if (!actor[item.key]) next[item.key] = false;
-        }
-      }
-      if (actor.jobScope === "own") next.jobScope = "own";
-      if (actor.scheduleScope === "own") next.scheduleScope = "own";
-    }
-    setFormPermissions(next);
+  function applyPreset(presetId: string) {
+    const preset = accessPresets.find((item) => item.id === presetId);
+    if (!preset || !showAccessEditor) return;
+    setPermissionQuery("");
+    setFormPermissions(isOwner ? preset.permissions : permittedPreset(preset.permissions, actorPermissions, savedPermissions));
   }
 
-  function setPermission(key: keyof TradeTeamPermissions, value: boolean | Scope) {
+  function setPermission(key: BooleanPermissionKey | "jobScope" | "scheduleScope", value: boolean | Scope) {
+    // Removing a prerequisite must also clear the permissions that would restore it on save.
     setFormPermissions((current) => enforcePermissionDependencies({ ...current, [key]: value,
-      ...(key === "canViewLeads" && !value ? { canManageLeads: false } : {}) }));
-    setFormPreset("custom");
+      ...(key === "canViewLeads" && !value ? { canManageLeads: false } : {}),
+      ...(key === "canViewQuotes" && !value ? { canManageQuotes: false, canSendQuotes: false } : {}),
+      ...(key === "canManageQuotes" && !value ? { canSendQuotes: false } : {}),
+      ...(key === "canViewInvoices" && !value ? { canManageInvoices: false } : {}),
+      ...(key === "canViewCustomers" && !value ? { canManageCustomers: false } : {}),
+      ...(key === "canViewPriceBook" && !value ? { canManagePriceBook: false } : {}),
+      ...(key === "canViewFieldEvidence" && !value ? { canManageFieldEvidence: false } : {}),
+      ...(key === "canManageTeam" && !value ? { canEditTeamPermissions: false } : {}),
+    }));
   }
 
   function canLeaveMemberDialog() {
     if (busy || engagementBusy) return false;
-    return !engagementDirty || window.confirm("Discard unsaved private pay and onboarding details?");
+    if (engagementDirty && !window.confirm("Discard unsaved private pay and onboarding details?")) return false;
+    return !pendingAccess.length || window.confirm("Discard unsaved permission changes?");
   }
 
   function closeMemberDialog() {
@@ -613,7 +673,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
         setMemberDetailTab("profile");
         throw new Error("Choose at least one service region, or use all business service regions.");
       }
-      const mayChangeAccess = canEditPermissions && (isNew || Boolean(editedMember && !isCurrentMember(editedMember)));
+      const mayChangeAccess = showAccessEditor && (isNew || pendingAccess.length > 0);
       const body: Record<string, unknown> = {
         action: isNew ? "add_member" : "update_member",
         memberId: !isNew && editing ? editing.id : undefined,
@@ -630,10 +690,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
         capabilities: memberServices,
         serviceStates: memberServiceStates,
       });
-      if (mayChangeAccess) Object.assign(body, {
-        permissions: formPermissions,
-        ...formPermissions,
-      });
+      if (mayChangeAccess) body.permissions = formPermissions;
       const response = await fetch("/api/trade-team", { method: isNew ? "POST" : "PATCH", headers: { "Content-Type": "application/json", ...(await tokenHeaders()) }, body: JSON.stringify(body) });
       if (!isNew && await handleMemberConflict(response)) return;
       const result = await response.json().catch(() => ({})) as TeamResult;
@@ -650,6 +707,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
       }
       if (savedMember) {
         setEditing(savedMember);
+        setFormPermissions(normalizePermissions(savedMember.permissions));
         if (isNew) setMemberDetailTab("profile");
         setFieldUsernameDraft(savedMember.fieldUsername);
         setFieldUsernameDirty(false);
@@ -820,7 +878,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
   async function uploadFile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (!filesMember || filesMember.status === "archived") return;
     const form = event.currentTarget; const data = new FormData(form); data.set("action", "upload"); data.set("memberId", filesMember.id);
-    setBusy("file-upload"); setError("");
+    setBusy("file-upload"); setError(""); setMessage("");
     try {
       const response = await fetch("/api/trade-team/member-files", { method: "POST", headers: await tokenHeaders(), body: data });
       const result = await response.json().catch(() => ({})) as { ok?: boolean; file?: MemberFile; error?: string };
@@ -833,7 +891,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
   }
 
   async function fetchFile(file: MemberFile, download = false) {
-    setBusy(`file:${file.id}`); setError("");
+    setBusy(`file:${file.id}`); setError(""); setMessage("");
     try {
       const response = await fetch(`/api/trade-team/member-files?memberId=${encodeURIComponent(file.memberId)}&fileId=${encodeURIComponent(file.id)}${download ? "&download=1" : ""}`, { headers: await tokenHeaders(), cache: "no-store" });
       if (!response.ok) { const result = await response.json().catch(() => ({})) as { error?: string }; throw new Error(result.error || "The file could not be opened."); }
@@ -846,7 +904,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
 
   async function deleteFile(file: MemberFile) {
     if (!filesMember || filesMember.status === "archived" || !window.confirm(`Delete ${file.title}? This cannot be undone.`)) return;
-    setBusy(`delete:${file.id}`); setError("");
+    setBusy(`delete:${file.id}`); setError(""); setMessage("");
     try {
       const response = await fetch(`/api/trade-team/member-files?memberId=${encodeURIComponent(filesMember.id)}&fileId=${encodeURIComponent(file.id)}`, { method: "DELETE", headers: await tokenHeaders() });
       const result = await response.json().catch(() => ({})) as { ok?: boolean; error?: string };
@@ -860,20 +918,21 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
 
   function closeFiles() {
     if (busy) return;
+    filesRequest.current?.abort();
     if (preview) URL.revokeObjectURL(preview.url);
     setPreview(null); setFilesMember(null); setFiles([]); setUploadRentalGate("");
     window.requestAnimationFrame(() => restoreFocusRef.current?.focus());
   }
 
   if (loading) return <p className={styles.status} role="status">Loading team members...</p>;
-  if (teamAccess && !teamAccess.canManageTeam) {
-    return <p className={styles.error} role="alert">You do not have permission to manage this business team.</p>;
+  if (!teamAccess?.canManageTeam) {
+    return <p className={styles.error} role="alert">{error || "You do not have permission to manage this business team."}</p>;
   }
 
-  const isOwner = teamAccess?.isOwner !== false;
-  const canEditPermissions = isOwner || Boolean(teamAccess?.permissions.canEditTeamPermissions);
-  const actorPermissions = normalizePermissions(teamAccess?.permissions);
-  const isCurrentMember = (member: TradeTeamMember) => member.id === teamAccess?.memberId
+  const isOwner = teamAccess.isOwner;
+  const canEditPermissions = isOwner || teamAccess.permissions.canEditTeamPermissions;
+  const actorPermissions = teamAccess.permissions;
+  const isCurrentMember = (member: TradeTeamMember) => member.id === teamAccess.memberId
     || Boolean(member.email && member.email.trim().toLowerCase() === (user.email || "").trim().toLowerCase());
   const statusName = (member: TradeTeamMember) => member.status === "active"
     ? member.hasLogin ? "Login active" : member.invitePending ? "Invitation pending" : "Roster only"
@@ -881,7 +940,9 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
   const editingOwnAccess = editing !== null && editing !== "new" && isCurrentMember(editing);
   const editingOwner = editing !== null && editing !== "new" && editing.isOwner;
   const archivedView = statusFilter === "archived";
-  const memberOnboarding = (member: TradeTeamMember) => teamOnboardingStep(member, onboardingLoading || onboardingError ? undefined : onboardingTraining.find(item => item.memberId === member.id));
+  const trainingById = new Map(onboardingTraining.map(item => [item.memberId, item]));
+  const memberOnboarding = (member: TradeTeamMember) => teamOnboardingStep(member, onboardingLoading || onboardingError ? undefined : trainingById.get(member.id));
+  const trainingReviews = onboardingLoading || onboardingError ? [] : visibleMembers.filter(member => memberOnboarding(member).kind === "training");
   const canOpenSchedule = Boolean(onOpenSchedule && (isOwner || actorPermissions.canAssignJobs || actorPermissions.canRescheduleJobs));
   const openOnboarding = (member: TradeTeamMember) => openEdit(member, memberOnboarding(member).target);
   const joinedOnPage = visibleMembers.filter(member => member.status === "active" && (member.hasLogin || member.lastActiveAt)).length;
@@ -894,7 +955,22 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
       hasOfficeLogin={editing.hasLogin} active={editing.status === "active"} unsavedServices={unsavedServices} saving={Boolean(busy)}
       onSave={() => dialogRef.current?.querySelector<HTMLFormElement>("form")?.requestSubmit()} onOpenOwnTraining={() => { if (!canLeaveMemberDialog()) return; if (onOpenOwnTraining) onOpenOwnTraining(); else window.location.assign(isOwner ? "/direct-trade/dashboard?workspace=training" : "/direct-trade/team?workspace=training"); }}
       ownTrainingHref={isOwner ? "/direct-trade/dashboard?workspace=training" : "/direct-trade/team?workspace=training"} /></div>;
-  const showAccessEditor = Boolean(editing && canEditPermissions && !editingOwnAccess && !editingOwner);
+  const canChangeAccess = (member: TradeTeamMember) => canEditPermissions && !member.isOwner && !isCurrentMember(member) && member.status !== "archived";
+  const showAccessEditor = editing === "new" ? canEditPermissions : Boolean(editing && canChangeAccess(editing));
+  const savedPermissions = editing && editing !== "new" ? normalizePermissions(editing.permissions) : undefined;
+  const pendingAccess = showAccessEditor && savedPermissions ? permissionChanges(savedPermissions, formPermissions) : [];
+  const preset = matchingPreset(formPermissions);
+  const filteredPermissions = findPermissions(permissionQuery);
+  const locked = !isOwner && showAccessEditor ? lockedPermissions(actorPermissions, savedPermissions) : undefined;
+  function memberTools(member: TradeTeamMember) {
+    const alert = member.fileExpiryStatus === "expired" ? "Expired" : member.fileExpiryStatus === "expiring" ? "Due within 30 days" : "";
+    return <>
+      {canChangeAccess(member) && <button type="button" className={styles.secondary} aria-label={`Permissions for ${memberLabel(member)}`} disabled={Boolean(busy)} onClick={() => openEdit(member, "permissions")}>Permissions</button>}
+      <button type="button" className={styles.secondary} aria-label={`Documents for ${memberLabel(member)} (${member.fileCount}) ${alert}`} disabled={Boolean(busy)} onClick={() => void openFiles(member)}>
+        Documents ({member.fileCount}){alert && <span className={member.fileExpiryStatus === "expired" ? styles.expired : styles.expiring}>{alert}</span>}
+      </button>
+    </>;
+  }
   const isSresCredential = uploadRentalGate === "sres_installer_accreditation" || uploadRentalGate === "sres_designer_accreditation";
   const fixedCredentialType = isSresCredential ? "accreditation"
     : uploadRentalGate === "registered_plumber" ? "registration"
@@ -907,22 +983,49 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
     <div className={styles.heading}><div><h4>{archivedView ? "Archived team" : "Your team"}</h4><p>{archivedView ? "Former team members with access revoked. Their details, documents and history remain saved." : "Keep each person's contact details, access, availability and documents in one place."}</p></div>{!archivedView && <button type="button" className={styles.primary} disabled={Boolean(busy)} onClick={openNew}>Add team member</button>}</div>
     <nav className={styles.actions} aria-label="Team views"><button type="button" className={archivedView ? styles.secondary : styles.primary} aria-pressed={!archivedView} disabled={Boolean(busy)} onClick={() => changeRosterView(false)}>Your team</button><button type="button" className={archivedView ? styles.primary : styles.secondary} aria-pressed={archivedView} disabled={Boolean(busy)} onClick={() => changeRosterView(true)}>Archived team</button>{isOwner && <button type="button" className={styles.secondary} onClick={() => setTeamView("crews")}>Crews</button>}<button type="button" className={styles.secondary} onClick={() => setTeamView("time")}>Time</button></nav>
     {!archivedView && <section className={styles.onboarding} aria-label="Team onboarding">
-      <header><div><strong>Get your team started</strong><p>One next step for each person, using their saved access and training.</p></div><button type="button" className={styles.secondary} disabled={onboardingLoading || Boolean(busy)} onClick={() => setTrainingRevision(value => value + 1)}>{onboardingLoading ? "Checking training..." : "Refresh setup"}</button></header>
+      <header>
+        <div><strong>Team setup</strong><p>{joinedOnPage} joined on this page{!onboardingLoading && !onboardingError ? ` | ${onboardingCurrentOnPage} with current training or office setup` : ""}.</p></div>
+        <button type="button" className={styles.secondary} disabled={onboardingLoading || Boolean(busy)} onClick={() => setTrainingRevision(value => value + 1)}>{onboardingLoading ? "Checking training..." : "Refresh setup"}</button>
+      </header>
+      {trainingReviews.length > 0 && <details className={styles.review}>
+        <summary>Check training ({trainingReviews.length} on this page)</summary>
+        <div className={styles.actions}>{trainingReviews.map(member => <button key={member.id} type="button" className={styles.secondary} disabled={Boolean(busy)} onClick={() => openOnboarding(member)}>{memberLabel(member)} · {memberOnboarding(member).label}</button>)}</div>
+      </details>}
+      <details className={styles.review}><summary>How to set up a team member</summary>
       <div className={styles.setupGuide} aria-label="Set up TLink for a team member">
         <div><span>1</span><strong>Invite and join</strong><small>Add their email and access. They accept the invitation, or use the app PIN.</small></div>
         <div><span>2</span><strong>Crew, if needed</strong><small>Group subcontractors under their own lead. People can also work independently.</small>{isOwner && <button type="button" onClick={() => setTeamView("crews")}>Manage crews</button>}</div>
         <div><span>3</span><strong>Required training</strong><small>On-site workers complete their own modules. Office-only staff skip installation training.</small></div>
         <div><span>4</span><strong>First assigned job</strong><small>Choose the person when scheduling. Job checks confirm the required credentials.</small>{canOpenSchedule && <button type="button" onClick={onOpenSchedule}>Open schedule</button>}</div>
       </div>
-      <p className={styles.hint}>{joinedOnPage} joined on this page{!onboardingLoading && !onboardingError ? ` | ${onboardingCurrentOnPage} with current training or office setup` : ""}. Setup status does not replace the eligibility checks for each job.</p>
+      <p className={styles.hint}>Setup status does not replace the eligibility checks for each job.</p>
+      </details>
       {onboardingError && <p className={styles.error} role="alert">{onboardingError} Open a person&apos;s training for a fresh check, or use Refresh setup.</p>}
     </section>}
     {message && <p className={styles.status} role="status">{message}</p>}
     {error && <p className={styles.error} role="alert">{error}</p>}
     {!editing && invitationPanel}
     <section className={styles.list} aria-label={archivedView ? "Archived team members" : "Team members"}><header className={styles.listHeader}><strong>{archivedView ? "Archived people" : "People"}</strong><span>{roster.total} {archivedView ? "archived team members" : "team members"}</span></header>
-      <form className={styles.filters} onSubmit={searchMembers}><label>Search<input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Name, phone, email or service" /></label>{!archivedView && <label>Status<select value={statusFilter} onChange={(event) => { setPage(1); setStatusFilter(event.target.value as RosterStatus); }}><option value="all">All statuses</option><option value="active">Active</option><option value="invited">Invited</option><option value="suspended">Former or inactive</option></select></label>}<label>Service<select value={capabilityFilter} onChange={(event) => { setPage(1); setCapabilityFilter(event.target.value); }}><option value="">All services</option>{ENERGY_SERVICE_CATALOGUE.map((service) => <option key={service.id} value={service.id}>{service.label}</option>)}</select></label><button className={styles.secondary}>Search</button></form>
+      <form className={styles.filters} onSubmit={searchMembers}>
+        <label>Search<input type="search" value={query} maxLength={120} onChange={event => setQuery(event.target.value)} placeholder="Name, phone, email or username" /></label>
+        {!archivedView && <label>Show<select value={statusFilter} onChange={event => { setPage(1); setAppliedQuery(query.trim()); setStatusFilter(event.target.value as RosterStatus); }}>
+          <option value="all">All statuses</option><option value="active">Active</option><option value="invited">Invited</option><option value="suspended">Former or inactive</option>
+          <optgroup label="Review active team">
+            <option value="documents">Documents expired or due in 30 days</option>
+            <option value="not_joined">No sign-in yet</option>
+            <option value="team_managers">Can manage team</option>
+            <option value="access_managers">Can edit permissions</option>
+          </optgroup>
+        </select></label>}
+        <label>Service<select value={capabilityFilter} onChange={event => { setPage(1); setAppliedQuery(query.trim()); setCapabilityFilter(event.target.value); }}><option value="">All services</option>{ENERGY_SERVICE_CATALOGUE.map((service) => <option key={service.id} value={service.id}>{service.label}</option>)}</select></label>
+        <div className={styles.actions}><button className={styles.secondary}>Search</button>
+          {(query || appliedQuery || capabilityFilter || (!archivedView && statusFilter !== "all")) && <button type="button" className={styles.secondary} onClick={() => { setQuery(""); setAppliedQuery(""); setPage(1); setStatusFilter(archivedView ? "archived" : "all"); setCapabilityFilter(""); }}>Clear</button>}
+        </div>
+      </form>
+      {statusFilter === "documents" && <p className={styles.hint}>Open Documents to check the dates on file. An older document may already have a replacement.</p>}
+      <details className={styles.review}><summary>{archivedView ? "About archived records" : "What happens when I deactivate or delete someone?"}</summary>
       <p className={styles.hint}>{archivedView ? "Archived records are read-only. Open a person to view their details and saved documents. Archived people cannot sign in or be assigned new work." : "Deactivating access stops future sign-in and assignment. Job history and member documents remain saved. Reactivation restores login eligibility, but revoked devices and old invitation links remain inactive. Delete moves a person out of your team and into Archived team."}</p>
+      </details>
       {visibleMembers.length ? <>
         <div className={styles.tableShell}>
           <table className={styles.memberTable}>
@@ -935,23 +1038,23 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
               <td>{member.email ? <a href={`mailto:${member.email}`}>{member.email}</a> : <span>Not added</span>}</td>
               <td><span className={`${styles.state} ${member.status === "active" ? styles.current : styles.expired}`}>{statusName(member)}</span>{!archivedView && member.status === "active" && <div className={styles.nextStep}><strong>{memberOnboarding(member).label}</strong><button type="button" disabled={Boolean(busy)} onClick={() => openOnboarding(member)} aria-label={`${memberOnboarding(member).action} for ${memberLabel(member)}`}>{memberOnboarding(member).action}</button></div>}</td>
               <td><span className={styles.colourName}><i className={`${styles.colourDot} ${styles[member.scheduleColour || "emerald"]}`} />{scheduleColours.find((colour) => colour.id === member.scheduleColour)?.label || "Emerald"}</span></td>
-              <td><div className={styles.actions}><button type="button" className={styles.memberMenuButton} aria-label={member.isOwner ? "Set up TLink for my account" : `Open details for ${memberLabel(member)}`} disabled={Boolean(busy)} onClick={() => openEdit(member)}>{member.isOwner ? "Set up my app" : "Open details"}</button>{!member.isOwner && member.status === "active" && !member.hasLogin && member.email && <button type="button" className={styles.memberMenuButton} disabled={Boolean(busy)} aria-label={`Send new portal invitation to ${memberLabel(member)}`} onClick={() => void createLogin(member)}>{busy === `invite:${member.id}` ? "Sending..." : "Re-invite"}</button>}{!member.isOwner && !isCurrentMember(member) && member.status === "archived" && <button type="button" className={styles.secondary} aria-label={`Reinstate access for ${memberLabel(member)}`} disabled={Boolean(busy)} onClick={() => void updateMemberStatus(member, "active")}>{busy === `status:${member.id}` ? "Reinstating..." : "Reinstate access"}</button>}{!member.isOwner && !isCurrentMember(member) && member.status !== "archived" && <button type="button" className={styles.danger} aria-label={`Delete ${memberLabel(member)} from team`} disabled={Boolean(busy)} onClick={() => void updateMemberStatus(member, "archived")}>Delete</button>}</div></td>
+              <td><div className={styles.actions}><button type="button" className={styles.memberMenuButton} aria-label={member.isOwner ? "Set up TLink for my account" : `Open details for ${memberLabel(member)}`} disabled={Boolean(busy)} onClick={() => openEdit(member)}>{member.isOwner ? "Set up my app" : "Open details"}</button>{memberTools(member)}{!member.isOwner && member.status === "active" && !member.hasLogin && member.email && <button type="button" className={styles.memberMenuButton} disabled={Boolean(busy)} aria-label={`Send new portal invitation to ${memberLabel(member)}`} onClick={() => void createLogin(member)}>{busy === `invite:${member.id}` ? "Sending..." : "Re-invite"}</button>}{!member.isOwner && !isCurrentMember(member) && member.status === "archived" && <button type="button" className={styles.secondary} aria-label={`Reinstate access for ${memberLabel(member)}`} disabled={Boolean(busy)} onClick={() => void updateMemberStatus(member, "active")}>{busy === `status:${member.id}` ? "Reinstating..." : "Reinstate access"}</button>}{!member.isOwner && !isCurrentMember(member) && member.status !== "archived" && <button type="button" className={styles.danger} aria-label={`Delete ${memberLabel(member)} from team`} disabled={Boolean(busy)} onClick={() => void updateMemberStatus(member, "archived")}>Delete</button>}</div></td>
             </tr>)}</tbody>
           </table>
         </div>
         <div className={styles.mobileCards}>{visibleMembers.map((member) => <article className={styles.memberCard} key={member.id} tabIndex={0} onContextMenu={(event) => { if (!member.isOwner || isOwner) showMenu(event, member); }}>
-        <header className={styles.memberHeader}><div><strong><TradeTeamStatusDot name={memberLabel(member)} presence={member.presence} active={member.status === "active"} /> {member.isOwner ? `${memberLabel(member)} (owner)` : memberLabel(member)}</strong><span>{[member.phone, member.email].filter(Boolean).join(" | ") || "Contact details not added"}</span><small>TLink username: {member.fieldUsername || "Not set"}</small><small>{statusName(member)}</small></div><button type="button" className={styles.memberMenuButton} aria-label={member.isOwner ? "Set up TLink for my account" : `Open details for ${memberLabel(member)}`} disabled={Boolean(busy)} onClick={() => openEdit(member)}>{member.isOwner ? "Set up my app" : "Open details"}</button></header>
-        <div className={styles.chips}><span><i className={`${styles.colourDot} ${styles[member.scheduleColour || "emerald"]}`} />{scheduleColours.find((colour) => colour.id === member.scheduleColour)?.label || "Emerald"}</span><span>{member.permissions.jobScope === "own" ? "Assigned jobs only" : "All team jobs"}</span><span>{member.fileCount || 0} documents</span>{member.capabilities?.length ? <span>{member.capabilities.length} services</span> : null}</div>
+        <header className={styles.memberHeader}><div><strong><TradeTeamStatusDot name={memberLabel(member)} presence={member.presence} active={member.status === "active"} /> {member.isOwner ? `${memberLabel(member)} (owner)` : memberLabel(member)}</strong><span>{member.phone && <a href={`tel:${member.phone}`}>{member.phone}</a>}{member.phone && member.email && " | "}{member.email && <a href={`mailto:${member.email}`}>{member.email}</a>}{!member.email && !member.phone && "Contact details not added"}</span><small>TLink username: {member.fieldUsername || "Not set"}</small><small>{statusName(member)}</small></div></header>
+        <div className={styles.chips}><span><i className={`${styles.colourDot} ${styles[member.scheduleColour || "emerald"]}`} />{scheduleColours.find((colour) => colour.id === member.scheduleColour)?.label || "Emerald"}</span><span>{member.permissions.jobScope === "own" ? "Assigned jobs only" : "All team jobs"}</span>{member.capabilities?.length ? <span>{member.capabilities.length} services</span> : null}</div>
         <small>Last active: {member.lastActiveAt ? new Date(member.lastActiveAt).toLocaleString("en-AU") : "Not signed in yet"}</small>
         {!archivedView && member.status === "active" && <div className={styles.nextStep}><strong>{memberOnboarding(member).label}</strong><span>{memberOnboarding(member).detail}</span><button type="button" disabled={Boolean(busy)} onClick={() => openOnboarding(member)} aria-label={`${memberOnboarding(member).action} for ${memberLabel(member)}`}>{memberOnboarding(member).action}</button></div>}
-        <div className={styles.actions}><button type="button" disabled={Boolean(busy)} onClick={() => openEdit(member)}>{member.isOwner ? "Set up my app" : "Open details"}</button>{!member.isOwner && member.status === "active" && !member.hasLogin && member.email && <button type="button" disabled={Boolean(busy)} aria-label={`Send new portal invitation to ${memberLabel(member)}`} onClick={() => void createLogin(member)}>{busy === `invite:${member.id}` ? "Sending..." : "Re-invite"}</button>}<button type="button" onClick={() => void openFiles(member)}>Documents</button>{!member.isOwner && !isCurrentMember(member) && member.status === "archived" && <button type="button" className={styles.secondary} aria-label={`Reinstate access for ${memberLabel(member)}`} disabled={Boolean(busy)} onClick={() => void updateMemberStatus(member, "active")}>{busy === `status:${member.id}` ? "Reinstating..." : "Reinstate access"}</button>}{!member.isOwner && !isCurrentMember(member) && member.status !== "archived" && <button type="button" className={styles.danger} aria-label={`Delete ${memberLabel(member)} from team`} disabled={Boolean(busy)} onClick={() => void updateMemberStatus(member, "archived")}>Delete</button>}</div>
+        <div className={styles.actions}><button type="button" className={styles.memberMenuButton} aria-label={member.isOwner ? "Set up TLink for my account" : `Open details for ${memberLabel(member)}`} disabled={Boolean(busy)} onClick={() => openEdit(member)}>{member.isOwner ? "Set up my app" : "Open details"}</button>{memberTools(member)}{!member.isOwner && member.status === "active" && !member.hasLogin && member.email && <button type="button" disabled={Boolean(busy)} aria-label={`Send new portal invitation to ${memberLabel(member)}`} onClick={() => void createLogin(member)}>{busy === `invite:${member.id}` ? "Sending..." : "Re-invite"}</button>}{!member.isOwner && !isCurrentMember(member) && member.status === "archived" && <button type="button" className={styles.secondary} aria-label={`Reinstate access for ${memberLabel(member)}`} disabled={Boolean(busy)} onClick={() => void updateMemberStatus(member, "active")}>{busy === `status:${member.id}` ? "Reinstating..." : "Reinstate access"}</button>}{!member.isOwner && !isCurrentMember(member) && member.status !== "archived" && <button type="button" className={styles.danger} aria-label={`Delete ${memberLabel(member)} from team`} disabled={Boolean(busy)} onClick={() => void updateMemberStatus(member, "archived")}>Delete</button>}</div>
       </article>)}</div></> : <p className={styles.empty}>No team members match these filters.</p>}
       {roster.totalPages > 1 && <nav className={styles.pagination} aria-label="Team member pages"><button type="button" className={styles.secondary} disabled={page <= 1 || loading} onClick={() => setPage((current) => Math.max(1, current - 1))}>Previous</button><span>Page {roster.page} of {roster.totalPages}</span><button type="button" className={styles.secondary} disabled={page >= roster.totalPages || loading} onClick={() => setPage((current) => current + 1)}>Next</button></nav>}
     </section>
 
     {menu && <><button aria-label="Close team member menu" style={{ background: "transparent", border: 0, inset: 0, padding: 0, position: "fixed", zIndex: 1299 }} onClick={closeMenu} /><div ref={menuRef} className={styles.contextMenu} role="menu" style={{ left: menu.x, top: menu.y }} onKeyDown={handleMenuKey}><button type="button" role="menuitem" onClick={() => openEdit(menu.member)}>{menu.member.isOwner ? "Set up my TLink app" : "Open member details"}</button><button type="button" role="menuitem" onClick={() => void openFiles(menu.member)}>Open documents</button></div></>}
 
-    {editing && <div className={styles.backdrop} onMouseDown={(event) => { if (event.target === event.currentTarget) closeMemberDialog(); }}><div ref={dialogRef} className={styles.dialog} role="dialog" aria-modal="true" aria-labelledby="team-member-dialog-title" tabIndex={-1} onKeyDown={(event) => trapDialogKey(event, closeMemberDialog)}><header className={styles.dialogHeader}><div><span>{editing === "new" ? "Add team member" : editing.status === "archived" ? "Archived team member" : "Edit team member"}</span><h4 id="team-member-dialog-title">Person and access</h4></div><button type="button" className={styles.iconButton} aria-label="Close" disabled={Boolean(busy)} onClick={closeMemberDialog}>X</button></header>
+    {editing && <div className={styles.backdrop} onMouseDown={(event) => { if (event.target === event.currentTarget) closeMemberDialog(); }}><div ref={dialogRef} className={styles.dialog} role="dialog" aria-modal="true" aria-labelledby="team-member-dialog-title" tabIndex={-1} onKeyDown={(event) => trapDialogKey(event, closeMemberDialog)}><header className={styles.dialogHeader}><div><span>{editing === "new" ? "Add team member" : editing.status === "archived" ? "Archived team member" : "Edit team member"}</span><h4 id="team-member-dialog-title">{editing === "new" ? "Person and access" : memberLabel(editing)}</h4></div><button type="button" className={styles.iconButton} aria-label="Close" disabled={Boolean(busy)} onClick={closeMemberDialog}>X</button></header>
       {((isOwner && editing !== "new") || ((editing === "new" || editing.status !== "archived") && showAccessEditor)) &&
         <nav className={styles.memberTabs} aria-label="Member details sections">
           <button type="button" aria-pressed={memberDetailTab === "profile"} disabled={Boolean(busy) || engagementBusy} onClick={() => setMemberDetailTab("profile")}>Details &amp; sign-in</button>
@@ -1036,7 +1139,9 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
         {showAccessEditor && memberDetailTab === "permissions" &&
           <section className={styles.permissionEditor} aria-label="Team and app permissions">
           <p className={styles.hint}>These permissions apply in the web portal and mobile app where each tool is available. Set up invitations and app PINs under Details &amp; sign-in.</p>
-          <label>Quick access preset<select disabled={Boolean(busy)} value={formPreset} onChange={(event) => applyPreset(event.target.value as AccessPreset)}><option value="custom" disabled>Custom access</option>{accessPresets.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}</select><small className={styles.hint}>{formPreset === "custom" ? "Choose a preset to replace the selections below." : accessPresets.find(item => item.id === formPreset)?.description} Review before saving.</small></label>
+          <label>Quick access preset<select disabled={Boolean(busy)} value={preset?.id || "custom"} onChange={event => applyPreset(event.target.value)}><option value="custom" disabled>Custom access</option>{accessPresets.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
+            <small className={styles.hint}>{preset?.description || "Custom settings. Choose a preset to change the permissions below."}{!isOwner && " A preset keeps existing permissions outside your control and only adds access you have."}</small>
+          </label>
           <div className={styles.grid}>
             <label>Jobs<select value={formPermissions.jobScope} disabled={Boolean(busy)} onChange={event => setPermission("jobScope", event.target.value as Scope)}>
               <option value="own">Assigned jobs only</option><option value="team" disabled={!isOwner && actorPermissions.jobScope !== "team"}>All team jobs</option>
@@ -1046,20 +1151,31 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
             </select></label>
           </div>
           <p className={styles.hint}>Crew leads can also see their crew&apos;s jobs and schedule. Assignment and rescheduling have separate permissions.</p>
-          {permissionGroups.map(group => (
-            <details className={styles.permissionSection} key={group.label} open={group.label === "Forms and reports"}>
-              <summary>{group.label}<small>{group.items.filter(item => formPermissions[item.key]).length} of {group.items.length} on</small></summary>
+          <label>Find a permission<input type="search" value={permissionQuery} placeholder="Try invoices, SMS or forms" onChange={event => setPermissionQuery(event.target.value)} onKeyDown={event => {
+            if (event.key === "Enter") event.preventDefault();
+            if (event.key === "Escape" && permissionQuery) { event.stopPropagation(); event.preventDefault(); setPermissionQuery(""); }
+          }} /></label>
+          {!filteredPermissions.length && <p role="status" className={styles.hint}>No permissions match. Try a different word or clear the search.</p>}
+          {filteredPermissions.map(group => (
+            <details className={styles.permissionSection} key={group.label} open={Boolean(permissionQuery.trim()) || group.label === "Forms and reports"}>
+              <summary>{group.label}<small>{group.items.filter(item => formPermissions[item.key]).length} of {group.items.length} on{permissionQuery.trim() && " in results"}</small></summary>
               {group.items.map(item => {
                 const restricted = !isOwner && !actorPermissions[item.key];
+                const required = !restricted && locked?.[item.key];
                 return <label className={styles.check} key={item.key}>
-                  <input type="checkbox" disabled={Boolean(busy) || restricted} checked={Boolean(formPermissions[item.key])} onChange={event => setPermission(item.key, event.target.checked)} />
-                  <span>{item.label}<small>{item.detail}{restricted && " You cannot grant access you do not have."}</small></span>
+                  <input type="checkbox" disabled={Boolean(busy || restricted || required)} checked={Boolean(formPermissions[item.key])} onChange={event => setPermission(item.key, event.target.checked)} />
+                  <span>{item.label}<small>{item.detail}{restricted && " You cannot grant access you do not have."}{required && " Required by another permission only the owner or a manager with that access can change."}</small></span>
                 </label>;
               })}
             </details>
           ))}
           </section>}
-        <div className={memberDetailTab === "permissions" ? styles.permissionActions : styles.actions}><button type="submit" className={styles.primary} disabled={busy === "member"}>{busy === "member" ? "Saving..." : editing === "new" ? "Add team member" : editingOwner ? "Save my details" : "Save changes"}</button><button type="button" className={styles.secondary} disabled={Boolean(busy)} onClick={closeMemberDialog}>{editing === "new" ? "Cancel" : "Done"}</button></div>
+        {pendingAccess.length > 0 && <section className={styles.memberSetup} aria-label="Unsaved permission changes">
+          <strong role="status">{pendingAccess.length} unsaved permission {pendingAccess.length === 1 ? "change" : "changes"} for {editing !== "new" && memberLabel(editing)}</strong>
+          <ul className={styles.changes}>{pendingAccess.map(change => <li key={change}>{change}</li>)}</ul>
+          <button type="button" className={styles.secondary} disabled={Boolean(busy)} onClick={() => { if (savedPermissions) setFormPermissions(savedPermissions); setPermissionQuery(""); }}>Undo permission changes</button>
+        </section>}
+        <div className={memberDetailTab === "permissions" ? styles.permissionActions : styles.actions}><button type="submit" className={styles.primary} disabled={busy === "member"}>{busy === "member" ? "Saving..." : editing === "new" ? "Add team member" : editingOwner ? "Save my details" : "Save changes"}</button><button type="button" className={styles.secondary} disabled={Boolean(busy)} onClick={closeMemberDialog}>{editing === "new" || pendingAccess.length ? "Cancel" : "Done"}</button></div>
       </form>}</div>
       {isOwner && editing !== "new" && engagementOpened && <div hidden={memberDetailTab !== "engagement"}><TradeMemberEngagementPanel key={`${user.uid}:${editing.id}`} user={user} memberId={editing.id} displayName={memberLabel(editing)} onDirtyChange={setEngagementDirty} onBusyChange={setEngagementBusy} /></div>}</div></div>}
 
@@ -1070,9 +1186,11 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
     </section>}
 
     {filesMember && <div className={styles.backdrop} onMouseDown={(event) => { if (event.target === event.currentTarget) closeFiles(); }}><div ref={filesDialogRef} className={styles.filesDialog} role="dialog" aria-modal="true" aria-labelledby="member-files-title" tabIndex={-1} onKeyDown={(event) => trapDialogKey(event, closeFiles)}><header className={styles.dialogHeader}><div><span>Private member documents</span><h4 id="member-files-title">{memberLabel(filesMember)}</h4></div><button type="button" className={styles.iconButton} aria-label="Close member documents" disabled={Boolean(busy)} onClick={closeFiles}>X</button></header>
+      {error && <p className={styles.error} role="alert">{error}</p>}
+      {message && <p className={styles.status} role="status">{message}</p>}
       <div className={styles.filesBody}><aside className={styles.filesSidebar}>
-        {filesMember.status === "archived" ? <p className={styles.status}>Archived member documents are read-only. You can view and download saved files.</p> : <form className={styles.uploadForm} onSubmit={uploadFile}>
-          <strong>Upload a document or credential</strong>
+        {filesMember.status === "archived" ? <p className={styles.status}>Archived member documents are read-only. You can view and download saved files.</p> : <details className={styles.review} open={!filesMember.fileCount}><summary>Upload a document or credential</summary><form className={styles.uploadForm} onSubmit={uploadFile}>
+          <small className={styles.hint}>For a licence used to sign off work, choose its use first. For insurance, choose General team document and then Insurance.</small>
           <label>Credential use<select name="rentalGate" value={uploadRentalGate} onChange={(event) => setUploadRentalGate(event.target.value)}>
             <option value="">General team document</option>
             <option value="licensed_electrician">Electrical safety-check licence</option>
@@ -1102,10 +1220,10 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
           <label>{uploadRentalGate ? "Credential expiry" : uploadCategory === "insurance" ? "Insurance expiry" : "Expiry, optional"}<input type="date" name="expiresAt" required={Boolean(uploadRentalGate) || uploadCategory === "insurance"} /></label>
           <label>Supporting document or photo<input name="file" type="file" required accept="image/jpeg,image/png,application/pdf" /></label>
           <small className={styles.hint}>{uploadRentalGate ? "TLink reuses the saved credential details in field forms and prevents sign-off after the credential or supporting file expires. The business owner is notified 30 days before expiry." : "PDF, JPEG or PNG. Maximum 12 MB. The business owner is notified 30 days before a saved expiry."}</small>
-          <button className={styles.primary} disabled={busy === "file-upload"}>{busy === "file-upload" ? "Uploading..." : uploadRentalGate ? "Save credential" : "Upload document"}</button>
-        </form>}
-        {filesLoading ? <p className={styles.status}>Loading documents...</p> : <div className={styles.fileList}>{files.map((file) => <article key={file.id} className={`${styles.fileRow} ${preview?.file.id === file.id ? styles.selected : ""}`}><div><strong>{file.title}</strong><small>{file.credential ? `${file.credential.name} | ${file.credential.number} | ${file.credential.jurisdiction}` : file.category === "insurance" ? "Insurance" : file.category === "licence" ? "Licence" : file.category === "training" ? "Training" : file.category === "compliance" ? "Compliance document" : file.category === "id" ? "Identification" : "General document"}</small><small>{bytesLabel(file.sizeBytes)} | {file.expiresAt ? `Expires ${new Date(`${file.expiresAt}T00:00:00`).toLocaleDateString("en-AU")}` : "No expiry"}</small>{file.expiresAt && <span className={`${styles.state} ${file.expiryStatus === "expired" ? styles.expired : file.expiryStatus === "expiring" ? styles.expiring : styles.current}`}>{file.expiryStatus === "expired" ? "Expired: renewal needed" : file.expiryStatus === "expiring" ? "Renewal due within 30 days" : "Current"}</span>}</div><div className={styles.fileRowActions}><button type="button" disabled={busy === `file:${file.id}`} onClick={() => void fetchFile(file)}>View</button><button type="button" aria-label={`Download ${file.title}`} disabled={busy === `file:${file.id}`} onClick={() => void fetchFile(file, true)}>Download</button>{filesMember.status !== "archived" && <button type="button" aria-label={`Delete ${file.title}`} disabled={busy === `delete:${file.id}`} onClick={() => void deleteFile(file)}>Delete</button>}</div></article>)}{!files.length && <p className={styles.empty}>No documents or credentials saved.</p>}</div>}
-      </aside><section className={styles.preview} aria-label="Member document preview">{preview ? preview.file.contentType.startsWith("image/") ? <img src={preview.url} alt={preview.file.title} /> : preview.file.contentType === "application/pdf" ? <iframe src={preview.url} title={preview.file.title} /> : <p className={styles.previewMessage}>This document cannot be previewed here. Use download to open it.</p> : <p className={styles.previewMessage}>Select View to open the image or PDF. Documents remain private to authorised business access.</p>}</section></div>
+          <button className={styles.primary} disabled={filesLoading || Boolean(busy)}>{busy === "file-upload" ? "Uploading..." : uploadRentalGate ? "Save credential" : "Upload document"}</button>
+        </form></details>}
+        {filesLoading ? <p className={styles.status}>Loading documents...</p> : <div className={styles.fileList}>{orderedFiles(files).map((file) => <article key={file.id} className={`${styles.fileRow} ${preview?.file.id === file.id ? styles.selected : ""}`}><div><strong>{file.title}</strong><small>{file.credential ? `${file.credential.name} | ${file.credential.number} | ${file.credential.jurisdiction}` : file.category === "insurance" ? "Insurance" : file.category === "licence" ? "Licence" : file.category === "training" ? "Training" : file.category === "compliance" ? "Compliance document" : file.category === "id" ? "Identification" : "General document"}</small><small>{bytesLabel(file.sizeBytes)} | {file.expiresAt ? `Expires ${new Date(`${file.expiresAt}T00:00:00`).toLocaleDateString("en-AU")}` : "No expiry"}</small>{file.expiresAt && <span className={`${styles.state} ${file.expiryStatus === "expired" ? styles.expired : file.expiryStatus === "expiring" ? styles.expiring : styles.current}`}>{file.expiryStatus === "expired" ? "Expired: renewal needed" : file.expiryStatus === "expiring" ? "Renewal due within 30 days" : "Current"}</span>}</div><div className={styles.fileRowActions}><button type="button" disabled={Boolean(busy)} onClick={() => void fetchFile(file)}>View</button><button type="button" aria-label={`Download ${file.title}`} disabled={Boolean(busy)} onClick={() => void fetchFile(file, true)}>Download</button>{filesMember.status !== "archived" && <button type="button" aria-label={`Delete ${file.title}`} disabled={Boolean(busy)} onClick={() => void deleteFile(file)}>Delete</button>}</div></article>)}{!error && !files.length && <p className={styles.empty}>No documents or credentials saved.</p>}</div>}
+      </aside><section className={styles.preview} tabIndex={-1} aria-label="Member document preview">{preview ? preview.file.contentType.startsWith("image/") ? <img src={preview.url} alt={preview.file.title} /> : preview.file.contentType === "application/pdf" ? <iframe src={preview.url} title={preview.file.title} /> : <p className={styles.previewMessage}>This document cannot be previewed here. Use download to open it.</p> : <p className={styles.previewMessage}>Select View to open the image or PDF. Documents remain private to authorised business access.</p>}</section></div>
     </div></div>}
   </div>;
 }
