@@ -9,6 +9,7 @@ import { requireFirebaseIdentity } from "@/lib/firebase-server";
 import { acceptTradeTeamInvitation, TradeTeamInvitationError, tradeTeamInviteTokenHash as tokenHash } from "@/lib/trade-team-invitation-server";
 import { sendTradeTeamInvitationEmail } from "@/lib/trade-team-invitation-email";
 import { assignedJob, canAssignJob, canManageTeam, requireInstallerTeamAccess, type TeamAccess } from "@/lib/trade-team-server";
+import { BOOLEAN_PERMISSION_KEYS, PERMISSION_COLUMNS, canManageMemberSignIn, memberSignInGuard } from "@/lib/trade-team-delegation";
 import {
   guardedOnlineChildMutationBatch,
   guardedOnlineJobMutationBatch,
@@ -116,14 +117,6 @@ type MemberPermissions = {
   canSearchCustomers: boolean;
 };
 
-const BOOLEAN_PERMISSION_KEYS = [
-  "canCreateJobs", "canManageJobs", "canAssignJobs", "canViewCustomers", "canManageCustomers",
-  "canViewQuotes", "canManageQuotes", "canSendQuotes", "canSendSms", "canReceiveCustomerQaNotifications", "canViewInvoices",
-  "canManageInvoices", "canViewPriceBook", "canManagePriceBook", "canApplyDiscounts",
-  "canRescheduleJobs",
-  "canManageTeam", "canEditTeamPermissions", "canViewFieldEvidence", "canManageFieldEvidence", "canManageForms", "canRunReports",
-  "canSearchCustomers", "canViewLeads", "canManageLeads",
-] as const;
 const PERMISSION_KEYS = new Set<string>([...BOOLEAN_PERMISSION_KEYS, "jobScope", "scheduleScope"]);
 
 function permissionInput(body: Record<string, unknown>) {
@@ -246,32 +239,8 @@ function hasPermissionMutation(body: Record<string, unknown>) {
 function assertPermissionGrant(access: TeamAccess, permissions: MemberPermissions, before?: MemberPermissions) {
   if (access.isOwner) return;
   if (!access.canEditTeamPermissions) throw new Error("PERMISSION_EDIT_REQUIRED");
-  const actorPermissions: Record<keyof Omit<MemberPermissions, "jobScope" | "scheduleScope">, boolean> = {
-    canCreateJobs: access.canCreateJobs,
-    canManageJobs: access.canManageJobs,
-    canAssignJobs: access.canAssignJobs,
-    canViewCustomers: access.canViewCustomers,
-    canManageCustomers: access.canManageCustomers,
-    canViewQuotes: access.canViewQuotes,
-    canManageQuotes: access.canManageQuotes,
-    canSendQuotes: access.canSendQuotes, canSendSms: access.isOwner || Boolean(access.canSendSms),
-    canReceiveCustomerQaNotifications: access.isOwner || access.canReceiveCustomerQaNotifications,
-    canViewInvoices: access.canViewInvoices,
-    canManageInvoices: access.canManageInvoices,
-    canViewPriceBook: access.canViewPriceBook,
-    canManagePriceBook: access.canManagePriceBook,
-    canApplyDiscounts: access.canApplyDiscounts,
-    canRescheduleJobs: access.canRescheduleJobs,
-    canManageTeam: access.canManageTeam,
-    canEditTeamPermissions: access.canEditTeamPermissions,
-    canViewFieldEvidence: access.canViewFieldEvidence,
-    canManageFieldEvidence: access.canManageFieldEvidence,
-    canManageForms: access.canManageForms,
-    canRunReports: access.canRunReports,
-    canSearchCustomers: access.canSearchCustomers, canViewLeads: access.canViewLeads, canManageLeads: access.canManageLeads,
-  };
   for (const key of BOOLEAN_PERMISSION_KEYS) {
-    if (permissions[key] !== Boolean(before?.[key]) && !actorPermissions[key]) throw new Error("PERMISSION_ESCALATION");
+    if (permissions[key] !== Boolean(before?.[key]) && !access[key]) throw new Error("PERMISSION_ESCALATION");
   }
   if (permissions.jobScope !== (before?.jobScope ?? "own") && access.jobScope !== "team") {
     throw new Error("PERMISSION_ESCALATION");
@@ -281,23 +250,12 @@ function assertPermissionGrant(access: TeamAccess, permissions: MemberPermission
   }
 }
 
-const PERMISSION_COLUMNS: Record<(typeof BOOLEAN_PERMISSION_KEYS)[number], string> = {
-  canCreateJobs: "can_create_jobs", canManageJobs: "can_manage_jobs", canAssignJobs: "can_assign_jobs",
-  canViewCustomers: "can_view_customers", canManageCustomers: "can_manage_customers",
-  canViewQuotes: "can_view_quotes", canManageQuotes: "can_manage_quotes", canSendQuotes: "can_send_quotes", canSendSms: "can_send_sms", canReceiveCustomerQaNotifications: "can_receive_customer_qa_notifications",
-  canViewInvoices: "can_view_invoices", canManageInvoices: "can_manage_invoices",
-  canViewPriceBook: "can_view_price_book", canManagePriceBook: "can_manage_price_book",
-  canApplyDiscounts: "can_apply_discounts", canRescheduleJobs: "can_reschedule_jobs",
-  canManageTeam: "can_manage_team",
-  canEditTeamPermissions: "can_edit_team_permissions", canViewFieldEvidence: "can_view_field_evidence",
-  canManageFieldEvidence: "can_manage_field_evidence", canManageForms: "can_manage_forms", canRunReports: "can_run_reports",
-  canSearchCustomers: "can_search_customers", canViewLeads: "can_view_leads", canManageLeads: "can_manage_leads",
-};
-
 function memberMutationActorGuard(access: TeamAccess, before: MemberPermissions, after: MemberPermissions,
-  permissionsChanged: boolean) {
+  permissionsChanged: boolean, signInTarget?: Record<string, unknown>) {
   if (access.isOwner) return { sql: "", bindings: [] as unknown[] };
-  const clauses = ["actor.can_manage_team = 1"];
+  if (signInTarget && !canManageMemberSignIn(access, signInTarget)) throw new Error("SIGN_IN_AUTHORITY");
+  const signIn = signInTarget && memberSignInGuard(access, String(signInTarget.id));
+  const clauses = ["actor.can_manage_team = 1", "NOT EXISTS (SELECT 1 FROM trade_crew_members crew WHERE crew.owner_uid = actor.owner_uid AND crew.member_id = actor.id)"];
   if (permissionsChanged) {
     clauses.push("actor.can_edit_team_permissions = 1", "actor.id <> trade_team_members.id");
     for (const key of BOOLEAN_PERMISSION_KEYS) {
@@ -309,14 +267,14 @@ function memberMutationActorGuard(access: TeamAccess, before: MemberPermissions,
   return {
     sql: ` AND EXISTS (SELECT 1 FROM trade_team_members actor
       WHERE actor.id = ? AND actor.owner_uid = ? AND actor.member_uid = ? AND actor.status = 'active'
-        AND ${clauses.join(" AND ")})`,
-    bindings: [access.memberId, access.ownerUid, access.actorUid],
+        AND ${clauses.join(" AND ")})` + (signIn ? " AND " + signIn.sql : ""),
+    bindings: [access.memberId, access.ownerUid, access.actorUid, ...(signIn?.values ?? [])],
   };
 }
 
 function memberCreateActorGuard(access: TeamAccess, permissions: MemberPermissions, permissionsChanged: boolean) {
   if (access.isOwner) return { sql: "1 = 1", bindings: [] as unknown[] };
-  const clauses = ["actor.can_manage_team = 1"];
+  const clauses = ["actor.can_manage_team = 1", "NOT EXISTS (SELECT 1 FROM trade_crew_members crew WHERE crew.owner_uid = actor.owner_uid AND crew.member_id = actor.id)"];
   if (permissionsChanged) {
     clauses.push("actor.can_edit_team_permissions = 1");
     for (const key of BOOLEAN_PERMISSION_KEYS) {
@@ -477,6 +435,7 @@ function errorResponse(error: unknown, assignment = false) {
   if (code === "INSTALLER_ONLY") return adminJson({ ok: false, error: "Team operations are available to installer accounts only." }, 403);
   if (code === "OWNER_REQUIRED") return adminJson({ ok: false, error: "Only the business owner can manage team accounts." }, 403);
   if (code === "PERMISSION_EDIT_REQUIRED") return adminJson({ ok: false, error: "Your account cannot change team access permissions." }, 403);
+  if (code === "SIGN_IN_AUTHORITY") return adminJson({ ok: false, error: "This person has access you do not have. Ask the business owner to change their sign-in details." }, 403);
   if (code === "ROLE_CONFLICT") return adminJson({ ok: false, error: "This role or your access changed. Reopen Permissions, check the current role and try again." }, 409);
   if (code === "PERMISSION_SELF_EDIT") return adminJson({ ok: false, error: "Team members cannot change their own access permissions." }, 403);
   if (code === "MEMBER_SELF_LIFECYCLE") return adminJson({ ok: false, error: "Team members cannot deactivate or reactivate their own access." }, 403);
@@ -904,7 +863,7 @@ export async function POST(request: Request) {
         return adminJson({ ok: false, error: "Add a valid name, email and phone number." }, 400);
       }
       if (memberId) {
-        const current = await db.prepare(`SELECT id, member_uid, status, updated_at, field_username, field_username_normalized, schedule_colour, service_states,
+        const current = await db.prepare(`SELECT id, owner_uid, member_uid, status, updated_at, field_username, field_username_normalized, schedule_colour, service_states,
             can_create_jobs, can_manage_jobs, can_assign_jobs, job_scope, can_view_customers, can_manage_customers,
             can_view_quotes, can_manage_quotes, can_send_quotes, can_send_sms, can_receive_customer_qa_notifications, can_view_invoices, can_manage_invoices,
             can_view_price_book, can_manage_price_book, can_apply_discounts, schedule_scope,
@@ -933,7 +892,7 @@ export async function POST(request: Request) {
           WHERE owner_uid = ? AND field_username_normalized = ? AND id <> ?`)
           .bind(access.ownerUid, appUsername.normalized, memberId).first();
         if (duplicateUsername) return adminJson({ ok: false, error: "That TLink username is already used by someone in this team." }, 409);
-        const actorGuard = memberMutationActorGuard(access, beforePermissions, permissions, permissionsChanged);
+        const actorGuard = memberMutationActorGuard(access, beforePermissions, permissions, permissionsChanged, current);
         const invited = await db.batch([
           db.prepare(`UPDATE trade_team_members SET email = ?, display_name = ?, first_name = ?, last_name = ?,
             phone = ?, field_username = ?, field_username_normalized = ?, schedule_colour = ?, capabilities = ?, service_states = ?, can_create_jobs = ?, can_manage_jobs = ?, can_assign_jobs = ?, job_scope = ?, can_view_customers = ?,
@@ -944,7 +903,7 @@ export async function POST(request: Request) {
             WHERE id = ? AND owner_uid = ? AND updated_at = ?${actorGuard.sql}`).bind(email, displayName, firstName, lastName, phone, appUsername.username, appUsername.normalized, scheduleColour,
               JSON.stringify(capabilities), serviceStates, ...permissionBindings(permissions),
               now, now, memberId, access.ownerUid, current.updated_at, ...actorGuard.bindings),
-          conditionalMemberAuditStatement(db, access, memberId, "member.invitation_updated", { permissions, serviceStates: serviceStates === null ? null : JSON.parse(serviceStates) }, now),
+          conditionalMemberAuditStatement(db, access, memberId, "member.invitation_updated", { permissions, accessRole, serviceStates: serviceStates === null ? null : JSON.parse(serviceStates) }, now),
           ...inviteReplacementStatements(db, access, memberId, inviteId, inviteTokenHash, inviteExpiresAt, now),
         ]);
         if (!invited[0]?.meta.changes || !invited[3]?.meta.changes) throw new Error("MEMBER_CONFLICT");
@@ -975,7 +934,7 @@ export async function POST(request: Request) {
           .bind(memberId, access.ownerUid, email, displayName, firstName, lastName, phone, appUsername.username, appUsername.normalized, scheduleColour,
             JSON.stringify(capabilities), "field",
             ...permissionBindings(permissions), now, now, now, serviceStates, ...createGuard.bindings),
-        conditionalMemberAuditStatement(db, access, memberId, "member.invited", { permissions, serviceStates: serviceStates === null ? null : JSON.parse(serviceStates) }, now),
+        conditionalMemberAuditStatement(db, access, memberId, "member.invited", { permissions, accessRole, serviceStates: serviceStates === null ? null : JSON.parse(serviceStates) }, now),
         ...inviteReplacementStatements(db, access, memberId, inviteId, inviteTokenHash, inviteExpiresAt, now),
       ]);
       if (!invited[0]?.meta.changes) throw new Error("PERMISSION_ESCALATION");
@@ -1010,7 +969,7 @@ export async function PATCH(request: Request) {
     if (action === "update_member" || action === "archive_member" || action === "restore_member") {
       if (!canManageTeam(access)) throw new Error("OWNER_REQUIRED");
       const memberId = cleanAdminText(body.memberId, 180);
-      const current = await db.prepare(`SELECT member_uid, email, display_name, first_name, last_name, phone, field_username, field_username_normalized, schedule_colour,
+      const current = await db.prepare(`SELECT id, owner_uid, member_uid, email, display_name, first_name, last_name, phone, field_username, field_username_normalized, schedule_colour,
           capabilities, service_states, status, updated_at,
           can_create_jobs, can_manage_jobs, can_assign_jobs, job_scope, can_view_customers, can_manage_customers,
           can_view_quotes, can_manage_quotes, can_send_quotes, can_send_sms, can_receive_customer_qa_notifications, can_view_invoices, can_manage_invoices,
@@ -1096,7 +1055,11 @@ export async function PATCH(request: Request) {
         ? parsedList(current.capabilities)
         : memberCapabilities(body.capabilities);
       const serviceStates = await memberServiceStates(db, access.ownerUid, body.serviceStates, current.service_states, current.member_uid === access.ownerUid);
-      const actorGuard = memberMutationActorGuard(access, beforePermissions, permissions, permissionsChanged);
+      const signInChanged = usernameChanged || email !== String(current.email || "");
+      const actorGuard = memberMutationActorGuard(access, beforePermissions, permissions, permissionsChanged, signInChanged ? current : undefined);
+      const newGrants = BOOLEAN_PERMISSION_KEYS.some(key => permissions[key] && !beforePermissions[key])
+        || (permissions.jobScope === "team" && beforePermissions.jobScope !== "team")
+        || (permissions.scheduleScope === "team" && beforePermissions.scheduleScope !== "team");
       const results = await db.batch([
         db.prepare(`UPDATE trade_team_members SET email = ?, display_name = ?, first_name = ?, last_name = ?,
           phone = ?, field_username = ?, field_username_normalized = ?, schedule_colour = ?, capabilities = ?, service_states = ?, status = ?,
@@ -1121,7 +1084,7 @@ export async function PATCH(request: Request) {
                   AND member.owner_uid = trade_team_invites.owner_uid AND member.updated_at = ?)`)
             .bind(access.ownerUid, memberId, now),
         ] : []),
-        ...(usernameChanged ? [
+        ...(usernameChanged || newGrants ? [
           db.prepare(`UPDATE trade_field_access_codes SET status = 'revoked', updated_at = ?
             WHERE owner_uid = ? AND team_member_id = ? AND status = 'active'
               AND EXISTS (SELECT 1 FROM trade_team_members member

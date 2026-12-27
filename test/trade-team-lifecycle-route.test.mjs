@@ -1,4 +1,5 @@
 import * as crews from "../src/lib/trade-crews.ts";
+import * as delegation from "../src/lib/trade-team-delegation.ts";
 import * as jobCollaboration from "../src/lib/trade-job-collaboration.ts";
 import * as teamPresence from "../src/lib/trade-team-presence.ts";
 import { mfaErrorResponse } from "./helpers/admin-response-fixture.mjs";
@@ -64,6 +65,7 @@ function loadRoute(database, aborted, currentAccess = managerAccess, { sent = []
   }
   const mocks = {
     "@/lib/trade-crews": crews,
+    "@/lib/trade-team-delegation": delegation,
     "@/lib/trade-team-presence": teamPresence,
     "@/lib/trade-job-collaboration": jobCollaboration, "./trade-job-collaboration": jobCollaboration,
     "../../../../db": { getD1: () => databaseBinding },
@@ -1057,6 +1059,28 @@ for (const revocation of ["can_receive_customer_qa_notifications=0", "can_edit_t
 }
 
 
+test("delegated managers cannot redirect a stronger login, even when their authority changes before the write", async t => {
+  const database = fixture(); t.after(() => database.close());
+  database.exec("UPDATE trade_team_members SET member_uid='', can_view_invoices=1 WHERE id='target-1'");
+  const row = () => database.prepare("SELECT * FROM trade_team_members WHERE id='target-1'").get();
+  const saved = row();
+  const edit = {action:"update_member",memberId:"target-1",expectedUpdatedAt:saved.updated_at,email:"somebody@example.com"};
+  const limited = loadRoute(database, []);
+  assert.equal((await patch(limited,edit)).status,403);
+  assert.equal((await patch(limited,{...edit,email:saved.email,fieldUsername:"another"})).status,403);
+  assert.equal((await post(limited,{...edit,action:"invite_member",displayName:"Test User"})).status,403);
+  assert.deepEqual(row(),saved);
+  database.exec("UPDATE trade_team_members SET can_view_invoices=1 WHERE id='manager-1'");
+  const manager = loadRoute(database, [], {...managerAccess,canViewInvoices:true}, {
+    beforeBatch: () => database.exec("UPDATE trade_team_members SET can_view_invoices=0 WHERE id='manager-1'"),
+  });
+  assert.equal((await patch(manager,edit)).status,409);
+  assert.deepEqual(row(),saved);
+  database.exec("UPDATE trade_team_members SET can_view_invoices=0 WHERE id='target-1'");
+  assert.equal((await patch(limited,edit)).status,200);
+  assert.equal(row().email,edit.email);
+});
+
 test("custom roles stay inside the business and retain an individual quote add-on without granting invoices or prices", async t => {
   const database = fixture(); t.after(() => database.close());
   const owner = loadRoute(database, [], { ...managerAccess, isOwner: true, actorUid: "owner-1", memberId: "owner-member" });
@@ -1087,6 +1111,7 @@ test("custom roles stay inside the business and retain an individual quote add-o
     permissions:{...base, canViewQuotes:true,canManageQuotes:true,canSendQuotes:true},...reference});
   assert.equal((await apply(ref)).status, 200);
   const assigned = await member();
+  assert.equal(database.prepare("SELECT status FROM trade_field_access_codes WHERE team_member_id='target-1'").get().status,"revoked");
   assert.deepEqual(assigned.accessRole, role);
   assert.equal(assigned.permissions.canSendQuotes,true);
   assert.equal(assigned.permissions.canViewInvoices,false);

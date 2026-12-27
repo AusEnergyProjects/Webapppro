@@ -1,7 +1,7 @@
 import type { TeamAccess } from "./trade-team-server";
 
 type Grant = Extract<keyof TeamAccess, `can${string}`>;
-const columns = {
+export const PERMISSION_COLUMNS = {
   canCreateJobs: "can_create_jobs", canManageJobs: "can_manage_jobs", canAssignJobs: "can_assign_jobs",
   canViewLeads: "can_view_leads", canManageLeads: "can_manage_leads",
   canViewCustomers: "can_view_customers", canManageCustomers: "can_manage_customers",
@@ -14,7 +14,7 @@ const columns = {
   canViewFieldEvidence: "can_view_field_evidence", canManageFieldEvidence: "can_manage_field_evidence",
   canManageForms: "can_manage_forms", canRunReports: "can_run_reports", canSearchCustomers: "can_search_customers",
 } satisfies Record<Grant, string>;
-const grants = Object.keys(columns) as Grant[];
+export const BOOLEAN_PERMISSION_KEYS = Object.keys(PERMISSION_COLUMNS) as Grant[];
 
 /** Possession of a sign-in can confer every saved grant, even if a crew currently limits it. */
 export function canManageMemberSignIn(access: TeamAccess, target: Record<string, unknown>): boolean {
@@ -23,15 +23,15 @@ export function canManageMemberSignIn(access: TeamAccess, target: Record<string,
   if (!access.canManageTeam || access.crewId || target.member_uid === access.ownerUid) return false;
   if (target.job_scope !== "own" && target.job_scope !== access.jobScope) return false;
   if (target.schedule_scope !== "own" && target.schedule_scope !== access.scheduleScope) return false;
-  return grants.every(key => target[columns[key]] === 0 || (target[columns[key]] === 1 && access[key] === true));
+  return BOOLEAN_PERMISSION_KEYS.every(key => target[PERMISSION_COLUMNS[key]] === 0 || (target[PERMISSION_COLUMNS[key]] === 1 && access[key] === true));
 }
 
 /** Recheck both memberships at write time, including changes since the original permission lookup. */
 export function memberSignInGuard(access: TeamAccess, targetId: string) {
   if (access.isOwner) return { sql: "1", values: [] };
   if (!access.canManageTeam || access.crewId) return { sql: "0", values: [] };
-  const limits = grants.map(key => {
-    const column = columns[key];
+  const limits = BOOLEAN_PERMISSION_KEYS.map(key => {
+    const column = PERMISSION_COLUMNS[key];
     return access[key] ? `sign_target.${column} <= sign_actor.${column}` : `sign_target.${column} = 0`;
   });
   const identity = access.fieldSessionId

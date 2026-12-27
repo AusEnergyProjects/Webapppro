@@ -1,4 +1,5 @@
 import * as crewHelpers from "../src/lib/trade-crews.ts";
+import * as delegation from "../src/lib/trade-team-delegation.ts";
 import { installEmptyTradeCrews } from "./helpers/trade-crews-fixture.mjs";
 import * as jobCollaboration from "../src/lib/trade-job-collaboration.ts";
 import * as teamPresence from "../src/lib/trade-team-presence.ts";
@@ -349,6 +350,7 @@ function assignedJobFor(db) {
 
 function teamRoute(db) {
   return loadTypescriptModule("../src/app/api/trade-team/route.ts", {
+    "@/lib/trade-team-delegation": delegation,
     "@/lib/trade-team-presence": teamPresence,
     "../../../../db": { getD1: () => db },
     "@/lib/admin-server": adminServer,
