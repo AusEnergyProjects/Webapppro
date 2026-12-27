@@ -1,5 +1,6 @@
 import { getD1 } from "../../../../db";
-import { adminJson, sameOrigin } from "@/lib/admin-server";
+import { adminJson, mfaErrorResponse, sameOrigin } from "@/lib/admin-server";
+import { TradeAccessError } from "@/lib/trade-access-server";
 import { requireInstallerOperations } from "@/lib/trade-integrations-server";
 import {
   INVOICE_REGISTER_PAGE_SIZE,
@@ -13,6 +14,9 @@ import {
 export const runtime = "edge";
 
 function invoiceError(error: unknown) {
+  const accessError = mfaErrorResponse(error);
+  if (accessError) return accessError;
+  if (error instanceof TradeAccessError) return adminJson({ ok: false, code: error.code, error: error.message }, error.status);
   const code = error instanceof Error ? error.message : "";
   if (code === "AUTH_REQUIRED") return adminJson({ ok: false, error: "Sign in to continue." }, 401);
   if (code === "PROFILE_REQUIRED") return adminJson({ ok: false, error: "Complete the installer profile first." }, 404);

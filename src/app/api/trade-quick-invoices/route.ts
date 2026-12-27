@@ -3,8 +3,10 @@ import { requireAdminJobReadAccess, adminJobReadError, rejectAdminJobMutation } 
 import { acceptedInvoiceEmailStatus, retryAcceptedInvoiceEmail } from "@/lib/trade-accepted-invoice-delivery-server";
 import { withAccountingDispatch } from "@/lib/trade-accounting-automation-dispatch";
 import { mfaErrorResponse, adminJson, cleanAdminText, sameOrigin } from "@/lib/admin-server";
+import { publicLeadQuoteAccessFingerprint } from "@/lib/public-lead-quote-workflow.mjs";
 import {
   assignedJob,
+  canViewQuotes,
   requireInstallerTeamAccess,
   type TeamAccess,
 } from "@/lib/trade-team-server";
@@ -28,7 +30,7 @@ type Row = Record<string, unknown>;
 
 function requireInvoiceAccess(access: TeamAccess, manage = false) {
   if (manage ? !access.canManageInvoices && !access.isOwner : !access.canViewInvoices && !access.isOwner) {
-    throw new Error("QUICK_INVOICE_MANAGEMENT_REQUIRED");
+    throw new Error(manage ? "QUICK_INVOICE_MANAGEMENT_REQUIRED" : "QUICK_INVOICE_VIEW_REQUIRED");
   }
 }
 
@@ -52,7 +54,9 @@ function invoiceError(error: unknown) {
   if (code === "JOB_NOT_ASSIGNED") return adminJson({ ok: false, error: "This invoice belongs to a job outside your current access." }, 403);
   if (code === "JOB_NOT_FOUND") return adminJson({ ok: false, error: "The invoice job was not found." }, 404);
   if (["ACCOUNT_INACTIVE", "INSTALLER_ONLY", "FULL_ACCESS_REQUIRED", "TEAM_ACCESS_REQUIRED", "TEAM_ACCESS_RECORD_REQUIRED", "ABN_REVIEW_REQUIRED", "EMAIL_VERIFICATION_REQUIRED"].includes(code)) return adminJson({ ok: false, error: "This installer account does not currently have invoice access." }, 403);
-  if (code === "QUICK_INVOICE_MANAGEMENT_REQUIRED") return adminJson({ ok: false, error: "Only the owner, manager or coordinator can manage customer invoices." }, 403);
+  if (code === "QUICK_INVOICE_VIEW_REQUIRED") return adminJson({ ok: false, error: "Ask the business owner for permission to view invoices." }, 403);
+  if (code === "QUICK_INVOICE_MANAGEMENT_REQUIRED") return adminJson({ ok: false, error: "Ask the business owner for permission to manage invoices." }, 403);
+  if (code === "QUOTE_VIEW_REQUIRED") return adminJson({ ok: false, error: "You need permission to view quotes before copying one. Start a blank invoice or ask the business owner for quote access." }, 403);
   if (code === "DISCOUNT_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow discounts, credits or price reductions." }, 403);
   if (code === "PRICE_BOOK_VIEW_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow saved price-book items." }, 403);
   if (code === "QUICK_INVOICE_NOT_FOUND") return adminJson({ ok: false, error: "Quick invoice not found." }, 404);
@@ -122,9 +126,22 @@ async function latestQuoteInvoiceTemplate(ownerUid: string, workOrderId: string)
   const db = getD1();
   const source = await db.prepare(`SELECT
       quote.id quote_id, quote.quote_number,
+      work.source_type, details.customer_source, details.accepted_disclosure_sha256,
       version.id quote_version_id, version.version_number,
       version.status, version.terms
     FROM trade_crm_quotes quote
+    JOIN trade_work_orders work
+      ON work.id = quote.work_order_id AND work.firebase_uid = quote.firebase_uid
+      AND work.record_status = 'active' AND work.partner_type = 'installer'
+    JOIN trade_crm_job_details details
+      ON details.work_order_id = quote.work_order_id AND details.firebase_uid = quote.firebase_uid
+      AND details.crm_customer_id = quote.crm_customer_id AND details.service_site_id = quote.service_site_id
+      AND details.customer_source IN ('trade_owned', 'public_lead_released')
+    JOIN trade_crm_customers customer
+      ON customer.id = quote.crm_customer_id AND customer.firebase_uid = quote.firebase_uid AND customer.record_status = 'active'
+    JOIN trade_crm_service_sites site
+      ON site.id = quote.service_site_id AND site.customer_id = customer.id
+      AND site.firebase_uid = quote.firebase_uid AND site.record_status = 'active'
     JOIN trade_crm_quote_versions version
       ON version.quote_id = quote.id
       AND version.firebase_uid = quote.firebase_uid
@@ -134,6 +151,8 @@ async function latestQuoteInvoiceTemplate(ownerUid: string, workOrderId: string)
     .bind(workOrderId, ownerUid)
     .first<Row>();
   if (!source) return null;
+  if (source.source_type === "public_lead" &&
+    (source.customer_source !== "public_lead_released" || !publicLeadQuoteAccessFingerprint(source))) return null;
   const [itemRows, choiceRows] = await Promise.all([
     db.prepare(`SELECT position, quote_choice_id, description, quantity_milli,
         tax_code, subtotal_cents, tax_cents, total_cents
@@ -317,7 +336,7 @@ export async function GET(request: Request) {
     const acceptedRow = row
       ? null
       : await acceptedInvoiceRow(access.ownerUid, workOrderId);
-    const quoteTemplate = row || acceptedRow
+    const quoteTemplate = row || acceptedRow || !canViewQuotes(access)
       ? null
       : await latestQuoteInvoiceTemplate(access.ownerUid, workOrderId);
     return adminJson({ ok: true, access: invoiceAccessPayload(access),
@@ -336,6 +355,7 @@ export async function POST(request: Request) {
     requireInvoiceAccess(access, true);
     const body = await request.json().catch(() => ({})) as Row;
     const action = cleanAdminText(body.action, 40);
+    if (action === "create_from_quote" && !canViewQuotes(access)) throw new Error("QUOTE_VIEW_REQUIRED");
     const scopedJobId = cleanAdminText(body.workOrderId, 180);
     if (scopedJobId) await assignedJob(access, scopedJobId);
     const db = getD1();
