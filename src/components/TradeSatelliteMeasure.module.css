@@ -30,7 +30,15 @@
 .screen .search button { padding-inline: 12px; }
 .map { grid-row: 3; position: relative; }
 .map .canvas { position: absolute; inset: 0; touch-action: none; }
-.point { width: 24px; height: 24px; border: 2px solid #07182b; border-radius: 50%; background: #fbcf42; box-shadow: 0 0 0 2px white; cursor: grab; }
+.point { width: 28px; height: 28px; cursor: grab; display: grid; place-items: center; }
+.point::before { content: ""; width: 12px; height: 12px; border: 2px solid #fbcf42; border-radius: 50%; box-shadow: 0 0 0 1.5px #07182b; }
+.target { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 26px; height: 26px; pointer-events: none;
+  background: linear-gradient(white,white) center / 2px 100% no-repeat, linear-gradient(white,white) center / 100% 2px no-repeat;
+  filter: drop-shadow(0 1px 1px black) drop-shadow(0 0 1px black); }
+.mapActions { position: absolute; top: 8px; left: 8px; right: 8px; display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none; }
+.mapActions :is(button, a) { display: inline-flex; align-items: center; pointer-events: auto; background: #07182bef; color: white; font-size: .9rem;
+  min-height: 44px; padding: 6px 12px; font-weight: 650; border: 1px solid #a3b6c6; border-radius: 10px; cursor: pointer; }
+.mapActions button[aria-pressed="true"] { color: #07182b; background: #94f7ff; }
 .loading { position: absolute; inset: 0; background: #07182b; margin: 0; padding: 20px; text-align: center; }
 .warning { grid-row: 2; display: grid; gap: 6px; max-height: 30dvh; overflow: auto; padding: 0 12px 10px; margin: 0; font-size: .9rem; color: #ffe095; overflow-wrap: anywhere; }
 .warning button { text-align: left; }

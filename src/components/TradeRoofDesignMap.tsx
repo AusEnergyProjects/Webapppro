@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { User } from "firebase/auth";
 import { useTradeBusinessFetch } from "./TradeBusinessProvider";
 import { GoogleMapsClientError, loadGoogleMaps, onGoogleMapsAuthFailure } from "@/lib/google-maps-client";
-import { isTLinkMapConfiguration } from "@/lib/tlink-map-client";
 import { TradeSatelliteMeasure } from "./TradeSatelliteMeasure";
 import { TradeMapTools } from "./TradeMapTools";
 import type { SolarMapContext } from "./TradeMapSolarTools";
@@ -41,7 +40,7 @@ export function TradeRoofDesignMap({ user, context, position, linkedDesign, onRe
   const [closing, setClosing] = useState(false);
   const [saveError, setSaveError] = useState("");
   const measureDialog = useRef<HTMLDialogElement>(null);
-  const [measureKey, setMeasureKey] = useState("");
+  const [quickMap, setQuickMap] = useState<{ launch: string; position?: google.maps.LatLngLiteral }>();
   const [measureError, setMeasureError] = useState("");
   const [opening, setOpening] = useState(false);
   const registerSave = useCallback((save: (() => Promise<unknown>) | null) => {
@@ -67,7 +66,7 @@ export function TradeRoofDesignMap({ user, context, position, linkedDesign, onRe
       if (controller.signal.aborted || !canvas) return;
       const map = new api.Map(canvas, {
         mapId: config.mapId, center: initialPosition.current ?? { lat: -25.5, lng: 134 }, zoom: initialPosition.current ? 19 : 4,
-        mapTypeControl: false, scaleControl: true, zoomControl: true, cameraControl: false, tilt: 0, heading: 0,
+        mapTypeId: "satellite", mapTypeControl: false, scaleControl: true, zoomControl: true, cameraControl: false, tilt: 0, heading: 0,
         tiltInteractionEnabled: false, headingInteractionEnabled: false, rotateControl: false, streetViewControl: false,
         clickableIcons: false, fullscreenControl: true, gestureHandling: "cooperative",
         colorScheme: document.documentElement.dataset.tlinkColourMode === "night" ? "DARK" : "LIGHT",
@@ -87,19 +86,21 @@ export function TradeRoofDesignMap({ user, context, position, linkedDesign, onRe
     setOpening(true);
     setMeasureError("");
     try {
-      const response = await fetch("/api/trade-map/config", {
-        headers: { Authorization: "Bearer " + await user.getIdToken() }, cache: "no-store",
+      const response = await fetch("/api/trade-map/measure", {
+        method: "POST", body: JSON.stringify({ address: "" }),
+        headers: { Authorization: "Bearer " + await user.getIdToken(), "Content-Type": "application/json" }, cache: "no-store",
       });
       if (!response.ok) {
         setMeasureError("Could not check access to satellite imagery. Refresh your session and try again.");
         return;
       }
       const config: unknown = await response.json();
-      if (!isTLinkMapConfiguration(config) || !config.configured) {
-        setMeasureError("The alternative satellite map is not connected. Contact TLink support.");
+      if (!config || typeof config !== "object" || !("launch" in config) || typeof config.launch !== "string" || !config.launch) {
+        setMeasureError("Could not start Measure. Reopen the map and try again.");
         return;
       }
-      setMeasureKey(config.apiKey);
+      setQuickMap({ launch: config.launch, position: runtime && (runtime.map.getZoom() ?? 0) >= 14
+        ? runtime.map.getCenter()?.toJSON() : position });
       measureDialog.current?.showModal();
     } catch {
       setMeasureError("Could not open satellite imagery. Check your connection and try again.");
@@ -121,8 +122,8 @@ export function TradeRoofDesignMap({ user, context, position, linkedDesign, onRe
       <button type="button" className={styles.button} onClick={() => void close()} disabled={closing}>{closing ? "Saving design..." : closeLabel}</button>
     </div>
     {measureError && <p className={styles.designError} role="alert">{measureError}</p>}
-    <dialog ref={measureDialog} aria-label="Satellite measure" onClose={() => setMeasureKey("")}>
-      {measureKey && <TradeSatelliteMeasure desktopKey={measureKey} onClose={() => measureDialog.current?.close()} />}
+    <dialog ref={measureDialog} aria-label="Satellite measure" onClose={() => setQuickMap(undefined)}>
+      {quickMap && <TradeSatelliteMeasure desktopLaunch={quickMap.launch} position={quickMap.position} onClose={() => measureDialog.current?.close()} />}
     </dialog>
     {saveError && <p className={styles.designError} role="alert">{saveError}</p>}
     {runtime && <TradeMapTools user={user} context={context} linkedDesign={linkedDesign} onRegisterMapSave={registerSave} api={runtime.api} map={runtime.map} onExplore={unchanged} onMeasuring={unchanged} onQuote={onQuote} />}

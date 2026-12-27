@@ -13,11 +13,12 @@ const expiryMs = 60_000;
 const expired = () => adminJson({ ok: false, error: "Open the satellite map again from the TLink app." }, 403);
 const unavailable = () => adminJson({ ok: false, error: "Satellite maps are unavailable. Please try again later." }, 503);
 
-function measureConfig() {
+function measureConfig(preferDesign = false) {
   const satellite = tlinkMapConfiguration(process.env);
-  if (satellite.configured) return { provider: satellite.provider, apiKey: satellite.apiKey };
-  // Keep installations configured for Google alone working.
   const design = tradeMapConfiguration(process.env);
+  if (satellite.configured && !(preferDesign && design.configured)) {
+    return { provider: satellite.provider, apiKey: satellite.apiKey };
+  }
   return design.configured ? { apiKey: design.apiKey, mapId: design.mapId } : null;
 }
 
@@ -35,7 +36,7 @@ export async function POST(request: Request) {
       const now = Date.now();
       if (payload.purpose !== purpose || typeof payload.expiresAt !== "number"
         || payload.expiresAt <= now || payload.expiresAt > now + expiryMs || typeof payload.address !== "string") return expired();
-      const config = measureConfig();
+      const config = measureConfig(new URL(request.url).searchParams.get("provider") === "design");
       if (!config) return unavailable();
       return adminJson({ ok: true, ...config, address: payload.address });
     }

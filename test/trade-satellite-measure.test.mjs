@@ -34,7 +34,7 @@ async function fixture(configured = true, satellite = false) {
   const route = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`);
   return {
     ...route,
-    post: (data, headers = {}) => route.POST(new Request(endpoint, { method: "POST", headers, body: JSON.stringify(data) })),
+    post: (data, headers = {}, query = "") => route.POST(new Request(endpoint + query, { method: "POST", headers, body: JSON.stringify(data) })),
   };
 }
 
@@ -67,6 +67,20 @@ test("satellite measure uses the website MapTiler key independently of Google de
     assert.doesNotMatch(launch, /website-key|satellite-key|Main Street/);
     assert.equal((await post({ launch }, { origin: "https://elsewhere.test" })).status, 403);
     assert.deepEqual(await (await post({ launch })).json(), { ok: true, provider: "maptiler", apiKey: "satellite-key", address });
+  }
+});
+
+test("the same short-lived Measure launch opens Google imagery first and can fall back without returning both keys", async () => {
+  for (const google of [true, false]) {
+    const { post } = await fixture(google, true);
+    const design = "?provider=design";
+    assert.equal((await post({ address }, {}, design)).status, 401);
+    const { launch } = await (await post({ address }, { authorization: "Bearer sample" })).json();
+    assert.equal((await post({ launch }, { origin: "https://other.test" }, design)).status, 403);
+    const backup = { ok: true, provider: "maptiler", apiKey: "satellite-key", address };
+    const first = await post({ launch }, {}, design);
+    assert.deepEqual(await first.json(), google ? { ok: true, apiKey: "website-key", mapId: "owned", address } : backup);
+    assert.deepEqual(await (await post({ launch })).json(), backup);
   }
 });
 

@@ -3,6 +3,7 @@ import test from "node:test";
 import maplibre from "maplibre-gl";
 import { satelliteQuery, satelliteCoordinates, satelliteChoices, satelliteRoad } from "../src/lib/satellite-address.ts";
 import { createSatelliteDrawing } from "../src/lib/satellite-drawing.ts";
+import { propertyZoom, satelliteReference, satelliteStyle, showBuildingGuides } from "../src/lib/satellite-detail.ts";
 
 test("Measure normalises Australian roads without inventing a suburb or dropping units", () => {
   for (const query of ["1275 heidleberg kinglake rd", "1275 Heidelberg - Kinglake Rd.", "1275 Hiedelberg-Kinglake Road"]) {
@@ -78,6 +79,7 @@ function drawing(t, mode) {
     remove() { markers.delete(this); }
   }
   const map = {
+    getCenter: () => new maplibre.LngLat(145, -37),
     addSource(id) { source = id; }, removeSource(id) { assert.equal(id, source); source = null; },
     getSource() { return { setData(value) { data = value; } }; },
     addLayer({ id }) { layers.add(id); }, removeLayer(id) { layers.delete(id); },
@@ -89,6 +91,7 @@ function drawing(t, mode) {
     add(lng, lat, target = null) { click({ lngLat: new maplibre.LngLat(lng, lat), originalEvent: { target } }); },
     get markers() { return Array.from(markers); },
     get result() { return measurement; },
+    centre: tool.addCentre,
     get shape() { return data.geometry; },
     undo: tool.undo,
     dispose() { tool.dispose(); assert.equal(markers.size + layers.size, 0); assert.equal(click, null); assert.equal(source, null); },
@@ -118,7 +121,8 @@ test("MapTiler area closes the outline and updates after drag, crossing and undo
 
 test("MapTiler distance remains open and ignores repeated points and marker taps", t => {
   const map = drawing(t, "distance");
-  map.add(145, -37);
+  map.centre();
+  map.centre();
   map.add(145, -37.0001);
   map.add(145, -37.0001);
   map.add(145, -37, map.markers[0].getElement());
@@ -132,4 +136,43 @@ test("MapTiler distance remains open and ignores repeated points and marker taps
   assert.equal(map.shape, undefined);
   assert.equal(map.result.lengthM, 0);
   map.dispose();
+});
+
+test("the first view respects local Google image coverage and a smaller phone screen", () => {
+  assert.equal(propertyZoom(390, 21, false), 19);
+  assert.equal(propertyZoom(1400, 21, false), 20);
+  assert.equal(propertyZoom(1400, 17, false), 17);
+  assert.equal(propertyZoom(390, null, true), 16);
+  assert.equal(propertyZoom(1400, 14, true), 14);
+  assert.equal(propertyZoom(800, null, false), 20);
+});
+
+test("backup imagery uses native 256px tiles and optional outlines below the drawing", () => {
+  assert.equal(satelliteStyle().sources.satellite.tileSize, 256);
+  const calls = [];
+  let source, layer;
+  const map = {
+    getSource: () => source, getLayer: () => layer,
+    addSource(id, spec) { assert.equal(spec.type, "vector"); source = id; calls.push(id); },
+    addLayer(spec, before) { layer = spec; assert.equal(before, "tlink-measure-fill"); },
+    setLayoutProperty(id, key, value) { assert.equal(id, source); assert.equal(key, "visibility"); calls.push(value); },
+  };
+  showBuildingGuides(map, false);
+  assert.deepEqual(calls, []);
+  showBuildingGuides(map, true);
+  assert.equal(layer["source-layer"], "building");
+  showBuildingGuides(map, false);
+  showBuildingGuides(map, true);
+  assert.deepEqual(calls, ["building-guides", "none", "visible"]);
+});
+
+test("backup reference opens only the current Australian satellite view at property scale", () => {
+  for (const values of [[-37, 145, 4], [50, 145, 19], [-37, NaN, 19], [-37, 145, Infinity]]) {
+    assert.equal(satelliteReference(...values), "");
+  }
+  const url = new URL(satelliteReference(-37.12, 145.22, 21));
+  assert.equal(url.origin, "https://www.google.com");
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    api: "1", map_action: "map", center: "-37.120000,145.220000", zoom: "21", basemap: "satellite",
+  });
 });

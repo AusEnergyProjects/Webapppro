@@ -16,7 +16,7 @@ const VIEWS = [["roadmap", "Map"], ["satellite", "Satellite"], ["hybrid", "Satel
 const number = (value: number) => new Intl.NumberFormat("en-AU", { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(value);
 
 export function TradeMapTools({ user, onRegisterMapSave, context, linkedDesign, api, map, onExplore, onMeasuring, onQuote }: Props) {
-  const [view, setView] = useState("roadmap");
+  const [view, setView] = useState("satellite");
   const [address, setAddress] = useState("");
   const [searching, setSearching] = useState(false);
   const [addressMessage, setAddressMessage] = useState("");
@@ -143,7 +143,7 @@ export function TradeMapTools({ user, onRegisterMapSave, context, linkedDesign, 
     <section className={styles.toolSection} aria-label="Insulation measurements">
     <div className={styles.measureHeading}><div><h3>Insulation measurements</h3><p>Trace an area in m² or measure a distance, then add it to your quote.</p></div><button type="button" disabled={searching || capturing} aria-pressed={Boolean(mode)} onClick={() => {
       if (mode) setMode(null);
-      else { setView("hybrid"); startMeasure("area"); }
+      else { setView("satellite"); startMeasure("area"); }
     }}>Measure area</button></div>
     {mode && <div className={styles.measurement} aria-label="Map measurement">
       <div className={styles.measurementTop}>

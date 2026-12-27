@@ -11,7 +11,7 @@ export function createSatelliteDrawing(api: typeof import("@maptiler/sdk"), map:
   onChange: (value: TradeMapMeasurement) => void, pointClass: string) {
   const markers: Marker[] = [];
   const id = "tlink-measure";
-  map.addSource(id, { type: "geojson", data: empty });
+  map.addSource(id, { type: "geojson", data: empty, maxzoom: 22, tolerance: 0 });
   const source = map.getSource<GeoJSONSource>(id);
   if (!source) throw new Error("Could not create the measurement layer.");
   map.addLayer({ id: id + "-fill", type: "fill", source: id, paint: { "fill-color": "#fbcf42", "fill-opacity": 0.22 } });
@@ -37,8 +37,7 @@ export function createSatelliteDrawing(api: typeof import("@maptiler/sdk"), map:
     onChange({ ...EMPTY_MAP_MEASUREMENT, points: points.length, lengthM, areaM2, crossed });
   };
 
-  function add({ lngLat, originalEvent }: MapMouseEvent) {
-    if (markers.some(marker => marker.getElement() === originalEvent.target)) return;
+  function addPoint(lngLat: MapMouseEvent["lngLat"]) {
     const last = markers.at(-1)?.getLngLat();
     if (last && last.lng === lngLat.lng && last.lat === lngLat.lat) return;
     const element = document.createElement("div");
@@ -48,9 +47,13 @@ export function createSatelliteDrawing(api: typeof import("@maptiler/sdk"), map:
     markers.push(marker);
     update();
   }
+  function add({ lngLat, originalEvent }: MapMouseEvent) {
+    if (!markers.some(marker => marker.getElement() === originalEvent.target)) addPoint(lngLat);
+  }
   map.on("click", add);
   update();
   return {
+    addCentre() { addPoint(map.getCenter()); },
     undo() { markers.pop()?.remove(); update(); },
     dispose() {
       map.off("click", add);
