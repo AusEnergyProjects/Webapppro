@@ -1376,6 +1376,11 @@ export async function GET(request: Request) {
     const rows = await getD1().prepare(`SELECT sequence, entity_type, entity_id, operation, revision, changed_at
       FROM trade_team_sync_changes WHERE owner_uid = ? AND audience_member_id = ? AND sequence > ?
       ORDER BY sequence LIMIT ?`).bind(access.ownerUid, audience, cursor, limit + 1).all<Record<string, unknown>>();
+    const delta = { ok: true, contractVersion: CONTRACT_VERSION, bootstrap: false, serverTime,
+      devicePolicy: mobileAppPolicy(device.platform) };
+    if (rows.results.length === 0) {
+      return adminJson({ ...delta, nextCursor: `v1:${cursor}`, hasMore: false, changes: [] });
+    }
     const jobs = await accessibleJobs(access);
     const hasMore = rows.results.length > limit;
     const page = rows.results.slice(0, limit);
@@ -1388,9 +1393,8 @@ export async function GET(request: Request) {
       return { sequence: Number(row.sequence), entityType: row.entity_type, entityId: row.entity_id,
         operation: "upsert", revision: entity.revision, changedAt: row.changed_at, entity };
     });
-    const next = page.length ? Number(page.at(-1)?.sequence || cursor) : cursor;
-    return adminJson({ ok: true, contractVersion: CONTRACT_VERSION, bootstrap: false, serverTime,
-      nextCursor: `v1:${next}`, hasMore, devicePolicy: mobileAppPolicy(device.platform), changes });
+    const next = Number(page[page.length - 1].sequence);
+    return adminJson({ ...delta, nextCursor: `v1:${next}`, hasMore, changes });
   } catch (error) { return syncError(error); }
 }
 

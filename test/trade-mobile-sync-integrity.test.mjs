@@ -1077,6 +1077,44 @@ test("bootstrap keeps active work ahead of retained completed history at the job
   );
 });
 
+test("a current sync cursor reconciles lifecycle and checks only its audience without rebuilding jobs", async t => {
+  for (const [jobScope, audience] of [["own", "member-1"], ["team", ""]]) {
+    const database = syncDatabase();
+    t.after(() => database.close());
+    const { route, d1 } = routeHarness(database, { accessPatch: { jobScope } });
+    const record = database.prepare(`INSERT INTO trade_team_sync_changes
+      (owner_uid, audience_member_id, entity_type, entity_id, operation, revision, changed_at)
+      VALUES (?, ?, 'job', 'job-1', 'upsert', 5, '2026-09-08T08:01:00.000Z')`);
+    record.run("owner-1", audience);
+    record.run("owner-1", audience ? "" : "member-1");
+    record.run("owner-2", audience);
+    const prepare = t.mock.method(d1, "prepare");
+
+    const invalid = await changesSince(route, "v1:invalid");
+    assert.equal(invalid.response.status, 400);
+    assert.equal(prepare.mock.callCount(), 0);
+
+    const { response, payload } = await changesSince(route, "v1:1");
+    assert.equal(response.status, 200);
+    assert.equal(new Date(payload.serverTime).toISOString(), payload.serverTime);
+    assert.deepEqual(payload, {
+      ok: true, contractVersion: 3, bootstrap: false, serverTime: payload.serverTime,
+      nextCursor: "v1:1", hasMore: false, devicePolicy: { contractVersion: 3 }, changes: [],
+    });
+    const queries = prepare.mock.calls.map(call => call.arguments[0]);
+    assert.equal(queries.length, 2);
+    assert.match(queries[0], /INSERT INTO trade_team_sync_changes[\s\S]*lifecycle_changed_at/);
+    assert.match(queries[1], /FROM trade_team_sync_changes WHERE owner_uid = \? AND audience_member_id = \? AND sequence > \?/);
+
+    record.run("owner-1", audience);
+    const fresh = await changesSince(route, payload.nextCursor);
+    assert.equal(fresh.response.status, 200);
+    assert.equal(fresh.payload.nextCursor, "v1:4");
+    assert.equal(fresh.payload.changes.length, 1);
+    assert.equal(fresh.payload.changes[0].entity.id, "job-1");
+  }
+});
+
 test("incremental sync repairs a stale scheduled lifecycle after an activity draft exactly once", async () => {
   const database = syncDatabase("scheduled", 5);
   const { route } = routeHarness(database);
