@@ -73,7 +73,7 @@ function testD1(database) {
   };
 }
 
-function loadRoute(db, accessPatch = {}) {
+function loadRoute(db, accessPatch = {}, { assigned = true } = {}) {
   const output = ts.transpileModule(source, {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
@@ -105,6 +105,7 @@ function loadRoute(db, accessPatch = {}) {
     },
     "@/lib/trade-team-server": {
       assignedJob: async (_access, workOrderId) => {
+        if (!assigned) throw new Error("JOB_NOT_ASSIGNED");
         const row = await db.prepare(`SELECT id, source_type, stage, revision, assignee_member_id
           FROM trade_work_orders
           WHERE id = ? AND firebase_uid = ? AND record_status = 'active'`)
@@ -1179,6 +1180,30 @@ test("form reconciliation never restarts historical lost jobs even when their ol
   } finally { database.close(); }
 });
 }
+
+test("file retention details are visible only to members with current job access", async t => {
+  const { database, db, route } = fixture();
+  t.after(() => database.close());
+  database.exec(`ALTER TABLE trade_crm_job_media ADD COLUMN object_key TEXT NOT NULL DEFAULT '';
+    INSERT INTO trade_crm_job_media VALUES
+      ('retained','job-1','owner-1','before','file.jpg','image/jpeg',1,'','accepted_public_lead','','',0,'','','now','')`);
+  const request = () => new Request("https://example.test/api/trade-field-work?id=retained", { method: "DELETE" });
+  assert.equal((await route.DELETE(request())).status, 409);
+  const denied = loadRoute(db, { isOwner: false, jobScope: "own" }, { assigned: false });
+  const response = await denied.DELETE(request());
+  assert.equal(response.status, 403);
+  assert.doesNotMatch(await response.text(), /lead|retained/);
+  assert.equal(database.prepare("SELECT COUNT(*) n FROM trade_crm_job_media").get().n, 1);
+});
+
+test("revoked field visibility blocks online changes even when an edit flag remains", async t => {
+  const { database, route } = fixture({ isOwner: false, canViewFieldEvidence: false });
+  t.after(() => database.close());
+  const before = jobState(database);
+  assert.equal((await route.POST(finishRequest("revoked-finish"))).status, 403);
+  assert.equal((await route.DELETE(new Request("https://example.test/api/trade-field-work?id=file", { method: "DELETE" }))).status, 403);
+  assert.deepEqual(jobState(database), before);
+});
 
 test("imported history cannot start or finish field work or create execution records", async () => {
   const { database, route } = fixture();

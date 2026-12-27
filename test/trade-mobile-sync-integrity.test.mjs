@@ -318,6 +318,7 @@ function syncDatabase(stage = "in_progress", revision = 5) {
     CREATE TABLE trade_crm_service_sites (
       id text PRIMARY KEY NOT NULL,
       firebase_uid text NOT NULL,
+      record_status text NOT NULL DEFAULT 'active',
       site_label text NOT NULL,
       address_line_1 text NOT NULL,
       address_line_2 text NOT NULL,
@@ -1002,6 +1003,38 @@ test("offline form progress runs once after all successful action receipts apply
   } finally { database.close(); }
 });
 
+test("revoking field visibility blocks downloads and queued offline changes even with stale edit access", async t => {
+  const database = syncDatabase();
+  t.after(() => database.close());
+  const { route } = routeHarness(database, { accessPatch: { canViewFieldEvidence: false } });
+  for (const result of [
+    await bootstrap(route),
+    await changesSince(route, "v1:0"),
+    await postActions(route, [{ clientActionId: "stale-field-save", type: "save_job_form",
+      workOrderId: "job-1", formId: "form-1", baseRevision: 1, answers: {}, complete: true }]),
+  ]) {
+    assert.equal(result.response.status, 403);
+    assert.equal(result.payload.ok, false);
+    assert.doesNotMatch(JSON.stringify(result.payload), /job-1|form-1/);
+  }
+  assert.equal(database.prepare("SELECT status FROM trade_job_forms WHERE id='form-1'").get().status, "draft");
+  assert.equal(database.prepare("SELECT COUNT(*) n FROM trade_offline_actions").get().n, 0);
+});
+
+test("rental report actions require current edit and report grants as well as assignment", async t => {
+  const database = syncDatabase();
+  t.after(() => database.close());
+  database.exec(`INSERT INTO trade_rental_inspections (id, work_order_id, firebase_uid, assessor_member_id)
+    VALUES ('inspection-1','job-1','owner-1','member-1')`);
+  for (const [canManageFieldEvidence, canRunReports] of [[true, true], [false, true], [true, false]]) {
+    const { route } = routeHarness(database, { accessPatch: { canManageFieldEvidence, canRunReports } });
+    const { payload } = await bootstrap(route);
+    assert.deepEqual(payload.changes[0].entity.rentalInspection.permissions, {
+      canEdit: canManageFieldEvidence, canIssue: canManageFieldEvidence && canRunReports,
+    });
+  }
+});
+
 test("synced safety buttons match assigned active forms on bootstrap and unchanged cursors", async t => {
   const db = syncDatabase();
   t.after(() => db.close());
@@ -1242,6 +1275,36 @@ test("incremental audit refresh uses record time when the effective outcome is b
     database.prepare("SELECT COUNT(*) count FROM trade_team_sync_changes").get().count,
     2,
   );
+});
+
+test("offline jobs drop archived contact and site details and leave only a removal after reassignment", async t => {
+  const database = syncDatabase();
+  t.after(() => database.close());
+  const { route } = routeHarness(database);
+  database.exec(`INSERT INTO trade_crm_customers VALUES ('contact','owner-1','active','Sample Business','','','0400000000');
+    INSERT INTO trade_crm_service_sites VALUES ('site','owner-1','active','site','1 Sample Street','','Town','VIC','3000');
+    INSERT INTO trade_crm_job_details VALUES ('detail','job-1','owner-1','trade_owned','','contact','site','scheduled','initial');
+    UPDATE trade_work_orders SET title='Scheduled repair'`);
+  const initial = await bootstrap(route);
+  const job = initial.payload.changes[0].entity;
+  assert.equal(job.customerName, "Sample Business");
+  assert.equal(job.customerPhone, "0400000000");
+  assert.match(job.serviceAddress, /1 Sample Street/);
+  const refresh = database.prepare(`INSERT INTO trade_team_sync_changes
+    (owner_uid, audience_member_id, entity_type, entity_id, operation, revision, changed_at)
+    VALUES ('owner-1','member-1','job','job-1','upsert',?,'now')`);
+  database.exec(`UPDATE trade_crm_customers SET record_status='archived';
+    UPDATE trade_crm_service_sites SET record_status='archived'`);
+  refresh.run(6);
+  const archived = await changesSince(route, initial.payload.nextCursor);
+  assert.equal(archived.payload.changes[0].entity.title, "Scheduled repair");
+  assert.doesNotMatch(JSON.stringify(archived.payload), /Sample Business|0400000000|Sample Street/);
+  database.exec("UPDATE trade_work_orders SET assignee_member_id='replacement'");
+  refresh.run(7);
+  const removed = await changesSince(route, archived.payload.nextCursor);
+  assert.equal(removed.payload.changes[0].operation, "delete");
+  assert.equal(removed.payload.changes[0].entity, undefined);
+  assert.deepEqual((await bootstrap(route)).payload.changes, []);
 });
 
 test("incremental sync removes a newly cancelled job while completed jobs stay available", async () => {
@@ -2466,6 +2529,30 @@ test("conflict replay reasserts technician assignment before returning revisions
     code: "JOB_NOT_ASSIGNED",
     error: "This job is no longer assigned to this team account.",
   });
+});
+
+test("only the original device and member with current job access can replay a successful action", async t => {
+  const database = syncDatabase("backlog", 1);
+  t.after(() => database.close());
+  database.exec("DELETE FROM trade_work_order_tasks");
+  const { route } = routeHarness(database);
+  const actions = [{ clientActionId: "scope-stage-ready", type: "set_job_stage", workOrderId: "job-1",
+    baseRevision: 1, stage: "ready" }];
+  assert.equal((await postActions(route, actions)).payload.results[0].status, "applied");
+  assert.equal((await postActions(route, actions)).payload.results[0].status, "duplicate");
+  const denied = await postActions(routeHarness(database, { assigned: false }).route, actions);
+  assert.equal(denied.payload.results[0].code, "JOB_NOT_ASSIGNED");
+  assert.equal(denied.payload.accepted, 0);
+  for (const field of ["actor_uid", "member_id", "device_id"]) {
+    database.exec("SAVEPOINT change_origin");
+    database.exec(`UPDATE trade_offline_actions SET ${field}='other'`);
+    const { payload } = await postActions(route, actions);
+    assert.equal(payload.results[0].status, "rejected", field);
+    assert.equal(payload.results[0].entityId, undefined);
+    assert.equal(payload.results[0].resultRevision, undefined);
+    database.exec("ROLLBACK TO change_origin; RELEASE change_origin");
+  }
+  assert.equal(database.prepare("SELECT COUNT(*) n FROM trade_work_order_events").get().n, 1);
 });
 
 test("an allowed nonterminal stage change writes its receipt, event, sync audiences and push", async () => {
