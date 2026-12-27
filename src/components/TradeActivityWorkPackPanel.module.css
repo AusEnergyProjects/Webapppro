@@ -955,10 +955,43 @@
   border-radius: 10px;
   color: #77500f;
   display: grid;
-  font-size: .67rem;
+  font-size: .88rem;
   gap: 5px;
   margin: 0 0 14px;
-  padding: 12px 12px 12px 30px;
+  padding: 8px 14px;
+}
+
+.review > ul li {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+  padding-block: 4px;
+}
+
+.review > ul li + li { border-top: 1px solid currentColor; }
+.review > ul li span { flex: 1 1 220px; }
+.review > ul button {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 750;
+  min-height: 44px;
+  padding: 6px 0;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.review > ul button:disabled { cursor: default; opacity: .65; }
+
+.pack [data-review-item]:focus {
+  outline: 3px solid var(--pack-green);
+  outline-offset: 3px;
 }
 
 .customerReview,

@@ -246,6 +246,48 @@ export function firstIncompleteWorkPackPage(pack: CreditexAssignedActivityWorkPa
   return index < 0 ? sections.length : index;
 }
 
+type ReviewTarget = {
+  id: string;
+  label: string;
+  hint?: string;
+  page?: number;
+  repeat?: { sectionKey: string; instanceKey: string };
+};
+
+// Use the same response keys as evidence capture. Two units may have identically labelled questions.
+function reviewTargets(pack: CreditexAssignedActivityWorkPackProjection, sections: readonly CreditexWorkPackSection[]) {
+  const targets = new Map<string, ReviewTarget>();
+  for (const dependency of pack.definition.schema.dependencies) {
+    const id = `WORK_PACK_DEPENDENCY_UNRESOLVED:${dependency.dependencyKey}`;
+    targets.set(id, { id, label: "Job setup" });
+  }
+  for (const [page, section] of sections.entries()) {
+    const sectionId = `WORK_PACK_REPEATABLE_SECTION_INVALID:${section.sectionKey}`;
+    targets.set(sectionId, { id: sectionId, label: section.title, page });
+    const instances = section.repeatability
+      ? pack.response.repeatableSections[section.sectionKey] || []
+      : [{ instanceKey: "", answers: pack.response.answers }];
+    for (const [index, instance] of instances.entries()) {
+      const label = section.repeatability ? `${section.title} · ${section.repeatability.itemLabel} ${index + 1}` : section.title;
+      for (const prompt of section.prompts) {
+        if (!creditexActivityWorkPackVisibilityMatches(prompt.visibility, pack.response.answers, instance.answers)) continue;
+        const key = responseKey({ section, prompt, repeatInstanceKey: instance.instanceKey });
+        const id = `WORK_PACK_REQUIRED_PROMPT_INCOMPLETE:${key}`;
+        let hint = "";
+        if ((prompt.type === "photo" || prompt.type === "document") && prompt.fileRequirement) {
+          const answer = instance.answers[prompt.promptKey];
+          const saved = Array.isArray(answer) ? new Set(answer.filter(item => typeof item === "string")).size : 0;
+          const needed = prompt.fileRequirement.minimumCount - saved;
+          if (needed > 0) hint = `${needed} more ${prompt.type}${needed === 1 ? "" : "s"} needed.`;
+        }
+        targets.set(id, { id, label, hint, page, repeat: section.repeatability
+          ? { sectionKey: section.sectionKey, instanceKey: instance.instanceKey } : undefined });
+      }
+    }
+  }
+  return targets;
+}
+
 function dependencyReady(pack: CreditexAssignedActivityWorkPackProjection, dependencyKey: string) {
   const dependency = pack.definition.schema.dependencies.find((item) =>
     item.dependencyKey === dependencyKey);
@@ -470,6 +512,8 @@ function WorkPack({
   const [response, setResponse] = useState(initialPack.response);
   const [dirty, setDirty] = useState<Record<string, CreditexWorkPackSectionPatch>>({});
   const [repeatSelection, setRepeatSelection] = useState<Record<string, string>>({});
+  const packElement = useRef<HTMLElement>(null);
+  const pendingReviewFocus = useRef("");
   const [captureRequest, setCaptureRequest] = useState<WattzunFormCaptureRequest | null>(null);
   const [signatureDrafts, setSignatureDrafts] = useState<Record<string, SignatureDraft>>({});
   const [busy, setBusy] = useState("");
@@ -566,6 +610,27 @@ function WorkPack({
   }, [preview]);
 
   const sections = useMemo(() => visibleSections({ ...pack, response }), [pack, response]);
+  function focusReviewItem(id: string) {
+    const target = Array.from(packElement.current?.querySelectorAll<HTMLElement>("[data-review-item]") || [])
+      .find(element => element.dataset.reviewItem === id);
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "center" });
+  }
+  useEffect(() => {
+    if (!pendingReviewFocus.current) return;
+    focusReviewItem(pendingReviewFocus.current);
+    pendingReviewFocus.current = "";
+  }, [page]);
+
+  function inspectReviewItem(target: ReviewTarget) {
+    if (busy || editingCustomer) return;
+    if (target.page === undefined) { focusReviewItem(target.id); return; }
+    const repeat = target.repeat;
+    if (repeat) setRepeatSelection(current => ({ ...current, [repeat.sectionKey]: repeat.instanceKey }));
+    pendingReviewFocus.current = target.id;
+    setPage(target.page);
+  }
   useEffect(() => {
     const focus = (event: Event) => {
       const target = event instanceof CustomEvent ? readWattzunFormCaptureTarget(event.detail) : null;
@@ -1404,7 +1469,7 @@ function WorkPack({
     }
   }
 
-  return <article className={styles.pack} data-status={pack.instance.status} {...timing.bind}>
+  return <article ref={packElement} className={styles.pack} data-status={pack.instance.status} {...timing.bind}>
     <button type="button" className={styles.packToggle} onClick={() => setOpen((value) => !value)} aria-expanded={open}>
       <span><b>{pack.definition.title}</b><small>{pack.instance.activityDate} | Version {pack.definition.version}</small></span>
       <strong>{statusLabel(pack.instance.status)}</strong>
@@ -1437,7 +1502,7 @@ function WorkPack({
           const calculatorPendingReview = dependency.kind === "calculator"
             ? pack.calculatorPendingReviews.find((review) => review.dependencyKey === dependency.dependencyKey)
             : null;
-          return <div key={dependency.dependencyKey} data-ready={ready}>
+          return <div key={dependency.dependencyKey} data-ready={ready} tabIndex={-1} data-review-item={`WORK_PACK_DEPENDENCY_UNRESOLVED:${dependency.dependencyKey}`}>
             <span aria-hidden="true">{ready ? "OK" : "!"}</span>
             <p>
               <strong>{dependency.label}</strong>
@@ -1561,7 +1626,7 @@ function WorkPack({
         onUpload={uploadArtifact}
         onSignatureDraft={(key, draft) => setSignatureDrafts((current) => ({ ...current, [key]: draft }))}
         onCaptureSignature={captureSignature}
-      /> : <ReviewPage pack={{ ...pack, response }} editingCustomer={editingCustomer} readOnly={readOnly} busy={busy} onEditCustomer={() => setEditingCustomer(true)} onCancelCustomer={() => setEditingCustomer(false)} onSaveCustomer={saveCustomer} />}
+      /> : <ReviewPage pack={{ ...pack, response }} completion={completion} sections={sections} onInspect={inspectReviewItem} editingCustomer={editingCustomer} readOnly={readOnly} busy={busy} onEditCustomer={() => setEditingCustomer(true)} onCancelCustomer={() => setEditingCustomer(false)} onSaveCustomer={saveCustomer} />}
       <div className={styles.navigation}>
         <button type="button" disabled={page === 0 || Boolean(busy)} onClick={() => void movePage(-1)}>Back</button>
         {!reviewPage ? <button type="button" className={styles.primary} disabled={Boolean(busy)} onClick={() => void movePage(1)}>Continue</button>
@@ -1643,7 +1708,7 @@ function SectionPage({
       pack.response.answers,
       instanceAnswers,
     )).sort((left, right) => left.order - right.order);
-  return <section className={styles.page}>
+  return <section className={styles.page} tabIndex={-1} data-review-item={`WORK_PACK_REPEATABLE_SECTION_INVALID:${section.sectionKey}`}>
     <header><span>{section.repeatability ? "Repeatable section" : "Section"}</span><h4>{section.title}</h4>{section.description && <p>{section.description}</p>}</header>
     {section.repeatability && <div className={styles.repeat}>
       <strong>{section.repeatability.itemLabel}s</strong>
@@ -1725,7 +1790,7 @@ function PromptField({
     signature.action === "captured"
     && signature.promptKey === key
     && signature.signerRole === prompt.signerRoleKey);
-  return <fieldset className={styles.prompt} disabled={disabled && prompt.type !== "reference_document"}>
+  return <fieldset className={styles.prompt} tabIndex={-1} data-review-item={`WORK_PACK_REQUIRED_PROMPT_INCOMPLETE:${key}`} disabled={disabled && prompt.type !== "reference_document"}>
     <legend>{prompt.label}{prompt.required ? " *" : ""}</legend>
     <div className={styles.promptMeta}>{stage && <span>{stage.label}</span>}{prompt.required && <b>Required</b>}</div>
     {prompt.instructions && <p>{prompt.instructions}</p>}
@@ -1782,6 +1847,9 @@ function PromptField({
 
 function ReviewPage({
   pack,
+  completion,
+  sections,
+  onInspect,
   editingCustomer,
   readOnly,
   busy,
@@ -1790,6 +1858,9 @@ function ReviewPage({
   onSaveCustomer,
 }: {
   pack: CreditexAssignedActivityWorkPackProjection;
+  completion: ReturnType<typeof creditexActivityWorkPackCompletion>;
+  sections: readonly CreditexWorkPackSection[];
+  onInspect: (target: ReviewTarget) => void;
   editingCustomer: boolean;
   readOnly: boolean;
   busy: string;
@@ -1797,13 +1868,20 @@ function ReviewPage({
   onCancelCustomer: () => void;
   onSaveCustomer: (customer: CreditexActivityWorkPackCustomerProjection) => Promise<void>;
 }) {
-  const completion = creditexActivityWorkPackCompletion({
-    workPack: pack.definition.schema,
-    response: pack.response,
-  });
+  const completed = new Set(completion.completedPromptKeys);
+  const answered = completion.requiredPromptKeys.filter(key => completed.has(key)).length;
+  const targets = reviewTargets(pack, sections);
   return <section className={styles.review}>
-    <header><span>Review</span><h4>{completion.ready ? "Everything required is complete" : "Finish the remaining items"}</h4><p>{completion.completedPromptKeys.length} of {completion.requiredPromptKeys.length} required answers are complete.</p></header>
-    {completion.blockers.length > 0 && <ul>{completion.blockers.map((blocker) => <li key={`${blocker.code}:${blocker.key}`}>{blocker.message}</li>)}</ul>}
+    <header><span>Review</span><h4>{completion.ready ? "Everything required is complete" : "Finish the remaining items"}</h4><p>{answered} of {completion.requiredPromptKeys.length} required answers are complete.</p></header>
+    {completion.blockers.length > 0 && <ul>{completion.blockers.map(blocker => {
+      const id = `${blocker.code}:${blocker.key}`;
+      const target = targets.get(id);
+      return <li key={id}>
+        <span>{blocker.message}{target?.hint && <> {target.hint}</>}</span>
+        {target && <button type="button" disabled={Boolean(busy) || editingCustomer} onClick={() => onInspect(target)}
+          aria-label={`Open ${target.label}. ${blocker.message}`}>Open {target.label}</button>}
+      </li>;
+    })}</ul>}
     <section className={styles.customerReview}>
       <header><div><span>Customer and service site</span><strong>{`${pack.customerContext.firstName} ${pack.customerContext.lastName}`.trim() || "Protected customer"}</strong><small>{customerAddress(pack.customerContext)}</small></div>{!readOnly && pack.customerContext.editable && pack.instance.status !== "completed" && !editingCustomer && <button type="button" onClick={onEditCustomer}>Correct details</button>}</header>
       {editingCustomer && <CustomerCorrection initial={pack.customerContext} busy={busy === "customer"} onCancel={onCancelCustomer} onSave={onSaveCustomer} />}

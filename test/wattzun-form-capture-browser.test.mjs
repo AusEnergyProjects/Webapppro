@@ -12,7 +12,7 @@ const boundaries = {
   business: `export const useTradeBusiness=()=>({ownerUid:'business-one'});export const useTradeBusinessFetch=()=>window.fixtureFetch;`,
   timing: `export const WorkTimeStatus=()=>null;export const useFormTimeTracking=()=>({bind:{},markCompleted(){throw Error('Unexpected completion');}});`,
   appearance: `export async function requestWattzunAssistant(){return true;}`,
-  core: `export * from './src/lib/creditex-activity-work-pack.ts';export const creditexActivityWorkPackCompletion=()=>({ready:false,blockers:[{key:'model',code:'required',message:'Model is required'}],completedPromptKeys:[],requiredPromptKeys:['model'],visiblePromptKeys:['model']});`,
+  core: `export * from './src/lib/creditex-activity-work-pack.ts';export const creditexActivityWorkPackCompletion=()=>window.fixtureOptions.review || ({ready:false,blockers:[{key:'model',code:'required',message:'Model is required'}],completedPromptKeys:[],requiredPromptKeys:['model'],visiblePromptKeys:['model']});`,
   crypto: `export function createHash(){throw Error('Server schema hashing is outside this browser fixture');}`,
 };
 const bundle = await build({ stdin: { resolveDir: root, loader: "tsx", contents: `
@@ -97,6 +97,48 @@ async function pick(page, file = photo) {
 test("guided camera uses the actual question-bound browser control and canonical evidence commit", { skip: !browserPath, timeout: 45000 }, async t => {
   const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--disable-gpu'] });
   try {
+    await t.test("review links to the exact repeated evidence item and counts only required answers", async () => {
+      const repeat = "units[unit-two].photo";
+      const review = {
+        ready: false, blockers: [
+          { key: repeat, code: "WORK_PACK_REQUIRED_PROMPT_INCOMPLETE", message: "Equipment photo is required." },
+          { key: "schemaSha256", code: "WORK_PACK_RESPONSE_SCHEMA_MISMATCH", message: "Form version changed." },
+        ],
+        requiredPromptKeys: ["model", repeat], completedPromptKeys: ["model", "optional"], visiblePromptKeys: ["model", repeat, "optional"],
+      };
+      const { page, errors } = await fixture(browser, { review });
+      try {
+        page.setDefaultTimeout(4000);
+        await page.getByRole("button", { name: /Review$/ }).click();
+        await page.getByText("1 of 2 required answers are complete.", { exact: true }).waitFor();
+        await page.getByText("Equipment photo is required. 1 more photo needed.", { exact: true }).waitFor();
+        assert.equal(await page.getByRole("button", { name: /Open .*Form version changed/ }).count(), 0);
+        await page.getByRole("button", { name: /Open Equipment evidence · Unit 2/ }).click();
+        await page.waitForFunction(key => document.activeElement?.dataset.reviewItem === key, "WORK_PACK_REQUIRED_PROMPT_INCOMPLETE:" + repeat);
+        assert.equal(await page.getByRole("button", { name: "Unit 2" }).getAttribute("data-selected"), "true");
+        assert.deepEqual(await page.evaluate(() => [window.fixtureChooserClicks, window.fixtureUploads, window.fixtureCommits]), [[], [], []]);
+        assert.deepEqual(errors, []);
+      } finally { await page.close(); }
+    });
+    await t.test("job setup and repeat count blockers return to their controls without changing the form", async () => {
+      const review = {
+        ready: false, blockers: [
+          { key: "product-check", code: "WORK_PACK_DEPENDENCY_UNRESOLVED", message: "Verify product." },
+          { key: "units", code: "WORK_PACK_REPEATABLE_SECTION_INVALID", message: "Check unit count." },
+        ], requiredPromptKeys: [], completedPromptKeys: [], visiblePromptKeys: [],
+      };
+      const { page, errors } = await fixture(browser, { review, blocked: true });
+      try {
+        page.setDefaultTimeout(4000);
+        await page.getByRole("button", { name: /Review$/ }).click();
+        await page.getByRole("button", { name: /Open Job setup/ }).click();
+        assert.equal(await page.evaluate(() => document.activeElement?.dataset.reviewItem), "WORK_PACK_DEPENDENCY_UNRESOLVED:product-check");
+        await page.getByRole("button", { name: /Open Equipment evidence/ }).click();
+        await page.waitForFunction(() => document.activeElement?.dataset.reviewItem === "WORK_PACK_REPEATABLE_SECTION_INVALID:units");
+        assert.deepEqual(await page.evaluate(() => window.fixtureCommits), []);
+        assert.deepEqual(errors, []);
+      } finally { await page.close(); }
+    });
     for (const rejectCommit of [false, true]) await t.test(`native declaration opens without filling it and only confirmed save resumes: rejected=${rejectCommit}`, async () => {
       const { page, errors } = await fixture(browser, { declaration: true, rejectCommit });
       try {
