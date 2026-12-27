@@ -7,13 +7,14 @@ import styles from "./TradeTeamSettings.module.css";
 
 export type AccessRole = { id: string; revision: number; name: string; permissions: TradeTeamPermissions };
 
-export function TradeTeamRolePicker({ headers, busy, setBusy, draft, selected, changes, onSelect }: {
+export function TradeTeamRolePicker({ headers, busy, setBusy, draft, selected, changes, canGrant, onSelect }: {
   headers: () => Promise<{ Authorization: string }>;
   busy: boolean;
   setBusy: (operation: string) => void;
   draft: TradeTeamPermissions;
   selected?: AccessRole;
   changes: string[];
+  canGrant: (permissions: TradeTeamPermissions) => boolean;
   onSelect: (role?: AccessRole) => void;
 }) {
   const fetch = useTradeBusinessFetch();
@@ -39,6 +40,7 @@ export function TradeTeamRolePicker({ headers, busy, setBusy, draft, selected, c
 
   const saved = roles?.find(role => role.id === selected?.id);
   const stale = selected && roles && saved?.revision !== selected.revision;
+  const restricted = roles?.some(role => !canGrant(role.permissions)) || !canGrant(draft);
   async function change(operation: "add" | "update" | "remove") {
     if (busy || !roles || (operation !== "add" && (!saved || stale))) return;
     const removing = operation === "remove";
@@ -67,10 +69,11 @@ export function TradeTeamRolePicker({ headers, busy, setBusy, draft, selected, c
   }
   return <section className={styles.permissionEditor} aria-label="Business roles">
     {roles?.length ? <div className={styles.presets} role="group" aria-label="Your saved roles">
-      {roles.map(role => <button type="button" key={role.id} disabled={busy}
+      {roles.map(role => <button type="button" key={role.id} disabled={busy || !canGrant(role.permissions)}
         aria-pressed={role.id === selected?.id && !stale} className={role.id === selected?.id && !stale ? styles.primary : styles.secondary}
         onClick={() => { setName(""); setMessage(""); onSelect(role); }}>{role.name}</button>)}
     </div> : null}
+    {restricted && <p className={styles.hint}>Only the owner or someone with all the access in a role can save or apply it. You can still adjust individual switches within your authority.</p>}
     {selected && <div className={styles.hint}>
       <strong>{selected.name}</strong> · {changes.length ? "Individual changes" : "No individual changes"}
       {changes.length > 0 && <ul className={styles.changes}>{changes.map(item => <li key={item}>{item}</li>)}</ul>}
@@ -85,9 +88,9 @@ export function TradeTeamRolePicker({ headers, busy, setBusy, draft, selected, c
       <label>Role name<input value={name} maxLength={60} placeholder={selected?.name || "e.g. Site inspector"}
         onChange={event => setName(event.target.value)} onKeyDown={event => { if (event.key === "Enter") event.preventDefault(); }} /></label>
       <div className={styles.actions}>
-        <button type="button" className={styles.secondary} disabled={busy || !roles || !name.trim()} onClick={() => void change("add")}>Save new role</button>
-        {saved && !stale && <>
-          <button type="button" className={styles.secondary} disabled={busy} onClick={() => void change("update")}>Update {saved.name}</button>
+        <button type="button" className={styles.secondary} disabled={busy || !roles || !name.trim() || !canGrant(draft)} onClick={() => void change("add")}>Save new role</button>
+        {saved && !stale && canGrant(saved.permissions) && <>
+          <button type="button" className={styles.secondary} disabled={busy || !canGrant(draft)} onClick={() => void change("update")}>Update {saved.name}</button>
           <button type="button" className={styles.secondary} disabled={busy} onClick={() => void change("remove")}>Remove {saved.name}</button>
         </>}
       </div>

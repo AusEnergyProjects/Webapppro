@@ -613,6 +613,26 @@ test("quick presets preview their actual grants without submitting the member fo
   assert.match(settings, /setFormPermissions\(isOwner \? subcontractorPermissions/);
 });
 
+test("one worker can add sending quotes to a saved role without changing the role or other business permissions", () => {
+  const context = permissionFixture({memberDetailTab:"permissions", editing:{...archiveMember,crewPosition:"member"}});
+  const base = context.accessPresets.find(item => item.id === "subcontractor").permissions;
+  let draft, selection;
+  const role = {id:"custom-1",name:"My subcontractor",revision:1,permissions:base};
+  const rendered = renderTeam({...context, setPermissionQuery() {}, setFormPermissions: p => {draft=p;}, setSelectedRole: r => {selection=r;}});
+  assert.match(textContent(rendered), /Crew rules block quotes/);
+  const picker = elements(rendered).find(el => typeof el.props.onSelect === "function" && el.props.draft);
+  picker.props.onSelect(role);
+  assert.equal(selection,role);
+  const update = teamHandler("setPermission", {enforcePermissionDependencies:helpers.enforcePermissionDependencies,
+    setFormPermissions: fn => { draft=fn(draft); }});
+  update("canSendQuotes", true);
+  assert.deepEqual(Array.from(helpers.permissionChanges(base,draft)),["On · View quotes","On · Create and edit quotes","On · Send quotes"]);
+  assert.equal(base.canSendQuotes,false);
+  assert.equal(draft.canViewPriceBook,false);
+  assert.equal(draft.canViewCustomers,false);
+  assert.equal(draft.canManageTeam,false);
+});
+
 test("app permission groups preserve delegated, read-only and self-edit limits", () => {
   const context = permissionFixture({ memberDetailTab: "permissions", isOwner: false });
   context.actorPermissions = context.fieldPermissions;

@@ -287,6 +287,8 @@ test("access reviews include active members and the owner, excluding inactive or
   assert.deepEqual(await members("access_managers"), ["owner-member"]);
   assert.deepEqual(await members("team_managers"), ["owner-member"]);
   assert.deepEqual(await members("extended_access"), ["manager-1"]);
+  const leader = (await (await route.GET(new Request("https://test/api/trade-team?status=extended_access"))).json()).members[0];
+  assert.equal(leader.crewPosition, "lead");
   database.exec("UPDATE trade_team_members SET can_view_price_book=1 WHERE id='target-1'");
   assert.deepEqual(await members("extended_access"), ["manager-1","target-1"]);
   database.exec(`UPDATE trade_team_members SET last_active_at='2026-12-01' WHERE id='target-1';

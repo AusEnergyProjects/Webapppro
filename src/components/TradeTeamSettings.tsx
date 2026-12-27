@@ -90,6 +90,7 @@ export type TradeTeamMember = {
   updatedAt: string;
   permissions: TradeTeamPermissions;
   accessRole?: AccessRole;
+  crewPosition?: "member" | "lead";
 };
 
 type MemberFile = {
@@ -981,7 +982,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
   const pendingAccess = showAccessEditor && savedPermissions ? permissionChanges(savedPermissions, formPermissions) : [];
   const savedRole = editing && editing !== "new" ? editing.accessRole : undefined;
   if (showAccessEditor && savedPermissions && (savedRole?.id !== selectedRole?.id || savedRole?.revision !== selectedRole?.revision)) {
-    pendingAccess.push(selectedRole ? "Apply role " + selectedRole.name : "Remove role label and keep the selected permissions");
+    pendingAccess.push(selectedRole ? "Apply role " + selectedRole.name : "Remove role label");
   }
   const preset = selectedRole ? undefined : matchingPreset(formPermissions);
   const filteredPermissions = findPermissions(permissionQuery);
@@ -1070,7 +1071,12 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
         </div>
         <div className={styles.mobileCards}>{visibleMembers.map((member) => <article className={styles.memberCard} key={member.id} tabIndex={0} onContextMenu={(event) => { if (!member.isOwner || isOwner) showMenu(event, member); }}>
         <header className={styles.memberHeader}><div><strong><TradeTeamStatusDot name={memberLabel(member)} presence={member.presence} active={member.status === "active"} /> {member.isOwner ? `${memberLabel(member)} (owner)` : memberLabel(member)}</strong><span>{member.phone && <a href={`tel:${member.phone}`}>{member.phone}</a>}{member.phone && member.email && " | "}{member.email && <a href={`mailto:${member.email}`}>{member.email}</a>}{!member.email && !member.phone && "Contact details not added"}</span><small>TLink username: {member.fieldUsername || "Not set"}</small><small>{statusName(member)}</small></div></header>
-        <div className={styles.chips}><span><i className={`${styles.colourDot} ${styles[member.scheduleColour || "emerald"]}`} />{scheduleColours.find((colour) => colour.id === member.scheduleColour)?.label || "Emerald"}</span><span>{member.permissions.jobScope === "own" ? "Assigned jobs only" : "All team jobs"}</span>{member.capabilities?.length ? <span>{member.capabilities.length} services</span> : null}</div>
+        <div className={styles.chips}>
+          <span><i className={`${styles.colourDot} ${styles[member.scheduleColour || "emerald"]}`} />{scheduleColours.find((colour) => colour.id === member.scheduleColour)?.label || "Emerald"}</span>
+          {member.accessRole && <span>{member.accessRole.name}{permissionChanges(member.accessRole.permissions, member.permissions).length > 0 && " + changes"}</span>}
+          <span>{member.crewPosition === "lead" ? "Crew lead" : member.crewPosition ? "Crew member" : member.permissions.jobScope === "own" ? "Assigned jobs only" : "All team jobs"}</span>
+          {member.capabilities?.length ? <span>{member.capabilities.length} services</span> : null}
+        </div>
         <small>Last active: {member.lastActiveAt ? new Date(member.lastActiveAt).toLocaleString("en-AU") : "Not signed in yet"}</small>
         {!archivedView && member.status === "active" && <div className={styles.nextStep}><strong>{memberOnboarding(member).label}</strong><span>{memberOnboarding(member).detail}</span><button type="button" disabled={Boolean(busy)} onClick={() => openOnboarding(member)} aria-label={`${memberOnboarding(member).action} for ${memberLabel(member)}`}>{memberOnboarding(member).action}</button></div>}
         <div className={styles.actions}><button type="button" className={styles.memberMenuButton} aria-label={member.isOwner ? "Set up TLink for my account" : `Open details for ${memberLabel(member)}`} disabled={Boolean(busy)} onClick={() => openEdit(member)}>{member.isOwner ? "Set up my app" : "Open details"}</button>{memberTools(member)}{!member.isOwner && member.status === "active" && !member.hasLogin && member.email && <button type="button" disabled={Boolean(busy)} aria-label={`Send new portal invitation to ${memberLabel(member)}`} onClick={() => void createLogin(member)}>{busy === `invite:${member.id}` ? "Sending..." : "Re-invite"}</button>}{!member.isOwner && !isCurrentMember(member) && member.status === "archived" && <button type="button" className={styles.secondary} aria-label={`Reinstate access for ${memberLabel(member)}`} disabled={Boolean(busy)} onClick={() => void updateMemberStatus(member, "active")}>{busy === `status:${member.id}` ? "Reinstating..." : "Reinstate access"}</button>}{!member.isOwner && !isCurrentMember(member) && member.status !== "archived" && <button type="button" className={styles.danger} aria-label={`Delete ${memberLabel(member)} from team`} disabled={Boolean(busy)} onClick={() => void updateMemberStatus(member, "archived")}>Delete</button>}</div>
@@ -1165,7 +1171,12 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
         {showAccessEditor && memberDetailTab === "permissions" &&
           <section className={styles.permissionEditor} aria-label="Team and app permissions">
           <p className={styles.hint}>These permissions apply in the web portal and mobile app where each tool is available. Set up invitations and app PINs under Details &amp; sign-in.</p>
+          {editing !== "new" && editing.crewPosition && <p className={styles.status} role="status">
+            {editing.crewPosition === "lead" ? "This crew lead can see the crew’s work." : "This crew member can see assigned work only."}
+            {" "}Crew rules block quotes, invoices, prices, customer records, leads, SMS and team management even if saved here. These grants can take effect if the person leaves the crew.
+          </p>}
           <TradeTeamRolePicker headers={tokenHeaders} busy={Boolean(busy)} setBusy={setBusy} draft={formPermissions}
+            canGrant={role => isOwner || !permissionChanges(role, permittedPreset(role, actorPermissions)).length}
             selected={selectedRole} changes={selectedRole ? permissionChanges(selectedRole.permissions, formPermissions) : []}
             onSelect={role => {
               setSelectedRole(role);
@@ -1179,7 +1190,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
               className={preset?.id === item.id ? styles.primary : styles.secondary} aria-pressed={preset?.id === item.id}
               title={item.description} onClick={() => applyPreset(item.id)}>{item.name}</button>)}
           </div>
-          <small className={styles.hint} role="status">{preset?.description || "Custom access. Check the individual switches below."}{!isOwner && " A preset keeps existing permissions outside your control and only adds access you have."} Changes apply when you save.</small>
+          <small className={styles.hint} role="status">{preset?.description || "Custom access. Check the individual switches below."}{!isOwner && " A preset keeps existing permissions outside your control and only adds access you have."} Changes apply when you save. Adding access cancels unused setup PINs.</small>
           <div className={styles.grid}>
             <label>Jobs<select value={formPermissions.jobScope} disabled={Boolean(busy) || (!isOwner && actorPermissions.jobScope !== "team")} onChange={event => setPermission("jobScope", event.target.value as Scope)}>
               <option value="own">Assigned jobs only</option><option value="team" disabled={!isOwner && actorPermissions.jobScope !== "team"}>All team jobs</option>

@@ -307,12 +307,20 @@ async function accessRoles(access: TeamAccess) {
   }));
 }
 
-async function selectedRole(access: TeamAccess, body: Record<string, unknown>) {
+const SAVED_ACCESS_ROLE = `(SELECT json_extract(event.metadata, '$.accessRole') FROM trade_team_member_events event
+  WHERE event.owner_uid = trade_team_members.owner_uid AND event.team_member_id = trade_team_members.id
+    AND event.event_type IN ('member.created','member.updated','member.invitation_updated','member.invited')
+    AND (event.event_type <> 'member.updated' OR json_extract(event.metadata, '$.permissionsChanged') = 1)
+  ORDER BY event.created_at DESC, event.rowid DESC LIMIT 1) saved_access_role`;
+
+async function selectedRole(access: TeamAccess, body: Record<string, unknown>, saved?: unknown) {
   if (!body.accessRoleId) return;
   if (!hasPermissionMutation(body)) throw new Error("PERMISSIONS_INVALID");
   const role = (await accessRoles(access)).find(item => item.id === body.accessRoleId);
   if (!role || role.revision !== body.accessRoleRevision) throw new Error("ROLE_CONFLICT");
-  assertPermissionGrant(access, role.permissions);
+  // Retaining a role still requires the regular grant checks on every changed switch.
+  const previous = typeof saved === "string" ? JSON.parse(saved) : undefined;
+  if (previous?.id !== role.id || previous?.revision !== role.revision) assertPermissionGrant(access, role.permissions);
   return role;
 }
 
@@ -573,11 +581,12 @@ async function teamPayload(access: TeamAccess, options: RosterOptions = {}) {
       can_reschedule_jobs, can_manage_team, can_edit_team_permissions,
       can_view_field_evidence, can_manage_field_evidence, can_manage_forms, can_run_reports, can_search_customers, can_view_leads, can_manage_leads,
       invited_at, accepted_at, last_active_at, updated_at,
-      (SELECT json_extract(event.metadata, '$.accessRole') FROM trade_team_member_events event
-        WHERE event.owner_uid = trade_team_members.owner_uid AND event.team_member_id = trade_team_members.id
-          AND event.event_type IN ('member.created','member.updated','member.invitation_updated','member.invited')
-          AND (event.event_type <> 'member.updated' OR json_extract(event.metadata, '$.permissionsChanged') = 1)
-        ORDER BY event.created_at DESC, event.rowid DESC LIMIT 1) saved_access_role,
+      (SELECT CASE WHEN crew.lead_member_id = membership.member_id THEN 'lead' ELSE 'member' END
+        FROM trade_crew_members membership JOIN trade_crews crew
+          ON crew.id = membership.crew_id AND crew.owner_uid = membership.owner_uid
+        WHERE membership.owner_uid = trade_team_members.owner_uid AND membership.member_id = trade_team_members.id
+          AND trade_team_members.member_uid <> trade_team_members.owner_uid LIMIT 1) crew_position,
+      ${SAVED_ACCESS_ROLE},
       CASE WHEN status = 'active' THEN ${tradeTeamPresenceStatusSql("trade_team_members.id", "trade_team_members.owner_uid")} ELSE NULL END presence,
       (SELECT COUNT(*) FROM trade_team_member_files file WHERE ${memberFiles}) file_count,
       CASE WHEN status = 'active' THEN (SELECT MIN(file.expires_at) FROM trade_team_member_files file WHERE ${datedFiles}) END first_document_expiry,
@@ -633,6 +642,7 @@ async function teamPayload(access: TeamAccess, options: RosterOptions = {}) {
         canViewLeads: access.isOwner || access.canViewLeads, canManageLeads: access.isOwner || access.canManageLeads,
         canSearchCustomers: access.canSearchCustomers } },
     members: memberRows.results.map((row) => ({ id: row.id, email: row.email, displayName: row.display_name,
+      crewPosition: row.crew_position || undefined,
       accessRole: row.saved_access_role && (access.isOwner || access.canEditTeamPermissions) ? JSON.parse(String(row.saved_access_role)) : undefined,
       firstName: row.first_name, lastName: row.last_name, phone: row.phone, fieldUsername: row.field_username,
       scheduleColour: row.schedule_colour,
@@ -970,6 +980,7 @@ export async function PATCH(request: Request) {
       if (!canManageTeam(access)) throw new Error("OWNER_REQUIRED");
       const memberId = cleanAdminText(body.memberId, 180);
       const current = await db.prepare(`SELECT id, owner_uid, member_uid, email, display_name, first_name, last_name, phone, field_username, field_username_normalized, schedule_colour,
+          ${SAVED_ACCESS_ROLE},
           capabilities, service_states, status, updated_at,
           can_create_jobs, can_manage_jobs, can_assign_jobs, job_scope, can_view_customers, can_manage_customers,
           can_view_quotes, can_manage_quotes, can_send_quotes, can_send_sms, can_receive_customer_qa_notifications, can_view_invoices, can_manage_invoices,
@@ -1074,7 +1085,7 @@ export async function PATCH(request: Request) {
             ...permissionBindings(permissions), now, memberId, access.ownerUid, current.updated_at, ...actorGuard.bindings),
         conditionalMemberAuditStatement(db, access, memberId, "member.updated", {
           status, capabilities, serviceStates: serviceStates === null ? null : JSON.parse(serviceStates), permissionsBefore: beforePermissions, permissionsAfter: permissions,
-          permissionsChanged, fieldUsernameChanged: usernameChanged, accessRole: await selectedRole(access, body),
+          permissionsChanged, fieldUsernameChanged: usernameChanged, accessRole: await selectedRole(access, body, current.saved_access_role),
         }, now),
         ...(email !== String(current.email || "") ? [
           db.prepare(`DELETE FROM trade_team_invites
