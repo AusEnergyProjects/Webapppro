@@ -2379,8 +2379,23 @@ function DirectTradeDashboardContent() {
               partnerType={isSupplier ? "supplier" : "installer"}
               features={{
                 businessOperations: hasBusinessOperations,
-                priceBook: hasBusinessOperations,
+                priceBook: isSupplier || hasBusinessOperations,
                 teamAccess: hasTeamAccess,
+                leadAccess: hasLeadAccess,
+                bulkImport: hasBulkImport,
+              }}
+              onTool={(target) => {
+                if (target.workspace === "finance") { openFinance(target.view); return; }
+                setWorkspace(target.workspace, () => {
+                  if (target.workspace === "work") {
+                    setActiveWorkView(target.view);
+                    setCommandTarget({ workspace: "work", kind: "crm-view", id: target.view, query: "", nonce: Date.now() });
+                    return;
+                  }
+                  setCommandTarget(null);
+                  if (target.workspace === "map") setMapNavigationNonce(value => value + 1);
+                  if (target.workspace === "network") { setNetworkPostId(""); setNetworkNavigationNonce(value => value + 1); }
+                });
               }}
               onNavigate={(target) => {
                 setWorkspace(target.workspace, () => setCommandTarget(target));

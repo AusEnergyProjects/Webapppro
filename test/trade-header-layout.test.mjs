@@ -22,6 +22,7 @@ const compiled = ts.transpileModule(`const header = (${header.getText(source)});
 const context = {
   require: () => jsx, exports: {}, observePortalHeader: null, profile: { businessName: "A business with a longer name", brandThemeKey: "teal" },
   user: { uid: "test" }, isSupplier: false, hasBusinessOperations: true, hasTeamAccess: true, colourMode: "day", toggleColourMode() {},
+  hasLeadAccess: true, hasBulkImport: false,
   tradeBusinessThemeGradient: () => "linear-gradient(135deg,#093d45,#0d635b)",
   TLinkBrand: ({ context }) => jsx.jsxs("span", { className: "tlink-brand", children: [jsx.jsx("svg", { className: "tlink-brand-mark" }), jsx.jsxs("span", { children: [jsx.jsx("strong", { children: "TLink" }), jsx.jsx("small", { children: context })] })] }),
   AeaProductLink: () => jsx.jsxs("a", { className: "tlink-aea-product-link", href: "/", children: [jsx.jsx("span", { className: "tlink-aea-product-mark" }), jsx.jsx("span", { className: "tlink-aea-product-name", children: "Australian Energy Assessments" })] }),

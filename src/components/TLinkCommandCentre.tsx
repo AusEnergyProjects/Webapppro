@@ -4,6 +4,7 @@ import { useTradeBusinessFetch } from "./TradeBusinessProvider";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { User } from "firebase/auth";
+import { findTLinkTools, type ToolAccess, type ToolDestination } from "@/lib/tlink-tool-search";
 
 export type TLinkCommandTarget = {
   workspace: "work" | "team" | "products" | "orders";
@@ -28,16 +29,11 @@ type SearchRecord = {
   query: string;
 };
 
-type CommandFeatures = {
-  businessOperations: boolean;
-  priceBook: boolean;
-  teamAccess: boolean;
-};
-
 type CommandProps = {
   user: User;
   partnerType: "installer" | "supplier";
-  features: CommandFeatures;
+  features: ToolAccess;
+  onTool: (target: ToolDestination) => void;
   onNavigate: (target: TLinkCommandTarget) => void;
 };
 
@@ -50,7 +46,7 @@ const kindLabels: Record<SearchKind | "all", string> = {
   team: "Team",
 };
 
-export function TLinkCommandCentre({ user, partnerType, features, onNavigate }: CommandProps) {
+export function TLinkCommandCentre({ user, partnerType, features, onNavigate, onTool }: CommandProps) {
   const fetch = useTradeBusinessFetch();
   const { businessOperations, priceBook, teamAccess } = features;
   const [open, setOpen] = useState(false);
@@ -140,8 +136,10 @@ export function TLinkCommandCentre({ user, partnerType, features, onNavigate }: 
     };
   }, [fetch, category, open, query, user]);
 
-  const results = resultKey === `${category}:${query.trim()}`
+  const tools = category === "all" ? findTLinkTools(query, partnerType, features) : [];
+  const matches = resultKey === `${category}:${query.trim()}`
     ? records.filter((record) => partnerType === "supplier" || record.kind !== "order") : [];
+  const results = [...tools, ...matches];
   const availableKinds = useMemo(() => (["job", "customer", "product", "order", "team"] as SearchKind[])
     .filter((kind) => {
       if (partnerType === "supplier") return kind === "product" || (kind === "order" && businessOperations);
@@ -170,7 +168,12 @@ export function TLinkCommandCentre({ user, partnerType, features, onNavigate }: 
     requestRef.current?.abort();
   }
 
-  function navigate(record: SearchRecord) {
+  function navigate(record: typeof results[number]) {
+    if (record.kind === "tool") {
+      onTool(record.destination);
+      close();
+      return;
+    }
     const workspace = record.kind === "product" ? "products" : record.kind === "order" ? "orders" : record.kind === "team" ? "team" : "work";
     onNavigate({ workspace, kind: record.kind, id: record.id, query: record.query, nonce: Date.now() });
     close();
@@ -233,8 +236,8 @@ export function TLinkCommandCentre({ user, partnerType, features, onNavigate }: 
               setStatus("");
             }}
             onKeyDown={onInputKeyDown}
-            placeholder={partnerType === "supplier" ? "Search product, model, order or installer" : "Search job, customer, product or team member"}
-            aria-label="Search TLink business records"
+            placeholder={partnerType === "supplier" ? "Search products, orders or tools" : "Search jobs, customers, people or tools"}
+            aria-label="Search TLink records and tools"
             role="combobox"
             aria-autocomplete="list"
             aria-expanded={results.length > 0}
@@ -284,6 +287,7 @@ export function TLinkCommandCentre({ user, partnerType, features, onNavigate }: 
               <em>{record.meta}</em>
             </button>)}
           </div>}
+          {loading && tools.length > 0 && <p className="tlink-command-status" role="status">Checking matching records...</p>}
           {status && <p className="tlink-command-status" role="status">{status}</p>}
         </div>
         <footer><span><kbd>Up</kbd><kbd>Down</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></footer>

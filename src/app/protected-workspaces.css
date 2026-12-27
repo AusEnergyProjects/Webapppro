@@ -1586,8 +1586,8 @@ dialog.tlink-command-backdrop::backdrop { background: transparent; }
 .tlink-command-results > button.active { background: #eaf7f2; border-color: #8bc8b5; }
 .tlink-command-results > button > b { align-items: center; background: #0c3738; border-radius: 9px; color: #65ddb8; display: flex; font-size: .48rem; height: 36px; justify-content: center; letter-spacing: .05em; width: 36px; }
 .tlink-command-results > button > span { display: grid; gap: 3px; min-width: 0; }
-.tlink-command-results > button strong { font-size: .67rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tlink-command-results > button small { color: #62807a; font-size: .54rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tlink-command-results > button strong { font-size: max(16px, .67rem); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tlink-command-results > button small { color: #42625d; font-size: max(14px, .54rem); overflow-wrap: anywhere; }
 .tlink-command-results > button em { color: #708783; font-size: .51rem; font-style: normal; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tlink-command-empty { align-items: center; color: #6c827e; display: flex; flex-direction: column; justify-content: center; min-height: 210px; text-align: center; }
 .tlink-command-empty strong { color: #173f3f; font-size: .75rem; }
