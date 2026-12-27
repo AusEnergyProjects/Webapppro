@@ -135,6 +135,28 @@ test("issued delivery is distinct from customer decision while preparing a repla
   const tree = await h.mount();
   assert.match(text(tree), /Version 2/); assert.match(text(tree), /Version\s+1\s+:.*Awaiting customer/);
   assert.match(text(tree), /Email accepted for delivery/); assert.doesNotMatch(text(tree), /Overdue|Schedule this job/);
+  const issued = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", year: "numeric" }).format(new Date(item.latestIssued.issuedAt));
+  assert.ok(text(tree).includes(`Issued ${issued}`));
+});
+
+test("a quote search with matches in a different view opens them without losing the search", async t => {
+  const h = harness(async url => {
+    const params = new URL(url, "https://tlink.test").searchParams;
+    if (params.get("view") === "accepted") return response([job("match", "accepted")]);
+    const result = response([]);
+    return { ok: true, json: async () => ({ ...await result.json(), counts: { accepted: 1, preparing: 0, awaiting: 0, history: 0 } }) };
+  });
+  t.after(() => h.cleanup());
+  let tree = await h.mount();
+  nodes(tree, node => node.type === "input")[0].props.onChange({ target: { value: "match" } });
+  nodes(h.render(), node => node.type === "form")[0].props.onSubmit({ preventDefault() {} });
+  h.render(); await flush(); tree = h.render();
+  assert.match(text(tree), /No matches in\s+Preparing/);
+  assert.doesNotMatch(text(tree), /No quotes match this search/);
+  button(tree, "Show 1 in Accepted").props.onClick(); h.render(); await flush(); tree = h.render();
+  const params = new URL(h.requests.at(-1).url, "https://tlink.test").searchParams;
+  assert.deepEqual([params.get("view"), params.get("search"), params.get("page")], ["accepted", "match", "1"]);
+  assert.match(text(tree), /JOB-match/);
 });
 
 test("switching business hides prior customer and quote data before the replacement fetch settles", async t => {

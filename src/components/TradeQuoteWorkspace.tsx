@@ -13,7 +13,12 @@ type QuoteResponse = Partial<TradeQuoteIndex> & {
   access?: { permissions?: { canManageQuotes?: boolean; jobScope?: string } };
 };
 const money = (cents: number) => new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" }).format(cents / 100);
-const date = (value: string) => new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", year: "numeric" }).format(new Date(value));
+function date(value: string) {
+  const when = new Date(value);
+  return Number.isFinite(when.getTime())
+    ? new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", year: "numeric" }).format(when)
+    : "date unavailable";
+}
 
 export function TradeQuoteWorkspace({ user, onOpenJob, onNewQuote }: {
   user: User;
@@ -29,7 +34,7 @@ export function TradeQuoteWorkspace({ user, onOpenJob, onNewQuote }: {
   const [settledKey, setSettledKey] = useState("");
   const [requestError, setError] = useState("");
   const cursor = navigation.cursors[navigation.page - 1];
-  const requestKey = JSON.stringify([user.uid, business?.ownerUid, navigation.search, navigation.view, navigation.page, cursor, refresh]);
+  const requestKey = JSON.stringify([user.uid, business?.ownerUid, business?.memberId, navigation.search, navigation.view, navigation.page, cursor, refresh]);
   const loading = settledKey !== requestKey;
   const error = loading ? "" : requestError;
 
@@ -66,9 +71,16 @@ export function TradeQuoteWorkspace({ user, onOpenJob, onNewQuote }: {
     setNavigation(current => ({ ...current, search: search.trim(), page: 1, cursors: [""] }));
   }
 
+  function openView(view: TradeQuoteView) {
+    setNavigation(current => ({ ...current, view, page: 1, cursors: [""] }));
+  }
+
   const pagination = data.pagination;
   const items = data.items || [];
   const currentView = TRADE_QUOTE_VIEWS.find(view => view.key === navigation.view)!;
+  const otherMatches = navigation.search && !items.length
+    ? TRADE_QUOTE_VIEWS.filter(view => view.key !== navigation.view && data.counts?.[view.key])
+    : [];
   const canCreate = !loading && !error && data.access?.permissions?.canManageQuotes && data.access.permissions.jobScope === "team";
   return <section className="dashboard-panel invoice-workspace" aria-label="Quotes">
     <header className="crm-page-heading">
@@ -77,7 +89,7 @@ export function TradeQuoteWorkspace({ user, onOpenJob, onNewQuote }: {
     </header>
     <nav className={styles.views} aria-label="Quote views">
       {TRADE_QUOTE_VIEWS.map(view => <button key={view.key} type="button" aria-pressed={navigation.view === view.key}
-        onClick={() => setNavigation(current => ({ ...current, view: view.key, page: 1, cursors: [""] }))}>
+        onClick={() => openView(view.key)}>
         {view.label}<span>{loading || error ? "" : data.counts?.[view.key] ?? 0}</span>
       </button>)}
     </nav>
@@ -91,14 +103,21 @@ export function TradeQuoteWorkspace({ user, onOpenJob, onNewQuote }: {
         {items.length ? items.map(item => <article key={item.id} role="listitem">
           <div><span>{item.quoteNumber || item.workNumber}{item.versionNumber ? ` · Version ${item.versionNumber}` : ""}</span><strong>{item.title}</strong><small>{item.customerName || (item.status === "customer_changed" ? "Previous customer quote" : item.title === "Protected job" ? "Customer details protected" : "Customer not added")}{item.quoteNumber ? ` · ${item.workNumber}` : ""}</small></div>
           <div><strong className={styles.status}>{tradeQuoteIndexStatusLabel(item.status)}</strong>
-            {item.latestIssued && <small>Version {item.latestIssued.versionNumber}: {tradeQuoteIndexStatusLabel(item.latestIssued.status)}{item.latestIssued.decidedAt ? ` · ${date(item.latestIssued.decidedAt)}` : ""}</small>}
+            {item.latestIssued && <small>Version {item.latestIssued.versionNumber}: {tradeQuoteIndexStatusLabel(item.latestIssued.status)}
+              {item.latestIssued.decidedAt ? ` · ${date(item.latestIssued.decidedAt)}` : item.latestIssued.issuedAt ? ` · Issued ${date(item.latestIssued.issuedAt)}` : ""}
+            </small>}
             {item.latestIssued && <small>{item.delivery?.label || "No customer email recorded"}</small>}
           </div>
           <div><span>{item.status === "accepted" ? "Agreed total incl GST" : "Quote total incl GST"}</span><strong>{item.totalCents === null ? "Not priced" : money(item.totalCents)}</strong>
             {item.hasChoices && item.status !== "accepted" && <small>Default choices, before optional extras</small>}
           </div>
           <button type="button" onClick={() => onOpenJob(item.id, navigation.view === "accepted" ? "summary" : "quote")}>{navigation.view === "accepted" ? "Prepare job" : item.status === "not_started" ? "Prepare quote" : navigation.view === "history" ? "View record" : "Open quote"}</button>
-        </article>) : <div className="crm-empty"><strong>{navigation.search ? "No quotes match this search" : `No quotes ${navigation.view === "preparing" ? "being prepared" : navigation.view === "awaiting" ? "awaiting a customer" : navigation.view === "accepted" ? "accepted yet" : "in history"}`}</strong><span>{navigation.search ? "Try a different quote number or customer name, or choose another view." : navigation.view === "preparing" ? "Use New quote when you are ready to prepare a price." : "Quotes move here when their status changes."}</span></div>}
+        </article>) : otherMatches.length ? <div className="crm-empty">
+          <strong>No matches in {currentView.label}</strong>
+          {otherMatches.map(view => <button key={view.key} type="button" onClick={() => openView(view.key)}>
+            {`Show ${data.counts?.[view.key]} in ${view.label}`}
+          </button>)}
+        </div> : <div className="crm-empty"><strong>{navigation.search ? "No quotes match this search" : `No quotes ${navigation.view === "preparing" ? "being prepared" : navigation.view === "awaiting" ? "awaiting a customer" : navigation.view === "accepted" ? "accepted yet" : "in history"}`}</strong><span>{navigation.search ? "Try a different job number, quote number or customer name." : navigation.view === "preparing" ? "Use New quote when you are ready to prepare a price." : "Quotes move here when their status changes."}</span></div>}
       </div>
       {pagination && <nav className="workspace-list-controls" aria-label="Quote list pages">
         <div className="workspace-list-range"><strong>{pagination.total ? `${(navigation.page - 1) * pagination.pageSize + 1}-${Math.min(navigation.page * pagination.pageSize, pagination.total)}` : "0"}</strong><span>of {pagination.total} quotes</span></div>

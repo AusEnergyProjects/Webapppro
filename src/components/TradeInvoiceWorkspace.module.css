@@ -1,0 +1,7 @@
+.toolbar input { min-width: 0; width: 100%; }
+.toolbar > div[role="group"] { flex-wrap: wrap; grid-column: auto / -1; }
+.toolbar button[aria-pressed] { min-height: 44px; font-size: .8rem; flex: 1 0 auto; }
+.due { font-weight: 750; color: var(--trade-accent-readable, #065c4a); }
+.due:empty { display: none; }
+.showAll { justify-self: start; padding: 8px 12px; min-height: 44px; border-radius: 9px; border: 1px solid var(--trade-line, #cadbd5); color: var(--trade-accent-readable, #065c4a); background: var(--trade-surface, white); cursor: pointer; font: inherit; }
+@media (max-width: 1180px) { .toolbar > div[role="group"] { grid-column: 1 / -1; } }
