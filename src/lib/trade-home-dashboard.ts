@@ -19,6 +19,9 @@ export type HomeAppointment = {
 };
 export type HomeTask = { id: string; title: string; dueAt: string; status: string; job: HomeJobReference };
 export type HomeIssue = { id: string; body: string; createdAt: string; job: HomeJobReference };
+export type HomeRecordCheck = {
+  job: HomeJobReference; pastBooking: string; unfinishedForms: number; quoteUntil: string;
+};
 export type HomeWorkloadWeek = {
   weekStart: string; weekEnd: string; jobs: number; visits: number; bookedMinutes: number; missingDurations: number;
 };
@@ -34,6 +37,7 @@ export type HomeDashboard = {
   workStages: Record<string, number>;
   /** Preview lists are capped; metrics and workload are full database aggregates. */
   upcomingAppointments: HomeAppointment[]; overdueTasks: HomeTask[]; openIssues: HomeIssue[];
+  recordChecks: { total: number; items: HomeRecordCheck[] };
   /** Period invoicing and completed-job profitability retain their separate report accounting bases. */
   financial: BusinessReport | null;
 };

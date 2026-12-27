@@ -22,7 +22,8 @@ function fixture() {
     "trade_crm_quick_invoices", "trade_crm_accepted_invoices", "trade_crm_quick_invoice_credits", "trade_crm_quotes",
     "trade_crm_quote_versions", "trade_crm_quote_acceptances", "trade_work_order_events", "trade_crm_accounting_documents",
     "trade_crm_appointments", "trade_team_members", "trade_work_order_tasks", "trade_crm_job_notes", "trade_crm_job_plans",
-    "trade_crm_job_plan_requirements", "trade_crm_job_actuals", "trade_crm_commercial_handovers"];
+    "trade_crm_job_plan_requirements", "trade_crm_job_actuals", "trade_crm_commercial_handovers",
+    "trade_job_forms", "trade_job_form_removals", "trade_rental_inspections"];
   for (const table of tables) {
     const start = schema.indexOf(`sqliteTable("${table}", {`);
     assert.ok(start >= 0, table);
@@ -30,6 +31,10 @@ function fixture() {
     const columns = [...block.matchAll(/(?:text|integer|real)\("([a-z_]+)"/g)].map(match => match[1]);
     database.exec(`CREATE TABLE ${table} (${columns.map(name => `${name} ${/^can_|cents|revision|minutes/.test(name) ? "INTEGER DEFAULT 0" : "TEXT DEFAULT ''"}`).join(",")})`);
   }
+  // These three tables are defined in SQL migrations outside schema.ts.
+  database.exec(`CREATE TABLE trade_job_swms (id TEXT, firebase_uid TEXT, work_order_id TEXT, status TEXT);
+    CREATE TABLE trade_safety_checks (id TEXT, owner_uid TEXT, work_order_id TEXT, status TEXT);
+    CREATE TABLE trade_veu_electrical_assessments (id TEXT, owner_uid TEXT, work_order_id TEXT, status TEXT)`);
   database.exec(readFileSync(new URL('../drizzle/0231_trade_crews.sql', import.meta.url), 'utf8'));
   const insert = (table, values) => database.prepare(`INSERT INTO ${table} (${Object.keys(values).join(",")}) VALUES (${Object.keys(values).map(() => "?").join(",")})`).run(...Object.values(values));
   insert("trade_accounts", { firebase_uid: "owner", address_state: "VIC" });
@@ -75,6 +80,108 @@ function fixture() {
   return { database, db, queries, insert, job, visit, task, issue, invoice, quote,
     home: (permissions = {}, query = {}, date = now) => loadHomeDashboard(db, "owner", { ...defaultAccess, ...permissions }, new URLSearchParams(query), "VIC", date) };
 }
+
+test("record checks group one job across services and clear as the original records change", async t => {
+  const f = fixture(); t.after(() => f.database.close());
+  f.job("work", { stage: "in_progress" }, { crm_customer_id: "customer-work", quote_status: "issued" });
+  f.quote("work", { quote: { status: "issued" }, version: { status: "issued", valid_until: "2026-10-01" }, acceptance: false });
+  f.visit("earlier", "work", "2026-09-28T09:00");
+  f.visit("latest", "work", "2026-09-30T09:00");
+  f.visit("tomorrow", "work", "2026-10-02T09:00");
+  for (const id of ["open", "complete", "removed", "foreign"]) f.insert("trade_job_forms", {
+    id, work_order_id: "work", firebase_uid: id === "foreign" ? "other" : "owner",
+    status: id === "complete" ? "complete" : "draft", answers: "Private field answers",
+  });
+  f.insert("trade_job_form_removals", { owner_uid: "owner", work_order_id: "work", form_key: "business:removed" });
+  const check = async permissions => (await f.home(permissions)).recordChecks;
+  const item = { job: { id: "work", title: "Job work", workNumber: "TLJ-work", protected: false },
+    pastBooking: "2026-09-30", unfinishedForms: 1, quoteUntil: "2026-10-01" };
+  assert.deepEqual(await check({ isOwner: true }), { total: 1, items: [item] });
+  for (const permissions of [{}, { canViewFieldEvidence: true }, { canManageFieldEvidence: true }, { canRunReports: true }]) {
+    assert.deepEqual(await check(permissions), { total: 0, items: [] });
+  }
+  assert.deepEqual((await check({ canRescheduleJobs: true })).items, [{ ...item, unfinishedForms: 0, quoteUntil: "" }]);
+  assert.deepEqual((await check({ canViewQuotes: true })).items, [{ ...item, unfinishedForms: 0, pastBooking: "" }]);
+  assert.deepEqual((await check({ canViewFieldEvidence: true, canManageFieldEvidence: true })).items, [{ ...item, quoteUntil: "", pastBooking: "" }]);
+  f.database.exec("UPDATE trade_crm_appointments SET status='completed' WHERE id='latest'");
+  assert.equal((await check({ isOwner: true })).items[0].pastBooking, "2026-09-28");
+  f.database.exec(`UPDATE trade_crm_appointments SET status='cancelled' WHERE id='earlier';
+    UPDATE trade_job_forms SET status='complete' WHERE id='open';
+    UPDATE trade_crm_quotes SET status='accepted'`);
+  assert.deepEqual(await check({ isOwner: true }), { total: 0, items: [] });
+});
+
+test("job paperwork counts open drafts across services without counting removed, submitted or signed records", async t => {
+  const f = fixture(); t.after(() => f.database.close());
+  f.job("site", { stage: "in_progress" });
+  for (const [table, owner, statuses] of [
+    ["trade_safety_checks", "owner_uid", ["draft", "complete", "draft"]],
+    ["trade_veu_electrical_assessments", "owner_uid", ["draft"]],
+    ["trade_job_swms", "firebase_uid", ["draft"]],
+    ["trade_rental_inspections", "firebase_uid", ["in_progress"]],
+  ]) {
+    for (const [index, status] of statuses.entries()) f.insert(table, { id: String(index), work_order_id: "site", [owner]: "owner", status });
+    f.insert(table, { id: "other", work_order_id: "site", [owner]: "other", status: "draft" });
+  }
+  f.insert("trade_job_form_removals", { owner_uid: "owner", work_order_id: "site", form_key: "safety:2" });
+  const check = async () => (await f.home({ isOwner: true })).recordChecks;
+  assert.equal((await check()).items[0].unfinishedForms, 4);
+  f.database.exec(`UPDATE trade_safety_checks SET status='complete' WHERE id='0';
+    UPDATE trade_veu_electrical_assessments SET status='complete' WHERE id='0';
+    UPDATE trade_job_swms SET status='complete' WHERE id='0';
+    UPDATE trade_rental_inspections SET status='submitted' WHERE id='0'`);
+  assert.deepEqual(await check(), { total: 0, items: [] });
+});
+
+test("record checks respect job, crew, schedule and business boundaries, overnight bookings and local midnight", async t => {
+  const f = fixture(); t.after(() => f.database.close());
+  for (const [id, work, detail, visit] of [
+    ["own"], ["crew", {}, {}, { assignee_member_id: "teammate" }], ["other", {}, {}, { assignee_member_id: "outsider" }],
+    ["overlap", {}, {}, { ends_at: "2026-10-02T01:00" }], ["complete", {}, {}, { status: "completed" }],
+    ["cancelled", {}, {}, { status: "cancelled" }], ["private", {}, { customer_source: "platform_private" }],
+    ["protected", { source_type: "opportunity" }], ["lost", {}, { pipeline_stage: "lost" }],
+    ["imported", { stage: "imported" }], ["archived", { record_status: "archived" }], ["done", { stage: "completed" }],
+    ["foreign", { firebase_uid: "foreign" }, {}, { firebase_uid: "foreign" }],
+    ["unassigned", { assignee_member_id: "other" }, {}, { assignee_member_id: "other" }],
+  ]) {
+    f.job(id, work, detail); f.visit(id, id, "2026-10-01T09:00", visit);
+  }
+  const ids = async (permissions, at = "2026-10-01T14:01:00Z") =>
+    (await f.home({ canRescheduleJobs: true, ...permissions }, {}, new Date(at))).recordChecks.items.map(row => row.job.id);
+  assert.deepEqual(await ids({ isOwner: true }, "2026-10-01T13:59:00Z"), []);
+  assert.deepEqual(await ids({}), ["own"]);
+  assert.deepEqual(await ids({ jobScope: "team", scheduleScope: "team", crewId: "crew", crewMemberIds: ["me", "teammate"] }), ["crew", "own"]);
+  assert.deepEqual(await ids({ scheduleScope: "team" }), ["crew", "other", "own"]);
+  assert.deepEqual(await ids({ isOwner: true }), ["crew", "other", "own", "unassigned"]);
+});
+
+test("record checks use the current issued quote for the same customer within a week of its valid-until date", async t => {
+  const f = fixture(); t.after(() => f.database.close());
+  for (const [id, valid_until, quote, version] of [
+    ["edge1", "2026-09-24"], ["edge2", "2026-10-08"], ["today", "2026-10-01"], ["older", "2026-09-23"],
+    ["future", "2026-10-09"], ["missing", ""], ["invalid", "2026-09-31"], ["old-version", "2026-10-01", { current_version_number: 2 }],
+    ["draft", "2026-10-01", { status: "draft" }], ["declined", "2026-10-01", {}, { status: "declined" }],
+    ["customer", "2026-10-01", { crm_customer_id: "different" }], ["owner", "2026-10-01", { firebase_uid: "other" }],
+  ]) {
+    f.job(id, {}, { crm_customer_id: "customer-" + id, quote_status: "issued" });
+    f.quote(id, { quote: { status: "issued", ...quote }, version: { status: "issued", valid_until, ...version }, acceptance: false });
+  }
+  const result = await f.home({ canViewQuotes: true }, { period: "last_quarter" });
+  assert.deepEqual(result.recordChecks.items.map(row => row.job.id), ["today", "edge1", "edge2"]);
+  assert.equal(result.financial, null);
+});
+
+test("record check totals cover all open jobs and cap only the job preview", async t => {
+  const f = fixture(); t.after(() => f.database.close());
+  for (let i = 0; i < 15; i++) {
+    const id = String(i);
+    f.job(id, { stage: i === 14 ? "backlog" : "in_progress" });
+    f.insert("trade_job_forms", { id, work_order_id: id, firebase_uid: "owner", status: "draft" });
+  }
+  const result = await f.home({ canViewFieldEvidence: true, canManageFieldEvidence: true });
+  assert.equal(result.recordChecks.total, 14);
+  assert.equal(result.recordChecks.items.length, 12);
+});
 
 test("dispatch attention uses the appointment assignment and respects own schedule visibility", async t => {
   const f = fixture(); t.after(() => f.database.close());
@@ -473,6 +580,10 @@ test("Home query batches execute within Cloudflare D1 limits with SQLite-equival
   const f = fixture();
   try {
     f.job("one"); f.visit("one", "one"); f.task("one", "one"); f.issue("one", "one"); f.invoice("one", "one");
+    f.visit("last-week", "one", "2026-09-25T09:00");
+    f.job("site", { stage: "in_progress" }, { crm_customer_id: "customer-site", quote_status: "issued" });
+    f.insert("trade_safety_checks", { id: "safety", owner_uid: "owner", work_order_id: "site", status: "draft" });
+    f.quote("site", { quote: { status: "issued" }, version: { status: "issued", valid_until: "2026-10-02" }, acceptance: false });
     f.job("other", { assignee_member_id: "other" }); f.visit("other", "other", undefined, { assignee_member_id: "other" });
     f.job("accepted", {}, { crm_customer_id: "customer-accepted", pipeline_stage: "quoting", quote_status: "accepted" });
     f.quote("accepted");

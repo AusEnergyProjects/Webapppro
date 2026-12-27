@@ -97,6 +97,15 @@
 .scheduleCopy, .financeActions button > span:first-child { overflow-wrap: anywhere; min-width: 0; }
 .actionList { display: grid; gap: 8px; margin-top: 14px; }
 .actionList:empty { display: none; }
+.recordChecks { margin-top: 14px; border-radius: 10px; background: var(--home-soft); border: 1px solid var(--home-line); padding-inline: 12px; }
+.recordChecks summary { cursor: pointer; padding-block: 12px; font-weight: 700; min-height: 44px; }
+.recordChecks summary small { display: block; color: var(--home-muted); font-weight: 500; font-size: 12px; }
+.recordChecks summary:focus-visible { outline: 3px solid var(--home-accent); }
+.recordChecks ul { list-style: none; margin: 0; padding: 0; }
+.recordChecks li { padding-block: 10px 4px; border-top: 1px solid var(--home-line); overflow-wrap: anywhere; }
+.recordChecks strong { font-size: 13px; }
+.recordChecks button { display: flex; justify-content: space-between; align-items: center; gap: 6px; width: 100%; min-height: 44px; border: 0; background: transparent; padding: 6px 0; text-align: left; color: var(--home-accent); font-weight: 650; }
+.recordChecks button:hover { text-decoration: underline; }
 .actionRow { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--home-line); background: var(--home-soft); color: var(--home-ink); border-radius: 10px; text-align: left; width: 100%; }
 .actionRow:hover { border-color: var(--home-accent); }
 .actionCount { width: 33px; height: 33px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: var(--home-surface); color: var(--home-accent); font-size: 15px; font-weight: 750; }

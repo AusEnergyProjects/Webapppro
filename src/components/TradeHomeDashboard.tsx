@@ -18,7 +18,7 @@ type HomeResponse = { ok?: boolean; dashboard?: HomeDashboard; error?: string };
 export type TradeHomeDashboardProps = {
   user: User;
   staffPermissions?: TradeTeamPermissions;
-  onOpenJob: (id: string, tab?: "tasks" | "notes" | CustomerDeliveryTab) => void;
+  onOpenJob: (id: string, tab?: "tasks" | "notes" | "forms" | CustomerDeliveryTab) => void;
   onOpenSchedule: (weekStart?: string) => void;
   onOpenJobs: (filter?: string) => void;
   onNewJob?: () => void;
@@ -99,6 +99,22 @@ export function TradeHomeDashboard({ user, staffPermissions, onOpenJob, onOpenSc
     Number(!a.dueAt) - Number(!b.dueAt) || a.dueAt.localeCompare(b.dueAt),
   );
   const costAttention = financial?.profitability?.attentionItems || [];
+  const records = (dashboard?.recordChecks?.items || []).flatMap(item => {
+    if (item.job.protected) return [];
+    const actions: { tab: "forms" | "schedule" | "quote"; label: string }[] = [];
+    if (item.quoteUntil && (!staffPermissions || staffPermissions.canViewQuotes)) {
+      actions.push({ tab: "quote", label: `Check quote · valid until ${item.quoteUntil === dashboard?.today ? "today" : dayLabel(item.quoteUntil, true)}` });
+    }
+    if (item.unfinishedForms && (!staffPermissions || (staffPermissions.canViewFieldEvidence && staffPermissions.canManageFieldEvidence))) {
+      actions.push({ tab: "forms", label: `Review ${plural(item.unfinishedForms, "unfinished form")}` });
+    }
+    if (item.pastBooking && canPlanSchedule) {
+      actions.push({ tab: "schedule", label: `Check booking · ${dayLabel(item.pastBooking, true)} still scheduled` });
+    }
+    return actions.length ? [{ job: item.job, actions }] : [];
+  });
+  const recordTabs = new Set(records.flatMap(record => record.actions.map(action => action.tab)));
+  const totalChecks = records.length === dashboard?.recordChecks?.items.length ? dashboard.recordChecks.total : records.length;
 
   return <section className={styles.home} aria-label="Home dashboard" data-tlink-home>
     <header className={styles.heading}>
@@ -152,6 +168,18 @@ export function TradeHomeDashboard({ user, staffPermissions, onOpenJob, onOpenSc
 
         <section className={styles.card} aria-label="Next actions">
           <div className={styles.cardHeading}><div><h3>Needs attention</h3></div></div>
+          {records.length > 0 && <details className={styles.recordChecks} open={records.length === 1}>
+            <summary>{`Check job records · ${plural(totalChecks, "job")}`}
+              {records.length > 1 && <small>{[recordTabs.has("quote") && "Quote dates", recordTabs.has("forms") && "Unfinished forms", recordTabs.has("schedule") && "Past bookings"].filter(Boolean).join(" · ")}</small>}
+            </summary>
+            <ul>{records.map(({ job, actions }) => <li key={job.id}>
+              <strong>{job.workNumber}{job.title && ` · ${job.title}`}</strong>
+              {actions.map(action => <button key={action.tab} type="button" onClick={() => onOpenJob(job.id, action.tab)}>
+                <span>{action.label}<span className={styles.srOnly}> for {job.workNumber}</span></span><span aria-hidden="true">→</span>
+              </button>)}
+            </li>)}</ul>
+            {totalChecks > records.length && <p className={styles.footnote}>Showing {records.length} of {plural(totalChecks, "job")}. Resolved items clear when Home refreshes.</p>}
+          </details>}
           {payments.length > 0 && <>
             <div className={styles.cardHeading}>
               <h4 className={styles.attentionHeading}>Money to collect</h4>
@@ -179,7 +207,7 @@ export function TradeHomeDashboard({ user, staffPermissions, onOpenJob, onOpenSc
             {dashboard.overdueTasks.slice(0, 3).map(task => <li key={`task-${task.id}`}><button type="button" onClick={() => onOpenJob(task.job.id, "tasks")}><span className={styles.attentionDot} /><span><strong>{task.title}</strong><small>{task.job.workNumber} · Overdue task</small></span></button></li>)}
             {dashboard.openIssues.slice(0, 2).map(issue => <li key={`issue-${issue.id}`}><button type="button" onClick={() => onOpenJob(issue.job.id, "notes")}><span className={styles.attentionDot} /><span><strong>{issue.body}</strong><small>{issue.job.workNumber} · Open issue</small></span></button></li>)}
           </ul>}
-          {!dashboard.metrics.awaitingSchedule && !dashboard.metrics.waitingJobs && !dashboard.metrics.overdueTasks && !dashboard.metrics.openIssues && !payments.length && !costAttention.length && <div className={styles.empty}>
+          {!dashboard.metrics.awaitingSchedule && !dashboard.metrics.waitingJobs && !dashboard.metrics.overdueTasks && !dashboard.metrics.openIssues && !payments.length && !costAttention.length && !records.length && <div className={styles.empty}>
             {dashboard.metrics.openJobs === 0 ? <><Icon kind="briefcase" /><strong>No active jobs</strong>
               <p>{canCreate ? "Add a customer and choose the work in one go." : staffPermissions?.crewLead ? "Your crew's next assigned jobs will appear here." : staffPermissions?.jobScope === "own" ? "Your dispatcher can assign your next job." : "No active jobs are available in this view."}</p>
               {canCreate && !staffPermissions && onImport && <button type="button" onClick={onImport}>Import customers and jobs</button>}

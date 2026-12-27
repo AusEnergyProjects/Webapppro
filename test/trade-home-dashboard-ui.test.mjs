@@ -23,6 +23,7 @@ function fixture() {
     generatedAt: "2026-10-01T02:00:00Z", today: "2026-10-01", timeZone: "Australia/Sydney",
     metrics: { openJobs: 9, waitingJobs: 1, awaitingSchedule: 2, todayJobs: 2, todayVisits: 2, thisWeekJobs: 4, thisWeekVisits: 5, nextWeekJobs: 2, nextWeekVisits: 3, overdueTasks: 1, openIssues: 1 },
     workload: ["2026-09-28", "2026-10-05", "2026-10-12", "2026-10-19"].map((weekStart, index) => ({ weekStart, weekEnd: weekStart, jobs: 4 - index, visits: 5 - index, bookedMinutes: 240, missingDurations: 0 })),
+    recordChecks: { total: 0, items: [] },
     workStages: { ready: 2, blocked: 1 }, upcomingAppointments: [{ id: "appointment-1", appointmentType: "visit", title: "Inspection", startsAt: "2026-10-02T12:00", endsAt: "2026-10-02T13:00", assigneeLabel: "Alex", status: "scheduled", job }],
     overdueTasks: [{ id: "task-1", title: "Confirm access", dueAt: "2026-09-30", status: "pending", job }], openIssues: [{ id: "issue-1", body: "Replacement part required", createdAt: "2026-09-30", job }],
     financial: {
@@ -121,6 +122,60 @@ test("attention actions retain the task or issue destination and do not imply sc
   const targets = nodes(actions, node => node.type === "button");
   targets[0].props.onClick(); targets[1].props.onClick();
   assert.deepEqual(h.calls, [["job", "job-1", "tasks"], ["job", "job-1", "notes"]]); h.cleanup();
+});
+
+test("job record checks open the right tab, avoid an empty state and clear on refresh", async () => {
+  const data = fixture();
+  Object.assign(data.metrics, { awaitingSchedule: 0, waitingJobs: 0, overdueTasks: 0, openIssues: 0 });
+  data.overdueTasks = []; data.openIssues = []; data.financial = null;
+  data.recordChecks = { total: 1, items: [{ job, quoteUntil: data.today, unfinishedForms: 2, pastBooking: "2026-09-29" }] };
+  const h = harness(async () => response(data));
+  const tree = await h.mount();
+  const list = nodes(tree, node => node.type === "details" && node.props.className === "recordChecks");
+  assert.equal(list.length, 1); assert.equal(list[0].props.open, true);
+  assert.doesNotMatch(text(tree), /No outstanding job follow-ups/);
+  assert.match(text(list), /Check job records · 1 job/);
+  assert.match(text(list), /Check quote · valid until today/);
+  assert.match(text(list), /Review 2 unfinished forms/);
+  assert.match(text(list), /29 Sept? 2026 still scheduled/);
+  assert.equal(nodes(list, n => n.type === "li").length, 1);
+  for (const action of nodes(list, n => n.type === "button")) action.props.onClick();
+  assert.deepEqual(h.calls, [["job", job.id, "quote"], ["job", job.id, "forms"], ["job", job.id, "schedule"]]);
+  assert.equal(h.requests.length, 1);
+  data.recordChecks = { total: 0, items: [] };
+  nodes(tree, node => node.props["aria-label"] === "Refresh dashboard")[0].props.onClick();
+  assert.match(text(h.render()), /Loading your dashboard/); await flush();
+  const refreshed = text(h.render());
+  assert.doesNotMatch(refreshed, /Check job records/);
+  assert.match(refreshed, /No outstanding job follow-ups/); h.cleanup();
+});
+
+test("record checks stay compact, hide protected records and honour field, quote and schedule access independently", async () => {
+  const data = fixture();
+  const item = { job, quoteUntil: "2026-10-04", unfinishedForms: 1, pastBooking: "2025-12-31" };
+  data.recordChecks = { total: 3, items: [item, { ...item, job: { ...job, id: "second", workNumber: "TLJ-002" } },
+    { ...item, job: { id: "private", title: "Private job name", workNumber: "TLJ-SECRET", protected: true } }] };
+  for (const [staffPermissions, expected] of [
+    [{ canViewQuotes: true }, "quote"], [{ canRescheduleJobs: true }, "schedule"],
+    [{ canViewFieldEvidence: true, canManageFieldEvidence: true }, "forms"],
+    [{ canViewFieldEvidence: true }], [{ canManageFieldEvidence: true }], [{}],
+  ]) {
+    const h = harness(async () => response(data), { staffPermissions });
+    const tree = await h.mount();
+    const panel = nodes(tree, node => node.type === "details" && node.props.className === "recordChecks")[0];
+    assert.doesNotMatch(text(tree), /Private job name|TLJ-SECRET/);
+    if (!expected) assert.equal(panel, undefined);
+    else {
+      assert.equal(panel.props.open, false);
+      const actions = nodes(panel, n => n.type === "button");
+      assert.equal(actions.length, 2); actions[1].props.onClick();
+      assert.deepEqual(h.calls, [["job", "second", expected]]);
+      if (expected !== "quote") assert.doesNotMatch(text(panel), /Quote dates|Check quote/);
+      if (expected !== "schedule") assert.doesNotMatch(text(panel), /Past bookings|Check booking/);
+      if (expected !== "forms") assert.doesNotMatch(text(panel), /unfinished form/i);
+    }
+    h.cleanup();
+  }
 });
 
 test("Home shows today workload and routes financial follow-ups to their specific permitted job", async () => {
