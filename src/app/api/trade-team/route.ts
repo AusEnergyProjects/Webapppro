@@ -31,7 +31,7 @@ export const runtime = "edge";
 
 const MEMBER_LIFECYCLE_STATUSES = new Set(["active", "suspended"]);
 const ROSTER_STATUS_FILTERS = new Set(["active", "invited", "suspended", "archived"]);
-const ACTIVE_ROSTER_REVIEWS = new Set(["documents", "not_joined", "team_managers", "access_managers"]);
+const ACTIVE_ROSTER_REVIEWS = new Set(["documents", "not_joined", "team_managers", "access_managers", "extended_access"]);
 const WORK_STAGES = new Set(["backlog", "ready", "scheduled", "in_progress", "blocked", "completed", "cancelled"]);
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_ALLOWED_PATTERN = /^[+0-9() .-]+$/;
@@ -127,6 +127,9 @@ const BOOLEAN_PERMISSION_KEYS = [
 const PERMISSION_KEYS = new Set<string>([...BOOLEAN_PERMISSION_KEYS, "jobScope", "scheduleScope"]);
 
 function permissionInput(body: Record<string, unknown>) {
+  if (body.permissions !== undefined && (!body.permissions || typeof body.permissions !== "object" || Array.isArray(body.permissions))) {
+    throw new Error("PERMISSIONS_INVALID");
+  }
   const nested = body.permissions && typeof body.permissions === "object" && !Array.isArray(body.permissions)
     ? body.permissions as Record<string, unknown> : {};
   for (const [key, value] of Object.entries(nested)) {
@@ -139,6 +142,7 @@ function permissionInput(body: Record<string, unknown>) {
   }
   const result: Record<string, unknown> = { ...nested };
   for (const key of PERMISSION_KEYS) {
+    if (body[key] !== undefined && nested[key] !== undefined && nested[key] !== body[key]) throw new Error("PERMISSIONS_INVALID");
     if (body[key] !== undefined) result[key] = body[key];
   }
   for (const key of BOOLEAN_PERMISSION_KEYS) {
@@ -148,6 +152,17 @@ function permissionInput(body: Record<string, unknown>) {
     if (result[key] !== undefined && result[key] !== "own" && result[key] !== "team") {
       throw new Error("PERMISSIONS_INVALID");
     }
+  }
+  // An explicit revocation must win over previously saved dependent grants on a partial update.
+  for (const [parent, child] of [
+    ["canViewQuotes", "canManageQuotes"], ["canManageQuotes", "canSendQuotes"],
+    ["canViewCustomers", "canManageCustomers"], ["canViewLeads", "canManageLeads"],
+    ["canViewInvoices", "canManageInvoices"], ["canViewPriceBook", "canManagePriceBook"],
+    ["canViewFieldEvidence", "canManageFieldEvidence"], ["canManageTeam", "canEditTeamPermissions"],
+  ] as const) {
+    if (result[parent] !== false) continue;
+    if (result[child] === true) throw new Error("PERMISSIONS_CONFLICT");
+    result[child] = false;
   }
   return result;
 }
@@ -256,12 +271,12 @@ function assertPermissionGrant(access: TeamAccess, permissions: MemberPermission
     canSearchCustomers: access.canSearchCustomers, canViewLeads: access.canViewLeads, canManageLeads: access.canManageLeads,
   };
   for (const key of BOOLEAN_PERMISSION_KEYS) {
-    if (permissions[key] && !before?.[key] && !actorPermissions[key]) throw new Error("PERMISSION_ESCALATION");
+    if (permissions[key] !== Boolean(before?.[key]) && !actorPermissions[key]) throw new Error("PERMISSION_ESCALATION");
   }
-  if (permissions.jobScope === "team" && before?.jobScope !== "team" && access.jobScope !== "team") {
+  if (permissions.jobScope !== (before?.jobScope ?? "own") && access.jobScope !== "team") {
     throw new Error("PERMISSION_ESCALATION");
   }
-  if (permissions.scheduleScope === "team" && before?.scheduleScope !== "team" && access.scheduleScope !== "team") {
+  if (permissions.scheduleScope !== (before?.scheduleScope ?? "own") && access.scheduleScope !== "team") {
     throw new Error("PERMISSION_ESCALATION");
   }
 }
@@ -286,10 +301,10 @@ function memberMutationActorGuard(access: TeamAccess, before: MemberPermissions,
   if (permissionsChanged) {
     clauses.push("actor.can_edit_team_permissions = 1", "actor.id <> trade_team_members.id");
     for (const key of BOOLEAN_PERMISSION_KEYS) {
-      if (after[key] && !before[key]) clauses.push(`actor.${PERMISSION_COLUMNS[key]} = 1`);
+      if (after[key] !== before[key]) clauses.push(`actor.${PERMISSION_COLUMNS[key]} = 1`);
     }
-    if (after.jobScope === "team" && before.jobScope !== "team") clauses.push("actor.job_scope = 'team'");
-    if (after.scheduleScope === "team" && before.scheduleScope !== "team") clauses.push("actor.schedule_scope = 'team'");
+    if (after.jobScope !== before.jobScope) clauses.push("actor.job_scope = 'team'");
+    if (after.scheduleScope !== before.scheduleScope) clauses.push("actor.schedule_scope = 'team'");
   }
   return {
     sql: ` AND EXISTS (SELECT 1 FROM trade_team_members actor
@@ -405,7 +420,7 @@ function errorResponse(error: unknown, assignment = false) {
   if (code === "PERMISSION_EDIT_REQUIRED") return adminJson({ ok: false, error: "Your account cannot change team access permissions." }, 403);
   if (code === "PERMISSION_SELF_EDIT") return adminJson({ ok: false, error: "Team members cannot change their own access permissions." }, 403);
   if (code === "MEMBER_SELF_LIFECYCLE") return adminJson({ ok: false, error: "Team members cannot deactivate or reactivate their own access." }, 403);
-  if (code === "PERMISSION_ESCALATION") return adminJson({ ok: false, error: "You cannot grant access beyond your own permissions or scopes." }, 403);
+  if (code === "PERMISSION_ESCALATION") return adminJson({ ok: false, error: "You cannot grant or remove access beyond your own permissions or scopes. Ask the business owner to make this change." }, 403);
   if (code === "DISPATCH_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow job changes." }, 403);
   if (code === "ASSIGN_REQUIRED") return adminJson({ ok: false, error: "Assignment not saved. You don’t have permission to assign this job to that worker. Ask the business owner or a manager to assign it." }, 403);
   if (code === "JOB_NOT_ASSIGNED") return adminJson({ ok: false, error: "This job is not assigned to your team account." }, 403);
@@ -416,6 +431,7 @@ function errorResponse(error: unknown, assignment = false) {
   if (isRentalInspectionAssignmentConflict(error)) return adminJson({ ok: false, code: "REVISION_CONFLICT", error: "This rental assessment assignment changed elsewhere. Refresh it before saving." }, 409);
   if (code === "MEMBER_NOT_FOUND") return adminJson({ ok: false, error: "Team member not found." }, 404);
   if (code === "PERMISSIONS_INVALID") return adminJson({ ok: false, error: "Check the saved permission values and access scopes." }, 400);
+  if (code === "PERMISSIONS_CONFLICT") return adminJson({ ok: false, error: "A permission is still on after its required access was turned off. Turn off the dependent permission first." }, 400);
   if (code === "CAPABILITY_NOT_ALLOWED") return adminJson({ ok: false, error: "Choose only services saved on this business profile." }, 400);
   if (code === "MEMBER_SERVICE_STATES_INVALID") return adminJson({ ok: false, code, error: "Choose at least one of the business's service states, without duplicates, or use all business regions." }, 400);
   if (code === "OWNER_SERVICE_STATES_INHERIT") return adminJson({ ok: false, code, error: "The business owner's training covers all business service regions. Edit those regions in the business profile." }, 400);
@@ -494,8 +510,18 @@ async function teamPayload(access: TeamAccess, options: RosterOptions = {}) {
     bindings.push(now.toISOString().slice(0, 10), WARNING_WINDOW_DAYS);
   }
   if (rosterStatus === "not_joined") conditions.push("member_uid = '' AND last_active_at = ''");
-  if (rosterStatus === "team_managers") conditions.push("(member_uid = owner_uid OR can_manage_team = 1)");
-  if (rosterStatus === "access_managers") conditions.push("(member_uid = owner_uid OR can_edit_team_permissions = 1)");
+  if (rosterStatus === "team_managers" || rosterStatus === "access_managers") {
+    const column = rosterStatus === "team_managers" ? "can_manage_team" : "can_edit_team_permissions";
+    conditions.push(`(member_uid = owner_uid OR (${column} = 1 AND NOT EXISTS (
+      SELECT 1 FROM trade_crew_members membership JOIN trade_crews crew
+        ON crew.id = membership.crew_id AND crew.owner_uid = membership.owner_uid
+      WHERE membership.owner_uid = trade_team_members.owner_uid AND membership.member_id = trade_team_members.id)))`);
+  }
+  if (rosterStatus === "extended_access") {
+    const extra = BOOLEAN_PERMISSION_KEYS.filter(key => key !== "canViewFieldEvidence" && key !== "canManageFieldEvidence");
+    conditions.push(`member_uid <> owner_uid AND (job_scope = 'team' OR schedule_scope = 'team'
+      OR ${extra.map(key => PERMISSION_COLUMNS[key] + " = 1").join(" OR ")})`);
+  }
   if (rosterStatus === "suspended") { conditions.push("status = 'suspended'"); }
   if (rosterStatus === "invited") {
     conditions.push(`status = 'active' AND EXISTS (SELECT 1 FROM trade_team_invites pending_invite
@@ -966,9 +992,13 @@ export async function PATCH(request: Request) {
       if (!SCHEDULE_COLOURS.has(scheduleColour)) throw new Error("SCHEDULE_COLOUR_INVALID");
       const requestedEmail = body.email === undefined ? String(current.email || "") : cleanAdminText(body.email, 180).toLowerCase();
       const email = current.member_uid ? String(current.email || "") : requestedEmail;
-      const displayName = cleanAdminText(body.displayName, 100) || [firstName, lastName].filter(Boolean).join(" ")
+      const displayName = body.displayName === undefined && body.firstName === undefined && body.lastName === undefined
+        ? String(current.display_name || "")
+        : cleanAdminText(body.displayName, 100) || [firstName, lastName].filter(Boolean).join(" ")
         || String(current.display_name || "");
-      const appUsername = fieldUsername(body.fieldUsername === undefined ? current.field_username : body.fieldUsername, displayName);
+      const appUsername = body.fieldUsername === undefined
+        ? { username: String(current.field_username || ""), normalized: String(current.field_username_normalized || "") }
+        : fieldUsername(body.fieldUsername, displayName);
       if (!displayName || (email && !EMAIL_PATTERN.test(email))) {
         return adminJson({ ok: false, error: "Add a valid name, email and phone number." }, 400);
       }
@@ -977,13 +1007,16 @@ export async function PATCH(request: Request) {
           WHERE owner_uid = ? AND email = ? AND id <> ?`).bind(access.ownerUid, email, memberId).first();
         if (duplicate) return adminJson({ ok: false, error: "That login email is already used by someone in this team." }, 409);
       }
-      const duplicateUsername = await db.prepare(`SELECT id FROM trade_team_members
+      const duplicateUsername = appUsername.normalized && await db.prepare(`SELECT id FROM trade_team_members
         WHERE owner_uid = ? AND field_username_normalized = ? AND id <> ?`)
         .bind(access.ownerUid, appUsername.normalized, memberId).first();
       if (duplicateUsername) return adminJson({ ok: false, error: "That TLink username is already used by someone in this team." }, 409);
       const usernameChanged = appUsername.normalized !== String(current.field_username_normalized || "");
       const requestedPermissions = permissionInput(body);
       const permissionsChanged = hasPermissionMutation(body);
+      if (permissionsChanged && current.member_uid === access.ownerUid && !access.isOwner) {
+        return adminJson({ ok: false, error: "The business owner's permissions cannot be changed." }, 403);
+      }
       if (permissionsChanged && (memberId === access.memberId || String(current.member_uid) === access.actorUid)) {
         throw new Error("PERMISSION_SELF_EDIT");
       }

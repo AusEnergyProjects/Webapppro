@@ -29,9 +29,9 @@ const TradeMemberEngagementPanel = dynamic(() => import("./TradeMemberEngagement
 
 type Scope = "own" | "team";
 type MemberStatus = "active" | "suspended" | "archived";
-type RosterStatus = "all" | "active" | "invited" | "suspended" | "archived" | "documents" | "not_joined" | "team_managers" | "access_managers";
+type RosterStatus = "all" | "active" | "invited" | "suspended" | "archived" | "documents" | "not_joined" | "team_managers" | "access_managers" | "extended_access";
 type ScheduleColour = "emerald" | "teal" | "blue" | "violet" | "amber" | "rose";
-type AccessPreset = "manager" | "office" | "field";
+type AccessPreset = "business" | "manager" | "office" | "field" | "subcontractor" | "auditor";
 
 export type TradeTeamPermissions = {
   crewLead?: boolean;
@@ -196,10 +196,17 @@ const fieldPermissions: TradeTeamPermissions = {
   canRunReports: false,
 };
 
+const subcontractorPermissions: TradeTeamPermissions = {
+  ...fieldPermissions, canCreateJobs: false, canManageJobs: false, canViewPriceBook: false,
+};
+
 const accessPresets: Array<{ id: AccessPreset; name: string; description: string; permissions: TradeTeamPermissions }> = [
-  { id: "manager", name: "Manager access", description: "Team jobs, leads, finance, team access and reports. Choose template editing separately.", permissions: fullPermissions },
-  { id: "office", name: "Office access", description: "Team jobs, customers, quotes, invoices and reports. Job forms are read-only.", permissions: officePermissions },
-  { id: "field", name: "Field access", description: "Assigned jobs, own schedule, job forms and photos. Rental reports are off.", permissions: fieldPermissions },
+  { id: "subcontractor", name: "Subcontractor", description: "Assigned work, own schedule, site contacts, forms and photos. No customer directory, price book, quotes, invoices, reports or team management.", permissions: subcontractorPermissions },
+  { id: "field", name: "Field access", description: "Assigned jobs, own schedule, job forms and photos. Also allows creating and editing jobs and viewing price book rates. Rental reports are off.", permissions: fieldPermissions },
+  { id: "auditor", name: "Auditor", description: "View assigned jobs, site contacts, forms and photos. No editing, customer directory, financial records or business reports. Change Jobs to review the whole team's work.", permissions: { ...subcontractorPermissions, canManageFieldEvidence: false } },
+  { id: "office", name: "Office access", description: "Team jobs, customers, quotes, invoices, price book and reports. Job forms are read-only.", permissions: officePermissions },
+  { id: "manager", name: "Operations manager", description: "Manager access to team jobs, leads, finance, permissions and reports. SMS, customer Q&A alerts and template editing stay off.", permissions: fullPermissions },
+  { id: "business", name: "Business manager", description: "All delegable permissions, including changing other people's access, editing templates and sending SMS that may incur charges. Owner-only controls stay with the owner.", permissions: { ...fullPermissions, canManageForms: true, canSendSms: true, canReceiveCustomerQaNotifications: true } },
 ];
 
 const scheduleColours: Array<{ id: ScheduleColour; label: string }> = [
@@ -216,7 +223,7 @@ const permissionGroups: Array<{ label: string; items: Array<{ key: BooleanPermis
   ] },
   { label: "Jobs and scheduling", items: [
     { key: "canCreateJobs", label: "Create jobs", detail: "Start a new customer job." },
-    { key: "canManageJobs", label: "Edit job details and status", detail: "Update tasks and progress on accessible jobs." },
+    { key: "canManageJobs", label: "Edit job details and status", detail: "Update tasks and progress on accessible jobs, including deleting eligible jobs." },
     { key: "canAssignJobs", label: "Assign and reassign jobs", detail: "Choose who does the work within the allowed team or crew." },
     { key: "canRescheduleJobs", label: "Reschedule jobs", detail: "Add or move appointments on accessible schedules." },
   ] },
@@ -244,14 +251,14 @@ const permissionGroups: Array<{ label: string; items: Array<{ key: BooleanPermis
     { key: "canManageLeads", label: "Respond to and manage leads", detail: "Mark interest or remove leads for this business. Quote permissions are separate." },
   ] },
   { label: "Team and form templates", items: [
-    { key: "canManageTeam", label: "Manage team members", detail: "Add people, edit contact details and manage sign-in." },
+    { key: "canManageTeam", label: "Manage team members", detail: "Add people, edit contact details, manage sign-in and access team documents. Owner-only files stay private." },
     { key: "canEditTeamPermissions", label: "Edit access permissions", detail: "Change permissions for others within their own level of access." },
     { key: "canManageForms", label: "Create and edit business forms", detail: "Publish reusable templates for this business. Creditex compliance forms stay protected." },
   ] },
 ];
 
 function normalizePermissions(value?: Partial<TradeTeamPermissions>): TradeTeamPermissions {
-  return { ...fieldPermissions, ...value };
+  return { ...subcontractorPermissions, canViewFieldEvidence: false, canManageFieldEvidence: false, ...value };
 }
 
 function enforcePermissionDependencies(input: TradeTeamPermissions): TradeTeamPermissions {
@@ -359,7 +366,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<TradeTeamMember | "new" | null>(null);
   const [permissionQuery, setPermissionQuery] = useState("");
-  const [formPermissions, setFormPermissions] = useState(fieldPermissions);
+  const [formPermissions, setFormPermissions] = useState(subcontractorPermissions);
   const [memberServices, setMemberServices] = useState<string[]>([]);
   const [businessServiceStates, setBusinessServiceStates] = useState<string[]>([]);
   const [memberServiceStates, setMemberServiceStates] = useState<string[] | null>(null);
@@ -592,7 +599,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
     setInviteUrl(""); setInviteDelivery(undefined);
     restoreFocusRef.current = document.activeElement as HTMLElement | null;
     setPermissionQuery(""); setOnboardingTarget("");
-    setFormPermissions(isOwner ? fieldPermissions : permittedPreset(fieldPermissions, actorPermissions)); setEditing("new");
+    setFormPermissions(isOwner ? subcontractorPermissions : permittedPreset(subcontractorPermissions, actorPermissions)); setEditing("new");
     setMemberDetailTab("profile"); setEngagementOpened(false); setEngagementDirty(false); setEngagementBusy(false);
     setFieldUsernameDraft(""); setFieldUsernameDirty(false); setFieldSetup(undefined);
     setMemberServices([]);
@@ -1015,6 +1022,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
             <option value="not_joined">No sign-in yet</option>
             <option value="team_managers">Can manage team</option>
             <option value="access_managers">Can edit permissions</option>
+            <option value="extended_access">Beyond subcontractor access</option>
           </optgroup>
         </select></label>}
         <label>Service<select value={capabilityFilter} onChange={event => { setPage(1); setAppliedQuery(query.trim()); setCapabilityFilter(event.target.value); }}><option value="">All services</option>{ENERGY_SERVICE_CATALOGUE.map((service) => <option key={service.id} value={service.id}>{service.label}</option>)}</select></label>
@@ -1023,6 +1031,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
         </div>
       </form>
       {statusFilter === "documents" && <p className={styles.hint}>Open Documents to check the dates on file. An older document may already have a replacement.</p>}
+      {statusFilter === "extended_access" && <p className={styles.hint}>Active people with extra saved permissions or team-wide access, excluding the owner. Open Permissions to review. Crew restrictions can temporarily limit these grants. Check crew leads under Crews too.</p>}
       <details className={styles.review}><summary>{archivedView ? "About archived records" : "What happens when I deactivate or delete someone?"}</summary>
       <p className={styles.hint}>{archivedView ? "Archived records are read-only. Open a person to view their details and saved documents. Archived people cannot sign in or be assigned new work." : "Deactivating access stops future sign-in and assignment. Job history and member documents remain saved. Reactivation restores login eligibility, but revoked devices and old invitation links remain inactive. Delete moves a person out of your team and into Archived team."}</p>
       </details>
@@ -1139,18 +1148,27 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
         {showAccessEditor && memberDetailTab === "permissions" &&
           <section className={styles.permissionEditor} aria-label="Team and app permissions">
           <p className={styles.hint}>These permissions apply in the web portal and mobile app where each tool is available. Set up invitations and app PINs under Details &amp; sign-in.</p>
-          <label>Quick access preset<select disabled={Boolean(busy)} value={preset?.id || "custom"} onChange={event => applyPreset(event.target.value)}><option value="custom" disabled>Custom access</option>{accessPresets.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
-            <small className={styles.hint}>{preset?.description || "Custom settings. Choose a preset to change the permissions below."}{!isOwner && " A preset keeps existing permissions outside your control and only adds access you have."}</small>
-          </label>
+          <div className={styles.presets} role="group" aria-label="Quick access preset">
+            {accessPresets.map(item => <button type="button" key={item.id} disabled={Boolean(busy)}
+              className={preset?.id === item.id ? styles.primary : styles.secondary} aria-pressed={preset?.id === item.id}
+              title={item.description} onClick={() => applyPreset(item.id)}>{item.name}</button>)}
+          </div>
+          <small className={styles.hint} role="status">{preset?.description || "Custom access. Check the individual switches below."}{!isOwner && " A preset keeps existing permissions outside your control and only adds access you have."} Changes apply when you save.</small>
           <div className={styles.grid}>
-            <label>Jobs<select value={formPermissions.jobScope} disabled={Boolean(busy)} onChange={event => setPermission("jobScope", event.target.value as Scope)}>
+            <label>Jobs<select value={formPermissions.jobScope} disabled={Boolean(busy) || (!isOwner && actorPermissions.jobScope !== "team")} onChange={event => setPermission("jobScope", event.target.value as Scope)}>
               <option value="own">Assigned jobs only</option><option value="team" disabled={!isOwner && actorPermissions.jobScope !== "team"}>All team jobs</option>
             </select></label>
-            <label>Schedule<select value={formPermissions.scheduleScope} disabled={Boolean(busy)} onChange={event => setPermission("scheduleScope", event.target.value as Scope)}>
+            <label>Schedule<select value={formPermissions.scheduleScope} disabled={Boolean(busy) || (!isOwner && actorPermissions.scheduleScope !== "team")} onChange={event => setPermission("scheduleScope", event.target.value as Scope)}>
               <option value="own">Own schedule only</option><option value="team" disabled={!isOwner && actorPermissions.scheduleScope !== "team"}>Whole team schedule</option>
             </select></label>
           </div>
           <p className={styles.hint}>Crew leads can also see their crew&apos;s jobs and schedule. Assignment and rescheduling have separate permissions.</p>
+          {(formPermissions.canRunReports || formPermissions.canManageTeam || formPermissions.canSearchCustomers || formPermissions.jobScope === "team" || formPermissions.scheduleScope === "team") &&
+            <p className={styles.hint} role="status">Beyond assigned work: {[
+              formPermissions.jobScope === "team" && "all team jobs", formPermissions.scheduleScope === "team" && "team schedule",
+              formPermissions.canSearchCustomers && "customer directory search", formPermissions.canRunReports && "business reports",
+              formPermissions.canManageTeam && "team records and sign-in", formPermissions.canEditTeamPermissions && "permission changes",
+            ].filter(Boolean).join(", ")}.</p>}
           <label>Find a permission<input type="search" value={permissionQuery} placeholder="Try invoices, SMS or forms" onChange={event => setPermissionQuery(event.target.value)} onKeyDown={event => {
             if (event.key === "Enter") event.preventDefault();
             if (event.key === "Escape" && permissionQuery) { event.stopPropagation(); event.preventDefault(); setPermissionQuery(""); }

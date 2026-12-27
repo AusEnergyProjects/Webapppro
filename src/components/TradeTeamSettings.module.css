@@ -630,6 +630,17 @@
 
 .permissionEditor .hint { color: var(--trade-muted, #47625b); margin: 0; }
 .permissionEditor select { min-width: 0; }
+.presets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr));
+  gap: .5rem;
+}
+.presets button {
+  min-height: 44px;
+  white-space: normal;
+  line-height: 1.25;
+}
+.presets [aria-pressed="true"]::before { content: "✓ "; }
 
 .permissionSection {
   background: var(--trade-surface, #fff);

@@ -277,6 +277,15 @@ test("access reviews include active members and the owner, excluding inactive or
     UPDATE trade_team_members SET can_edit_team_permissions=1 WHERE id='manager-1'`);
   assert.deepEqual(await members("not_joined"), ["target-1"]);
   assert.deepEqual(await members("access_managers"), ["manager-1", "owner-member"]);
+  database.exec(`INSERT INTO trade_crews (owner_uid,id,name,lead_member_id,created_at,updated_at)
+      VALUES ('owner-1','crew-a','Test crew','manager-1','','');
+    INSERT INTO trade_crew_members VALUES ('owner-1','crew-a','manager-1','');
+    UPDATE trade_team_members SET job_scope='own',schedule_scope='own',can_view_field_evidence=1,can_manage_field_evidence=1 WHERE id='target-1'`);
+  assert.deepEqual(await members("access_managers"), ["owner-member"]);
+  assert.deepEqual(await members("team_managers"), ["owner-member"]);
+  assert.deepEqual(await members("extended_access"), ["manager-1"]);
+  database.exec("UPDATE trade_team_members SET can_view_price_book=1 WHERE id='target-1'");
+  assert.deepEqual(await members("extended_access"), ["manager-1","target-1"]);
   database.exec(`UPDATE trade_team_members SET last_active_at='2026-12-01' WHERE id='target-1';
     UPDATE trade_team_members SET status='archived' WHERE id='manager-1';
     UPDATE trade_team_members SET owner_uid='other' WHERE id='owner-member'`);
@@ -1046,6 +1055,62 @@ for (const revocation of ["can_receive_customer_qa_notifications=0", "can_edit_t
   });
 }
 
+
+test("all 25 switches and both scopes persist independently, and removing a prerequisite clears its dependents", async t => {
+  const database = fixture(); t.after(() => database.close());
+  database.exec("UPDATE trade_team_members SET first_name='Different', job_scope='own',schedule_scope='own' WHERE id='target-1'");
+  const owner = loadRoute(database, [], { ...managerAccess, isOwner: true, actorUid: "owner-1", memberId: "owner-member" });
+  const manager = loadRoute(database, [], { ...managerAccess, canEditTeamPermissions: true, jobScope: "own", scheduleScope: "own" });
+  database.exec("UPDATE trade_team_members SET can_edit_team_permissions=1, job_scope='own',schedule_scope='own' WHERE id='manager-1'");
+  const row = () => database.prepare("SELECT * FROM trade_team_members WHERE id='target-1'").get();
+  const change = (permissions, route = owner, extra = {}) => patch(route, { action: "update_member", memberId: "target-1",
+    expectedUpdatedAt: row().updated_at, permissions, ...extra });
+  const columns = Object.keys(row()).filter(column => column.startsWith("can_"));
+  assert.equal(columns.length, 25);
+  const keyOf = column => column.replace(/_([a-z])/g, (_, char) => char.toUpperCase());
+  const required = {
+    canManageLeads: "canViewLeads", canManageCustomers: "canViewCustomers", canManageQuotes: "canViewQuotes",
+    canSendQuotes: "canManageQuotes", canManageInvoices: "canViewInvoices", canManagePriceBook: "canViewPriceBook",
+    canEditTeamPermissions: "canManageTeam", canManageFieldEvidence: "canViewFieldEvidence",
+  };
+  for (const column of columns) {
+    const key = keyOf(column);
+    if (!managerAccess[key] && key !== "canEditTeamPermissions") {
+      assert.equal((await change({ [key]: true }, manager)).status, 403, key);
+    }
+    const response = await change({ [key]: true });
+    assert.equal(response.status, 200, key);
+    const saved = (await response.json()).members.find(m => m.id === "target-1").permissions;
+    const allowed = [key];
+    while (required[allowed.at(-1)]) allowed.push(required[allowed.at(-1)]);
+    const record = row();
+    for (const field of columns) {
+      assert.equal(record[field], Number(allowed.includes(keyOf(field))), key + " affects " + field);
+      assert.equal(saved[keyOf(field)], Boolean(record[field]), field);
+    }
+    if (!managerAccess[key] && key !== "canEditTeamPermissions") {
+      assert.equal((await change({ [key]: false }, manager)).status, 403, key);
+    }
+    assert.equal((await change({ [allowed.at(-1)]: false })).status, 200, key);
+    const cleared = row();
+    assert.ok(columns.every(field => cleared[field] === 0), key);
+  }
+  for (const key of ["jobScope", "scheduleScope"]) {
+    assert.equal((await change({ [key]: "team" }, manager)).status, 403);
+    assert.equal((await change({ [key]: "team" })).status, 200);
+    assert.equal(row()[key === "jobScope" ? "job_scope" : "schedule_scope"], "team");
+    assert.equal((await change({ [key]: "own" }, manager)).status, 403);
+    assert.equal((await change({ [key]: "own" })).status, 200);
+  }
+  assert.equal(row().display_name, "target-1");
+  assert.equal(row().field_username, "");
+  for (const invalid of [null, [], false, {canViewQuotes:false,canSendQuotes:true}, {canViewLeads:0}, {jobScope:"all"}]) {
+    assert.equal((await change(invalid)).status, 400);
+  }
+  assert.equal((await change({canManageTeam:false}, owner, {canManageTeam:true})).status, 400);
+  assert.equal((await change({canManageTeam:true}, manager, {memberId:"owner-member",
+    expectedUpdatedAt:database.prepare("SELECT updated_at FROM trade_team_members WHERE id='owner-member'").get().updated_at})).status, 403);
+});
 
 test("Lead access is explicitly grantable, independently revocable and not implied by quote or team management", async () => {
   const database = fixture();

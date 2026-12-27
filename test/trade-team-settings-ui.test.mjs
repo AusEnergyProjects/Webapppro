@@ -584,6 +584,34 @@ test("Permissions opens form and report controls without changing the person's s
   assert.deepEqual(rendered.sort(), Object.keys(context.fullPermissions).filter(key => key.startsWith("can")).sort());
 });
 
+test("quick presets preview their actual grants without submitting the member form", () => {
+  const clicks = [];
+  const context = permissionFixture({ memberDetailTab: "permissions", applyPreset: id => clicks.push(id) });
+  const buttons = elements(elements(renderTeam(context)).find(node => node.props["aria-label"] === "Quick access preset"))
+    .filter(node => node.type === "button");
+  assert.equal(buttons.length, 6);
+  assert.equal(buttons.filter(button => button.props["aria-pressed"]).length, 1);
+  for (const button of buttons) {
+    assert.equal(button.props.type, "button");
+    button.props.onClick();
+  }
+  assert.deepEqual(clicks, ["subcontractor", "field", "auditor", "office", "manager", "business"]);
+  const grants = id => context.accessPresets.find(item => item.id === id).permissions;
+  const enabled = id => Object.keys(grants(id)).filter(key => grants(id)[key] === true);
+  for (const id of ["auditor", "subcontractor"]) {
+    assert.equal(grants(id).jobScope, "own");
+    assert.equal(grants(id).scheduleScope, "own");
+  }
+  assert.deepEqual(enabled("auditor"), ["canViewFieldEvidence"]);
+  assert.deepEqual(enabled("subcontractor"), ["canViewFieldEvidence","canManageFieldEvidence"]);
+  assert.equal(enabled("business").length, 25);
+  assert.equal(grants("business").jobScope, "team");
+  assert.equal(grants("business").scheduleScope, "team");
+  assert.equal(helpers.permittedPreset(grants("business"), grants("field")).canManageTeam, false);
+  assert.equal(helpers.permittedPreset(grants("business"), grants("field")).jobScope, "own");
+  assert.match(settings, /setFormPermissions\(isOwner \? subcontractorPermissions/);
+});
+
 test("app permission groups preserve delegated, read-only and self-edit limits", () => {
   const context = permissionFixture({ memberDetailTab: "permissions", isOwner: false });
   context.actorPermissions = context.fieldPermissions;
