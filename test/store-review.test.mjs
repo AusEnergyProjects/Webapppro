@@ -75,6 +75,11 @@ test('review service isolates devices and runs real field, job, form and chat AP
   assert.equal(sync.changes.length,1);
   const job = sync.changes[0].entity;
   assert.equal(job.title,'Sample home energy assessment');
+  assert.equal(access.openingJobs,undefined);
+  const opening=await read(await call('field/access?openingJobs=1'));
+  assert.deepEqual(opening.openingJobs.map(row=>[row.id,row.title]),[[job.id,job.title]]);
+  assert.deepEqual(Object.keys(opening.openingJobs[0]).sort(),
+    ['appointmentStartsAt','id','lifecycleStatus','scheduledStart','stage','title','workNumber']);
   assert.match(JSON.stringify(job),/Pre-start risk and site readiness/);
   const schedule='trade-crm?mode=index&resource=jobs&filter=field_jobs&pageSize=25&total=0&search=alex';
   const matches=await read(await call(schedule));
@@ -355,6 +360,13 @@ test('verified named login supports assigned office drafts and a separate Credit
   assert.equal((await office('trade-team/devices',{...registration,deviceId:device})).status,403);
   assert.equal((await read(await office('trade-team/devices',registration),201)).registered,true);
   const selected={'x-tlink-business':'store-review'};
+  assert.equal(access.openingJobs,undefined);
+  const launchPath='field/access?openingJobs=1';
+  assert.equal((await office(launchPath)).status,403);
+  const opening=await read(await office(launchPath,null,auth,selected));
+  assert.deepEqual(opening.openingJobs.map(job=>job.id),['office-job']);
+  const otherDevice=await read(await office(launchPath,null,auth,{...selected,'x-aea-device-id':'separate-device-012'}));
+  assert.equal(otherDevice.openingJobs,undefined);
   const team=await read(await office('trade-team?pageSize=1&assigneePageSize=1',null,auth,selected));
   assert.equal(team.access.memberId,'office-review');
   assert.equal(team.access.isOwner,false);
