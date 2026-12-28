@@ -238,7 +238,9 @@ test("verified exact-match opportunity API projects the pack and approved file c
   assert.match(teamServer, /requireVerifiedTradeIdentity\(identity, \{ partnerTypes: \["installer"\] \}\)/);
   assert.match(teamServer, /selectTradeBusiness\(request, identity\)/);
   assert.match(teamServer, /\.bind\(identity\.uid, selected\.ownerUid, selected\.memberId\)/);
-  assert.match(teamServer, /const ownerAccount = await tradeAccountProjection\(ownerUid\)/);
+  assert.match(teamServer, /const \[member, ownerAccount\] = await Promise\.all\(\[[\s\S]+\.bind\(identity\.uid, selected\.ownerUid, selected\.memberId\)[\s\S]+tradeAccountProjection\(selected\.ownerUid\),\s*\]\)/);
+  assert.match(teamServer, /restoreInstallerBusiness[\s\S]+member\.id !== choice\.memberId \|\| member\.owner_uid !== requested[\s\S]+member\.firebase_uid !== requested[\s\S]+const owner = projectTradeAccount\(member\)/);
+  assert.match(teamServer, /owner\?\.partnerType !== "installer" \|\| !owner\.approvedAbnAccess\) throw new Error\("ABN_REVIEW_REQUIRED"\)/);
   assert.match(teamServer, /if \(!ownerAccount \|\| ownerAccount\.partnerType !== "installer" \|\| !ownerAccount\.approvedAbnAccess\) \{\s*throw new Error\("ABN_REVIEW_REQUIRED"\)/);
   assert.match(opportunityRoute, /WHERE m\.firebase_uid = \?/);
   assert.match(opportunityRoute, /createInstallerEnquiryPack/);

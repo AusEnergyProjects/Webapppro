@@ -294,10 +294,13 @@ test("compliance-sensitive installer and public mutation boundaries initialise s
     tradeAccess,
     /requireVerifiedTradeIdentity[\s\S]+await ensureCreditexSchemaGuards\(getD1\(\)\)/,
   );
-  assert.match(
-    tradeTeam,
-    /requireInstallerTeamAccess[\s\S]+await selectTradeBusiness\(request, identity\)[\s\S]+await db\.prepare/,
-  );
+  // Ordinary team access selects the authorised business before it reads the
+  // active worker. Membership and approval are read together for that owner.
+  assert.match(tradeTeam, /requireInstallerTeamAccess[\s\S]+await selectTradeBusiness\(request, identity\)[\s\S]+return requireSelectedTeamAccess\(identity, selected, verifiedOwner\)/);
+  assert.match(tradeTeam, /async function requireSelectedTeamAccess[\s\S]+await Promise\.all\(\[\s*db\.prepare[\s\S]+m\.status = 'active'[\s\S]+\.bind\(identity\.uid, selected\.ownerUid, selected\.memberId\)/);
+  // Returning staff must also finish both schema checks before discovery.
+  assert.match(tradeBusinessContext, /function ensureBusinessRestoreGuards[\s\S]+await Promise\.all\(\[ensureCreditexSchemaGuards\(db\), ensureTlinkSchemaGuards\(db\)\]\)/);
+  assert.match(tradeBusinessContext, /function readTradeBusinessContext[\s\S]+if \(membership\) \{\s*await ensureBusinessRestoreGuards\(db\);[\s\S]+await db\.batch<Record<string, unknown>>\(\[db\.prepare\(choices\)\.bind\(\.\.\.values\), membership\]\)/);
   assert.match(
     tradeBusinessContext,
     /selectTradeBusiness[\s\S]+await listTradeBusinesses\(identity\)/,
