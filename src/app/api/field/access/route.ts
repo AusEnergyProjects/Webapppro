@@ -5,6 +5,7 @@ import {
 } from "@/lib/creditex-manual-field-server";
 import { requireInstallerTeamAccess } from "@/lib/trade-team-server";
 import { tradeFieldPermissions } from "@/lib/trade-field-permissions";
+import { readOpeningJobs } from "@/lib/trade-opening-jobs";
 import { mfaErrorResponse } from "@/lib/admin-server";
 
 export const runtime = "edge";
@@ -43,6 +44,7 @@ export async function GET(request: Request) {
   let tradeError: unknown;
   let manualError: unknown;
   let permissions: ReturnType<typeof tradeFieldPermissions> | null = null;
+  let openingJobs: ReturnType<typeof readOpeningJobs> | undefined;
   try {
     const trade = await requireInstallerTeamAccess(request);
     modes.push("trade_team");
@@ -53,6 +55,9 @@ export async function GET(request: Request) {
     memberId = trade.memberId;
     isOwner = trade.isOwner;
     permissions = tradeFieldPermissions(trade);
+    if (new URL(request.url).searchParams.get("openingJobs") === "1") {
+      openingJobs = readOpeningJobs(request, trade);
+    }
   } catch (error) {
     tradeError = error;
   }
@@ -85,6 +90,7 @@ export async function GET(request: Request) {
       fieldUsername,
       ...(ownerUid ? { ownerUid, memberId, isOwner } : {}),
       permissions,
+      ...(openingJobs ? { openingJobs: await openingJobs } : {}),
       ...(modes.includes("creditex_manual")
         ? { recordMode: "synthetic_test" }
         : {}),

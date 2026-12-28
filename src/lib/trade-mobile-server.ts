@@ -76,6 +76,7 @@ export async function requireRegisteredMobileDevice(
   deviceId: string,
   suppliedPlatform = "",
   suppliedVersion = "",
+  activity: "refresh" | "read-only" = "refresh",
 ) {
   if (!MOBILE_CLIENT_ID_PATTERN.test(deviceId)) throw new Error("DEVICE_ID_REQUIRED");
   const device = await getD1().prepare(`SELECT id, owner_uid, actor_uid, member_id, device_id, platform,
@@ -88,9 +89,11 @@ export async function requireRegisteredMobileDevice(
   if (!appVersion) throw new Error("APP_VERSION_REQUIRED");
   if (platform !== device.platform) throw new Error("DEVICE_PLATFORM_MISMATCH");
   if (!appVersionAccepted(platform, appVersion)) throw new Error(`APP_UPDATE_REQUIRED:${mobileAppPolicy(platform).minimumVersion}`);
-  const now = new Date().toISOString();
-  await getD1().prepare(`UPDATE trade_mobile_devices SET app_version = ?, last_seen_at = ?, updated_at = ?
-    WHERE id = ? AND owner_uid = ? AND status = 'active'`).bind(appVersion, now, now, device.id, access.ownerUid).run();
+  if (activity === "refresh") {
+    const now = new Date().toISOString();
+    await getD1().prepare(`UPDATE trade_mobile_devices SET app_version = ?, last_seen_at = ?, updated_at = ?
+      WHERE id = ? AND owner_uid = ? AND status = 'active'`).bind(appVersion, now, now, device.id, access.ownerUid).run();
+  }
   return { id: device.id, deviceId: device.device_id, platform, appVersion, deviceName: device.device_name };
 }
 
