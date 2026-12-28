@@ -1,6 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
 
 import type { FieldPrincipal } from '@/lib/field-session';
+import type { FieldAccessResponse } from '@/lib/sync';
 
 const BUSINESS_SESSION_KEY = 'tlink.business-session.v1';
 
@@ -40,6 +41,15 @@ export function businessPrincipal(firebaseUid: string, email: string, business: 
     authMode: 'firebase',
     localOwnerKey: business.manualOnly ? `firebase:${encodeURIComponent(firebaseUid)}:compliance`
       : `firebase:${encodeURIComponent(firebaseUid)}:${encodeURIComponent(business.ownerUid)}:${encodeURIComponent(business.role === 'owner' ? 'owner' : business.memberId)}`,
+  };
+}
+
+export function verifiedBusinessPrincipal(principal: FieldPrincipal, verified: FieldAccessResponse): FieldPrincipal {
+  return {
+    ...principal, memberId: verified.memberId || principal.memberId,
+    businessName: verified.businessName || principal.businessName,
+    displayName: verified.displayName || principal.displayName,
+    permissions: verified.permissions || principal.permissions,
   };
 }
 

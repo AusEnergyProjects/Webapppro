@@ -22,6 +22,9 @@ const business = { ownerUid: 'business-a', memberId: 'member-a', businessName: '
 const syncLibrary = {};
 new Function('require', 'exports', compile(readFileSync(new URL('../src/lib/sync.ts', import.meta.url), 'utf8')))(
   name => name === '@/lib/api' ? { ApiError: class extends Error {} } : {}, syncLibrary);
+const businessSession = {};
+new Function('require', 'exports', compile(readFileSync(new URL('../src/lib/business-session.ts', import.meta.url), 'utf8')))(
+  () => ({}), businessSession);
 
 function harness(overrides = {}) {
   const state = { events: [], requests: [], registrations: [], invalidations: 0, nativeEnabled: true, serverToken: '', modes: ['trade_team'], sync: {}, tokenListener: null };
@@ -56,7 +59,7 @@ function harness(overrides = {}) {
     setSync: value => { state.sync = typeof value === 'function' ? value(state.sync) : value; },
     loadBusinesses: async () => { state.events.push('businesses-loaded'); }, syncNow: async () => {},
     setBusinesses: choices => { state.businesses = choices; },
-    businessPrincipal: () => principal, legacyLocalWork: async () => null,
+    businessPrincipal: () => principal, verifiedBusinessPrincipal: businessSession.verifiedBusinessPrincipal, legacyLocalWork: async () => null,
     getBusinessSession: async () => ({ business, principal }), prepareLocalDataOwner: async () => {}, saveBusinessSession: async () => {},
     NetInfo: { addEventListener: () => () => {} },
     Notifications: {
@@ -229,6 +232,48 @@ test('a returning worker checks membership and field access in one read without 
   assert.equal(events.length, 2);
   assert.deepEqual(events[1], { key: principal.localOwnerKey, generation: 1, result: { status: 'fulfilled', value: verified } });
   assert.equal(h.state.access.status, 'checking');
+});
+
+test('a returning business starts discovery during shift cleanup but cannot activate if cleanup fails', async () => {
+  const cleanup = deferred(), attempts = [], errors = [];
+  const h = harness({
+    apiRequest: async path => { attempts.push(path); return { businesses: [business] }; },
+    setBusinessError: message => { if (message) errors.push(message); },
+    saveBusinessSession: async () => attempts.push('session'),
+  });
+  const task = h.api.discover(identity, principal.localOwnerKey, cleanup.promise);
+  await settle();
+  assert.deepEqual(attempts, ['/api/trade-businesses?restoreAccess=1']);
+  assert.equal(h.state.user, undefined);
+  assert.equal(h.state.businesses, undefined);
+  cleanup.reject(new Error('Shift could not be retired'));
+  await task;
+  assert.deepEqual(errors, ['Shift could not be retired']);
+  assert.deepEqual(attempts, ['/api/trade-businesses?restoreAccess=1']);
+  assert.equal(h.state.access.status, 'checking');
+});
+
+test('only current matching launch permissions enter the first secure write, never the job preview', async () => {
+  for (const scenario of ['current', 'stale', 'different role', 'other key', 'other member', 'denied']) {
+    const writes = [], order = [];
+    const h = harness({
+      prepareLocalDataOwner: async () => order.push('storage'),
+      saveBusinessSession: async (_uid, _business, value) => { writes.push(value); order.push('session'); },
+      syncNow: async () => order.push('sync'),
+    });
+    const value = { ownerUid: business.ownerUid, memberId: scenario === 'other member' ? 'changed' : business.memberId,
+      isOwner: scenario === 'different role', displayName: 'Current name', permissions: { canViewCustomers: true },
+      openingJobs: [{ id: 'never-persist-this' }] };
+    await h.api.activateBusiness(identity, business, {
+      key: scenario === 'other key' ? 'other' : principal.localOwnerKey, generation: scenario === 'stale' ? 0 : 1,
+      result: scenario === 'denied' ? { status: 'rejected', reason: new Error('denied') } : { status: 'fulfilled', value },
+    });
+    assert.deepEqual(order, ['storage', 'session', 'sync']);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].permissions?.canViewCustomers, scenario === 'current' ? true : undefined);
+    assert.equal(writes[0].openingJobs, undefined);
+    assert.equal(writes[0].memberId, business.memberId);
+  }
 });
 
 test('a chooser, new business or changed identity cannot use the previous business check', async () => {

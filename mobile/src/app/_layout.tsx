@@ -17,7 +17,8 @@ import { NativeWorkTimeProvider } from '@/components/work-time-tracking';
 import { NativeWorkspaceProvider, useNativeWorkspace } from '@/providers/native-workspace-provider';
 
 function AppNavigation() {
-  const { access } = useApp();
+  const { access, user, loading, choosingBusiness } = useApp();
+  const ready = access.status === 'approved' && !!user && !loading && !choosingBusiness;
   return (
     <>
       <StatusBar style="light" />
@@ -30,8 +31,10 @@ function AppNavigation() {
         headerTitleStyle: { fontWeight: '700' },
         contentStyle: { backgroundColor: colours.cream },
       }}>
-        <Stack.Screen name="index" options={{ headerShown: false }} />
-        <Stack.Protected guard={access.status === 'approved'}>
+        <Stack.Protected guard={!ready}>
+          <Stack.Screen name="index" options={{ headerShown: false }} />
+        </Stack.Protected>
+        <Stack.Protected guard={ready}>
           <Stack.Screen name="(tabs)" options={{ headerShown: false, animation: 'none' }} />
           <Stack.Screen name="business" options={{ title: 'Business', headerBackTitle: 'Schedule' }} />
           <Stack.Screen name="job-history" options={{ title: 'Job history', headerBackTitle: 'Jobs' }} />

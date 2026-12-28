@@ -32,7 +32,7 @@ export default function BusinessScreen() {
   const { user, businesses, access, choosingBusiness, loading } = useApp();
   if (loading) return null;
   const business = activeOffice(user, businesses, access.status === 'approved', choosingBusiness);
-  if (!business || !user) return <Redirect href="/" />;
+  if (!business || !user) return <Redirect href="/(tabs)/work" />;
   return <Office key={user.localOwnerKey} owner={business.role === 'owner'} memberId={user.memberId} name={business.businessName} />;
 }
 

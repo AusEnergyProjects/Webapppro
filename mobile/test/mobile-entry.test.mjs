@@ -17,6 +17,30 @@ function load(path, dependencies) {
   return exports;
 }
 
+test('only an approved, selected workspace opens directly on the tab stack', () => {
+  const session = { user: { localOwnerKey: 'sample' }, access: { status: 'approved' }, loading: false, choosingBusiness: false };
+  const { default: Root } = load('app/_layout.tsx', {
+    'react/jsx-runtime': jsx, react: { lazy: () => 'Creditex' }, 'react-native': { Platform: { OS: 'android' } },
+    'expo-router': { Stack: { Screen: 'Screen', Protected: 'Protected' } }, 'expo-status-bar': {},
+    '@/lib/background': {}, '@/lib/shift-location': {}, '@/lib/notifications': {}, '@/lib/theme': { colours: {} },
+    '@/components/dashboard-app-update': {}, '@/components/business-banner': {}, '@/components/notification-navigation': {},
+    '@/providers/app-provider': { useApp: () => session }, '@/providers/native-team-call-provider': {},
+    '@/components/work-time-tracking': {}, '@/providers/native-workspace-provider': { useNativeWorkspace: () => ({ workspace: 'trade' }) },
+  });
+  const workspace = Root().props.children.type();
+  const navigation = workspace.props.children.props.children.props.children.type;
+  const routes = () => navigation().props.children.at(-1).props.children
+    .filter(group => group.props.guard).flatMap(group => [group.props.children].flat()).map(route => route.props.name);
+  assert.equal(routes()[0], '(tabs)');
+  assert.equal(routes().includes('index'), false);
+  const approved = { ...session };
+  for (const blocked of [{ user: null }, { loading: true }, { choosingBusiness: true },
+    { access: { status: 'checking' } }, { access: { status: 'denied' } }]) {
+    Object.assign(session, approved, blocked);
+    assert.deepEqual(routes(), ['index']);
+  }
+});
+
 test('a PIN user is warned about losing local work and needing another PIN, cancel does not log out', () => {
   const alerts = [];
   const { confirmSignOut } = load('lib/confirm-sign-out.ts', {

@@ -6,7 +6,7 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useM
 import { AppState, DeviceEventEmitter } from 'react-native';
 
 import { ApiError, apiRequest, publicApiRequest } from '@/lib/api';
-import { businessPrincipal, clearBusinessSession, getBusinessSession, pauseBusinessSession, saveBusinessSession, updateBusinessPersonalName, type BusinessChoice } from '@/lib/business-session';
+import { businessPrincipal, clearBusinessSession, getBusinessSession, pauseBusinessSession, saveBusinessSession, updateBusinessPersonalName, verifiedBusinessPrincipal, type BusinessChoice } from '@/lib/business-session';
 import { subscribeAllRentalSaves } from '@/lib/rental-save-queue';
 import {
   accessStateForServerError,
@@ -265,10 +265,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (!business.business.manualOnly && verified.ownerUid !== principal.ownerId) {
           throw new ApiError('Business access changed. Choose your business again.', 403, 'BUSINESS_ACCESS_REQUIRED');
         }
-        const updated = { ...principal, memberId: verified.memberId || principal.memberId,
-          businessName: verified.businessName || principal.businessName,
-          displayName: verified.displayName || principal.displayName,
-          permissions: verified.permissions || principal.permissions };
+        const updated = verifiedBusinessPrincipal(principal, verified);
         if (updated.memberId !== principal.memberId || updated.displayName !== principal.displayName
             || updated.businessName !== principal.businessName
             || JSON.stringify(updated.permissions) !== JSON.stringify(principal.permissions)) {
@@ -376,20 +373,29 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!current()) return;
     await prepareLocalDataOwner(principal.localOwnerKey);
     if (!current()) return;
-    await saveBusinessSession(identity.uid, choice, principal, current);
+    // A matching launch already has the live permissions. Persist the verified
+    // principal once, after preparing its storage, instead of writing defaults first.
+    const verified = launch?.generation === generation && launch.key === principal.localOwnerKey
+      && launch.result.status === 'fulfilled' ? launch.result.value : undefined;
+    const selected = verified && verified.ownerUid === choice.ownerUid && verified.memberId === choice.memberId
+      && verified.isOwner === (choice.role === 'owner') ? verifiedBusinessPrincipal(principal, verified) : principal;
+    await saveBusinessSession(identity.uid, choice, selected, current);
     if (!current()) return;
     pauseBusinessSession(false);
     switching.current = false;
     setChoosingBusiness(false);
     setBusinessError('');
-    setUser(principal);
+    setUser(selected);
     setJobs([]);
     setAccess(checkingAccess);
+    // Background task registration is independent of the foreground access
+    // gate. The checking screen remains until sync verifies this session.
+    if (verified) setLoading(false);
     void syncNow(launch);
     await registerBackgroundSync().catch(() => undefined);
   }, [stopNotificationRegistration, syncNow]);
 
-  const loadBusinesses = useCallback(async (identity: FirebaseUser, previousKey?: string) => {
+  const loadBusinesses = useCallback(async (identity: FirebaseUser, previousKey?: string, retiring?: Promise<void>) => {
     switching.current = true;
     pauseBusinessSession(true);
     setLoading(true);
@@ -415,11 +421,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
             })
         : discover();
       // Finish the old sync before touching a tenant's cache or allowing a retry.
-      const [discovery] = await Promise.allSettled([
+      const [discovery, , retired] = await Promise.allSettled([
         request,
         unregisterBackgroundSync().catch(() => undefined).then(waitForActiveSync),
+        retiring,
       ]);
       if (!current()) return;
+      if (retired.status === 'rejected') throw retired.reason;
       if (discovery.status === 'rejected') throw discovery.reason;
       const result = discovery.value;
       setBusinesses(result.businesses);
@@ -530,14 +538,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (disposed || generation !== authGeneration.current) return;
     const previous = !fieldPrincipal && nextUser ? await getBusinessSession(nextUser.uid, true) : null;
     if (disposed || generation !== authGeneration.current) return;
-    await stopShiftOutside(fieldPrincipal?.localOwnerKey || previous?.principal.localOwnerKey);
-    if (disposed || generation !== authGeneration.current) return;
+    const retiring = stopShiftOutside(fieldPrincipal?.localOwnerKey || previous?.principal.localOwnerKey);
     if (!fieldPrincipal && nextUser) {
       setUser(null);
       setJobs([]);
-      await loadBusinesses(nextUser, previous?.business.manualOnly ? undefined : previous?.principal.localOwnerKey);
+      await loadBusinesses(nextUser, previous?.business.manualOnly ? undefined : previous?.principal.localOwnerKey, retiring);
       return;
     }
+    await retiring;
+    if (disposed || generation !== authGeneration.current) return;
     setUser(fieldPrincipal);
     setChoosingBusiness(false);
     if (!fieldPrincipal) {
