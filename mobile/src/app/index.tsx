@@ -7,7 +7,6 @@ import { ActivityIndicator, Alert, Image, Keyboard, Linking, Modal, Pressable, S
 import { FieldButton } from '@/components/field-button';
 import { Screen } from '@/components/screen';
 import { ScheduleWeek } from '@/components/schedule-week';
-import { dayLabel, effectiveJobStart, localWorkDate, otherOpenJobs, scheduledJobsByDay } from '@/lib/schedule';
 import { emailSignIn, resetPassword } from '@/lib/auth';
 import { API_BASE_URL, APP_VERSION, MOBILE_PLATFORM } from '@/lib/config';
 import { colours, radius, spacing } from '@/lib/theme';
@@ -122,7 +121,7 @@ function AccessCheck({ online, day, selectDay }: { online: boolean; day: Date | 
 
 export default function SignInScreen() {
   const workspace = useNativeWorkspace();
-  const { user, loading, openingDay, openingJobs, setOpeningDay, access, sync, syncNow, pinSignIn, signOut, businesses, choosingBusiness,
+  const { user, loading, openingDay, setOpeningDay, access, sync, syncNow, pinSignIn, signOut, businesses, choosingBusiness,
     businessError, chooseBusiness, cancelBusinessChooser, retryBusinesses } = useApp();
   const [displayName, setDisplayName] = useState('');
   const [pin, setPin] = useState('');
@@ -157,27 +156,7 @@ export default function SignInScreen() {
     {user ? <FieldButton variant="quiet" onPress={cancelBusinessChooser}>Back to {user.businessName}</FieldButton> : null}
     <FieldButton variant="quiet" onPress={() => confirmSignOut(user, signOut)}>Sign out</FieldButton>
   </Screen>;
-  if (user && access.status === 'approved') {
-    const redirect = <Redirect href="/(tabs)/work" />;
-    if (!openingJobs?.length) return redirect;
-    // Keep the calendar on screen and paint the first authorised titles during
-    // the handover to the tabs. Never open a local work order on this route.
-    const date = openingDay ?? new Date();
-    const key = localWorkDate(date);
-    const scheduled = scheduledJobsByDay(openingJobs);
-    const visits = scheduled.get(key);
-    const rows = visits ?? (key === localWorkDate() ? otherOpenJobs(openingJobs) : []);
-    return <Screen>
-      <Text accessibilityRole="header" style={styles.title}>Schedule</Text>
-      <ScheduleWeek selectedDate={date} selectDay={setOpeningDay} scheduled={scheduled} />
-      {!visits && rows.length > 0 && <Text style={styles.intro}>Other open jobs</Text>}
-      {rows.slice(0, 3).map(job => <View key={job.id} style={[styles.card, styles.signInCard]}>
-        <Text style={styles.jobTitle}>{job.title || 'Field job'}</Text>
-        <Text style={styles.intro}>{job.workNumber} · {dayLabel(effectiveJobStart(job))}</Text>
-      </View>)}
-      {redirect}
-    </Screen>;
-  }
+  if (user && access.status === 'approved') return <Redirect href="/(tabs)/work" />;
   if (user) {
     return (
       <Screen>
@@ -283,7 +262,6 @@ const styles = StyleSheet.create({
   activeMethod: { backgroundColor: colours.green },
   activeMethodText: { color: colours.forest },
   signInCard: { padding: spacing.md },
-  jobTitle: { color: colours.ink, fontSize: 20, fontWeight: '800' },
   checking: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
   waitNote: { color: colours.muted, textAlign: 'center', fontSize: 16, lineHeight: 23, maxWidth: 380, paddingHorizontal: spacing.lg },
   topActions: { minHeight: 44, alignItems: 'flex-end', justifyContent: 'center' },

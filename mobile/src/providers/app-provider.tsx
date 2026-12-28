@@ -64,7 +64,6 @@ type AppValue = {
   user: FieldPrincipal | null;
   loading: boolean;
   openingDay: Date | null;
-  openingJobs?: OpeningJob[];
   setOpeningDay: (date: Date | null) => void;
   access: FieldAccessState & { messagePolling?: { ownerKey: string; tradeTeam: boolean } };
   jobs: FieldJob[];
@@ -818,8 +817,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     user,
     loading,
     openingDay,
-    openingJobs: !jobs.length && sync.running && sync.online && access.status === 'approved' && !choosingBusiness
-      && sync.opening && sync.opening.ownerKey === user?.localOwnerKey ? sync.opening.jobs : undefined,
     setOpeningDay,
     access,
     jobs,

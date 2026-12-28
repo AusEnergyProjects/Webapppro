@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 import * as jsx from 'react/jsx-runtime';
-import * as schedule from '../src/lib/schedule.ts';
 
 function load(path, dependencies) {
   const source = readFileSync(new URL('../src/' + path, import.meta.url), 'utf8');
@@ -53,7 +52,6 @@ test('the two sign-in choices precede the fields, clear secrets when switching a
       View: 'View', Text: 'Text', TextInput: 'Input', Pressable: 'Pressable', Image: 'Image' },
     'expo-application': {}, 'expo-router': { Redirect: 'Redirect' }, '@expo/vector-icons/MaterialCommunityIcons': {},
     '@/components/schedule-week': { ScheduleWeek: 'Calendar' },
-    '@/lib/schedule': schedule,
     '@/components/screen': { Screen: 'Screen' }, '@/components/field-button': { FieldButton: 'Button' },
     '@/lib/auth': {}, '@/lib/config': {}, '@/lib/updates': {}, '@/lib/confirm-sign-out': {},
     '@/lib/theme': { colours: {}, spacing: {}, radius: {} }, '../../assets/images/icon.png': {},
@@ -95,14 +93,4 @@ test('the two sign-in choices precede the fields, clear secrets when switching a
   session.access.status = 'approved';
   assert.equal(render()[0].props.href, '/(tabs)/work');
   assert.deepEqual(session.openingDay, new Date(2027, 0, 3));
-  session.openingJobs = [
-    { id: '1', title: 'Boiler inspection', workNumber: 'TLJ-1', stage: 'scheduled', scheduledStart: '2027-01-03' },
-    { id: '2', title: 'Another day', workNumber: 'TLJ-2', stage: 'scheduled', scheduledStart: '2027-01-04' },
-  ];
-  const transition = render();
-  assert.ok(transition.some(n => n.props.children === 'Boiler inspection'));
-  assert.ok(!transition.some(n => n.props.children === 'Another day'));
-  assert.equal(transition.find(n => n.type === 'Redirect').props.href, '/(tabs)/work');
-  session.access.status = 'checking';
-  assert.ok(!render().some(n => n.props.children === 'Boiler inspection'));
 });

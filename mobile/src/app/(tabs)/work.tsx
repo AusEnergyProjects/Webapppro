@@ -209,7 +209,9 @@ export default function WorkScreen() {
 }
 
 function BusinessSchedule({ day, register = false }: { day: Date | null; register?: boolean }) {
-  const { jobs, openingJobs: opening, sync, syncNow, refreshLocal, user, access, businesses, choosingBusiness } = useApp();
+  const { jobs, sync, syncNow, refreshLocal, user, access, businesses, choosingBusiness } = useApp();
+  const opening = !jobs.length && sync.running && sync.online && access.status === 'approved' && !choosingBusiness
+    && sync.opening && sync.opening.ownerKey === user?.localOwnerKey ? sync.opening.jobs : undefined;
   // Load the job screen code after the schedule paints. Do not mount a job,
   // start a time entry or read any customer records before a tap.
   const hasJobs = !register && jobs.length > 0;
