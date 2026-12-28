@@ -54,7 +54,9 @@ const admin = load("lib/admin-server", {
   "./admin-job-read-error": support, "@/lib/firebase-mfa": { FirebaseMfaRequiredError: class extends Error {} },
 });
 const team = load("lib/trade-team-server", { "../../db": db, "./trade-job-collaboration": collaboration });
-const trade = load("lib/trade-access-server");
+const trade = load("lib/trade-access-server", {
+  "./trade-account-predicates": load("lib/trade-account-predicates"),
+});
 let access;
 beforeEach(() => {
   sqlite.exec("BEGIN");
