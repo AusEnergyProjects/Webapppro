@@ -310,6 +310,63 @@ test("runtime installer creates and verifies every TLink integrity guard", async
   assert.equal(TLINK_SCHEMA_GUARD_DEFINITIONS.length, 29);
 });
 
+test("installed guards read only their own trigger definitions and do not reread unchanged TLink SQL", async () => {
+  const database = schemaDatabase();
+  try {
+    const base = testD1(database);
+    await ensureTlinkSchemaGuards(base);
+    database.exec("CREATE TRIGGER unrelated AFTER INSERT ON trade_team_members BEGIN SELECT 1; END;");
+    const reads = [];
+    const d1 = {
+      ...base,
+      prepare(sql) {
+        const statement = base.prepare(sql);
+        if (/^SELECT .*sqlite_schema WHERE type\s*=\s*'trigger'/.test(sql)) {
+          const all = statement.all.bind(statement);
+          statement.all = async () => {
+            const result = await all();
+            reads.push(result.results.map(row => row.name).sort());
+            return result;
+          };
+        }
+        return statement;
+      },
+    };
+    await ensureTlinkSchemaGuards(d1);
+    const stock = TRADE_STOCK_SCHEMA_GUARD_DEFINITIONS.map(guard => guard.name).sort();
+    assert.deepEqual(reads, [TLINK_SCHEMA_GUARD_DEFINITIONS.map(guard => guard.name).sort(), stock, stock]);
+  } finally { database.close(); }
+});
+
+test("a failed trigger snapshot cannot mark TLink ready or hide a changed deletion guard", async () => {
+  const database = schemaDatabase();
+  try {
+    const base = testD1(database);
+    await ensureTlinkSchemaGuards(base);
+    let failed = true;
+    const d1 = {
+      ...base,
+      prepare(sql) {
+        const statement = base.prepare(sql);
+        if (failed && sql.includes("type = 'trigger'")) {
+          const all = statement.all.bind(statement);
+          statement.all = async () => ({ ...await all(), success: false });
+        }
+        return statement;
+      },
+    };
+    await assert.rejects(ensureTlinkSchemaGuards(d1), /TLINK_SCHEMA_VERIFICATION_UNAVAILABLE/);
+    failed = false;
+    const guard = TLINK_SCHEMA_GUARD_DEFINITIONS.find(item => item.name === "trade_crm_job_media_accepted_lead_delete_guard");
+    database.exec(`DROP TRIGGER ${guard.name}; CREATE TRIGGER ${guard.name} BEFORE DELETE ON trade_crm_job_media BEGIN SELECT 1; END;`);
+    await assert.rejects(ensureTlinkSchemaGuards(d1), /JOB_DELETION_SCHEMA_GUARD_MISMATCH/);
+    database.exec(`DROP TRIGGER ${guard.name};`);
+    await ensureTlinkSchemaGuards(d1);
+    const installed = database.prepare("SELECT sql FROM sqlite_schema WHERE type='trigger' AND name=?").get(guard.name);
+    assert.equal(canonicalTlinkSchemaGuardSql(installed.sql), canonicalTlinkSchemaGuardSql(guard.sql));
+  } finally { database.close(); }
+});
+
 test("cold TLink schema checks use one read batch and completed warm checks do no I/O", async () => {
   const database = schemaDatabase();
   const base = testD1(database);

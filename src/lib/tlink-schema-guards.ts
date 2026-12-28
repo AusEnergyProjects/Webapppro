@@ -2,6 +2,7 @@ import { TRADE_CREW_SCHEMA_GUARDS } from "./trade-crews-schema-guards.ts";
 import { TRADE_MAP_PREPARATION_SCHEMA_GUARDS } from "./trade-map-preparation-schema.ts";
 import { JOB_DELETION_SCHEMA_GUARDS, upgradeJobDeletionGuards } from "./trade-job-deletion-schema-guards.ts";
 import { ensureTradeStockSchemaGuards } from "./trade-stock-schema-guards.ts";
+import { schemaTriggerQuery } from "./schema-trigger-query.ts";
 // Sites splits migration SQL on semicolons, so trigger bodies are installed
 // through D1 prepared statements after their tables and columns exist.
 type TlinkSchemaGuardDefinition = {
@@ -179,23 +180,36 @@ async function requireTlinkSchemaMigrations(database: D1Database) {
   if (missing.length) throw new Error(`TLINK_SCHEMA_MIGRATIONS_REQUIRED:${missing.join(",")}`);
 }
 
+const triggerQuery = schemaTriggerQuery(TLINK_SCHEMA_GUARD_DEFINITIONS);
+const deletionGuards = JOB_DELETION_SCHEMA_GUARDS.filter((definition) =>
+  definition.name === "trade_crm_job_media_accepted_lead_delete_guard");
+
+async function readTlinkGuards(database: D1Database) {
+  const rows = await database.prepare(triggerQuery)
+    .all<{ name: string; sql: string | null }>();
+  if (!rows.success || !Array.isArray(rows.results)) throw new Error("TLINK_SCHEMA_VERIFICATION_UNAVAILABLE");
+  return new Map(rows.results.map((row) => [String(row.name), String(row.sql || "")]));
+}
+
 async function installTlinkSchemaGuards(database: D1Database) {
   await requireTlinkSchemaMigrations(database);
-  await upgradeJobDeletionGuards(database, JOB_DELETION_SCHEMA_GUARDS.filter((definition) => definition.name === "trade_crm_job_media_accepted_lead_delete_guard"), canonicalTlinkSchemaGuardSql);
-  const rows = await database.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'trigger'")
-    .all<{ name: string; sql: string | null }>();
-  const installed = new Map(rows.results.map((row) => [String(row.name), String(row.sql || "")]));
+  // An up-to-date database needs only one snapshot. Re-read after any DDL.
+  let installed = await readTlinkGuards(database);
+  if (deletionGuards.some(({ name, sql }) =>
+    canonicalTlinkSchemaGuardSql(installed.get(name) || "") !== canonicalTlinkSchemaGuardSql(sql))) {
+    await upgradeJobDeletionGuards(database, deletionGuards, canonicalTlinkSchemaGuardSql);
+    installed = await readTlinkGuards(database);
+  }
   for (const definition of TLINK_SCHEMA_GUARD_DEFINITIONS) {
     const current = installed.get(definition.name);
-    if (current && canonicalTlinkSchemaGuardSql(current) !== canonicalTlinkSchemaGuardSql(definition.sql)) {
+    if (current !== undefined && canonicalTlinkSchemaGuardSql(current) !== canonicalTlinkSchemaGuardSql(definition.sql)) {
       throw new Error(`TLINK_SCHEMA_GUARD_MISMATCH:${definition.name}`);
     }
   }
   const missing = TLINK_SCHEMA_GUARD_DEFINITIONS.filter((definition) => !installed.has(definition.name));
-  if (missing.length) await database.batch(missing.map((definition) => database.prepare(definition.sql)));
-  const verified = await database.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'trigger'")
-    .all<{ name: string; sql: string | null }>();
-  const verifiedMap = new Map(verified.results.map((row) => [String(row.name), String(row.sql || "")]));
+  if (!missing.length) return;
+  await database.batch(missing.map((definition) => database.prepare(definition.sql)));
+  const verifiedMap = await readTlinkGuards(database);
   const unavailable = TLINK_SCHEMA_GUARD_DEFINITIONS.filter((definition) =>
     canonicalTlinkSchemaGuardSql(verifiedMap.get(definition.name) || "") !== canonicalTlinkSchemaGuardSql(definition.sql));
   if (unavailable.length) throw new Error(`TLINK_SCHEMA_GUARDS_UNAVAILABLE:${unavailable.map((item) => item.name).join(",")}`);

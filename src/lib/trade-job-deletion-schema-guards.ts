@@ -1,3 +1,5 @@
+import { schemaTriggerQuery } from "./schema-trigger-query.ts";
+
 export type JobDeletionGuard = {
   readonly name: string;
   readonly sql: string;
@@ -74,7 +76,7 @@ export const JOB_DELETION_SCHEMA_GUARDS: readonly JobDeletionGuard[] = [
 // Sites installs trigger bodies via D1 prepared statements. Migrate only the
 // exact previous contract; unexpected installed SQL remains a hard error.
 export async function upgradeJobDeletionGuards(database: D1Database, definitions: readonly JobDeletionGuard[], canonical: (sql: string) => string) {
-  const read = async () => new Map((await database.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'trigger'")
+  const read = async () => new Map((await database.prepare(schemaTriggerQuery(definitions))
     .all<{ name: string; sql: string | null }>()).results.map((row) => [row.name, row.sql || '']));
   const installed = await read();
   const statements: D1PreparedStatement[] = [];

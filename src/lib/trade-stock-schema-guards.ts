@@ -1,3 +1,5 @@
+import { schemaTriggerQuery } from "./schema-trigger-query.ts";
+
 // Sites splits migration SQL on semicolons. Install complete trigger bodies with D1 prepared statements.
 export const TRADE_STOCK_SCHEMA_OBJECTS: readonly Readonly<{ type: string; name: string; sql: string }>[] = [
   { type: "table", name: "trade_stock_items", sql: `CREATE TABLE trade_stock_items (
@@ -481,6 +483,7 @@ AND NOT EXISTS(SELECT 1 FROM trade_stock_location_rollout WHERE id=1) ON CONFLIC
 ];
 
 const ready = new WeakSet<object>();
+const stockTriggerQuery = schemaTriggerQuery(TRADE_STOCK_SCHEMA_GUARD_DEFINITIONS);
 
 export function canonicalTradeStockSchemaSql(sql: string) {
   return sql.trim().replace(/^(CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX|VIEW|TRIGGER))\s+IF\s+NOT\s+EXISTS\s+/i, "$1 ")
@@ -508,7 +511,7 @@ export async function ensureTradeStockSchemaGuards(database: D1Database) {
   const initial = await database.batch<unknown>([
     database.prepare(`SELECT type,name,sql FROM sqlite_schema WHERE name IN (${TRADE_STOCK_SCHEMA_OBJECTS.map(() => "?").join(",")})`)
       .bind(...TRADE_STOCK_SCHEMA_OBJECTS.map(object => object.name)),
-    database.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger'"),
+    database.prepare(stockTriggerQuery),
   ]);
   if (!Array.isArray(initial) || initial.length !== 2) throw new Error("TRADE_STOCK_SCHEMA_VERIFICATION_UNAVAILABLE");
   const installedObjects = new Map(stockReadRows(initial[0], schemaObjectRow).map(object => [object.name, object]));
@@ -532,7 +535,7 @@ export async function ensureTradeStockSchemaGuards(database: D1Database) {
   if (!rollout.results.length) upgrades.push(...LOCATION_ROLLOUT_STATEMENTS.map(sql=>database.prepare(sql)));
   if (upgrades.length) await database.batch(upgrades);
   const verified = await database.batch<unknown>([
-    database.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger'"),
+    database.prepare(stockTriggerQuery),
     database.prepare("SELECT id FROM trade_stock_location_rollout WHERE id=1"),
   ]);
   if (!Array.isArray(verified) || verified.length !== 2) throw new Error("TRADE_STOCK_SCHEMA_VERIFICATION_UNAVAILABLE");

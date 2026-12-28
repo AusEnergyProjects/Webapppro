@@ -1,5 +1,6 @@
 import { JOB_DELETION_SCHEMA_GUARDS, upgradeJobDeletionGuards } from "./trade-job-deletion-schema-guards.ts";
 import { draftComplianceDeletionGuardDefinitions } from "./trade-job-draft-compliance-deletion.ts";
+import { schemaTriggerQuery } from "./schema-trigger-query.ts";
 // Governed Creditex database guards installed through the D1 prepared-statement API.
 // Sites migrations cannot carry CREATE TRIGGER bodies because its migration parser splits on semicolons.
 function currentApprovedOfficialSourceBindingGuardSql(
@@ -649,11 +650,10 @@ export function canonicalCreditexSchemaGuardSql(sql: string) {
   return canonical.trim();
 }
 
-async function installedGuards(database: D1Database) {
+async function installedGuards(database: D1Database, definitions: readonly SchemaGuardDefinition[]) {
   const installed = new Map<string, string>();
-  const result = await database.prepare(
-    `SELECT name, sql FROM sqlite_schema WHERE type = 'trigger'`,
-  ).all<{ name: string; sql: string | null }>();
+  const result = await database.prepare(schemaTriggerQuery(definitions))
+    .all<{ name: string; sql: string | null }>();
   for (const row of result.results) {
     installed.set(String(row.name), String(row.sql || ""));
   }
@@ -726,7 +726,7 @@ async function installCreditexSchemaGuards(
     requireCreditexSchemaMigrations,
 ) {
   await requireMigrations(database);
-  let installed = await installedGuards(database);
+  let installed = await installedGuards(database, definitions);
   const replacements = [...JOB_DELETION_SCHEMA_GUARDS, ...draftComplianceDeletionGuardDefinitions]
     .filter((replacement) => definitions.some((definition) => definition.name === replacement.name));
   if (replacements.some((replacement) =>
@@ -734,7 +734,7 @@ async function installCreditexSchemaGuards(
       !== canonicalCreditexSchemaGuardSql(replacement.sql)
   )) {
     await upgradeJobDeletionGuards(database, replacements, canonicalCreditexSchemaGuardSql);
-    installed = await installedGuards(database);
+    installed = await installedGuards(database, definitions);
   }
   const mismatched = definitions.filter(
     (definition) =>
@@ -780,7 +780,7 @@ async function installCreditexSchemaGuards(
       batch.map((definition) => database.prepare(definition.sql)),
     );
   }
-  const verified = await installedGuards(database);
+  const verified = await installedGuards(database, definitions);
   const unavailable = batch.filter(
     (definition) =>
       canonicalCreditexSchemaGuardSql(verified.get(definition.name) || "")
