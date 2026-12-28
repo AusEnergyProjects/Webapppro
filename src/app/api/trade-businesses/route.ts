@@ -1,7 +1,7 @@
 import { adminJson, mfaErrorResponse } from "@/lib/admin-server";
 import { requireFirebaseIdentity } from "@/lib/firebase-server";
 import { listTradeBusinesses, TradeBusinessContextError } from "@/lib/trade-business-context-server";
-import { restoreInstallerBusiness } from "@/lib/trade-team-server";
+import { recordTeamActivity, restoreInstallerBusiness } from "@/lib/trade-team-server";
 import { readOpeningJobs } from "@/lib/trade-opening-jobs";
 import { tradeFieldPermissions } from "@/lib/trade-field-permissions";
 
@@ -16,13 +16,17 @@ export async function GET(request: Request) {
         return adminJson({ ok: false, code: "ORIGIN_REJECTED", error: "Request origin was not accepted." }, 403);
       }
       const { businesses, access } = await restoreInstallerBusiness(request, await requireFirebaseIdentity(request));
+      const [openingJobs] = await Promise.all([
+        access && readOpeningJobs(request, access),
+        access && !access.isOwner && recordTeamActivity(access),
+      ]);
       // Project only the mobile fields. Never return a Firebase identity or the raw team record.
       return adminJson({ ok: true, businesses, requiresSelection: businesses.length > 1,
         access: access ? {
           mode: "trade_team", modes: ["trade_team"], isOwner: access.isOwner,
           ownerUid: access.ownerUid, memberId: access.memberId,
           displayName: access.displayName, businessName: access.businessName, fieldUsername: access.fieldUsername || "",
-          permissions: tradeFieldPermissions(access), openingJobs: await readOpeningJobs(request, access),
+          permissions: tradeFieldPermissions(access), openingJobs,
         } : undefined,
       });
     }

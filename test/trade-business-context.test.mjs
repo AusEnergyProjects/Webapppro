@@ -76,7 +76,7 @@ function fixture(t, options = {}) {
         if (options.authError) throw new Error("AUTH_REQUIRED"); return identity;
       } },
       "./creditex-schema-guards": { ensureCreditexSchemaGuards: async () => { calls.schema.push("creditex"); await options.creditexGuard?.(); } },
-      "./tlink-schema-guards": { ensureTlinkSchemaGuards: async () => calls.schema.push("tlink") },
+      "./tlink-schema-guards": { ensureTlinkSchemaGuards: async () => { calls.schema.push("tlink"); await options.tlinkGuard?.(); } },
       "./trade-mfa-server": { hasTradeSecondFactor: actor => actor?.secondFactor === "totp" || actor?.secondFactor === "phone",
         // Keep this fixture's MFA boundary mocked; real policy reads are covered by trade-owner-access-batch.
         MYOB_MFA_REQUIRED_SQL: "SELECT 1 AS required WHERE ? = ?",
@@ -254,6 +254,82 @@ test("businesses endpoint requires verified authentication and lists no private 
   assert.equal((await f.route.GET(f.request())).status, 403);
   const unauthenticated = fixture(t, { authError: true });
   assert.equal((await unauthenticated.route.GET(unauthenticated.request())).status, 401);
+});
+
+test("returning staff access reads permissions in the discovery snapshot and respects fresh crew restrictions", async t => {
+  const seen = [];
+  const f = fixture(t, { readOpeningJobs: async (_, access) => { seen.push(access); return []; } });
+  f.owner("employer");
+  f.member("worker", "employer", f.identity.uid, { job_scope: "team", can_manage_team: 1, can_manage_quotes: 1, can_send_quotes: 1 });
+  const restore = async () => (await f.route.GET(new Request("https://test.invalid/api/trade-businesses?restoreAccess=1",
+    { headers: f.request("employer").headers }))).json();
+  const first = await restore();
+  assert.equal(first.access.permissions.canSendQuotes, true);
+  assert.deepEqual(f.calls.d1.map(call => call.kind), ["batch", "run"]);
+  assert.equal(f.calls.d1[0].sql.length, 2);
+  assert.deepEqual(f.calls.schema, ["creditex", "tlink"]);
+  assert.equal(seen[0].jobScope, "team");
+  assert.doesNotMatch(JSON.stringify(first), /requires_mfa|in_crew|verified_abn|member_uid|approval_review_exists/);
+  f.database.exec(`INSERT INTO trade_crews(id,owner_uid,name,company_name,lead_member_id,created_at,updated_at)
+    VALUES ('crew','employer','Sample','','worker','now','now');
+    INSERT INTO trade_crew_members VALUES ('employer','crew','worker','now');`);
+  assert.equal((await restore()).access.permissions.canSendQuotes, false);
+  assert.equal(seen[1].canManageTeam, false);
+  assert.equal(seen[1].jobScope, "own");
+  assert.deepEqual(seen[1].crewMemberIds, ["worker"]);
+  f.database.exec("UPDATE trade_accounts SET verification_status='pending'");
+  assert.equal((await restore()).access, undefined);
+  assert.equal(seen.length, 2);
+});
+
+test("restore enforces and audits the selected employer's live MYOB policy even after disconnection", async t => {
+  let reads = 0;
+  const f = fixture(t, { realMfa: true, readOpeningJobs: async () => { reads++; return []; } });
+  f.owner("employer"); f.member("worker", "employer");
+  f.database.exec(`CREATE TABLE trade_crm_integrations (firebase_uid TEXT, provider TEXT);
+    CREATE TABLE trade_crm_accounting_documents (firebase_uid TEXT, provider TEXT);
+    CREATE TABLE myob_security_events (id TEXT, actor_uid TEXT, owner_uid TEXT, action TEXT, resource_id TEXT, outcome TEXT);
+    INSERT INTO trade_crm_integrations VALUES ('other','myob');`);
+  const restore = () => f.route.GET(new Request("https://test.invalid/api/trade-businesses?restoreAccess=1",
+    { headers: f.request("employer").headers }));
+  assert.equal((await restore()).ok, true);
+  f.database.exec("INSERT INTO trade_crm_accounting_documents VALUES ('employer','myob')");
+  assert.equal((await restore()).ok, false);
+  assert.equal(reads, 1);
+  assert.equal(f.database.prepare("SELECT COUNT(*) AS n FROM myob_security_events WHERE owner_uid='employer' AND actor_uid='person-1' AND outcome='denied'").get().n, 1);
+  f.identity.secondFactor = "totp";
+  assert.equal((await restore()).ok, true);
+  assert.equal(reads, 2);
+});
+
+test("returning staff waits for both database guard groups before discovery, including on a cold start", async t => {
+  const creditex = deferred(), tlink = Promise.withResolvers();
+  const f = fixture(t, { creditexGuard: () => creditex.promise, tlinkGuard: () => tlink.promise });
+  f.owner("employer"); f.member("worker", "employer");
+  const pending = f.teams.restoreInstallerBusiness(f.request("employer"), f.identity);
+  assert.deepEqual(f.calls.schema, ["creditex", "tlink"]);
+  assert.deepEqual(f.calls.d1, []);
+  creditex.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.calls.d1, []);
+  tlink.reject(new Error("TLink unavailable"));
+  await assert.rejects(pending, /TLink unavailable/);
+  assert.deepEqual(f.calls.d1, []);
+});
+
+test("returning staff access never reads jobs if schema checks fail or the person changes before discovery", async t => {
+  let reads = 0;
+  const options = { readOpeningJobs: async () => { reads++; return []; },
+    creditexGuard: () => { throw new Error("guard unavailable"); } };
+  const f = fixture(t, options);
+  f.owner("employer"); f.member("worker", "employer");
+  const restore = () => f.route.GET(new Request("https://test.invalid/api/trade-businesses?restoreAccess=1",
+    { headers: f.request("employer").headers }));
+  assert.equal((await restore()).status, 503);
+  assert.deepEqual(f.calls.d1, []);
+  options.creditexGuard = () => f.database.exec("UPDATE trade_team_members SET member_uid='another'");
+  assert.equal((await (await restore()).json()).access, undefined);
+  assert.equal(reads, 0);
 });
 
 test("a returning phone restores only a sole matching business with one discovery and fresh approval", async t => {
