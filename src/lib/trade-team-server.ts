@@ -2,13 +2,14 @@ import { getD1 } from "../../db";
 import { rejectAdminJobAccess } from "./admin-job-read-access";
 import { isJobMember } from "./trade-job-collaboration";
 import { requireFirebaseIdentity, type FirebaseIdentity } from "./firebase-server";
-import { requireTradeMyobSecondFactor } from "./trade-mfa-server";
+import { enforceTradeMyobSecondFactor, MYOB_MFA_REQUIRED_SQL, requireTradeMyobSecondFactor } from "./trade-mfa-server";
 import {
+  projectTradeAccount, TRADE_APPROVAL_COLUMNS,
   requireVerifiedTradeIdentity,
   tradeAccountProjection,
   type VerifiedTradeAccess,
 } from "./trade-access-server";
-import { listTradeBusinesses, requestedTradeBusiness, selectTradeBusiness, TradeBusinessContextError, type TradeBusinessChoice } from "./trade-business-context-server";
+import { readTradeBusinessContext, requestedTradeBusiness, selectTradeBusiness, TradeBusinessContextError, type TradeBusinessChoice } from "./trade-business-context-server";
 import { ensureCreditexSchemaGuards } from "./creditex-schema-guards";
 import { canAssignWithinScope, canViewLeads as canViewLeadsWithinScope, canManageLeads as canManageLeadsWithinScope } from "./trade-team-permission-policy.mjs";
 import { applyTradeCrewAccess } from "./trade-crews-server";
@@ -155,6 +156,18 @@ export async function requireInstallerTeamAccess(request: Request): Promise<Team
   return requireSelectedTeamAccess(identity, selected, verifiedOwner);
 }
 
+const memberColumns = `m.id, m.owner_uid, m.display_name,
+        m.can_create_jobs, m.can_manage_jobs, m.can_assign_jobs, m.job_scope,
+        m.can_view_customers, m.can_manage_customers,
+        m.can_view_quotes, m.can_manage_quotes, m.can_send_quotes, m.can_send_sms,
+        m.can_receive_customer_qa_notifications,
+        m.can_view_invoices, m.can_manage_invoices, m.can_view_price_book, m.can_manage_price_book,
+        m.can_apply_discounts,
+        m.schedule_scope, m.can_reschedule_jobs, m.can_manage_team,
+        m.can_edit_team_permissions,
+        m.can_view_field_evidence, m.can_manage_field_evidence, m.can_manage_forms,
+        m.can_run_reports, m.can_search_customers, m.can_view_leads, m.can_manage_leads`;
+
 // Only the sole membership discovered for this authenticated account can be
 // restored. Changes of business and ambiguous choices require fresh selection.
 export async function restoreInstallerBusiness(request: Request, identity: FirebaseIdentity) {
@@ -163,11 +176,33 @@ export async function restoreInstallerBusiness(request: Request, identity: Fireb
   if (!requested || isFieldSessionRequest(request)) {
     throw new TradeBusinessContextError("BUSINESS_ACCESS_REQUIRED", 403, "Choose a business to continue.");
   }
-  const businesses = await listTradeBusinesses(identity);
+  const db = getD1();
+  const membership = requested === identity.uid ? undefined : db.prepare(`SELECT ${memberColumns},
+      account.firebase_uid, account.email, account.business_name, ${TRADE_APPROVAL_COLUMNS},
+      EXISTS(${MYOB_MFA_REQUIRED_SQL}) AS requires_mfa,
+      EXISTS(SELECT 1 FROM trade_crew_members crew WHERE crew.owner_uid=m.owner_uid AND crew.member_id=m.id) AS in_crew
+    FROM trade_team_members m JOIN trade_accounts account ON account.firebase_uid=m.owner_uid
+    WHERE m.member_uid=? AND m.owner_uid=? AND m.status='active'`)
+    .bind(requested, requested, identity.uid, requested);
+  const { businesses, members } = await readTradeBusinessContext(identity, membership);
   const choice = businesses.length === 1 ? businesses[0] : undefined;
-  const access = choice && choice.ownerUid === requested
-    ? await requireSelectedTeamAccess(identity, choice) : undefined;
-  return { businesses, access };
+  if (!choice || choice.ownerUid !== requested) return { businesses, access: undefined };
+  if (requested === identity.uid) return { businesses, access: await requireSelectedTeamAccess(identity, choice) };
+
+  const member = members?.length === 1 && members[0];
+  if (!member || member.id !== choice.memberId || member.owner_uid !== requested
+    || member.firebase_uid !== requested || (member.requires_mfa !== 0 && member.requires_mfa !== 1)
+    || (member.in_crew !== 0 && member.in_crew !== 1)) throw new Error("TEAM_ACCESS_RECORD_REQUIRED");
+  const owner = projectTradeAccount(member);
+  if (owner?.partnerType !== "installer" || !owner.approvedAbnAccess) throw new Error("ABN_REVIEW_REQUIRED");
+  if (member.requires_mfa) await enforceTradeMyobSecondFactor(identity, requested);
+  const access = memberAccess(identity, member);
+  return { businesses, access: member.in_crew ? await applyTradeCrewAccess(access, db) : access };
+}
+
+export function recordTeamActivity(access: TeamAccess) {
+  return getD1().prepare("UPDATE trade_team_members SET last_active_at = ? WHERE id = ? AND member_uid = ?")
+    .bind(new Date().toISOString(), access.memberId, access.actorUid).run();
 }
 
 async function requireSelectedTeamAccess(
@@ -194,17 +229,7 @@ async function requireSelectedTeamAccess(
   }
   if (!identity.emailVerified) throw new Error("EMAIL_VERIFICATION_REQUIRED");
   const [member, ownerAccount] = await Promise.all([
-    db.prepare(`SELECT m.id, m.owner_uid, m.display_name,
-        m.can_create_jobs, m.can_manage_jobs, m.can_assign_jobs, m.job_scope,
-        m.can_view_customers, m.can_manage_customers,
-        m.can_view_quotes, m.can_manage_quotes, m.can_send_quotes, m.can_send_sms,
-        m.can_receive_customer_qa_notifications,
-        m.can_view_invoices, m.can_manage_invoices, m.can_view_price_book, m.can_manage_price_book,
-        m.can_apply_discounts,
-        m.schedule_scope, m.can_reschedule_jobs, m.can_manage_team,
-        m.can_edit_team_permissions,
-        m.can_view_field_evidence, m.can_manage_field_evidence, m.can_manage_forms,
-        m.can_run_reports, m.can_search_customers, m.can_view_leads, m.can_manage_leads, a.business_name
+    db.prepare(`SELECT ${memberColumns}, a.business_name
       FROM trade_team_members m JOIN trade_accounts a ON a.firebase_uid = m.owner_uid
       WHERE m.member_uid = ? AND m.owner_uid = ? AND m.id = ? AND m.status = 'active'`)
       .bind(identity.uid, selected.ownerUid, selected.memberId).first<Record<string, unknown>>(),
@@ -216,7 +241,13 @@ async function requireSelectedTeamAccess(
     throw new Error("ABN_REVIEW_REQUIRED");
   }
   await requireTradeMyobSecondFactor(identity, ownerUid);
-  const access: TeamAccess = { identity, ownerUid, actorUid: identity.uid, actorEmail: identity.email, memberId: String(member.id),
+  const access = memberAccess(identity, member);
+  const [scoped] = await Promise.all([applyTradeCrewAccess(access, db), recordTeamActivity(access)]);
+  return scoped;
+}
+
+function memberAccess(identity: FirebaseIdentity, member: Record<string, unknown>): TeamAccess {
+  return { identity, ownerUid: String(member.owner_uid), actorUid: identity.uid, actorEmail: identity.email, memberId: String(member.id),
     displayName: String(member.display_name || identity.email), isOwner: false,
     businessName: String(member.business_name || "Installer business"),
     canCreateJobs: Boolean(member.can_create_jobs), canManageJobs: Boolean(member.can_manage_jobs),
@@ -239,12 +270,6 @@ async function requireSelectedTeamAccess(
     canManageForms: Boolean(member.can_manage_forms),
     canRunReports: Boolean(member.can_run_reports),
     canSearchCustomers: Boolean(member.can_search_customers) };
-  const [scoped] = await Promise.all([
-    applyTradeCrewAccess(access, db),
-    db.prepare("UPDATE trade_team_members SET last_active_at = ? WHERE id = ? AND member_uid = ?")
-      .bind(new Date().toISOString(), member.id, identity.uid).run(),
-  ]);
-  return scoped;
 }
 
 export function canDispatch(access: TeamAccess) {

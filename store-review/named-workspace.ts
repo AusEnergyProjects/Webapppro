@@ -5,7 +5,7 @@ import type { FirebaseIdentity } from "../src/lib/firebase-server";
 
 // Only the isolated database receives these memberships. The same verified test identity
 // can exercise the app's two named sign-in flows without a staff role on the live service.
-export async function prepareNamedWorkspace(identity: FirebaseIdentity) {
+export async function readNamedWorkspace(identity: FirebaseIdentity) {
   const db = getD1();
   const office = "office-review";
   const [exists, organisation] = await Promise.all([
@@ -20,7 +20,12 @@ export async function prepareNamedWorkspace(identity: FirebaseIdentity) {
         AND id NOT IN ('review-auditor','review-guide'))`)
       .bind(CREDITEX_PARTNER_ORGANISATION_CODE).first<{id:string}>(),
   ]);
-  if (!organisation) return false;
+  if (!organisation || (exists && exists.member_uid !== identity.uid)) return null;
+  return { db, identity, office, exists, organisation };
+}
+
+export async function prepareNamedWorkspace(workspace: NonNullable<Awaited<ReturnType<typeof readNamedWorkspace>>>) {
+  const { db, identity, office, exists, organisation } = workspace;
   async function prepareSampleTools() {
     // Only the seeded fictional customer is available to the local inbox. Both
     // telephone numbers are from ACMA's reserved range for creative works.
@@ -39,9 +44,8 @@ export async function prepareNamedWorkspace(identity: FirebaseIdentity) {
     ]);
   }
   if (exists) {
-    if (exists.member_uid !== identity.uid) return false;
     if (!exists.can_manage_price_book || !exists.can_send_sms) await prepareSampleTools();
-    return true;
+    return;
   }
   const now = new Date().toISOString();
   const activity = GOVERNMENT_ACTIVITY_TEMPLATES.find(a => a.programCode === "VEU" && a.registryActivityCode === "1");
@@ -97,5 +101,4 @@ export async function prepareNamedWorkspace(identity: FirebaseIdentity) {
         snapshot,hash,identity.uid,now,now),
   ]);
   await prepareSampleTools();
-  return true;
 }

@@ -3,8 +3,8 @@ import { isReviewUid } from "../src/lib/store-review-identity";
 import { ensureCreditexSchemaGuards } from "../src/lib/creditex-schema-guards";
 import { MOBILE_CLIENT_ID_PATTERN } from "../src/lib/trade-mobile-server";
 import { readBoundedJsonRequest, BoundedJsonRequestError } from "../src/lib/bounded-json-request";
-import { ensureReviewBusiness } from "./workspace";
-import { prepareNamedWorkspace } from "./named-workspace";
+import { readReviewBusiness } from "./workspace";
+import { prepareNamedWorkspace, readNamedWorkspace } from "./named-workspace";
 import type { Route } from "./worker";
 import * as businesses from "../src/app/api/trade-businesses/route";
 import * as quotes from "../src/app/api/trade-quotes/route";
@@ -88,10 +88,16 @@ export async function namedReviewRequest(request: Request, reference: string, fi
   try {
     const identity = await requireFirebaseIdentity(request);
     if (!identity.emailVerified || !await isReviewUid(identity.uid)) return deny();
-    const workspace = await ensureReviewBusiness(request, reference);
+    // Only overlap reads. Both checks must pass before provisioning any sample data.
+    const [workspace, named] = await Promise.all([
+      readReviewBusiness(request, reference),
+      readNamedWorkspace(identity),
+    ]);
     if (workspace instanceof Response) return workspace;
+    if (!named) return deny();
     await ensureCreditexSchemaGuards(workspace.db);
-    if (!await prepareNamedWorkspace(identity)) return deny();
+    await workspace.ensureBusiness();
+    await prepareNamedWorkspace(named);
     const headers = new Headers(request.headers);
     for (const name of Array.from(headers.keys())) if (name.startsWith("x-tlink-review-")) headers.delete(name);
     // A phone can test both sign-in flows. A real device record belongs to one team member,

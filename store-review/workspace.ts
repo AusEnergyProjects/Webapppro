@@ -18,8 +18,9 @@ export async function startReview(request: Request, reference: string) {
     || typeof appVersion !== "string" || !appVersion || appVersion.length > 40) {
     return new Response(null, { status: 400 });
   }
-  const workspace = await ensureReviewBusiness(request, reference);
+  const workspace = await readReviewBusiness(request, reference);
   if (workspace instanceof Response) return workspace;
+  await workspace.ensureBusiness();
   const { db, owner, now } = workspace;
   // Each review device gets its own assigned work and private two-person crew.
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(platform + ":" + deviceId));
@@ -70,7 +71,7 @@ export async function startReview(request: Request, reference: string) {
   return Response.json({ ok: true, ...session, token: "review." + session.token, policy: mobileAppPolicy(platform) });
 }
 
-export async function ensureReviewBusiness(request: Request, reference: string) {
+export async function readReviewBusiness(request: Request, reference: string) {
   const business = decodeURIComponent(request.headers.get("X-TLink-Review-Business") || "");
   const reviewed = request.headers.get("X-TLink-Review-Date") || "";
   const approver = request.headers.get("X-TLink-Review-Approver") || "";
@@ -86,7 +87,8 @@ export async function ensureReviewBusiness(request: Request, reference: string) 
   const now = new Date().toISOString();
   // Project the existing ABR review into this database with pseudonymous identifiers.
   // There is no new approval and no account that can sign in as owner.
-  if (!current) {
+  async function ensureBusiness() {
+    if (current) return;
     await db.batch([
       db.prepare(`INSERT INTO trade_accounts (firebase_uid,email,business_name,contact_name,consent_version,consent_at,
         created_at,updated_at,abn,partner_type,account_status,verification_status,verified_abn,verification_review_id,
@@ -99,5 +101,5 @@ export async function ensureReviewBusiness(request: Request, reference: string) 
         ON CONFLICT(id) DO NOTHING`).bind(reference,owner,abn,business,PUBLIC_SITE.legalName,approver,reviewed),
     ]);
   }
-  return { db, owner, now };
+  return { db, owner, now, ensureBusiness };
 }

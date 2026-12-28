@@ -30,12 +30,18 @@ export function requestedTradeBusiness(request: Request): string | null {
 }
 
 export async function listTradeBusinesses(identity: FirebaseIdentity): Promise<TradeBusinessChoice[]> {
+  return (await readTradeBusinessContext(identity)).businesses;
+}
+
+// The optional membership query runs in the same snapshot as discovery. Never
+// attach its internal columns to the list of choices returned to the phone.
+export async function readTradeBusinessContext(identity: FirebaseIdentity, membership?: D1PreparedStatement) {
   if (!identity.emailVerified) throw new TradeBusinessContextError("EMAIL_VERIFICATION_REQUIRED", 403,
     "Confirm your email address before opening your businesses.");
   const db = getD1();
   await ensureCreditexSchemaGuards(db);
   await ensureTlinkSchemaGuards(db);
-  const { results } = await db.prepare(`
+  const choices = `
     SELECT owner.firebase_uid AS ownerUid, owner.business_name AS businessName, 'owner' AS role,
       COALESCE((SELECT own_member.id FROM trade_team_members own_member
         WHERE own_member.owner_uid = owner.firebase_uid AND own_member.member_uid = owner.firebase_uid
@@ -49,18 +55,30 @@ export async function listTradeBusinesses(identity: FirebaseIdentity): Promise<T
     FROM trade_team_members member JOIN trade_accounts owner ON owner.firebase_uid = member.owner_uid
     WHERE member.member_uid = ? AND member.status = 'active' AND member.owner_uid <> ?
       AND owner.partner_type = 'installer' AND ${verifiedTradeAccountPredicate("owner")}
-  `).bind(identity.uid, identity.uid, identity.uid).all<TradeBusinessChoice>();
+  `;
+  const values = [identity.uid, identity.uid, identity.uid];
+  const [list, members] = membership
+    ? await db.batch<Record<string, unknown>>([db.prepare(choices).bind(...values), membership])
+    : [await db.prepare(choices).bind(...values).all<Record<string, unknown>>()];
+  if (!list || !Array.isArray(list.results) || list.success === false
+    || (membership && (!members?.success || !Array.isArray(members.results)))) throw new Error("TRADE_ACCESS_UNAVAILABLE");
+  const businesses = list.results.map((row): TradeBusinessChoice => {
+    const { ownerUid, businessName, role, memberId, displayName, managerName } = row;
+    if (typeof ownerUid !== "string" || typeof businessName !== "string" || typeof memberId !== "string"
+      || typeof displayName !== "string" || (role !== "owner" && role !== "member")) throw new Error("TRADE_ACCESS_UNAVAILABLE");
+    return { ownerUid, businessName, role, memberId, displayName,
+      ...(role === "owner" && typeof managerName === "string" && managerName ? { managerName } : {}) };
+  });
   // A duplicate active member within one business is ambiguous, never a reason to pick broader permissions.
-  const businesses = results || [];
   const owners = new Set<string>();
   for (const business of businesses) {
-    if (business.role !== "owner" || !business.managerName) delete business.managerName;
     if (owners.has(business.ownerUid)) throw new TradeBusinessContextError("BUSINESS_ACCESS_REQUIRED", 403,
       "Your team access needs checking. Ask the business administrator to review your membership.");
     owners.add(business.ownerUid);
   }
-  return businesses.sort((left, right) => Number(right.role === "owner") - Number(left.role === "owner")
+  businesses.sort((left, right) => Number(right.role === "owner") - Number(left.role === "owner")
     || left.businessName.localeCompare(right.businessName) || left.ownerUid.localeCompare(right.ownerUid));
+  return { businesses, members: members?.results };
 }
 
 export async function selectTradeBusiness(request: Request, identity: FirebaseIdentity): Promise<TradeBusinessChoice> {
