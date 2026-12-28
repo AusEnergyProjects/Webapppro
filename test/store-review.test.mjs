@@ -361,13 +361,19 @@ test('verified named login supports assigned office drafts and a separate Credit
   assert.equal(team.access.canManageTeam,false);
   assert.equal(team.access.permissions.jobScope,'own');
   assert.deepEqual(team.members,[]);
-  for (const route of ['trade-team','trade-crm?mode=index&resource=quotes','field/appointment-actions?workOrderId=office-job']) {
+  const activityProgress='trade-activity-forms?workOrderId=office-job';
+  for (const route of ['trade-team','trade-crm?mode=index&resource=quotes','field/appointment-actions?workOrderId=office-job',activityProgress]) {
     assert.equal((await office(route)).status,403);
     assert.equal((await office(route,null,auth,{'x-tlink-business':'live'})).status,403);
     assert.equal((await office(route,{},auth,selected,'PATCH')).status,403);
     assert.equal((await office(route,{},auth,selected,'POST')).status,403);
   }
   await read(await office('field/appointment-actions?workOrderId=office-job',null,auth,selected));
+  assert.ok(Array.isArray((await read(await office(activityProgress,null,auth,selected))).records));
+  for (const path of ['trade-activity-forms',activityProgress+'&view=pdf',activityProgress+'&reportToken=token',
+    activityProgress+'&workOrderId=office-job','trade-activity-forms?workOrderId=other']) {
+    assert.equal((await office(path,null,auth,selected)).status,403);
+  }
   const quotes=await read(await office('trade-crm?mode=index&resource=quotes',null,auth,selected));
   assert.ok(quotes.items.every(item=>item.id==='office-job'));
   const schedule=await read(await office('trade-crm?mode=index&resource=jobs&filter=field_jobs&pageSize=25&total=0&search=%2B61%20491%20570%20006',null,auth,selected));

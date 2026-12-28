@@ -44,7 +44,9 @@ const namedRoutes = new Map<string, Route>([
 ]);
 const presencePath = "/api/trade-team-presence";
 const workTimePath = "/api/trade-work-time";
+const activityFormsPath = "/api/trade-activity-forms";
 const officePaths = new Set([presencePath,workTimePath,"/api/field/access","/api/field/job-options","/api/field/job-activities",
+  activityFormsPath,
   "/api/trade-team/devices","/api/trade-team/sync","/api/trade-job-form-library","/api/trade-job-forms",
   "/api/trade-training","/api/trade-personal-profile","/api/trade-push","/api/trade-messages",
   "/api/trade-fleet/mobile"]);
@@ -65,6 +67,8 @@ export async function namedReviewRequest(request: Request, reference: string, fi
   if (method !== "GET" && method !== (path === presencePath ? "PATCH" : "POST")) return deny();
   const workTime = path === workTimePath;
   if (workTime && method !== "POST") return deny();
+  if (path === activityFormsPath && (method !== "GET" || request.headers.get("x-tlink-business") !== "store-review"
+    || url.searchParams.get("workOrderId") !== "office-job" || Array.from(url.searchParams).length !== 1)) return deny();
   if (path === "/api/portal-team-workspace" && url.searchParams.get("workspace") !== "creditex") return deny();
   if (path === "/api/trade-crm" && method === "GET") {
     const resource = url.searchParams.get("resource");
