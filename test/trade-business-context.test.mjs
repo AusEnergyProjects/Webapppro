@@ -70,6 +70,7 @@ function fixture(t, options = {}) {
     const moduleRecord = { exports: {} }; cache.set(resolved, moduleRecord);
     const dependencies = {
       "../../db": { getD1: () => db },
+      "@/lib/trade-opening-jobs": { readOpeningJobs: options.readOpeningJobs ?? (async () => undefined) },
       "./firebase-server": { requireFirebaseIdentity: async () => {
         calls.identity.push(identity.uid);
         if (options.authError) throw new Error("AUTH_REQUIRED"); return identity;
@@ -253,6 +254,64 @@ test("businesses endpoint requires verified authentication and lists no private 
   assert.equal((await f.route.GET(f.request())).status, 403);
   const unauthenticated = fixture(t, { authError: true });
   assert.equal((await unauthenticated.route.GET(unauthenticated.request())).status, 401);
+});
+
+test("a returning phone restores only a sole matching business with one discovery and fresh approval", async t => {
+  const reads = [];
+  const f = fixture(t, { readOpeningJobs: async (_request, access) => {
+    reads.push(access.memberId);
+    return [{ id: "job-a", title: "Sample title" }];
+  } });
+  const restore = async (business, field = false) => f.route.GET(new Request(
+    "https://test.invalid/api/trade-businesses?restoreAccess=1", { headers: f.request(business, field).headers }));
+  f.owner("business-a"); f.member("staff-a", "business-a");
+  const response = await restore("business-a");
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Cache-Control"), "no-store");
+  const body = await response.json();
+  assert.deepEqual(f.calls.identity, [f.identity.uid]);
+  assert.equal(f.calls.schema.filter(check => check === "tlink").length, 1);
+  assert.equal(body.access.ownerUid, "business-a");
+  assert.equal(body.access.isOwner, false);
+  assert.equal(body.access.memberId, "staff-a");
+  assert.deepEqual(body.access.modes, ["trade_team"]);
+  assert.deepEqual(body.access.openingJobs, [{ id: "job-a", title: "Sample title" }]);
+  assert.equal(body.access.permissions.canSendQuotes, false);
+  assert.deepEqual(Object.keys(body.access).sort(), ["businessName", "displayName", "fieldUsername", "isOwner",
+    "memberId", "mode", "modes", "openingJobs", "ownerUid", "permissions"]);
+  assert.equal((await restore(undefined)).status, 403);
+  assert.equal((await restore("business-a", true)).status, 403);
+  assert.equal((await (await restore("unrelated")).json()).access, undefined);
+  f.owner("business-b"); f.member("staff-b", "business-b");
+  const chooser = await (await restore("business-a")).json();
+  assert.equal(chooser.requiresSelection, true);
+  assert.equal(chooser.access, undefined);
+  f.database.exec("UPDATE trade_team_members SET status='suspended' WHERE id='staff-a'");
+  const changed = await (await restore("business-a")).json();
+  assert.equal(changed.businesses[0].ownerUid, "business-b");
+  assert.equal(changed.access, undefined);
+  f.database.exec("UPDATE trade_accounts SET verified_abn='' WHERE firebase_uid='business-b'");
+  const revoked = await (await restore("business-b")).json();
+  assert.deepEqual(revoked.businesses, []);
+  assert.equal(revoked.access, undefined);
+  assert.deepEqual(reads, ["staff-a"]);
+});
+
+test("returning business access cannot read a title on cross-origin, MFA or duplicate membership failure", async t => {
+  let reads = 0;
+  const f = fixture(t, { mfaOwner: "business-a", readOpeningJobs: async () => { reads++; return []; } });
+  f.owner("business-a"); f.member("staff-a", "business-a");
+  const headers = f.request("business-a").headers;
+  const restore = () => f.route.GET(new Request("https://test.invalid/api/trade-businesses?restoreAccess=1", { headers }));
+  headers.set("Origin", "https://other.invalid");
+  assert.equal((await restore()).status, 403);
+  headers.delete("Origin");
+  const denied = await restore();
+  assert.equal(denied.ok, false);
+  assert.doesNotMatch(await denied.text(), /openingJobs|staff-a/);
+  f.member("another", "business-a");
+  assert.equal((await restore()).status, 403);
+  assert.equal(reads, 0);
 });
 
 test("business list reports selection required and allows empty onboarding accounts", async t => {
