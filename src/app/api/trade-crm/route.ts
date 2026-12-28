@@ -880,6 +880,10 @@ async function crmIndex(identity: CrmIdentity, url: URL, resource: string, forMa
       bindings.push(match.terms);
     }
     const appointmentId = cleanAdminText(url.searchParams.get("appointmentId"), 180).toLowerCase();
+    if ((filter === "field_jobs" || filter === "field_completed") && url.searchParams.has("fieldRecord")) {
+      conditions.push("w.id = ?");
+      bindings.push(cleanAdminText(url.searchParams.get("fieldRecord"), 180));
+    }
     if (appointmentId) {
       conditions.push(`(EXISTS (
         SELECT 1 FROM trade_crm_appointments filter_appointment
@@ -1428,12 +1432,17 @@ function activityJob(row: Record<string, unknown>, protectedContext = false) {
   };
 }
 
+function canUseJobTemplates(identity: CrmIdentity) {
+  const access = identity.access;
+  return access.isOwner || (access.canCreateJobs && access.jobScope === "team" && !access.crewId);
+}
+
 async function crmBootstrap(identity: CrmIdentity) {
   const db = getD1();
   const [templateRows, memberRows] = await Promise.all([
-    db.prepare(`SELECT id, name, title, service_category, priority, description, task_titles, created_at, updated_at
+    canUseJobTemplates(identity) ? db.prepare(`SELECT id, name, title, service_category, priority, description, task_titles, created_at, updated_at
       FROM trade_crm_job_templates WHERE firebase_uid = ? AND record_status = 'active'
-      ORDER BY name COLLATE NOCASE LIMIT 60`).bind(identity.uid).all<Record<string, unknown>>(),
+      ORDER BY name COLLATE NOCASE LIMIT 60`).bind(identity.uid).all<Record<string, unknown>>() : { results: [] },
     db.prepare(`SELECT id, display_name, status, member_uid FROM trade_team_members
       WHERE owner_uid = ? AND status = 'active' AND id = ?`)
       .bind(identity.uid, identity.memberId).all<Record<string, unknown>>(),
@@ -1771,6 +1780,19 @@ export async function GET(request: Request) {
       return performanceJson({ ok: true, access: accessPayload, ...result }, { db, routeKey: "trade.crm.schedule", startedAt: timer.startedAt, dbDurationMs: timer.dbDurationMs,
         resultCount: result.items.length, cursorUsed: Boolean(url.searchParams.get("cursor")) });
     }
+    if (mode === "day-review") {
+      const access = identity.access;
+      if (!access.canRunReports || !access.canViewInvoices || access.crewId) return adminJson({ ok: true, review: null });
+      const report = await loadBusinessReport(getD1(), identity.uid, { ...access, memberId: identity.memberId },
+        new URLSearchParams({ period: "monthly" }), identity.addressState);
+      const costs = report.profitability;
+      return adminJson({ ok: true, review: report.permissions.invoices ? {
+        unbilled: report.work.completedUninvoiced,
+        overdue: report.receivables?.buckets.filter(row => row.key !== "Not overdue" && row.key !== "No due date")
+          .reduce((total, row) => total + row.count, 0) ?? null,
+        profitability: costs ? { marginCents: costs.marginCents, completeJobs: costs.completeJobs, jobs: costs.jobs } : null,
+      } : null });
+    }
     if (mode === "reports") {
       if (!identity.access.canRunReports || identity.access.crewId) throw new Error("REPORTS_REQUIRED");
       try { return adminJson({ ok: true, report: await crmReports(identity, url) }); }
@@ -1790,12 +1812,16 @@ export async function GET(request: Request) {
         return adminJson({ ok: false, error: "Your team access does not allow field work. Ask your manager to check your access." }, 403);
       }
       const db = getD1(); const timer = routeTimer(); const result = await timer.database(crmIndex(identity, url, resource));
-      // A schedule lookup should not re-download expired addresses, contact
-      // details or the commercial register. The job opens from normal sync.
+      // Recheck the same field scope on every history open. Never download
+      // expired addresses, contact details, free text notes or commercial records.
       const items = fieldSearch ? result.items.flatMap(job => "workNumber" in job ? [{
         id: job.id, workNumber: job.workNumber, stage: job.stage, title: job.title,
         sourceType: job.sourceType, customerSource: job.customerSource,
         customerDisplayName: identity.access.canViewCustomers ? job.customerDisplayName : "",
+        ...(url.searchParams.has("fieldRecord") ? {
+          history: { createdAt: job.createdAt, updatedAt: job.updatedAt, scheduledStart: job.scheduledStart,
+            service: SERVICE_LABELS[String(job.serviceCategory)] || "" },
+        } : {}),
         jobRegister: { operationalStatus: job.jobRegister.operationalStatus },
       }] : []) : result.items;
       return performanceJson({ ok: true, access: accessPayload, items, pagination: result.pagination }, { db, routeKey: `trade.crm.${resource}`, startedAt: timer.startedAt, dbDurationMs: timer.dbDurationMs,
@@ -2418,12 +2444,18 @@ export async function POST(request: Request) {
         buildingType,
       });
       const templateId = quickQuote ? "" : cleanAdminText(body.templateId, 180);
+      if (templateId && !canUseJobTemplates(identity)) {
+        return adminJson({ ok: false, error: "Your access allows new jobs without shared templates. Clear the template or ask your manager for team-wide job access." }, 403);
+      }
       const template = templateId ? await db.prepare(`SELECT * FROM trade_crm_job_templates
         WHERE id = ? AND firebase_uid = ? AND record_status = 'active'`).bind(templateId, identity.uid).first<Record<string, unknown>>() : null;
       if (templateId && !template) return adminJson({ ok: false, error: "Job template not found." }, 404);
       const requestedCategory = cleanAdminText(body.serviceCategory, 60)
         || cleanAdminText(template?.service_category, 60);
       const serviceCategory = SERVICE_CATEGORIES.has(requestedCategory) ? requestedCategory : "other";
+      if (template && body.fieldTemplate === true && template.service_category !== serviceCategory) {
+        return adminJson({ ok: false, error: "This template has changed. Choose a template for this service or clear it and save again." }, 409);
+      }
       const initialForms = quickQuote ? [] : await initialTradeJobForms(body.formSelectionsJson, serviceCategory, identity.uid, db, String(serviceSite?.address_state || ""));
       const rentalModuleKeys = quickQuote ? [] : initialRentalAssessmentModules(body.rentalInspectionModulesJson, serviceCategory);
       const attachVeuElectricalAssessment = !quickQuote && initialVeuElectricalAssessmentSelection(body.attachVeuElectricalAssessment);
@@ -2648,7 +2680,7 @@ export async function POST(request: Request) {
             invoiced_value_cents, paid_value_cents, quote_status, invoice_status, payment_due_at, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 'not_started', 'not_started', '', ?, ?)`)
           .bind(crypto.randomUUID(), workOrderId, identity.uid, customerId, serviceSiteId, customerId ? "trade_owned" : "internal",
-            pipelineStage, buildingType, cleanAdminText(body.description, 3000) || cleanAdminText(template?.description, 3000), "", cleanAdminText(body.nextAction, 200),
+            pipelineStage, buildingType, cleanAdminText(body.description, 3000) || (body.templateDescriptionEdited === true ? "" : cleanAdminText(template?.description, 3000)), "", cleanAdminText(body.nextAction, 200),
             JSON.stringify(cleanList(body.tags)), moneyValue(body.estimatedValueCents), now, now),
         db.prepare(`INSERT INTO trade_work_order_events (id, work_order_id, firebase_uid, event_type, summary, created_at)
           VALUES (?, ?, ?, 'work_created', ?, ?)`).bind(crypto.randomUUID(), workOrderId, identity.uid,

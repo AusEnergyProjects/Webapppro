@@ -68,7 +68,9 @@ export async function namedReviewRequest(request: Request, reference: string, fi
   if (path === "/api/portal-team-workspace" && url.searchParams.get("workspace") !== "creditex") return deny();
   if (path === "/api/trade-crm" && method === "GET") {
     const resource = url.searchParams.get("resource");
-    if (url.searchParams.get("mode") !== "index" || (resource !== "jobs" && resource !== "quotes")) return deny();
+    const review = url.searchParams.get("mode") === "day-review" && Array.from(url.searchParams).length === 1
+      && request.headers.get("x-tlink-business") === "store-review";
+    if (!review && (url.searchParams.get("mode") !== "index" || (resource !== "jobs" && resource !== "quotes"))) return deny();
     if (resource === "quotes" && request.headers.get("x-tlink-business") !== "store-review") return deny();
   }
   if ((path === "/api/trade-team" || path === "/api/field/appointment-actions")
@@ -121,6 +123,11 @@ export async function namedReviewRequest(request: Request, reference: string, fi
       return handler(new Request(url,{method,headers,body:JSON.stringify(payload)}));
     }
     const actions = allowedActions.get(path);
+    if (method === "GET" && path === "/api/trade-quotes" && url.searchParams.has("approval")) {
+      if (url.searchParams.get("approval") !== "mine" || request.headers.get("x-tlink-business") !== "store-review") return deny();
+      // This sample tenant has no customer deliveries or live quote grants.
+      return Response.json({ ok: true, approval: null }, { headers: { "Cache-Control": "no-store" } });
+    }
     let sampleQuote = path === "/api/trade-quotes" && url.searchParams.get("workOrderId") === "office-job";
     if (method === "POST" && actions) {
       const body: unknown = await readBoundedJsonRequest(request.clone(), 512 * 1024);

@@ -82,6 +82,14 @@ test('review service isolates devices and runs real field, job, form and chat AP
   assert.deepEqual(matches.items.map(item=>item.id),[job.id]);
   assert.deepEqual(Object.keys(matches.items[0].jobRegister),['operationalStatus']);
   assert.equal(matches.items[0].customerDisplayName,'');
+  const record=schedule.replace('alex','')+'&fieldRecord='+encodeURIComponent(job.id);
+  const history=await read(await call(record));
+  assert.deepEqual(history.items.map(item=>item.id),[job.id]);
+  assert.ok(history.items[0].history);
+  assert.deepEqual((await read(await call(schedule.replace('alex','')+'&fieldRecord=other-business'))).items,[]);
+  for (const invalid of [record+'&search=alex',record+'&cursor=next',record+'&fieldRecord=another',schedule+'&fieldRecord=example']) {
+    assert.equal((await call(invalid)).status,403);
+  }
   assert.deepEqual((await read(await call(schedule.replace('field_jobs','field_completed')))).items,[]);
   for (const invalid of ['trade-crm',schedule.replace('jobs&','customers&'),schedule.replace('field_jobs','all'),
     schedule+'&filter=all',schedule+'&operationalStatus=deleted',schedule.replace('alex','')]) {

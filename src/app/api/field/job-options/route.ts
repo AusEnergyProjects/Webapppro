@@ -58,7 +58,9 @@ export async function GET(request: Request) {
       ...(rentalModules.length ? ["rental-inspection"] : []),
       ...safetyCheckKinds.map((kind) => kind !== "gas" ? "electrical-safety-check" : "gas-safety-check")].filter(Boolean))]
       .map(serviceCapabilityIds);
-    const rows = await getD1().prepare(`SELECT id, display_name FROM trade_team_members
+    const canUseTemplates = access.isOwner || (access.jobScope === "team" && !access.crewId);
+    const includeTemplates = url.searchParams.get("templates") === "1" && canUseTemplates;
+    const [rows, templates] = await Promise.all([getD1().prepare(`SELECT id, display_name FROM trade_team_members
       WHERE owner_uid = ? AND status = 'active' AND (? = 1 OR id = ?)
         AND (member_uid = ? OR NOT EXISTS (SELECT 1 FROM json_each(?) required_capability
           WHERE NOT EXISTS (SELECT 1 FROM json_each(capabilities) member_capability
@@ -69,14 +71,25 @@ export async function GET(request: Request) {
       .bind(access.ownerUid, permissions.canAssignJobs ? 1 : 0, access.memberId,
         access.ownerUid, JSON.stringify(requiredCapabilities), JSON.stringify(rentalGates), credentialDate, credentialDate,
         search, search, access.memberId, selectedMemberId, access.memberId, selectedMemberId)
-      .all<{ id: string; display_name: string }>();
+      .all<{ id: string; display_name: string }>(),
+      includeTemplates ? getD1().prepare(`SELECT id,name,title,service_category AS serviceCategory,priority,description,
+        CASE WHEN json_valid(task_titles) THEN task_titles ELSE '[]' END tasks
+        FROM trade_crm_job_templates WHERE firebase_uid=? AND record_status='active'
+        ORDER BY name COLLATE NOCASE,id LIMIT 60`).bind(access.ownerUid)
+        .all<{ id: string; name: string; title: string; serviceCategory: string; priority: string; description: string; tasks: string }>() : null,
+    ]);
     const programs = GOVERNMENT_PROGRAM_TEMPLATES.filter((program) =>
       (program.jurisdiction === "AU" || program.jurisdiction === state)
       && ["current", "limited"].includes(program.catalogueState));
     const activities = GOVERNMENT_ACTIVITY_TEMPLATES.filter((activity) =>
       ["current", "limited"].includes(activity.catalogueState)
       && programs.some((program) => program.programCode === activity.programCode));
-    return adminJson({ ok: true, permissions, memberId: access.memberId, services,
+    return adminJson({ ok: true, permissions, memberId: access.memberId, services, canUseTemplates,
+      ...(templates && { templates: templates.results.filter(row => services.some(service => service.id === row.serviceCategory))
+        .map(({ tasks, ...row }) => {
+          const titles: unknown = JSON.parse(tasks);
+          return { ...row, taskTitles: Array.isArray(titles) ? titles.filter(value => typeof value === 'string').slice(0, 24) : [] };
+        }) }),
       assignees: rows.results.slice(0, 50).map((row) => ({ id: row.id, displayName: row.display_name })),
       moreAssignees: rows.results.length > 50,
       programs: programs.filter((program) => activities.some((activity) => activity.programCode === program.programCode))

@@ -115,11 +115,14 @@ export default {
       // The field PIN can request only the reduced Schedule search response.
       // Keep full CRM resources, alternate filters and all writes out of this lane.
       const params = new URL(fieldRequest.url).searchParams;
+      const record = params.get("fieldRecord")?.trim();
+      const byId = Boolean(record && record.length <= 180 && !params.get("search") && !params.has("cursor"));
       if (method !== "GET" || params.get("mode") !== "index" || params.get("resource") !== "jobs"
         || !["field_jobs", "field_completed"].includes(params.get("filter") || "")
-        || params.get("pageSize") !== "25" || params.get("total") !== "0" || !params.get("search")?.trim()) return deny();
+        || params.get("pageSize") !== "25" || params.get("total") !== "0"
+        || (params.has("fieldRecord") ? !byId : !params.get("search")?.trim())) return deny();
       for (const name of params.keys()) {
-        if (!["mode", "resource", "filter", "pageSize", "total", "search", "cursor"].includes(name)
+        if (!["mode", "resource", "filter", "pageSize", "total", "search", "cursor", "fieldRecord"].includes(name)
           || params.getAll(name).length !== 1) return deny();
       }
       return searchSchedule(fieldRequest);

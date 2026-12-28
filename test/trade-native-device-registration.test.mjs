@@ -44,6 +44,18 @@ test('trade device registration persists distinct Apple tokens and never returns
  }finally{f.database.close();}
 });
 
+test('background sync acknowledges only the validated registration and still rejects a revoked device',async()=>{
+ const f=fixture();try{
+  const registration={...input,registrationOnly:true};
+  const response=await f.route.POST(f.request(registration));
+  assert.equal(response.status,201);
+  assert.deepEqual(await response.json(),{ok:true,registered:true,policy:{}});
+  assert.ok('devices' in await (await f.route.POST(f.request())).json());
+  f.database.exec("UPDATE trade_mobile_devices SET status='revoked'");
+  assert.equal((await f.route.POST(f.request(registration))).status,403);
+ }finally{f.database.close();}
+});
+
 test('concurrent revocation cannot be undone by a stale device registration',async()=>{
  const f=fixture();try{
   assert.equal((await f.route.POST(f.request())).status,201);
