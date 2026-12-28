@@ -17,7 +17,10 @@ import { NativeWorkTimeProvider } from '@/components/work-time-tracking';
 import { NativeWorkspaceProvider, useNativeWorkspace } from '@/providers/native-workspace-provider';
 
 function AppNavigation() {
-  const { access } = useApp();
+  const { access, loading } = useApp();
+  // Let the session restore start before mounting the router and its screens.
+  // Native calls remain mounted outside this navigator even on a locked phone.
+  if (loading && access.status === 'signed_out') return <ActivityIndicator accessibilityLabel="Opening TLink" />;
   return (
     <>
       <StatusBar style="light" />
