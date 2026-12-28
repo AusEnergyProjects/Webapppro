@@ -8,7 +8,7 @@ import {
   tradeAccountProjection,
   type VerifiedTradeAccess,
 } from "./trade-access-server";
-import { requestedTradeBusiness, selectTradeBusiness, TradeBusinessContextError, type TradeBusinessChoice } from "./trade-business-context-server";
+import { listTradeBusinesses, requestedTradeBusiness, selectTradeBusiness, TradeBusinessContextError, type TradeBusinessChoice } from "./trade-business-context-server";
 import { ensureCreditexSchemaGuards } from "./creditex-schema-guards";
 import { canAssignWithinScope, canViewLeads as canViewLeadsWithinScope, canManageLeads as canManageLeadsWithinScope } from "./trade-team-permission-policy.mjs";
 import { applyTradeCrewAccess } from "./trade-crews-server";
@@ -152,6 +152,28 @@ export async function requireInstallerTeamAccess(request: Request): Promise<Team
   } else {
     selected = await selectTradeBusiness(request, identity);
   }
+  return requireSelectedTeamAccess(identity, selected, verifiedOwner);
+}
+
+// Only the sole membership discovered for this authenticated account can be
+// restored. Changes of business and ambiguous choices require fresh selection.
+export async function restoreInstallerBusiness(request: Request, identity: FirebaseIdentity) {
+  rejectAdminJobAccess(request);
+  const requested = requestedTradeBusiness(request);
+  if (!requested || isFieldSessionRequest(request)) {
+    throw new TradeBusinessContextError("BUSINESS_ACCESS_REQUIRED", 403, "Choose a business to continue.");
+  }
+  const businesses = await listTradeBusinesses(identity);
+  const choice = businesses.length === 1 ? businesses[0] : undefined;
+  const access = choice && choice.ownerUid === requested
+    ? await requireSelectedTeamAccess(identity, choice) : undefined;
+  return { businesses, access };
+}
+
+async function requireSelectedTeamAccess(
+  identity: FirebaseIdentity, selected: TradeBusinessChoice, verifiedOwner?: VerifiedTradeAccess,
+): Promise<TeamAccess> {
+  const db = getD1();
   if (selected.role === "owner") {
     const verified = verifiedOwner ?? await requireVerifiedTradeIdentity(identity, { partnerTypes: ["installer"] });
     const displayName = selected.managerName?.trim() || verified.businessName || "Business owner";

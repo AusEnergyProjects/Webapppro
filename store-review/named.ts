@@ -97,7 +97,10 @@ export async function namedReviewRequest(request: Request, reference: string, fi
     // A phone can test both sign-in flows. A real device record belongs to one team member,
     // so give named sign-in a distinct device identity inside this isolated database.
     const mobileFleet = path === "/api/trade-fleet/mobile";
-    const openingJobs = path === "/api/field/access" && method === "GET" && url.searchParams.get("openingJobs") === "1";
+    const openingJobs = method === "GET" && (
+      (path === "/api/field/access" && url.searchParams.get("openingJobs") === "1")
+      || (path === "/api/trade-businesses" && url.searchParams.get("restoreAccess") === "1")
+    );
     if (openingJobs && request.headers.get("x-tlink-business") !== "store-review") return deny();
     if (path === "/api/trade-team/devices" || path === "/api/trade-team/sync" || path === "/api/trade-push" || communication || mobileFleet || workTime || openingJobs) {
       const id = headers.get("x-aea-device-id") || "";

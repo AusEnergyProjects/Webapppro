@@ -319,22 +319,19 @@ test("installed guards read only their own trigger definitions and do not reread
     const reads = [];
     const d1 = {
       ...base,
-      prepare(sql) {
-        const statement = base.prepare(sql);
-        if (/^SELECT .*sqlite_schema WHERE type\s*=\s*'trigger'/.test(sql)) {
-          const all = statement.all.bind(statement);
-          statement.all = async () => {
-            const result = await all();
-            reads.push(result.results.map(row => row.name).sort());
-            return result;
-          };
+      async batch(statements) {
+        const results = await base.batch(statements);
+        for (const [index, statement] of statements.entries()) {
+          if (statement.sql.includes("sqlite_schema") && statement.sql.includes("'trigger'")) {
+            reads.push(results[index].results.map(row => row.name).sort());
+          }
         }
-        return statement;
+        return results;
       },
     };
     await ensureTlinkSchemaGuards(d1);
     const stock = TRADE_STOCK_SCHEMA_GUARD_DEFINITIONS.map(guard => guard.name).sort();
-    assert.deepEqual(reads, [TLINK_SCHEMA_GUARD_DEFINITIONS.map(guard => guard.name).sort(), stock, stock]);
+    assert.deepEqual(reads, [TLINK_SCHEMA_GUARD_DEFINITIONS.map(guard => guard.name).sort(), stock]);
   } finally { database.close(); }
 });
 
@@ -346,13 +343,10 @@ test("a failed trigger snapshot cannot mark TLink ready or hide a changed deleti
     let failed = true;
     const d1 = {
       ...base,
-      prepare(sql) {
-        const statement = base.prepare(sql);
-        if (failed && sql.includes("type = 'trigger'")) {
-          const all = statement.all.bind(statement);
-          statement.all = async () => ({ ...await all(), success: false });
-        }
-        return statement;
+      async batch(statements) {
+        const results = await base.batch(statements);
+        return results.map((result, index) => failed && statements[index].sql.includes("type = 'trigger'")
+          ? { ...result, success: false } : result);
       },
     };
     await assert.rejects(ensureTlinkSchemaGuards(d1), /TLINK_SCHEMA_VERIFICATION_UNAVAILABLE/);
@@ -392,8 +386,10 @@ test("cold TLink schema checks use one read batch and completed warm checks do n
     await ensureTlinkSchemaGuards(d1);
     const schemaBatches = batches.filter(statements => statements.some(sql => /^PRAGMA\b/.test(sql)));
     assert.equal(schemaBatches.length, 1);
-    assert.equal(schemaBatches[0].length, 29);
-    assert.equal(schemaBatches[0].every(sql => /^PRAGMA table_xinfo/.test(sql)), true);
+    assert.equal(schemaBatches[0].length, 31);
+    assert.equal(schemaBatches[0].slice(0, 29).every(sql => /^PRAGMA table_xinfo/.test(sql)), true);
+    assert.match(schemaBatches[0][29], /^SELECT type,name,sql FROM sqlite_schema/);
+    assert.match(schemaBatches[0][30], /type = 'trigger' AND name IN .*json_each/);
     const completedOperations = operations;
     await ensureTlinkSchemaGuards(d1);
     assert.equal(operations, completedOperations);
@@ -401,10 +397,37 @@ test("cold TLink schema checks use one read batch and completed warm checks do n
   } finally { database.close(); }
 });
 
+test("a new worker reads only TLink triggers once when the schema is current", async () => {
+  const database = schemaDatabase();
+  try {
+    await ensureTlinkSchemaGuards(testD1(database));
+    const base = testD1(database);
+    const reads = [];
+    let batches = 0;
+    const worker = { ...base, async batch(statements) {
+      batches++;
+      assert.equal(statements.length, batches === 1 ? 31 : 2);
+      return base.batch(statements);
+    }, prepare(sql) {
+      if (/SELECT name, sql FROM sqlite_schema WHERE type = .trigger./.test(sql)) reads.push(sql);
+      return base.prepare(sql);
+    } };
+    await ensureTlinkSchemaGuards(worker);
+    assert.equal(batches, 2, "TLink and stock must share the initial metadata read");
+    assert.equal(reads.length, 1);
+    assert.match(reads[0], /name IN .*json_each/);
+    const names = TLINK_SCHEMA_GUARD_DEFINITIONS.map(entry => entry.name);
+    assert.deepEqual(database.prepare(reads[0]).all(JSON.stringify(names)).map(row => row.name).sort(), names.sort());
+  } finally { database.close(); }
+});
+
 test("incomplete or failed schema batches cannot mark TLink ready or install guards", async () => {
   for (const corrupt of [
     results => results.slice(1),
     results => results.map((result, index) => index === 0 ? { ...result, success: false } : result),
+    results => results.map((result, index) => index === results.length - 2 ? { ...result, success: false } : result),
+    results => results.map((result, index) => index === results.length - 2 ? { success: true, results: [{ name: "table" }] } : result),
+    results => results.map((result, index) => index === results.length - 1 ? { success: true, results: [null] } : result),
     results => results.map((result, index) => index === results.length - 1 ? { success: true } : result),
   ]) {
     const database = schemaDatabase();

@@ -372,6 +372,17 @@ test('verified named login supports assigned office drafts and a separate Credit
   assert.equal((await office(launchPath)).status,403);
   const opening=await read(await office(launchPath,null,auth,selected));
   assert.deepEqual(opening.openingJobs.map(job=>job.id),['office-job']);
+  const restorePath='trade-businesses?restoreAccess=1';
+  assert.equal((await office(restorePath)).status,403);
+  const restored=await read(await office(restorePath,null,auth,selected));
+  assert.equal(restored.requiresSelection,false);
+  assert.equal(restored.businesses.length,1);
+  assert.equal(restored.access.ownerUid,restored.businesses[0].ownerUid);
+  assert.equal(restored.access.memberId,restored.businesses[0].memberId);
+  assert.deepEqual(restored.access.openingJobs,opening.openingJobs);
+  assert.deepEqual(restored.access.permissions,access.permissions);
+  const unknownPhone=await read(await office(restorePath,null,auth,{...selected,'x-aea-device-id':'separate-device-012'}));
+  assert.equal(unknownPhone.access.openingJobs,undefined);
   const otherDevice=await read(await office(launchPath,null,auth,{...selected,'x-aea-device-id':'separate-device-012'}));
   assert.equal(otherDevice.openingJobs,undefined);
   const team=await read(await office('trade-team?pageSize=1&assigneePageSize=1',null,auth,selected));
