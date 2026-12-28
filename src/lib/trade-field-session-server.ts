@@ -1,6 +1,6 @@
 import { applyTradeCrewAccess } from "./trade-crews-server";
 import { getD1 } from "../../db";
-import { tradeAccountProjection } from "./trade-access-server";
+import { projectTradeAccount, TRADE_APPROVAL_COLUMNS, tradeAccountProjection } from "./trade-access-server";
 import type { TeamAccess } from "./trade-team-server";
 import {
   FIELD_ACCESS_LOCK_MS,
@@ -151,10 +151,9 @@ const MEMBER_ACCESS_COLUMNS = `m.id team_member_id, m.owner_uid, m.email, m.disp
     m.can_send_quotes, m.can_send_sms, m.can_receive_customer_qa_notifications, m.can_view_invoices, m.can_manage_invoices, m.can_view_price_book,
   m.can_manage_price_book, m.can_apply_discounts, m.schedule_scope, m.can_reschedule_jobs,
   m.can_manage_team, m.can_edit_team_permissions, m.can_view_field_evidence,
-  m.can_manage_field_evidence, m.can_manage_forms, m.can_run_reports, m.can_search_customers, a.business_name`;
+  m.can_manage_field_evidence, m.can_manage_forms, m.can_run_reports, m.can_search_customers`;
 
-async function approvedInstallerAccount(ownerUid: string) {
-  const account = await tradeAccountProjection(ownerUid);
+function requireApprovedInstaller(account: ReturnType<typeof projectTradeAccount>) {
   if (!account || account.partnerType !== "installer") throw new Error("INSTALLER_ONLY");
   if (account.accountStatus !== "active") throw new Error("ACCOUNT_INACTIVE");
   if (!account.approvedAbnAccess) throw new Error("ABN_REVIEW_REQUIRED");
@@ -257,7 +256,7 @@ export async function redeemFieldSetupPin(input: {
   const now = new Date();
   const nowIso = now.toISOString();
   const candidates = await db.prepare(`SELECT c.id code_id, c.owner_uid, c.team_member_id,
-      c.pin_salt, c.pin_hash, c.expires_at, ${MEMBER_ACCESS_COLUMNS}
+      c.pin_salt, c.pin_hash, c.expires_at, a.business_name, ${MEMBER_ACCESS_COLUMNS}
     FROM trade_field_access_codes c
     JOIN trade_team_members m ON m.id = c.team_member_id AND m.owner_uid = c.owner_uid
     JOIN trade_accounts a ON a.firebase_uid = c.owner_uid
@@ -279,7 +278,7 @@ export async function redeemFieldSetupPin(input: {
     throw new Error("FIELD_CREDENTIALS_INVALID");
   }
   const matched = matches[0];
-  await approvedInstallerAccount(String(matched.owner_uid));
+  requireApprovedInstaller(await tradeAccountProjection(String(matched.owner_uid)));
   const existingDevice = await db.prepare(`SELECT actor_uid, member_id, status FROM trade_mobile_devices
     WHERE owner_uid = ? AND device_id = ?`).bind(matched.owner_uid, input.deviceId).first<Record<string, unknown>>();
   const actorUid = `field-member:${matched.team_member_id}`;
@@ -341,22 +340,28 @@ export async function requireFieldSessionAccess(request: Request): Promise<TeamA
   const tokenHash = await sha256(token);
   const now = new Date().toISOString();
   const row = await getD1().prepare(`SELECT s.id session_id, s.owner_uid, s.team_member_id,
-      s.device_id, s.expires_at, ${MEMBER_ACCESS_COLUMNS}
+      s.device_id, s.expires_at, ${MEMBER_ACCESS_COLUMNS}, account.firebase_uid, account.email AS account_email,
+      account.business_name, ${TRADE_APPROVAL_COLUMNS}
     FROM trade_field_sessions s
     JOIN trade_team_members m ON m.id = s.team_member_id AND m.owner_uid = s.owner_uid
-    JOIN trade_accounts a ON a.firebase_uid = s.owner_uid
+    JOIN trade_accounts account ON account.firebase_uid = s.owner_uid
     WHERE s.token_hash = ? AND s.device_id = ? AND s.status = 'active' AND s.expires_at > ?
-      AND m.status = 'active' AND a.account_status = 'active' AND a.partner_type = 'installer'
+      AND m.status = 'active' AND account.account_status = 'active' AND account.partner_type = 'installer'
     LIMIT 1`).bind(tokenHash, deviceId, now).first<MemberAccessRow>();
   if (!row) throw new Error("AUTH_REQUIRED");
-  await approvedInstallerAccount(String(row.owner_uid));
-  await getD1().batch([
-    getD1().prepare(`UPDATE trade_field_sessions SET last_seen_at = ?, updated_at = ?
-      WHERE id = ? AND token_hash = ? AND status = 'active'`).bind(now, now, row.session_id, tokenHash),
-    getD1().prepare(`UPDATE trade_team_members SET last_active_at = ?
-      WHERE id = ? AND owner_uid = ? AND status = 'active'`).bind(now, row.team_member_id, row.owner_uid),
+  requireApprovedInstaller(projectTradeAccount({ ...row, email: row.account_email }));
+  const db = getD1();
+  const [access, activity] = await Promise.all([
+    applyTradeCrewAccess(accessFromRow(row, String(row.session_id)), db),
+    db.batch([
+      db.prepare(`UPDATE trade_field_sessions SET last_seen_at = ?, updated_at = ?
+        WHERE id = ? AND token_hash = ? AND status = 'active'`).bind(now, now, row.session_id, tokenHash),
+      db.prepare(`UPDATE trade_team_members SET last_active_at = ?
+        WHERE id = ? AND owner_uid = ? AND status = 'active'`).bind(now, row.team_member_id, row.owner_uid),
+    ]),
   ]);
-  return applyTradeCrewAccess(accessFromRow(row, String(row.session_id)));
+  if (!activity[0]?.meta.changes || !activity[1]?.meta.changes) throw new Error("AUTH_REQUIRED");
+  return access;
 }
 
 export async function revokeCurrentFieldSession(request: Request) {
