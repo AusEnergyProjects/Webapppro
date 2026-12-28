@@ -69,7 +69,7 @@ const recordChecks = `${base}, checks AS MATERIALIZED (
 )
 SELECT *, COUNT(*) OVER() total FROM checks
 WHERE past_booking IS NOT NULL OR unfinished_forms>0 OR quote_until IS NOT NULL
-ORDER BY COALESCE(quote_until=?,0) DESC, unfinished_forms>0 DESC, past_booking DESC, quote_until, work_order_id LIMIT 12`;
+ORDER BY COALESCE(quote_until=?,0) DESC, unfinished_forms>0 DESC, past_booking DESC, quote_until, work_order_id LIMIT 12 OFFSET ?`;
 
 function jobReference(row: Row): HomeJobReference {
   const protectedContext = row.source_type === "opportunity" || row.customer_source === "platform_private";
@@ -78,6 +78,37 @@ function jobReference(row: Row): HomeJobReference {
 }
 
 /** Approved users get only their existing job and schedule scopes, independently of report access. */
+function recordQuery(db: Pick<D1Database, "prepare">, uid: string, access: HomeAccess, today: string, offset: number) {
+  const args = [uid, access.isOwner || access.jobScope === "team" ? 1 : 0, access.memberId];
+  const scheduleMemberIds = crewScheduleMemberIds(access);
+  const scheduleArgs = [scheduleMemberIds === null ? 1 : 0, JSON.stringify(scheduleMemberIds || [])];
+  const checkBookings = access.isOwner || access.canRescheduleJobs;
+  const checkForms = access.isOwner || (access.canViewFieldEvidence && access.canManageFieldEvidence);
+  const checkQuotes = access.isOwner || access.canViewQuotes;
+  const checkRecords = checkBookings || checkForms || checkQuotes;
+  return checkRecords ? db.prepare(recordChecks).bind(...args,
+    checkBookings ? 1 : 0, ...scheduleArgs, today, today, checkForms ? 1 : 0,
+    checkQuotes ? 1 : 0, addReportDays(today, -7), addReportDays(today, 7), today, offset) : null;
+}
+
+function checkPage(checks: Row[]): HomeDashboard["recordChecks"] {
+  return {
+    total: number(checks[0]?.total),
+    items: checks.map(row => ({
+      job: jobReference(row), pastBooking: String(row.past_booking || ""),
+      unfinishedForms: number(row.unfinished_forms), quoteUntil: String(row.quote_until || ""),
+    })),
+  };
+}
+
+// Paging checks must not recompute the financial report or the four-week calendar.
+export async function loadRecordChecks(db: Pick<D1Database, "prepare">, uid: string, access: HomeAccess,
+  offset: number, state: string, now = new Date()) {
+  const today = resolveReportPeriod(new URLSearchParams(), state, now).today;
+  const query = recordQuery(db, uid, access, today, offset);
+  return checkPage(query ? (await query.all<Row>()).results : []);
+}
+
 export async function loadHomeDashboard(db: Pick<D1Database, "prepare" | "batch">, uid: string, access: HomeAccess,
   params: URLSearchParams, state = "NSW", now = new Date()): Promise<HomeDashboard> {
   const selectedPeriod = HOME_REVENUE_PERIODS.find(option => option.value === params.get("period"));
@@ -100,10 +131,7 @@ export async function loadHomeDashboard(db: Pick<D1Database, "prepare" | "batch"
   const scheduleMemberIds = crewScheduleMemberIds(access);
   const scheduleArgs = [scheduleMemberIds === null ? 1 : 0, JSON.stringify(scheduleMemberIds || [])];
   const visitArgs = [...args, ...scheduleArgs];
-  const checkBookings = access.isOwner || access.canRescheduleJobs;
-  const checkForms = access.isOwner || (access.canViewFieldEvidence && access.canManageFieldEvidence);
-  const checkQuotes = access.isOwner || access.canViewQuotes;
-  const checkRecords = checkBookings || checkForms || checkQuotes;
+  const checkQuery = recordQuery(db, uid, access, today, 0);
   const results = await db.batch<Row>([
     db.prepare(`${base} SELECT
       COUNT(CASE WHEN stage NOT IN ${activeStages} THEN 1 END) open_jobs,
@@ -136,9 +164,7 @@ export async function loadHomeDashboard(db: Pick<D1Database, "prepare" | "batch"
       FROM trade_crm_job_notes n JOIN jobs j ON j.id=n.work_order_id AND j.firebase_uid=n.firebase_uid
       WHERE j.stage NOT IN ('imported','cancelled') AND n.note_type='issue' AND n.issue_status='open'
       ORDER BY n.updated_at DESC,n.id LIMIT 5`).bind(...args),
-    ...(checkRecords ? [db.prepare(recordChecks).bind(...args,
-      checkBookings ? 1 : 0, ...scheduleArgs, today, today, checkForms ? 1 : 0,
-      checkQuotes ? 1 : 0, addReportDays(today, -7), addReportDays(today, 7), today)] : []),
+    ...(checkQuery ? [checkQuery] : []),
   ]);
   const workload = weeks.map(week => {
     const row = results[1].results.find(value => value.start === week.weekStart);
@@ -147,7 +173,7 @@ export async function loadHomeDashboard(db: Pick<D1Database, "prepare" | "batch"
   });
   const metrics = results[0].results[0] || {};
   const todayCounts = results[2].results[0] || {};
-  const checks = checkRecords ? results[7].results : [];
+  const checks = checkQuery ? results[7].results : [];
   return {
     generatedAt: now.toISOString(), today, timeZone: period.timeZone,
     metrics: { openJobs: number(metrics.open_jobs), waitingJobs: number(metrics.waiting_jobs),
@@ -171,13 +197,7 @@ export async function loadHomeDashboard(db: Pick<D1Database, "prepare" | "batch"
       const job = jobReference(row);
       return { id: String(row.id), body: job.protected ? "Protected job issue" : String(row.body || ""), createdAt: String(row.created_at), job };
     }),
-    recordChecks: {
-      total: number(checks[0]?.total),
-      items: checks.map(row => ({
-        job: jobReference(row), pastBooking: String(row.past_booking || ""),
-        unfinishedForms: number(row.unfinished_forms), quoteUntil: String(row.quote_until || ""),
-      })),
-    },
+    recordChecks: checkPage(checks),
     financial: access.isOwner || (access.canRunReports && access.canViewInvoices)
       ? await loadBusinessReport(db, uid, access, reportParams, state, now) : null,
   };

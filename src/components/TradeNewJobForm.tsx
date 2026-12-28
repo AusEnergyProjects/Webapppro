@@ -1,6 +1,7 @@
 "use client";
 
 import { useTradeBusinessFetch } from "./TradeBusinessProvider";
+import type { AssignmentCheck } from "@/lib/trade-assignment-checks";
 
 import type { User } from "firebase/auth";
 import { FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
@@ -15,6 +16,7 @@ import {
   nextAppointmentSlot,
   scheduleProposalKey,
   type ScheduleProposalValidation,
+  type WorkerSlots,
 } from "@/lib/trade-schedule";
 import {
   GOVERNMENT_ACTIVITY_TEMPLATES,
@@ -49,6 +51,23 @@ type Site = {
 };
 type TeamMember = { id: string; displayName: string; status: string; isOwner?: boolean; isSelf?: boolean };
 type AssigneeRoster = { page: number; pageSize: number; total: number; totalPages: number; search: string; capability: string };
+const requirementLabels = {
+  ready: "", date: "Choose a date", service: "Service missing", credential: "Proof needed", rebate: "Rebate on hold",
+};
+
+function workerGuidance(check: AssignmentCheck | undefined, slot?: string) {
+  if (check?.status === "service") {
+    const service = check.missingService && serviceLabels[check.missingService];
+    return `This worker is missing ${service || "a required service"}. Check Services performed on site in Team or choose another worker.`;
+  }
+  if (check?.status === "credential") return "This worker needs a valid qualification and supporting document for the safety checks on that date. Update their documents in Team or choose another worker.";
+  if (check?.status === "date") return "Choose a visit date to check the worker’s documents.";
+  if (check?.status === "rebate") return (check.guidance || "Check the business approval, service regions and required training in Team.") + " You can plan this visit, but rebate work must wait for clearance.";
+  if (slot === "Unavailable") return "This worker is unavailable. Change the time or choose another worker.";
+  if (slot === "Another visit") return "This overlaps another visit. Keep the time if intentional or choose another worker.";
+  if (slot === "Outside hours") return "This falls outside usual hours. Confirm the time with the worker or choose another slot.";
+  return "";
+}
 type DuplicateCandidate = { customerId: string; customerNumber: string; displayName: string; reasons: string[] };
 
 // Matching runs per service site. A phone number identifies a possible customer,
@@ -265,6 +284,8 @@ export function TradeNewJobForm({
   const [assigneeSearch, setAssigneeSearch] = useState("");
   const [assigneeRoster, setAssigneeRoster] = useState<AssigneeRoster | null>(null);
   const [assigneesLoading, setAssigneesLoading] = useState(false);
+  const [slots, setSlots] = useState<WorkerSlots>();
+  const [checked, setChecked] = useState<{ query: string; source: typeof fetch; rows: AssignmentCheck[] | null }>();
   const [duration, setDuration] = useState(60);
   const [appointmentNotes, setAppointmentNotes] = useState("");
   const [minimumStart, setMinimumStart] = useState(() => nextAppointmentSlot());
@@ -622,6 +643,57 @@ export function TradeNewJobForm({
       ? newAddress.addressState
       : selectedSite?.addressState || ""
   ).toUpperCase();
+  const workerQuery = new URLSearchParams({ checkWorkers: "1", service: serviceCategory, state: siteJurisdiction });
+  // Scope checks to the selected worker and the most recent two pages. Nobody
+  // outside this list can be presented as checked.
+  const workerIds = [...new Set([effectiveAssigneeMemberId, ...allAssignableMembers.map(member => member.id).reverse()])].filter(Boolean);
+  for (const id of workerIds.slice(0, 50).sort()) workerQuery.append("worker", id);
+  if (plannedActivities.length) workerQuery.set("selected", effectiveAssigneeMemberId);
+  for (const activity of plannedActivities) workerQuery.append("activity", activity.activityTemplateId);
+  if (selectedRentalInspectionModules.length) workerQuery.set("rental", "1");
+  for (const key of selectedRentalInspectionModules) workerQuery.append("module", key);
+  for (const { checkKind } of selectedSafetyChecks) {
+    const kind = checkKind === "gas" ? "gas" : "electrical";
+    workerQuery.set(kind, "1");
+    workerQuery.append("module", kind + "_safety_check");
+  }
+  if (workerQuery.has("module") && scheduledStart) workerQuery.set("day", scheduledStart.slice(0, 10));
+  const checkQuery = workerQuery.toString();
+  useEffect(() => {
+    if (step !== 4 || !workerIds.length || assigneesLoading) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function check() {
+      try {
+        const token = await user.getIdToken();
+        if (signal.aborted) return;
+        const response = await fetch("/api/trade-schedule?" + checkQuery, {
+          headers: { Authorization: "Bearer " + token }, cache: "no-store", signal,
+        });
+        const result: { checks?: AssignmentCheck[] } = await response.json();
+        if (!signal.aborted) setChecked({ query: checkQuery, source: fetch,
+          rows: response.ok && Array.isArray(result.checks) ? result.checks : null });
+      } catch {
+        if (!signal.aborted) setChecked({ query: checkQuery, source: fetch, rows: null });
+      }
+    }
+    const timer = setTimeout(() => { void check(); }, 180);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [assigneesLoading, checkQuery, fetch, step, user, workerIds.length]);
+  const checks = checked?.query === checkQuery && checked.source === fetch ? checked.rows : undefined;
+  const byWorker = new Map((checks || []).map(check => [check.id, check]));
+  const availability = slots?.start === scheduledStart && slots.duration === duration ? slots.byId : undefined;
+  const workers = allAssignableMembers.map(member => {
+    const check = byWorker.get(member.id);
+    const slot = availability?.get(member.id);
+    const label = check && check.status !== "ready" ? requirementLabels[check.status]
+      : slot === "Available" && !check ? "" : slot;
+    const rank = check?.status === "ready" ? slot === "Available" ? 0 : slot === "Unavailable" ? 4 : slot ? 2 : 1
+      : check ? 5 : 3;
+    return { ...member, label, rank, guidance: workerGuidance(check, slot) };
+  }).sort((a, b) => a.rank - b.rank);
+  const selectedWorker = workers.find(member => member.id === effectiveAssigneeMemberId);
+  const alternative = canChooseTeamAssignee && selectedWorker?.guidance ? workers.find(member => member.rank === 0 && member.id !== effectiveAssigneeMemberId) : undefined;
   const jurisdictionPrograms = GOVERNMENT_PROGRAM_TEMPLATES
     .filter((program) =>
       Boolean(siteJurisdiction)
@@ -1043,6 +1115,7 @@ export function TradeNewJobForm({
           }}
           proposalStatusId={appointmentScheduleStatusId}
           onProposalValidation={handleAppointmentProposalValidation}
+          onWorkerSlots={setSlots}
           onProposalChange={handleAppointmentProposalChange}
         />}
         <div className="crm-job-schedule-controls">
@@ -1051,12 +1124,18 @@ export function TradeNewJobForm({
             <div className="crm-job-booking-form">
               <fieldset aria-describedby={appointmentScheduleStatusId}>
                 {canChooseTeamAssignee ? <>
-                  <label><span>Team member</span><select name="assigneeMemberId" required={step === 4} value={effectiveAssigneeMemberId} onChange={(event) => setAssigneeMemberId(event.target.value)}><option value="">Choose team member</option>{allAssignableMembers.map((member) => <option key={member.id} value={member.id}>{member.displayName}{member.isSelf ? " (you)" : member.isOwner ? " (owner)" : ""}</option>)}</select></label>
+                  <label><span>Team member</span><select name="assigneeMemberId" required={step === 4} value={effectiveAssigneeMemberId} onChange={(event) => setAssigneeMemberId(event.target.value)}><option value="">Choose team member</option>{workers.map((member) => <option key={member.id} value={member.id}>{member.displayName}{member.isSelf ? " (you)" : member.isOwner ? " (owner)" : ""}{member.label ? " · " + member.label : ""}</option>)}</select></label>
                   <div className="crm-assignee-search">
                     <label><span>Find an active teammate</span><input type="search" value={assigneeSearch} onChange={(event) => setAssigneeSearch(event.target.value)} placeholder="Search by name" /></label>
                     <div><button type="button" disabled={assigneesLoading} onClick={() => void loadAssignees(assigneeSearch)}>{assigneesLoading ? "Searching..." : "Search team"}</button>{assigneeRoster && assigneeRoster.page < assigneeRoster.totalPages && <button type="button" disabled={assigneesLoading} onClick={() => void loadAssignees(assigneeRoster.search, assigneeRoster.page + 1, true)}>Load more</button>}</div>
                   </div>
                 </> : <label><span>Team member</span><input type="hidden" name="assigneeMemberId" value={effectiveAssigneeMemberId} /><strong>{selectedTeamMember?.displayName || "Assigned to you"}</strong><small>This scheduled job starts in your own work queue. You can hand it to another active teammate from the saved job if your access allows it.</small></label>}
+                <div role="status">
+                  {checks === undefined && workerIds.length > 0 && <small>Checking worker requirements...</small>}
+                  {checks !== undefined && !byWorker.has(effectiveAssigneeMemberId) && <small>Worker requirements could not be confirmed. TLink will check when you save.</small>}
+                  {selectedWorker?.guidance && <p>{selectedWorker.guidance}</p>}
+                  {alternative && <button type="button" className="crm-text-action" onClick={() => setAssigneeMemberId(alternative.id)}>Choose {alternative.displayName} instead</button>}
+                </div>
                 <label><span>Date and start time</span><input type="datetime-local" name="startsAt" min={minimumStart} step="900" required={step === 4} value={scheduledStart} onChange={(event) => setScheduledStart(event.target.value)} /></label>
                 <label><span>Appointment type</span><select name="appointmentType" value={appointmentType} onChange={(event) => { const value = event.target.value; if (value !== "installation") nonComplianceAppointmentType.current = value; setAppointmentType(value); }}>{Object.entries(appointmentLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><small>{complianceMode === "planned" ? "Installation is recommended for certificate work, but earlier field visits can also start the job." : "Choose the first appointment for this job."}</small></label>
                 <label className="schedule-duration"><span>Duration <strong>{duration < 60 ? `${duration} minutes` : duration === 60 ? "1 hour" : `${Math.floor(duration / 60)} hours${duration % 60 ? ` ${duration % 60} minutes` : ""}`}</strong></span><input type="range" name="durationMinutes" min="15" max="480" step="15" value={duration} onChange={(event) => setDuration(Number(event.target.value))} /></label>

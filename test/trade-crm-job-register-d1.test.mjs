@@ -31,15 +31,16 @@ const countWhere = route.match(/const where = (conditions.map\([\s\S]*?\).join\(
 const cursorBlock = route.slice(route.indexOf("const rowConditions = [...conditions]"), route.indexOf("const rowWhere = rowConditions.join"));
 const pageWindowBlock = route.slice(route.indexOf("const pageBeforeLifecycle ="), route.indexOf("const [countRow, rows] = await Promise.all(["));
 
-function jobsQuery({ status = "", sort = "updated-desc", cursor = null, pageFirst = true, search = "", filter = "all", memberId = "" } = {}) {
+function jobsQuery({ status = "", sort = "updated-desc", cursor = null, pageFirst = true, search = "", filter = "all", memberId = "", fieldRecord = "" } = {}) {
   const recordStatus = status === "deleted" ? "archived" : "active";
   const conditions = ["w.firebase_uid = ?", "w.partner_type = 'installer'", `w.record_status = '${recordStatus}'`];
   const bindings = ["owner"];
-  if (search) {
+  if (search || fieldRecord) {
     const start = route.indexOf('if (!identity.access.isOwner && identity.access.jobScope === "own")', route.indexOf('async function crmIndex('));
     const filters = route.slice(start, route.indexOf("const appointmentId =", start)) +
+      route.slice(route.indexOf('if ((filter === "field_jobs"', start), route.indexOf("if (appointmentId)", start)) +
       route.slice(route.indexOf('if (filter === "lost")', start), route.indexOf("// Rows reuse", start));
-    const context = { ...register, ...constants, jobMemberSql, conditions, bindings, filter, search, deleted: false,
+    const context = { ...register, ...constants, jobMemberSql, conditions, bindings, filter, search, deleted: false, url: { searchParams: new URLSearchParams(fieldRecord ? {fieldRecord} : {}) }, cleanAdminText: value => value,
       identity: { memberId, access: { isOwner: !memberId, jobScope: memberId ? "own" : "team" } } };
     const run = ts.transpileModule(`async function apply() { ${filters} }`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
     new Function(...Object.keys(context), run.slice(run.indexOf("{") + 1, run.lastIndexOf("}")).replace("await businessState(identity)", "'VIC'"))(...Object.values(context));
@@ -113,6 +114,14 @@ test("job search matches a single customer's details across columns without bypa
       assert.deepEqual(find(term), ["100", "101"], term);
     }
     assert.deepEqual(find("TL100"), ["100"]);
+    function open(fieldRecord) {
+      const query = jobsQuery({ fieldRecord, memberId: "me", filter: "field_jobs" });
+      return db.prepare(query.sql).all(...query.bindings).map(row => row.id);
+    }
+    assert.deepEqual(open("100"), ["100"]);
+    assert.deepEqual(open("102"), [], "a colleague's job cannot be opened");
+    assert.deepEqual(open("107"), [], "another business is excluded");
+    assert.deepEqual(open("missing"), []);
     assert.deepEqual(find("tl-103"), ["103"], "protected work number remains searchable");
     assert.deepEqual(find("tl-107"), []);
     assert.deepEqual(find("zoe%"), []);

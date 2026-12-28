@@ -219,6 +219,51 @@ async function openForms(h) {
   return h.render();
 }
 
+test("appointment suggests a checked, available replacement and preserves an intentional overlap", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const members = ["Actor", "Busy", "Free", "Away"].map(name => ({ id: name, displayName: name, isSelf: name === "Actor", status: "active" }));
+  const requests = [];
+  const request = async (url, init) => {
+    if (url.startsWith("/api/trade-team?")) return Response.json({ assignees: members });
+    requests.push({ url, init });
+    return Response.json({ checks: [
+      { id: "Actor", status: "service", missingService: "assessment" },
+      ...members.slice(1).map(({ id }) => ({ id, status: "ready" })),
+    ] });
+  };
+  const h = wizard({ canAssignJobs: true, teamMembers: members }, { "./TradeBusinessProvider": { useTradeBusinessFetch: () => request } });
+  t.after(() => h.unmount());
+  const select = tree => nodes(tree, node => node.type === "select" && node.props.name === "assigneeMemberId")[0];
+  button(await openForms(h), "Set appointment").props.onClick();
+  const schedule = nodes(await h.settle(), node => node.type === "schedule-workspace")[0];
+  const start = "2028-01-11T10:00";
+  schedule.props.onProposalChange({ startsAt: start, durationMinutes: 60 });
+  schedule.props.onWorkerSlots({ start, duration: 60, byId: new Map([
+    ["Actor", "Available"], ["Free", "Available"], ["Busy", "Another visit"], ["Away", "Unavailable"],
+  ]) });
+  schedule.props.onProposalValidation({ key: "proposal", status: "clear", conflict: false });
+  assert.equal(button(h.render(), "Choose Free instead"), undefined);
+  t.mock.timers.tick(200);
+  const tree = await h.settle();
+  assert.equal(requests.length, 1);
+  const params = new URL(requests[0].url, "https://test.example").searchParams;
+  assert.equal(params.get("service"), "assessment");
+  assert.deepEqual(params.getAll("worker"), ["Actor", "Away", "Busy", "Free"]);
+  assert.equal(requests[0].init.headers.Authorization, "Bearer test-token");
+  assert.match(text(tree), /missing Energy assessment/);
+  const options = nodes(select(tree), node => node.type === "option");
+  assert.equal(options[1].props.value, "Free");
+  assert.equal(select(tree).props.value, "Actor");
+  button(tree, "Choose Free instead").props.onClick();
+  assert.equal(select(h.render()).props.value, "Free");
+  select(h.render()).props.onChange({ target: { value: "Busy" } });
+  const overlap = h.render();
+  assert.match(text(overlap), /overlaps another visit/);
+  assert.equal(button(overlap, "Review job").props.disabled, false);
+  schedule.props.onProposalChange({ startsAt: "2028-01-11T12:00", durationMinutes: 60 });
+  assert.doesNotMatch(text(h.render()), /overlaps another visit/);
+});
+
 const site = { id: "site-a", addressLine1: "12 Test Street", addressLine2: "Unit 1", suburb: "Example",
   addressState: "VIC", postcode: "3000", siteLabel: "Home", isPrimary: true };
 const secondSite = { ...site, id: "site-b", addressLine2: "Unit 2", isPrimary: false };

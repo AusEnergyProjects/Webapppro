@@ -35,6 +35,10 @@ import {
 } from "@/lib/trade-quote-delivery-server";
 import { withTradeQuoteDeliveryDispatch } from "@/lib/trade-quote-delivery-dispatch";
 import {
+  activeQuoteSend, approveQuoteSend, canApproveQuoteSend, consumeQuoteSend,
+  quoteGrantInfo, quoteSendDigest, revokeQuoteSend, type QuoteSendGrant,
+} from "@/lib/trade-quote-send-grants";
+import {
   assertTradeQuoteIssueDeliveryAccess,
   tradeQuoteDeliveryPresentation,
   tradeQuoteDeliveryPublicOrigin,
@@ -164,6 +168,8 @@ function errorResponse(error: unknown) {
   if (code === "QUOTE_PDF_RECIPIENT_RESTRICTED") return adminJson({ ok: false, error: "This PDF includes a recipient outside your job contacts. Ask the office to check the quote." }, 403);
   if (code === "QUOTE_MANAGEMENT_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow quote changes." }, 403);
   if (code === "QUOTE_SEND_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow customer quote delivery." }, 403);
+  if (code === "QUOTE_APPROVAL_FORBIDDEN") return adminJson({ ok: false, error: "Only the owner or a manager with team permission controls and quote sending access can approve this." }, 403);
+  if (code === "QUOTE_APPROVAL_CHANGED") return adminJson({ ok: false, error: "The quote, approval or job assignment changed. Ask your manager to check the saved quote before sending." }, 409);
   if (code === "QUOTE_DELIVERY_CONSENT_REQUIRED") return adminJson({ ok: false, error: "Confirm that this customer asked to receive the current quote by email." }, 400);
   if (code === "DISCOUNT_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow discounts or price reductions." }, 403);
   if (code === "PRICE_BOOK_VIEW_REQUIRED") return adminJson({ ok: false, error: "Your team access does not allow saved price-book or common-job items." }, 403);
@@ -307,7 +313,10 @@ async function authorisedEmails(access: TeamAccess, job: Row) {
     return EMAIL_PATTERN.test(acceptedEmail) ? [acceptedEmail] : [];
   }
   if (job.public_lead_enquiry) return [];
-  const restricted = siteContactsOnly(access);
+  return authorisedCustomerEmails(access.ownerUid, job, siteContactsOnly(access));
+}
+
+async function authorisedCustomerEmails(ownerUid: string, job: Row, restricted: boolean) {
   const rows = await getD1().prepare(`SELECT email FROM trade_crm_customers
       WHERE id = ? AND firebase_uid = ? AND record_status = 'active' AND email != ''
     UNION SELECT contact.email FROM trade_crm_customer_contacts contact
@@ -318,7 +327,7 @@ async function authorisedEmails(access: TeamAccess, job: Row) {
           AND site.customer_id = contact.customer_id AND site.record_status = 'active'
         WHERE link.customer_contact_id = contact.id AND link.firebase_uid = contact.firebase_uid
           AND link.service_site_id = ? AND link.record_status = 'active')` : ""}`)
-    .bind(job.crm_customer_id, access.ownerUid, job.crm_customer_id, access.ownerUid,
+    .bind(job.crm_customer_id, ownerUid, job.crm_customer_id, ownerUid,
       ...(restricted ? [job.service_site_id] : [])).all<Row>();
   return [...new Set(rows.results.map(row => String(row.email || "").trim().toLowerCase())
     .filter(email => EMAIL_PATTERN.test(email)))].sort();
@@ -512,6 +521,20 @@ function quoteAccessPayload(access: TeamAccess) {
 export async function GET(request: Request) {
   if (!sameOrigin(request)) return adminJson({ ok: false, error: "Request origin was not accepted." }, 403);
   try {
+    const params = new URL(request.url).searchParams;
+    if (params.has("approval")) {
+      const access = await requireInstallerTeamAccess(request);
+      const jobId = cleanAdminText(params.get("workOrderId"), 180);
+      await assignedJob(access, jobId);
+      if (params.get("approval") === "manage") {
+        if (canSendQuotes(access) && !canApproveQuoteSend(access)) return adminJson({ ok: true, worker: null, current: null });
+        return adminJson({ ok: true, ...await quoteGrantInfo(getD1(), access, jobId) });
+      }
+      if (params.get("approval") !== "mine") throw new Error("QUOTE_VIEW_REQUIRED");
+      const grant = await activeQuoteSend(getD1(), access, jobId);
+      return adminJson({ ok: true, approval: grant && { id: grant.id, quoteNumber: grant.quote_number,
+        versionNumber: grant.version_number, expiresAt: grant.expires_at } });
+    }
     const access = await installerAccess(request, "view"); const url = new URL(request.url); const workOrderId = cleanAdminText(url.searchParams.get("workOrderId"), 180);
     await assignedJob(access, workOrderId);
     const job = await directJob(access.ownerUid, workOrderId);
@@ -602,7 +625,22 @@ export async function POST(request: Request) {
     rejectAdminJobMutation(request);
     const access = await requireInstallerTeamAccess(request); const body = await request.json() as Row;
     const action = cleanAdminText(body.action, 40); const workOrderId = cleanAdminText(body.workOrderId, 180);
-    if (["issue_quote", "send_quote", "retry_quote_delivery"].includes(action)) {
+    let grant: QuoteSendGrant | null = null;
+    if (action === "send_approved_quote") {
+      if (Object.keys(body).some(key => !["action", "workOrderId", "approvalId", "consentConfirmed"].includes(key)) ||
+        body.consentConfirmed !== true || typeof body.approvalId !== "string" || !body.approvalId) {
+        return adminJson({ ok: false, error: "Confirm this one-off send without changing the approved quote or recipient." }, 400);
+      }
+      grant = await activeQuoteSend(getD1(), access, workOrderId);
+      if (!grant || grant.id !== body.approvalId) throw new Error("QUOTE_APPROVAL_CHANGED");
+      body.quoteVersionId = grant.quote_version_id;
+      body.expectedUpdatedAt = grant.draft_revision;
+    } else if (action === "revoke_quote_send") {
+      await assignedJob(access, workOrderId);
+      await revokeQuoteSend(getD1(), access, workOrderId, cleanAdminText(body.approvalId, 180));
+      return adminJson({ ok: true });
+    } else if (action === "approve_quote_send" || ["issue_quote", "send_quote", "retry_quote_delivery"].includes(action)) {
+      if (action === "approve_quote_send" && !canApproveQuoteSend(access)) throw new Error("QUOTE_APPROVAL_FORBIDDEN");
       assertTradeQuoteIssueDeliveryAccess(
         canManageQuotes(access),
         canSendQuotes(access),
@@ -908,7 +946,7 @@ export async function POST(request: Request) {
         quote: await quotePayload(access, job, new URL(request.url).origin, emails),
       });
     }
-    if (action === "issue_quote") {
+    if (action === "issue_quote" || action === "approve_quote_send" || grant) {
       const quote = await db.prepare(`SELECT * FROM trade_crm_quotes WHERE work_order_id = ? AND firebase_uid = ?`).bind(workOrderId, access.ownerUid).first<Row>();
       if (!quote) throw new Error("QUOTE_NOT_FOUND");
       const requestedVersionId = cleanAdminText(body.quoteVersionId, 180);
@@ -923,6 +961,10 @@ export async function POST(request: Request) {
         WHERE version.id = ? AND version.quote_id = ? AND version.firebase_uid = ? LIMIT 1`)
         .bind(requestedVersionId, quote.id, access.ownerUid).first<Row>();
       if (!requestedVersion) throw new Error("QUOTE_NOT_FOUND");
+      if ((grant || action === "approve_quote_send") && (job.customer_source !== "trade_owned" || job.public_lead_enquiry
+        || requestedVersion.status !== "draft" || !body.expectedUpdatedAt || requestedVersion.updated_at !== body.expectedUpdatedAt)) {
+        throw new Error("QUOTE_APPROVAL_CHANGED");
+      }
       if (requestedVersion.status === "draft" && body.expectedUpdatedAt !== undefined
         && cleanAdminText(body.expectedUpdatedAt, 40) !== requestedVersion.updated_at) {
         return adminJson({ ok: false, code: "REVISION_CONFLICT", error: "This quote changed after your preview. Reload and review it before sending." }, 409);
@@ -982,7 +1024,12 @@ export async function POST(request: Request) {
       const customerEmail = job.public_lead_enquiry
         ? acceptedPublicEmail(job).trim().toLowerCase()
         : String(version.acceptance_email || "").trim().toLowerCase();
-      const emails = await authorisedEmails(access, job);
+      const emails = grant || action === "approve_quote_send"
+        ? await authorisedCustomerEmails(access.ownerUid, job, true) : await authorisedEmails(access, job);
+      if (grant && !emails.includes(customerEmail)) throw new Error("QUOTE_APPROVAL_CHANGED");
+      if (action === "approve_quote_send" && !emails.includes(customerEmail)) {
+        return adminJson({ ok: false, error: "For one-off sending, choose the primary customer or a contact linked to this property." }, 400);
+      }
       if (!customerEmail || !emails.includes(customerEmail)) return adminJson({ ok: false, error: "Choose an authorised customer email before issuing this quote." }, 400);
       const priorOptOut = await db.prepare(`SELECT 1 stopped
         FROM trade_crm_quote_deliveries
@@ -996,6 +1043,15 @@ export async function POST(request: Request) {
       if (!Number(itemCount?.count)) return adminJson({ ok: false, error: "Add at least one quote line before issuing." }, 400);
       const issueTimestamp = String(version.issued_at || "").trim() || now;
       const consentStatement = `I accept quote ${quote.quote_number} version ${version.version_number}, including my recorded choices and final server-calculated total, subject to its recorded terms.`;
+      if (action === "approve_quote_send") {
+        if (customerEmail !== body.customerEmail) throw new Error("QUOTE_APPROVAL_CHANGED");
+        const snapshot = await buildTradeQuoteDocumentSnapshot(access.ownerUid, requestedVersionId,
+          { consentStatement, acceptanceEmail: customerEmail });
+        if (snapshot.work.id !== workOrderId || snapshot.quoteVersionId !== requestedVersionId) throw new Error("QUOTE_APPROVAL_CHANGED");
+        const approval = await approveQuoteSend(db, access, { snapshot, revision: String(version.updated_at),
+          assigneeId: cleanAdminText(body.assigneeId, 180) });
+        return adminJson({ ok: true, approval });
+      }
       const issueClaimToken = `issuing:${crypto.randomUUID()}`;
       const issueClaim = await db.prepare(`UPDATE trade_crm_quote_versions
         SET status = 'issuing', consent_statement = ?,
@@ -1029,6 +1085,7 @@ export async function POST(request: Request) {
             ...acceptedQuoteSnapshotOverrides(job),
           },
         );
+        if (grant && await quoteSendDigest(documentSnapshot) !== grant.document_sha256) throw new Error("QUOTE_APPROVAL_CHANGED");
         const documentSnapshotJson = JSON.stringify(documentSnapshot);
         if (new TextEncoder().encode(documentSnapshotJson).byteLength > 1_000_000) {
           throw new Error("QUOTE_DOCUMENT_TOO_LARGE");
@@ -1085,6 +1142,10 @@ export async function POST(request: Request) {
           access.ownerUid,
           job,
         );
+        if (grant) {
+          publicAccessHeld.sql += " AND EXISTS (SELECT 1 FROM trade_quote_send_grants WHERE id=? AND owner_uid=? AND delivery_id=?)";
+          publicAccessHeld.bindings.push(grant.id, access.ownerUid, deliveryId);
+        }
         const priorDeliverySettled = `NOT EXISTS (
           SELECT 1 FROM trade_crm_quote_deliveries pending_delivery
           JOIN trade_crm_quote_links pending_link
@@ -1114,6 +1175,8 @@ export async function POST(request: Request) {
           ...publicAccessHeld.bindings,
         ];
         const issueResults = await db.batch([
+          ...(grant ? [consumeQuoteSend(db, access, workOrderId, grant, deliveryId, issueClaimToken,
+            priorDeliverySettled, String(quote.id))] : []),
           db.prepare(`INSERT INTO trade_crm_quote_execution_snapshots
             (id, quote_version_id, firebase_uid, source_kind, packets_json, expected_duration_minutes, suggested_crew_size, required_capabilities_json, solar_stock_json, created_at)
             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${claimStillHeld}`)
@@ -1211,6 +1274,7 @@ export async function POST(request: Request) {
         ]).catch(() => {
           throw stagedQuoteError("QUOTE_ISSUE_STORAGE_FAILED", "issue_transaction");
         });
+        if (grant && Number(issueResults[0].meta.changes) !== 1) throw new Error("QUOTE_APPROVAL_CHANGED");
         if (Number(issueResults[issueResults.length - 1]?.meta.changes || 0) !== 1) {
           throw new Error("QUOTE_DELIVERY_PENDING");
         }
@@ -1248,6 +1312,7 @@ export async function POST(request: Request) {
             "issue_delivery_status",
           );
         }
+        if (grant) return withTradeQuoteDeliveryDispatch(adminJson({ ok: true, deliveryState: delivery.status }, 202), String(delivery.id));
         return withTradeQuoteDeliveryDispatch(adminJson({
           ok: true,
           quoteIssued: true,
@@ -1293,6 +1358,7 @@ export async function POST(request: Request) {
                 "issue_recovery_delivery_status",
               );
             }
+            if (grant) return withTradeQuoteDeliveryDispatch(adminJson({ ok: true, deliveryState: delivery.status }, 202), String(delivery.id));
             return withTradeQuoteDeliveryDispatch(adminJson({
               ok: true,
               quoteIssued: true,

@@ -58,6 +58,7 @@ export function TradeHomeDashboard({ user, staffPermissions, onOpenJob, onOpenSc
   const [period, setPeriod] = useState<HomeRevenuePeriod>("monthly");
   const [refresh, setRefresh] = useState(0);
   const [chartsOpen, setChartsOpen] = useState(false);
+  const [review, setReview] = useState<{ key: string; offset: number; checks?: HomeDashboard["recordChecks"]; error?: string }>();
   const [result, setResult] = useState<{ key: string; dashboard: HomeDashboard | null; error: string } | null>(null);
   const canSeeFinance = !staffPermissions || (staffPermissions.canRunReports && staffPermissions.canViewInvoices);
   const canCreate = Boolean(onNewJob) && (!staffPermissions || staffPermissions.canCreateJobs);
@@ -99,7 +100,30 @@ export function TradeHomeDashboard({ user, staffPermissions, onOpenJob, onOpenSc
     Number(!a.dueAt) - Number(!b.dueAt) || a.dueAt.localeCompare(b.dueAt),
   );
   const costAttention = financial?.profitability?.attentionItems || [];
-  const records = (dashboard?.recordChecks?.items || []).flatMap(item => {
+  const expanded = review?.key === requestKey;
+  const offset = expanded ? review.offset : 0;
+  const pageKey = offset ? requestKey + "|" + offset : "";
+  const page = offset && expanded ? review.checks : dashboard?.recordChecks;
+  useEffect(() => {
+    if (!pageKey) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void (async () => {
+      try {
+        const token = await user.getIdToken();
+        if (signal.aborted) return;
+        const response = await request(`/api/trade-crm?mode=record-checks&offset=${offset}`,
+          { headers: { Authorization: `Bearer ${token}` }, cache: "no-store", signal });
+        const body: { ok?: boolean; checks?: HomeDashboard["recordChecks"] } = await response.json();
+        if (!response.ok || !body.ok || !Array.isArray(body.checks?.items)) throw new Error("Record checks unavailable");
+        if (!signal.aborted) setReview({ key: requestKey, offset, checks: body.checks });
+      } catch {
+        if (!signal.aborted) setReview({ key: requestKey, offset, error: "Could not load these jobs. Go back or refresh Home to try again." });
+      }
+    })();
+    return () => controller.abort();
+  }, [request, user, requestKey, pageKey, offset]);
+  const records = (page?.items || []).flatMap(item => {
     if (item.job.protected) return [];
     const actions: { tab: "forms" | "schedule" | "quote"; label: string }[] = [];
     if (item.quoteUntil && (!staffPermissions || staffPermissions.canViewQuotes)) {
@@ -114,7 +138,7 @@ export function TradeHomeDashboard({ user, staffPermissions, onOpenJob, onOpenSc
     return actions.length ? [{ job: item.job, actions }] : [];
   });
   const recordTabs = new Set(records.flatMap(record => record.actions.map(action => action.tab)));
-  const totalChecks = records.length === dashboard?.recordChecks?.items.length ? dashboard.recordChecks.total : records.length;
+  const totalChecks = records.length === page?.items.length ? page.total : records.length;
 
   return <section className={styles.home} aria-label="Home dashboard" data-tlink-home>
     <header className={styles.heading}>
@@ -168,17 +192,26 @@ export function TradeHomeDashboard({ user, staffPermissions, onOpenJob, onOpenSc
 
         <section className={styles.card} aria-label="Next actions">
           <div className={styles.cardHeading}><div><h3>Needs attention</h3></div></div>
-          {records.length > 0 && <details className={styles.recordChecks} open={records.length === 1}>
-            <summary>{`Check job records · ${plural(totalChecks, "job")}`}
+          {(records.length > 0 || offset > 0) && <details className={styles.recordChecks} open={expanded || records.length === 1}>
+            <summary>{totalChecks ? `Check job records · ${plural(totalChecks, "job")}` : "Check job records"}
               {records.length > 1 && <small>{[recordTabs.has("quote") && "Quote dates", recordTabs.has("forms") && "Unfinished forms", recordTabs.has("schedule") && "Past bookings"].filter(Boolean).join(" · ")}</small>}
             </summary>
-            <ul>{records.map(({ job, actions }) => <li key={job.id}>
+            {offset > 0 && !records.length && <p role="status">{review?.error || (page ? "No more jobs on this page. Refresh Home for the latest list." : "Checking jobs...")}</p>}
+            <ul>{records.slice(0, expanded ? records.length : 3).map(({ job, actions }) => <li key={job.id}>
               <strong>{job.workNumber}{job.title && ` · ${job.title}`}</strong>
               {actions.map(action => <button key={action.tab} type="button" onClick={() => onOpenJob(job.id, action.tab)}>
                 <span>{action.label}<span className={styles.srOnly}> for {job.workNumber}</span></span><span aria-hidden="true">→</span>
               </button>)}
             </li>)}</ul>
-            {totalChecks > records.length && <p className={styles.footnote}>Showing {records.length} of {plural(totalChecks, "job")}. Resolved items clear when Home refreshes.</p>}
+            {!expanded && totalChecks > 3 && <button type="button" onClick={() => setReview({ key: requestKey, offset: 0 })}>
+              {totalChecks <= records.length ? `View all ${totalChecks} jobs` : `View first ${records.length} of ${totalChecks} jobs`}
+            </button>}
+            {expanded && <>
+              {records.length > 0 && <p className={styles.footnote}>Jobs {offset + 1} to {offset + records.length} of {totalChecks}</p>}
+              {offset > 0 && <button type="button" onClick={() => setReview({ key: requestKey, offset: offset - 12 })}>Previous jobs</button>}
+              {totalChecks > offset + records.length && <button type="button" onClick={() => setReview({ key: requestKey, offset: offset + 12 })}>Next jobs</button>}
+              <button type="button" onClick={() => setReview(undefined)}>Show fewer</button>
+            </>}
           </details>}
           {payments.length > 0 && <>
             <div className={styles.cardHeading}>

@@ -144,6 +144,11 @@ export async function POST(request: Request) {
     const diagnostics = platform === "ios"
       ? nativeCallDiagnosticSnapshot(body.nativeCallDiagnostics, body.appVersion, Date.parse(now)) : null;
     if (diagnostics) console.info("tlink_native_call_diagnostics", diagnostics);
+    // Background registration needs the write acknowledgement, not a paginated
+    // management view of the business's devices, totals and pending uploads.
+    if (body.registrationOnly === true) {
+      return adminJson({ ok: true, registered: true, policy: mobileAppPolicy(platform) }, 201);
+    }
     return adminJson({ ok: true, registered: true, policy: mobileAppPolicy(platform),
       ...(await devicePayload(access.ownerUid, access.actorUid, canManageTeam(access))) }, 201);
   } catch (error) { return deviceError(error); }

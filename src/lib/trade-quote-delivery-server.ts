@@ -1,4 +1,5 @@
 import { publicLeadIssueAccessGuard } from "./public-lead-quote-workflow.mjs";
+import { delegatedQuoteDeliveryGuard } from "./trade-quote-send-grants.ts";
 import type { ReminderProviderMessage } from "./service-reminder-delivery.ts";
 import { reminderProviderFailureOutcome } from "./service-reminder-delivery.ts";
 import {
@@ -120,7 +121,10 @@ async function deliveryContext(db: D1Database, deliveryId: string) {
       work.record_status work_status, work.source_type, work.stage work_stage, detail.pipeline_stage,
       detail.customer_source, detail.accepted_disclosure_sha256,
       detail.accepted_disclosure_snapshot, customer.email customer_email,
-      customer.record_status customer_status
+      customer.record_status customer_status,
+      EXISTS (SELECT 1 FROM trade_quote_send_grants g WHERE g.owner_uid=delivery.firebase_uid
+        AND g.work_order_id=delivery.work_order_id AND g.quote_version_id=delivery.quote_version_id
+        AND g.delivery_id<>'' AND g.delivery_id IN (delivery.id, delivery.retry_of_delivery_id)) delegated_send
     FROM trade_crm_quote_deliveries delivery
     JOIN trade_crm_quote_links link
       ON link.id = delivery.quote_link_id
@@ -420,9 +424,11 @@ export async function drainTradeQuoteDeliveries(options: DrainOptions) {
       // Readiness and document preparation can retry without ever reaching a provider.
       // Preserve historical dispatch evidence until the adapter journals this submission.
       const dispatch = await db.prepare(`UPDATE trade_crm_quote_deliveries SET last_attempt_at = ?
-        WHERE id = ? AND firebase_uid = ? AND status = 'sending' AND attempts = ?`)
-        .bind(current, row.id, row.firebase_uid, attempts).run();
+        WHERE id = ? AND firebase_uid = ? AND status = 'sending' AND attempts = ?
+        ${row.delegated_send ? "AND " + delegatedQuoteDeliveryGuard : ""}`)
+        .bind(current, row.id, row.firebase_uid, attempts, ...(row.delegated_send ? [message.recipient] : [])).run();
       if (Number(dispatch.meta.changes || 0) !== 1) {
+        if (row.delegated_send) throw new Error("QUOTE_DELIVERY_ACCESS_ENDED");
         outcomes.push({ deliveryId: row.id, ...(await observedDeliveryOutcome(db, String(row.id), String(row.firebase_uid))) });
         continue;
       }

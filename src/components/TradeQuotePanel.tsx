@@ -4,6 +4,7 @@ import { useTradeBusiness, useTradeBusinessFetch, useTradeSupportReadOnly } from
 
 import type { QuoteProductDocumentSummary } from "@/lib/trade-quote-product-documents";
 import { TradeQuoteStockNotice } from "./TradeQuoteStockNotice";
+import { TradeQuoteSendApproval } from "./TradeQuoteSendApproval";
 import { TradeCustomerHubPanel } from "./TradeCustomerHubPanel";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
@@ -1017,6 +1018,9 @@ export function TradeQuotePanel({ user, workOrderId, available, readOnly = false
     <TradeCustomerHubPanel workOrderId={workOrderId}/>
     <header><div><h4>{quote?.quoteNumber || "New quote"}{current ? ` | Version ${current.versionNumber}` : ""}</h4></div>{current && <strong className={`quote-status ${current.status}`}>{current.status.replaceAll("_", " ")}</strong>}</header>
     {busy === "load" && <p role="status">Loading quote...</p>}
+    {canSendQuote && !sendPreview && !jobSummary?.publicLead && quote?.editableDraft &&
+      <TradeQuoteSendApproval key={quoteIdentity + quote.editableDraft.updatedAt} mode="manage"
+        user={user} workOrderId={workOrderId} busy={Boolean(busy)} setBusy={setBusy} completed={setMessage} />}
     {pendingSavedQuote === quoteIdentity && <div className="trade-quote-enquiry-brief" role="status">
       <p>{busy === "load-saved-quote" ? "Loading the saved quote draft..." : "A saved quote draft is available. Your current edits are kept until you load it."}</p>
       <button type="button" disabled={Boolean(busy)} onClick={() => void loadSavedQuote(true)}>Load saved quote</button>
@@ -1114,6 +1118,12 @@ export function TradeQuotePanel({ user, workOrderId, available, readOnly = false
       </div>
       <footer className={previewStyles.sendFooter}>
         <label className={previewStyles.sendConsent}><input type="checkbox" checked={sendConsent} disabled={Boolean(busy) || sendOutcome.kind === "success" || sendOutcome.kind === "attention"} onChange={(event) => setSendConsent(event.target.checked)} /><span>The customer asked to receive this quote by email.</span></label>
+        {!jobSummary?.publicLead && pendingIssueVersionId && sendOutcome.kind === "idle" &&
+          <TradeQuoteSendApproval key={quoteIdentity + sendPreview.expectedUpdatedAt} mode="manage"
+            user={user} workOrderId={workOrderId} busy={Boolean(busy)} setBusy={setBusy}
+            review={{ quoteVersionId: pendingIssueVersionId, expectedUpdatedAt: sendPreview.expectedUpdatedAt,
+              customerEmail, confirmed: sendConsent }}
+            completed={notice => { setSendPreview(null); setMessage(notice); }} />}
         {sendOutcome.message && <p className={previewStyles.sendStatus} role={sendOutcome.kind === "error" || sendOutcome.kind === "attention" ? "alert" : "status"} aria-live="polite">{sendOutcome.message}</p>}
         {jobSummary?.publicLead && (sendOutcome.kind === "success" || sendOutcome.kind === "attention" || (sendOutcome.kind === "sending" && !busy)) && <p className={previewStyles.sendStatus}>This job can be scheduled after the customer accepts the quote.</p>}
         <div className={previewStyles.sendActions}>{sendOutcome.kind === "success" || sendOutcome.kind === "attention" || (sendOutcome.kind === "sending" && !busy)

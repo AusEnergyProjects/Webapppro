@@ -198,12 +198,13 @@ function testD1(database) {
 }
 
 function applyCompleteMigrationChain(database) {
-  assert.equal(completeMigrationChain.length, 269);
+  assert.equal(completeMigrationChain.length, 270);
   assert.match(completeMigrationChain[0], /^0000_/);
-  assert.match(completeMigrationChain.at(-4), /^0266_trade_job_form_history\.sql$/);
-  assert.match(completeMigrationChain.at(-3), /^0267_trade_fleet\.sql$/);
-  assert.match(completeMigrationChain.at(-2), /^0268_trade_fleet_mobile\.sql$/);
-  assert.match(completeMigrationChain.at(-1), /^0269_trade_access_roles\.sql$/);
+  assert.match(completeMigrationChain.at(-5), /^0266_trade_job_form_history\.sql$/);
+  assert.match(completeMigrationChain.at(-4), /^0267_trade_fleet\.sql$/);
+  assert.match(completeMigrationChain.at(-3), /^0268_trade_fleet_mobile\.sql$/);
+  assert.match(completeMigrationChain.at(-2), /^0269_trade_access_roles\.sql$/);
+  assert.match(completeMigrationChain.at(-1), /^0270_trade_quote_send_grants\.sql$/);
   assert.ok(completeMigrationChain.includes("0265_trade_message_blocks.sql"));
   assert.ok(completeMigrationChain.includes("0262_trade_official_safety_checks.sql"));
   assert.ok(completeMigrationChain.includes("0261_trade_team_leads_access.sql"));

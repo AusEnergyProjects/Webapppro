@@ -240,7 +240,7 @@ const permissionGroups: Array<{ label: string; items: Array<{ key: BooleanPermis
   { label: "Quotes and invoices", items: [
     { key: "canViewQuotes", label: "View quotes", detail: "Open quotes and PDFs." },
     { key: "canManageQuotes", label: "Create and edit quotes", detail: "Prepare and change quotes." },
-    { key: "canSendQuotes", label: "Send quotes", detail: "Email a finished quote to the customer. Includes quote editing." },
+    { key: "canSendQuotes", label: "Send quotes", detail: "Includes quote editing. For a single locked send, leave this off and choose Approve one send in the quote preview." },
     { key: "canViewInvoices", label: "View invoices", detail: "Open invoices and PDFs." },
     { key: "canManageInvoices", label: "Create and edit invoices", detail: "Prepare, issue and update invoices." },
     { key: "canApplyDiscounts", label: "Apply discounts", detail: "Reduce quote or invoice prices." },
@@ -1214,6 +1214,19 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
             </select></label>
           </div>
           <p className={styles.hint}>Crew leads can also see their crew&apos;s jobs and schedule. Assignment and rescheduling have separate permissions.</p>
+          {!permissionQuery.trim() && <details className={styles.permissionSection}>
+            <summary>Preview as {editing && editing !== "new" ? memberLabel(editing) : "this employee"}</summary>
+            <p className={styles.hint}>Proposed access after saving. Customer protections and job checks still apply.</p>
+            <strong>{crewPosition === "lead" ? "Own and crew jobs and schedule" :
+              (crewPosition || formPermissions.jobScope === "own" ? "Assigned jobs" : "All jobs") + " · " +
+              (crewPosition || formPermissions.scheduleScope === "own" ? "Own schedule" : "Team schedule")}</strong>
+            <ul className={styles.changes}>{permissionGroups.map(group => {
+              const allowed = group.items.filter(item => formPermissions[item.key] && crewAllows(crewPosition, item.key));
+              return <li key={group.label}><strong>{group.label}</strong> · {allowed.map(item => item.label).join(", ") || "No extra permissions"}</li>;
+            })}</ul>
+            {!formPermissions.canViewCustomers && <p className={styles.hint}>Assigned jobs can still show necessary site details.</p>}
+            {!crewPosition && !formPermissions.canSendQuotes && <p className={styles.hint}>A separate approval can allow one locked quote email from an assigned job.</p>}
+          </details>}
           {(formPermissions.canRunReports || formPermissions.canManageTeam || formPermissions.canSearchCustomers || formPermissions.jobScope === "team" || formPermissions.scheduleScope === "team") &&
             <p className={styles.hint} role="status">Beyond assigned work: {[
               formPermissions.jobScope === "team" && "all team jobs", formPermissions.scheduleScope === "team" && "team schedule",

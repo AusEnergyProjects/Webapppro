@@ -109,9 +109,18 @@ function currentCompletionSql(owner: string, member: string, course: string, ver
   return `EXISTS(SELECT 1 FROM trade_training_current_completions ttc WHERE ttc.owner_uid=${owner} AND ttc.member_id=${member} AND ttc.module_id=${course} AND ttc.version=${version} AND ttc.content_hash=${hash} AND ttc.external_required=0)`;
 }
 export async function certificateActivityEligibilityPredicate(input: CertificateEligibilityInput) {
+  return certificateEligibilitySql(input, false);
+}
+
+/** Correlate the same check with the scoped candidate row, without a query for each worker. */
+export async function certificateRosterEligibilityPredicate(input: Omit<CertificateEligibilityInput, 'assignedMemberId'>) {
+  return certificateEligibilitySql({ ...input, assignedMemberId: '' }, true);
+}
+
+async function certificateEligibilitySql(input: CertificateEligibilityInput, roster: boolean) {
   if (!input.activityTemplateIds.length) return { sql: '1=1', bindings: [] as (string | number)[] };
   const ids = [...new Set(input.activityTemplateIds)];
-  if (ids.length > 20 || !input.ownerUid || !input.actorMemberId || !input.assignedMemberId) return { sql: '0=1', bindings: [] as (string | number)[] };
+  if (ids.length > 20 || !input.ownerUid || !input.actorMemberId || (!roster && !input.assignedMemberId)) return { sql: '0=1', bindings: [] as (string | number)[] };
   const courseRows: string[] = [];
   const literal = (value: string) => `'${value.replaceAll("'", "''")}'`;
   const serviceState = input.serviceState?.trim().toUpperCase();
@@ -128,7 +137,7 @@ export async function certificateActivityEligibilityPredicate(input: Certificate
   // keep a twenty-activity batch below D1's 100-parameter limit.
   // Keep the course checks separate from the approval checks so the combined
   // read and atomic write guards fit D1's expression depth limit of 100.
-  const sql = `EXISTS(WITH training_input(owner_uid,actor_member_id,assigned_member_id) AS (VALUES (?,?,?)),
+  const sql = `EXISTS(WITH training_input(owner_uid,actor_member_id,assigned_member_id) AS (VALUES (?,?,${roster ? 'candidate.id' : '?'})),
     deployed_course(module_id,version,content_hash,category,jurisdiction,external_required,source_complete) AS (VALUES ${courseRows.join(',')}),
     required_course AS (SELECT deployed.module_id,COALESCE(published.version,deployed.version) version,COALESCE(published.content_hash,deployed.content_hash) content_hash,deployed.category,deployed.jurisdiction,deployed.external_required,CASE WHEN published.module_id IS NOT NULL THEN 1 ELSE deployed.source_complete END source_complete,0 additional,
       EXISTS(SELECT 1 FROM trade_training_module_retirements retired WHERE retired.module_id=deployed.module_id) retired
@@ -170,7 +179,9 @@ export async function certificateActivityEligibilityPredicate(input: Certificate
           AND EXISTS(SELECT 1 FROM json_each(${memberServiceStatesSql('assigned_member', 'assigned_business')})${serviceState ? ` WHERE value=${literal(serviceState)}` : ''}))
       AND EXISTS(SELECT 1 FROM trade_team_members owner_member WHERE owner_member.owner_uid=training_input.owner_uid AND owner_member.member_uid=training_input.owner_uid AND owner_member.status='active')
       AND NOT EXISTS(SELECT 1 FROM ineligible_course))`;
-  return { sql, bindings: [input.ownerUid, input.actorMemberId, input.assignedMemberId] };
+  return { sql, bindings: roster
+    ? [input.ownerUid, input.actorMemberId]
+    : [input.ownerUid, input.actorMemberId, input.assignedMemberId] };
 }
 export async function certificateActivityEligibilityGuardStatement(db: D1Database, input: CertificateEligibilityInput) {
   const predicate = await certificateActivityEligibilityPredicate(input);

@@ -34,6 +34,7 @@ function errorResponse(error: unknown) {
   const mfa = mfaErrorResponse(error);
   if (mfa) return mfa;
   const code = error instanceof Error ? error.message : "";
+  if (code === "INVALID_WORKER_CHECK") return adminJson({ ok: false, error: "Check the job address, services and visit date before checking the team." }, 400);
   if (code === "JOB_SCHEDULE_ACCEPTANCE_REQUIRED" || isTradeJobScheduleEligibilityConflict(error)) {
     return adminJson({ ok: false, error: "Wait for the customer to accept the current Australian Energy Assessments quote before scheduling this job." }, 409);
   }
@@ -292,6 +293,10 @@ export async function GET(request: Request) {
   if (!sameOrigin(request)) return adminJson({ ok: false, error: "Request origin was not accepted." }, 403);
   try { const access = await requireInstallerTeamAccess(request); if (!canViewSchedule(access)) throw new Error("SCHEDULE_VIEW_REQUIRED");
     const search = new URL(request.url).searchParams;
+    if (search.get("checkWorkers") === "1") {
+      const { checkAssignmentRequirements } = await import("@/lib/trade-assignment-checks");
+      return adminJson({ ok: true, checks: await checkAssignmentRequirements(getD1(), access, search) });
+    }
     const rangeStart = normaliseWeekStart(search.get("rangeStart") || search.get("weekStart"));
     const rangeWeeks = normaliseScheduleRangeWeeks(search.get("rangeWeeks"), 1);
     return adminJson({ ok: true, ...(await schedulePayload(access, rangeStart, rangeWeeks)) });

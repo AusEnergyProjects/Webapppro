@@ -112,6 +112,30 @@ function fixture(overrides = {}) {
   return { db, d1, get };
 }
 
+test("job templates are opt-in and restricted by business and current team scope", async t => {
+  for (const [overrides, allowed] of [
+    [{}, true],
+    [{ isOwner: false, canCreateJobs: true, jobScope: "team" }, true],
+    [{ isOwner: false, canCreateJobs: true, jobScope: "own" }, false],
+    [{ isOwner: false, canCreateJobs: true, jobScope: "team", crewId: "a" }, false],
+  ]) {
+    const { db, get } = fixture(overrides);
+    t.after(() => db.close());
+    db.exec(`CREATE TABLE trade_crm_job_templates (id TEXT, firebase_uid TEXT, name TEXT, title TEXT, service_category TEXT,
+      priority TEXT, description TEXT, task_titles TEXT, record_status TEXT);
+      INSERT INTO trade_crm_job_templates VALUES
+      ('a','business','A','A','rental-inspection','normal','Review','["Inspect"]','active'),
+      ('b','business','B','B','rental-inspection','normal','Old','[]','archived'),
+      ('c','another','C','C','rental-inspection','normal','Private','[]','active');`);
+    const standard = await (await get()).json();
+    assert.equal(standard.canUseTemplates, allowed);
+    assert.equal(standard.templates, undefined);
+    const requested = await (await get({ templates: "1" })).json();
+    assert.equal(requested.canUseTemplates, allowed);
+    assert.deepEqual(requested.templates?.map(row => [row.id, row.taskTitles]), allowed ? [["a", ["Inspect"]]] : undefined);
+  }
+});
+
 function selection(programCode, activityKey) {
   const program = catalogue.GOVERNMENT_PROGRAM_TEMPLATES.find((item) => item.programCode === programCode);
   const activity = catalogue.GOVERNMENT_ACTIVITY_TEMPLATES.find((item) => item.programCode === programCode && item.activityKey === activityKey);
@@ -156,6 +180,28 @@ test("electrical, plumbing and insulation specialists can be registered and assi
       assert.deepEqual(result.assignees.map((item) => item.id).sort(), [service, "self"].sort());
     }
   } finally { db.close(); }
+});
+
+test("mobile job templates are requested explicitly and restricted to the current business and scope", async () => {
+  for (const [grants, visible] of [[{}, true], [{isOwner:false,canCreateJobs:true}, false],
+    [{isOwner:false,canCreateJobs:true,jobScope:"team"}, true], [{isOwner:false,canCreateJobs:true,jobScope:"team",crewId:"crew"}, false]]) {
+    const {db,get}=fixture(grants);
+    try {
+      db.exec(`CREATE TABLE trade_crm_job_templates (id TEXT,name TEXT,title TEXT,service_category TEXT,priority TEXT,description TEXT,task_titles TEXT,firebase_uid TEXT,record_status TEXT);
+        INSERT INTO trade_crm_job_templates VALUES
+        ('a','Visit','Install','hot-water','normal','Service','["Check unit"]','business','active'),
+        ('b','Hidden','Hidden','hot-water','normal','Other','[]','other','active'),
+        ('c','Deleted','Deleted','hot-water','normal','Deleted','[]','business','archived');`);
+      assert.equal((await (await get()).json()).templates,undefined);
+      const response=await get({templates:'1',serviceCategory:''});
+      assert.equal(response.status,200);
+      const {templates}=await response.json();
+      if(visible) {
+        assert.deepEqual(templates.map(row => row.id),['a']);
+        assert.deepEqual(templates[0].taskTitles,['Check unit']);
+      } else assert.equal(templates,undefined);
+    } finally { db.close(); }
+  }
 });
 
 test("rental worker choices accept saved canonical and legacy services while retaining every required capability", async () => {
@@ -320,9 +366,10 @@ test("specialised rental checks require credentials valid for the appointment ev
     assert.deepEqual(extra.assignees, []);
     const guard = sourceFunction(crm, "tradeCrmScheduleMemberGuardStatement", { ...rentalCredentials, crewMutationGuard,
       serviceCapabilityIds: energyServices.serviceCapabilityIds });
-    const guardInput = { access: { isOwner: true }, ownerUid: "business", memberId: "both", serviceCategory: "rental-inspection", changedAt: "2026-09-07T00:00:00Z",
+    const guardInput = { access: { isOwner: true, memberId: "self" }, ownerUid: "business", memberId: "both", serviceCategory: "rental-inspection", changedAt: "2026-09-07T00:00:00Z",
       credentialDate: "2030-01-01", rentalGates: ["licensed_electrician"] };
     await guard(d1, guardInput).run();
+    await assert.rejects(guard(d1, { ...guardInput, access: { isOwner: true, memberId: "inactive" } }).run(), /CHECK constraint failed/);
     db.prepare("UPDATE trade_team_member_files SET expires_at = '2029-12-31' WHERE id = 'electrical-file'").run();
     assert.deepEqual((await (await get(selected)).json()).assignees, []);
     await assert.rejects(guard(d1, guardInput).run(), /CHECK constraint failed/);

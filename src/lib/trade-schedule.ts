@@ -391,3 +391,36 @@ export function insideWorkingWindow(startsAt: string, endsAt: string, window: Wo
   const end = localDayAndMinute(endsAt);
   return start.date === end.date && window.isAvailable && start.minute >= window.startMinute && end.minute <= window.endMinute && end.minute > start.minute;
 }
+
+export type WorkerSlot = "Available" | "Outside hours" | "Another visit" | "Unavailable";
+export type WorkerSlots = { start: string; duration: number; byId: Map<string, WorkerSlot> };
+
+/** Only mark a slot free when the authorised calendar actually covers the whole visit. */
+export function workerSlots(start: string, duration: number, source: {
+  rangeStart?: string;
+  rangeEnd?: string;
+  availabilityMembers?: { id: string }[];
+  workingHours?: (WorkingWindow & { teamMemberId: string; weekday: number })[];
+  unavailability?: { teamMemberId: string; startsAt: string; endsAt: string }[];
+  appointments?: { id: string; assigneeMemberId: string; status: string; startsAt: string; endsAt: string }[];
+}, excludeId = ""): WorkerSlots {
+  const byId = new Map<string, WorkerSlot>();
+  const result = { start, duration, byId };
+  if (!source.rangeStart || !source.rangeEnd || !source.appointments || !source.unavailability || !source.workingHours) return result;
+  let end: string;
+  try { end = appointmentEndsAt(start, duration); } catch { return result; }
+  if (start < source.rangeStart + "T00:00" || end > source.rangeEnd + "T00:00") return result;
+  const { weekday } = localDayAndMinute(start);
+  const hours = new Map(source.workingHours.filter(row => row.weekday === weekday).map(row => [row.teamMemberId, row]));
+  for (const { id } of source.availabilityMembers || []) {
+    byId.set(id, insideWorkingWindow(start, end, hours.get(id) || defaultWorkingWindow(weekday)) ? "Available" : "Outside hours");
+  }
+  for (const item of source.appointments) {
+    if (item.id !== excludeId && !["completed", "cancelled", "no_show"].includes(item.status)
+        && rangesOverlap(start, end, item.startsAt, item.endsAt)) byId.set(item.assigneeMemberId, "Another visit");
+  }
+  for (const item of source.unavailability) {
+    if (rangesOverlap(start, end, item.startsAt, item.endsAt)) byId.set(item.teamMemberId, "Unavailable");
+  }
+  return result;
+}

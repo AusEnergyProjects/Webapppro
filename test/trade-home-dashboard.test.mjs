@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import ts from "typescript";
 import { homeAgenda } from "../src/lib/trade-home-dashboard.ts";
-import { loadHomeDashboard } from "../src/lib/trade-home-dashboard-server.ts";
+import { loadHomeDashboard, loadRecordChecks } from "../src/lib/trade-home-dashboard-server.ts";
 import { ReportInputError } from "../src/lib/trade-business-reports.ts";
 import { requireAdminJobReadAccess } from "./helpers/admin-job-read-fixture.mjs";
 
@@ -181,6 +181,13 @@ test("record check totals cover all open jobs and cap only the job preview", asy
   const result = await f.home({ canViewFieldEvidence: true, canManageFieldEvidence: true });
   assert.equal(result.recordChecks.total, 14);
   assert.equal(result.recordChecks.items.length, 12);
+  const access = { ...defaultAccess, canViewFieldEvidence: true, canManageFieldEvidence: true };
+  const tail = await loadRecordChecks(f.db, "owner", access, 12, "VIC", now);
+  assert.equal(tail.total, 14);
+  assert.equal(tail.items.length, 2);
+  assert.equal(new Set([...result.recordChecks.items, ...tail.items].map(row => row.job.id)).size, 14);
+  assert.deepEqual(await loadRecordChecks(f.db, "owner", defaultAccess, 12, "VIC", now), { total: 0, items: [] });
+  assert.deepEqual(await loadRecordChecks(f.db, "other", access, 12, "VIC", now), { total: 0, items: [] });
 });
 
 test("dispatch attention uses the appointment assignment and respects own schedule visibility", async t => {
@@ -516,6 +523,8 @@ function api(f, overrides = {}, options = {}) {
   let authCalls = 0;
   const dependencies = {
     requireAdminJobReadAccess,
+    loadRecordChecks: (db, uid, access, offset, state) => loadRecordChecks(db, uid, access, offset, state, now),
+    loadBusinessReport: options.report,
     crmDetail: async (identity, resource, id) => ({ [resource]: { id, uid: identity.uid } }),
     requireInstallerTeamAccess: async () => { authCalls++; if (options.authError) throw new Error(options.authError); return { ...defaultAccess, ...overrides }; },
     ensureTlinkSchemaGuards: async () => {}, getD1: () => f.db, loadHomeDashboard: (db, uid, access, params, state) => loadHomeDashboard(db, uid, access, params, state, now),
@@ -527,6 +536,40 @@ function api(f, overrides = {}, options = {}) {
   Function("exports", ...Object.keys(dependencies), routeCode)(exports, ...Object.values(dependencies));
   return { get: query => exports.GET(new Request(`https://example.test/api/trade-crm?${query}`)), authCalls: () => authCalls };
 }
+
+test("the end-of-day review checks access before loading any business figures and limits the response", async t => {
+  const f = fixture(); t.after(() => f.database.close());
+  let calls = 0;
+  const options = { report: async (_, uid, access, query) => {
+    calls++;
+    assert.equal(uid, "owner");
+    assert.equal(access.memberId, "me");
+    assert.equal(query.get("period"), "monthly");
+    return { permissions: { invoices: true }, work: { completedUninvoiced: 7 },
+      receivables: { buckets: [{ key: "Not overdue", count: 6 }, { key: "No due date", count: 5 }, { key: "1-30 days", count: 2 }] },
+      profitability: access.canViewPriceBook ? { marginCents: 120, completeJobs: 2, jobs: 4, privateNotes: "hidden" } : null };
+  } };
+  const grants = { canRunReports: true, canViewInvoices: true };
+  const review = async overrides => (await (await api(f, overrides, options).get("mode=day-review&ownerUid=other")).json()).review;
+  for (const restricted of [{}, { canRunReports: true }, { canViewInvoices: true }, { ...grants, crewId: "a" }]) {
+    assert.equal(await review(restricted), null);
+  }
+  assert.equal(calls, 0);
+  assert.deepEqual(await review(grants), { unbilled: 7, overdue: 2, profitability: null });
+  assert.deepEqual(await review({ ...grants, canViewPriceBook: true }), {
+    unbilled: 7, overdue: 2, profitability: { marginCents: 120, completeJobs: 2, jobs: 4 },
+  });
+  assert.equal(calls, 2);
+});
+
+test("record checks validate paging and retain field job scope", async t => {
+  const f = fixture(); t.after(() => f.database.close());
+  f.job("other", { firebase_uid: "foreign" });
+  const staff = api(f);
+  for (const value of ["-12", "1", "x", "1.2"]) assert.equal((await staff.get("mode=record-checks&offset=" + value)).status, 400);
+  assert.deepEqual(await (await staff.get("mode=record-checks&offset=12&ownerUid=foreign")).json(),
+    { ok: true, checks: { total: 0, items: [] } });
+});
 
 test("Opening a job skips the account timezone query while Home retains it", async t => {
   const f = fixture(); t.after(() => f.database.close());

@@ -16,10 +16,31 @@ import {
   scheduleRangeContainsWeek,
   scheduleWeekDays,
   scheduleWeekSwipeDirection,
+  workerSlots,
 } from "../src/lib/trade-schedule.ts";
 
 const scheduleUi = fs.readFileSync(new URL("../src/components/TradeScheduleWorkspace.tsx", import.meta.url), "utf8");
 const scheduleStyles = fs.readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8");
+
+test("worker availability is scoped, accounts for shifts, excludes the current booking and never discloses leave details", () => {
+  const start = "2026-07-20T09:00";
+  const visit = { id: "visit", assigneeMemberId: "a", startsAt: start, endsAt: "2026-07-20T10:00", status: "scheduled" };
+  const source = {
+    rangeStart: "2026-07-20", rangeEnd: "2026-07-27",
+    availabilityMembers: ["a", "b", "c", "d"].map(id => ({ id })),
+    workingHours: [{ teamMemberId: "b", weekday: 1, startMinute: 600, endMinute: 900, isAvailable: true }],
+    unavailability: [{ ...visit, teamMemberId: "c", reason: "personal" }],
+    appointments: [visit, { ...visit, id: "overlap", assigneeMemberId: "c" },
+      { ...visit, id: "old", assigneeMemberId: "d", status: "cancelled" }],
+  };
+  const slots = workerSlots(start, 60, source);
+  assert.deepEqual(Object.fromEntries(slots.byId), { a: "Another visit", b: "Outside hours", c: "Unavailable", d: "Available" });
+  assert.equal(workerSlots(start, 60, source, "visit").byId.get("a"), "Available");
+  assert.deepEqual([...workerSlots(visit.endsAt, 60, source).byId.values()], Array(4).fill("Available"));
+  for (const date of ["", "2026-07-19T12:00", "2026-07-26T23:45"]) assert.equal(workerSlots(date, 60, source).byId.size, 0);
+  assert.equal(workerSlots(start, 60, { ...source, unavailability: undefined }).byId.size, 0);
+  assert.equal(workerSlots(start, 60, { ...source, availabilityMembers: [] }).byId.has("d"), false);
+});
 
 test("schedule navigation exposes one exact Monday to Sunday week", () => {
   assert.deepEqual(scheduleWeekDays("2026-07-20"), [

@@ -124,6 +124,30 @@ test("attention actions retain the task or issue destination and do not imply sc
   assert.deepEqual(h.calls, [["job", "job-1", "tasks"], ["job", "job-1", "notes"]]); h.cleanup();
 });
 
+test("Home previews three checks, pages the rest without pulling reports and resets on business changes", async () => {
+  const data = fixture();
+  const items = Array.from({ length: 14 }, (_, i) => ({ job: { ...job, id: String(i), workNumber: "Work-" + i }, unfinishedForms: 1 }));
+  data.recordChecks = { total: 14, items: items.slice(0,12) };
+  const h = harness(async url => url.includes("record-checks")
+    ? { ok: true, json: async () => ({ ok: true, checks: { total: 14, items: items.slice(12) } }) }
+    : response(data));
+  let tree = await h.mount();
+  assert.match(text(tree), /Work-2/);
+  assert.doesNotMatch(text(tree), /Work-3/);
+  button(tree,"View first 12 of 14 jobs").props.onClick();
+  tree = h.render();
+  assert.match(text(tree), /Work-11/);
+  button(tree,"Next jobs").props.onClick();
+  h.render(); await flush(); tree = h.render();
+  assert.match(text(tree), /Work-13/);
+  assert.equal(h.requests.at(-1).url, "/api/trade-crm?mode=record-checks&offset=12");
+  h.setBusiness({ ownerUid: "second", memberId: "worker" });
+  assert.doesNotMatch(text(h.render()), /Work-13/);
+  await flush();
+  assert.doesNotMatch(text(h.render()), /Work-11/);
+  h.cleanup();
+});
+
 test("job record checks open the right tab, avoid an empty state and clear on refresh", async () => {
   const data = fixture();
   Object.assign(data.metrics, { awaitingSchedule: 0, waitingJobs: 0, overdueTasks: 0, openIssues: 0 });

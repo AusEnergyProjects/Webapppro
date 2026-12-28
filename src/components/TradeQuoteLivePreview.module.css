@@ -76,6 +76,8 @@
 .uploadButton:has(input:disabled) { opacity: .55; cursor: default; }
 .sendDialog { box-sizing: border-box; width: min(860px, calc(100vw - 32px)); max-width: none; height: min(950px, calc(100dvh - 32px)); max-height: calc(100dvh - 32px); margin: auto; padding: 0; border: 1px solid var(--trade-line, #c9dcd3); border-radius: 16px; background: var(--trade-surface, #fff); color: var(--trade-ink, #153e35); box-shadow: 0 24px 100px #0005; overflow: hidden; font-family: inherit; text-align: left; }
 .sendDialog[open] { display: flex; flex-direction: column; }
+.sendDialog[open] .sendFooter { max-height: 56%; overflow-y: auto; }
+.sendDialog[open] .sendFooter button { white-space: normal; overflow-wrap: anywhere; }
 .sendDialog::backdrop { background: #061b20b3; }
 .sendHeader { display: flex; justify-content: space-between; align-items: start; gap: 16px; padding: 20px 24px; border-bottom: 1px solid var(--trade-line, #d9e5e0); flex: 0 0 auto; }
 .sendHeader h3 { font-size: 20px; font-weight: 650; line-height: 1.3; margin: 0; }

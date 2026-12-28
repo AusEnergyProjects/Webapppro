@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import * as publicLeadWorkflow from "../src/lib/public-lead-quote-workflow.mjs";
+import * as quoteSendGrants from "../src/lib/trade-quote-send-grants.ts";
 import ts from "typescript";
 import { DatabaseSync } from "node:sqlite";
 import { ReminderProviderDeliveryError } from "../src/lib/service-reminder-delivery.ts";
@@ -393,6 +394,7 @@ async function preparedPdfDelivery({ revision = 3, sizeBytes, mismatchedPdf = fa
   let pdfReads = 0;
   const dependencies = {
     "./public-lead-quote-workflow.mjs": publicLeadWorkflow,
+    "./trade-quote-send-grants.ts": quoteSendGrants,
     "./trade-quote-hub-email-server.ts": { tradeQuoteCustomerHubEmailUrl: async (_db, input, provisionMissing) => {
       assert.deepEqual(input, { ownerUid: "owner-1", workOrderId: "work-1", customerId: "customer-1", recipientEmail: "customer@example.com" });
       assert.equal(provisionMissing, undefined, 'delivery retries must never provision or rotate a capability');
@@ -756,6 +758,7 @@ test("mailbox routing distinguishes unsent quote preparation from historical dis
   }).outputText;
   const dependencies = {
     "./public-lead-quote-workflow.mjs": publicLeadWorkflow,
+    "./trade-quote-send-grants.ts": quoteSendGrants,
     "./service-reminder-delivery.ts": await import("../src/lib/service-reminder-delivery.ts"),
     "./trade-quote-delivery-policy.mjs": await import("../src/lib/trade-quote-delivery-policy.mjs"),
   };

@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import ts from 'typescript';
+import * as schedule from '../src/lib/trade-schedule.ts';
+import * as credentials from '../src/lib/trade-rental-credentials.ts';
+import * as permissions from '../src/lib/trade-team-permission-policy.mjs';
 import { certificateTestDependency, installCreditexTrainingFixture, installVerifiedTradeLeadFixture } from './helpers/creditex-training-fixture.mjs';
 
 const training = certificateTestDependency('trade-training-server');
@@ -46,6 +50,64 @@ async function bookable(f, activityTemplateIds = ['veu-1']) {
 }
 const leadable = f => leads.certificateLeadEligible(f.db, 'owner', ['hot-water'], 'VIC');
 const booking = { ownerUid: 'owner', actorMemberId: 'owner-person', assignedMemberId: 'installer', activityTemplateIds: ['veu-1'], serviceState: 'VIC' };
+
+const assignment = {};
+const compiled = ts.transpileModule(fs.readFileSync('src/lib/trade-assignment-checks.ts', 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+Function('require', 'exports', compiled)(name => ({
+  './trade-schedule': schedule, './trade-rental-credentials': credentials, './trade-team-permission-policy.mjs': permissions,
+}[name] || certificateTestDependency(name)), assignment);
+const ownerAccess = { ownerUid: 'owner', memberId: 'owner-person', isOwner: true };
+
+test('worker preview follows real booking eligibility, reports the chosen training hold and keeps unapproved details private', async t => {
+  const f = fixture();
+  t.after(() => f.sql.close());
+  const query = new URLSearchParams('service=hot-water&state=VIC&activity=veu-1&worker=owner-person&worker=installer&selected=installer');
+  const check = (access = ownerAccess) => assignment.checkAssignmentRequirements(f.db, access, query);
+  assert.equal((await check()).find(c => c.id === 'installer').status, 'ready');
+  f.sql.exec("UPDATE trade_training_completions SET revoked_at='2026-09-21' WHERE module_id='veu-1' AND member_id='installer'");
+  assert.equal(await bookable(f), false);
+  const result = await check();
+  assert.equal(result.find(c => c.id === 'owner-person').status, 'ready');
+  const held = result.find(c => c.id === 'installer');
+  assert.equal(held.status, 'rebate');
+  assert.match(held.guidance, /Installer.*My training/);
+  const dispatcher = { ...ownerAccess, isOwner: false, jobScope: 'team', canCreateJobs: true, canAssignJobs: true };
+  assert.deepEqual((await check(dispatcher)).find(c => c.id === 'installer'), { id: 'installer', status: 'rebate' });
+  assert.deepEqual((await check({ ...dispatcher, jobScope: 'own' })).map(c => c.id), ['owner-person']);
+  assert.deepEqual((await check({ ...dispatcher, canAssignJobs: false })).map(c => c.id), ['owner-person']);
+  for (const denied of [{ fieldSessionId: 'field' }, { supportWorkOrderId: 'one' }, { canCreateJobs: false }]) {
+    await assert.rejects(check({ ...dispatcher, ...denied }), /DISPATCH_REQUIRED/);
+  }
+  f.sql.exec("UPDATE trade_team_members SET capabilities='[]' WHERE id='installer'");
+  assert.equal((await check()).find(c => c.id === 'installer').status, 'service');
+  for (const change of ["status='disabled'", "status='active',owner_uid='another-business'"]) {
+    f.sql.exec("UPDATE trade_team_members SET " + change + " WHERE id='installer'");
+    assert.deepEqual((await check()).map(c => c.id), ['owner-person']);
+  }
+  query.set('activity', 'invented');
+  await assert.rejects(check(), /INVALID_WORKER_CHECK/);
+});
+
+test('worker preview verifies safety evidence through the appointment day without returning credentials', async t => {
+  const f = fixture();
+  t.after(() => f.sql.close());
+  f.sql.exec(`CREATE TABLE trade_team_member_credentials(owner_uid TEXT,team_member_id TEXT,file_id TEXT,rental_gate TEXT,
+      status TEXT,credential_number TEXT,jurisdiction TEXT,credential_type TEXT,expires_at TEXT);
+    INSERT INTO trade_team_member_credentials VALUES('owner','installer','file','licensed_gasfitter','active','private','VIC','licence','2028-10-08');
+    INSERT INTO trade_team_member_files(id,owner_uid,team_member_id,status,expires_at) VALUES('file','owner','installer','active','2028-10-07');
+    UPDATE trade_team_members SET capabilities='["hot-water","gas-safety-check"]' WHERE id='installer';`);
+  const query = new URLSearchParams('service=hot-water&module=gas_safety_check&gas=1&worker=installer');
+  const check = () => assignment.checkAssignmentRequirements(f.db, ownerAccess, query);
+  assert.deepEqual(await check(), [{ id: 'installer', status: 'date' }]);
+  query.set('day', '2028-10-07');
+  assert.deepEqual(await check(), [{ id: 'installer', status: 'ready' }]);
+  query.set('day', '2028-10-08');
+  assert.deepEqual(await check(), [{ id: 'installer', status: 'credential' }]);
+  query.set('day', '2028-02-31');
+  await assert.rejects(check(), /INVALID_TIME/);
+});
 
 test('ordinary leads remain available while government programme booking enforces Creditex insurance and approval', async () => {
   const f = fixture();

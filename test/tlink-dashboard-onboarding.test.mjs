@@ -53,11 +53,11 @@ test("retired pages execute one-way redirects into the dashboard", () => {
 
 const saved = { businessName: "Example", abn: "73675233557", addressLine1: "1 Example Street", suburb: "Sydney", addressState: "NSW", postcode: "2000", contactName: "Owner", phone: "0412345678", partnerType: "installer", serviceStates: ["NSW"], capabilities: ["electrical"] };
 const formCode = compile(read("../src/components/DirectTradePartnerForm.tsx"));
-function formHarness({ loadOk = true, saveOk = true, savedProfile = saved } = {}) {
+function formHarness({ loadOk = true, saveOk = true, savedProfile = saved, receipt = { accessApproved: false, emailVerified: true } } = {}) {
   const state = [], effectState = [], pending = [], requests = [];
   let cursor = 0, savedCount = 0, signOutCount = 0;
   const user = { uid: "owner", email: "owner@example.test", getIdToken: async () => "test-token" };
-  const fetch = async (url, init = {}) => { requests.push({ url, ...init }); return { ok: init.method ? saveOk : loadOk, json: async () => init.method ? { ok: saveOk, error: "Business review is required" } : { profile: savedProfile, error: "Could not load saved profile" } }; };
+  const fetch = async (url, init = {}) => { requests.push({ url, ...init }); return { ok: init.method ? saveOk : loadOk, json: async () => init.method ? saveOk ? { ok: true, profile: receipt } : { ok: false, error: "Business review is required" } : { profile: savedProfile, error: "Could not load saved profile" } }; };
   const hooks = {
     useState(value) { const i = cursor++; if (!(i in state)) state[i] = typeof value === "function" ? value() : value; return [state[i], next => { state[i] = typeof next === "function" ? next(state[i]) : next; }]; },
     useEffect(callback, deps) { const i = cursor++; const old = effectState[i]; if (!old || deps.some((value, index) => !Object.is(value, old.deps[index]))) { old?.cleanup?.(); effectState[i] = { deps }; pending.push(() => { effectState[i].cleanup = callback(); }); } },
@@ -105,5 +105,15 @@ test("profile save returns to dashboard only after server success and sign-out u
       await nodes(tree, node => node.type === "button" && text(node) === "Sign out")[0].props.onClick();
       assert.equal(h.signOutCount, 1);
     }
+  }
+});
+
+test("a successful HTTP response missing either profile confirmation stays on the form", async () => {
+  for (const receipt of [{}, { accessApproved: true }, { emailVerified: true }]) {
+    const h = formHarness({ receipt });
+    const form = nodes(await h.settle(), node => node.type === "form")[0];
+    await form.props.onSubmit({ preventDefault() {} });
+    assert.equal(h.savedCount, 0);
+    assert.match(text(h.render()), /could not confirm your business profile was saved/);
   }
 });

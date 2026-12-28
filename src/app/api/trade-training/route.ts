@@ -25,9 +25,17 @@ export async function GET(request: Request) {
     const [business, data] = await Promise.all([getCreditexBusinessStatus(db, access.ownerUid), getTrainingProjectionData(db, access.ownerUid)]);
     const declared = scope.activities;
     const modules = (await getTrainingModulesForMember(db, access.ownerUid, memberId, data, scope)).filter(module => scope.assignedModuleIds.includes(module.id));
+    if (memberId === access.memberId && new URL(request.url).searchParams.get('view') === 'due') {
+      const soon = Date.now() + 30 * 86400000;
+      const relevant = modules.filter(module => module.businessServiceEnabled !== false);
+      const outstanding = relevant.filter(module => module.status !== 'passed' && module.assessmentAvailable).length;
+      const renewing = relevant.filter(module => module.status === 'passed' && module.completion?.expiresAt
+        && Date.parse(module.completion.expiresAt) <= soon).length;
+      return creditexJson({ ok: true, memberId, outstanding, renewing });
+    }
     const unavailableActivities = declared.filter(activity => !modules.some(module => module.activityTemplateIds.includes(activity.templateId))).map(activity => ({ id: activity.templateId, title: activity.title, programCode: activity.programCode, serviceCategory: activity.serviceCategory, businessServiceEnabled: activity.businessServiceEnabled, status: 'unavailable', message: 'No complete activity-specific curriculum is available. Certificate jobs for this activity remain blocked.' }));
     const team = [];
-    if (access.isOwner || access.canManageTeam) {
+    if ((access.isOwner || access.canManageTeam) && new URL(request.url).searchParams.get('view') !== 'personal') {
       const members = await db.prepare("SELECT id,display_name FROM trade_team_members WHERE owner_uid=? AND status='active' ORDER BY display_name LIMIT 100").bind(access.ownerUid).all<{ id: string; display_name: string }>();
       for (const member of members.results) {
         const memberScope = member.id === memberId ? scope : await getMemberTrainingScope(db, access.ownerUid, member.id);
