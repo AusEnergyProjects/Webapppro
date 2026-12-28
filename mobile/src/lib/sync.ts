@@ -38,7 +38,34 @@ function isFieldAccessMode(value: unknown): value is FieldAccessMode {
   return value === 'trade_team' || value === 'creditex_manual';
 }
 
-export async function verifyFieldAccess(expectedBusinessKey?: string, restoringUser?: User) {
+// A projection from the live access check, never a saved job or a source of
+// customer details, attachments, permissions or sync cursors.
+export type OpeningJob = {
+  id: string; workNumber: string; title: string; stage: string; lifecycleStatus: string;
+  scheduledStart: string; appointmentStartsAt: string;
+};
+
+function readOpeningJobs(rows: unknown): OpeningJob[] | undefined {
+  if (!Array.isArray(rows) || rows.length > 500) return;
+  const jobs: OpeningJob[] = [];
+  const seen = new Set<string>();
+  for (const item of rows) {
+    if (!item || typeof item !== 'object') return;
+    const { id, workNumber, title, stage, lifecycleStatus, scheduledStart, appointmentStartsAt } = item;
+    if (typeof id !== 'string' || !id || seen.has(id) || typeof workNumber !== 'string' ||
+        typeof title !== 'string' || typeof stage !== 'string' || typeof lifecycleStatus !== 'string' ||
+        typeof scheduledStart !== 'string' || typeof appointmentStartsAt !== 'string') return;
+    if (id.length > 180 || workNumber.length > 80 || title.length > 160 || stage.length > 32
+      || lifecycleStatus.length > 32 || scheduledStart.length > 40 || appointmentStartsAt.length > 40) return;
+    seen.add(id);
+    if (stage !== 'cancelled' && lifecycleStatus !== 'cancelled') {
+      jobs.push({ id, workNumber, title, stage, lifecycleStatus, scheduledStart, appointmentStartsAt });
+    }
+  }
+  return jobs;
+}
+
+export async function verifyFieldAccess(expectedBusinessKey?: string, restoringUser?: User, opening = false) {
   const response = await apiRequest<{
     mode: FieldAccessMode;
     modes?: FieldAccessMode[];
@@ -46,17 +73,19 @@ export async function verifyFieldAccess(expectedBusinessKey?: string, restoringU
     ownerUid?: string;
     memberId?: string;
     isOwner?: boolean;
+    openingJobs?: unknown;
     businessName?: string;
     displayName?: string;
     permissions?: { canCreateJobs: boolean; canManageCustomers: boolean; canViewCustomers: boolean };
-  }>('/api/field/access', { cache: 'no-store' }, restoringUser,
+  }>(opening ? '/api/field/access?openingJobs=1' : '/api/field/access', { cache: 'no-store' }, restoringUser,
     { expectedBusinessKey, operation: restoringUser ? 'restore-access' : undefined });
   const modes = [...new Set((response.modes?.length ? response.modes : [response.mode])
     .filter(isFieldAccessMode))];
   if (!modes.length) {
     throw new ApiError('No active field access was returned.', 403, 'FIELD_ACCESS_REQUIRED');
   }
-  return { ...response, modes, fieldUsername: String(response.fieldUsername || '').trim() };
+  const openingJobs = opening && modes.includes('trade_team') ? readOpeningJobs(response.openingJobs) : undefined;
+  return { ...response, modes, openingJobs, fieldUsername: String(response.fieldUsername || '').trim() };
 }
 
 export async function verifyFieldAccessModes() {

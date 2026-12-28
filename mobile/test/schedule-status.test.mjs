@@ -96,6 +96,40 @@ test('the first protected schedule takes the chosen day once and keeps it after 
   assert.equal(selected, choice);
 });
 
+test('the opening list renders real dates and job titles without client data or editing controls', () => {
+  const fragment = schedule.slice(schedule.indexOf('function OpeningSchedule('), schedule.indexOf('export default function WorkScreen('));
+  const code = ts.transpileModule(fragment, { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const scope = { ...dates, React: { createElement: (type, props, ...children) => {
+    assert.notEqual(type, 'button', 'no actions from a partial record');
+    return children.flat(Infinity).filter(Boolean).join(' ');
+  } }, useState: n => [n], useMemo: fn => fn(), styles: {}, stageLabel: value => value, ScheduleWeek: 'calendar',
+  View: 'view', Text: 'text', Pressable: 'button' };
+  const render = Function(...Object.keys(scope), code + '\nreturn OpeningSchedule;')(...Object.values(scope));
+  const date = new Date(2027, 0, 6, 10);
+  const job = { id: 'first', stage: 'scheduled', title: 'Pump replacement', workNumber: 'TL-456',
+    scheduledStart: '2027-01-06', customerName: 'Private name', serviceAddress: 'Private address' };
+  const jobs = [job, { ...job, id: 'next', title: 'Check meter', scheduledStart: '2027-01-07' },
+    { ...job, id: 'done', title: 'Finished', stage: 'completed', scheduledStart: '2027-01-03' }];
+  const day = render({ jobs, date });
+  assert.match(day, /TL-456.*Pump replacement/);
+  assert.doesNotMatch(day, /Private|Check meter|Finished/);
+  assert.match(render({ jobs, date: dates.addDays(date, 1) }), /Check meter/);
+  const completed = render({ jobs, date, register: true, completed: true });
+  assert.match(completed, /Finished/);
+  assert.doesNotMatch(completed, /Pump replacement|Check meter/);
+  const emptyDay = new Date();
+  const previous = { ...job, scheduledStart: dates.localWorkDate(dates.addDays(emptyDay, -5)) };
+  assert.match(render({ date: emptyDay, jobs: [previous] }), /Other open jobs.*Pump replacement/);
+  assert.doesNotMatch(render({ date: dates.addDays(emptyDay, 2), jobs: [previous] }), /Pump replacement/);
+});
+
+test('the same three active jobs carry across an empty Today without completed or cancelled jobs', () => {
+  const jobs = ['audited', 'cancelled', 'ready', 'in_progress', 'completed', 'scheduled', 'blocked']
+    .map((lifecycleStatus, id) => ({ id, lifecycleStatus, stage: 'scheduled' }));
+  assert.deepEqual(dates.otherOpenJobs(jobs).map(job => job.id), [2, 3, 5]);
+  assert.deepEqual(dates.otherOpenJobs(jobs.map(job => ({...job, tasks: [], forms: []}))).map(job => job.id), [2, 3, 5]);
+});
+
 test('only pulling the schedule starts its spinner and it clears on success or failure', async () => {
   const source = schedule.slice(schedule.indexOf('function BusinessSchedule('), schedule.indexOf('function NewActions('));
   const compiled = ts.transpileModule(source, {

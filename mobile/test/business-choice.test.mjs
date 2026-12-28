@@ -85,6 +85,16 @@ test('launch can only check access for its own saved business while discovery pa
   h.state.field = '';
   assert.equal(h.state.requests.length, 0);
   await h.apiRequest('/api/field/access', {}, h.user, restore);
+  const opening = apiHarness();
+  opening.state.session = h.state.session;
+  opening.state.paused = true;
+  await opening.apiRequest('/api/field/access?openingJobs=1', {}, opening.user, restore);
+  assert.equal(opening.state.requests.length, 1);
+  assert.equal(opening.state.requests[0].init.headers.get('X-TLink-Business'), 'business-a');
+  for (const [path, init] of [['/api/field/access?openingJobs=1&ownerUid=other', {}],
+    ['/api/field/access?openingJobs=1', { method: 'POST' }], ['/api/field/access?openingJobs=1', { body: '{}' }]]) {
+    await assert.rejects(h.apiRequest(path, init, h.user, restore), { code: 'BUSINESS_SELECTION_REQUIRED' });
+  }
   assert.equal(h.state.requests[0].init.headers.get('X-TLink-Business'), 'business-a');
   h.state.beforeToken = () => h.state.revision++;
   await assert.rejects(h.apiRequest('/api/field/access', {}, h.user, restore), { code: 'BUSINESS_CHANGED' });

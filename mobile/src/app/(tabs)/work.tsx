@@ -14,8 +14,9 @@ import type { FieldPermissions } from '@/components/job-work-selection';
 
 import { appointmentContactLinks, appointmentSavedMessage, type AppointmentAction, type AppointmentActionResult } from '@/lib/appointment-actions';
 import { activeOffice, scheduleSearchPage, scheduleSearchRequest, type ScheduleSearchPage, type ScheduleSearchResponse } from '@/lib/office';
-import { completedJobs, dailyAgenda, dayLabel, effectiveJobStart, isUnscheduledJob, isVisibleScheduleJob, localWorkDate, matchesJobSearch, scheduledJobsByDay } from '@/lib/schedule';
+import { completedJobs, dailyAgenda, dayLabel, effectiveJobStart, isFinishedJob, isUnscheduledJob, otherOpenJobs, isVisibleScheduleJob, localWorkDate, matchesJobSearch, scheduledJobsByDay } from '@/lib/schedule';
 import { colours, radius, spacing } from '@/lib/theme';
+import type { OpeningJob } from '@/lib/sync';
 import type { FieldJob } from '@/lib/types';
 import { useApp } from '@/providers/app-provider';
 
@@ -170,6 +171,37 @@ function JobSearchResults({ query, completed, online, jobs, deleted, onActions }
   </>;
 }
 
+function OpeningSchedule({ jobs, date, selectDay, register, completed }: {
+  jobs: OpeningJob[]; date: Date; selectDay: (date: Date) => void; register: boolean; completed: boolean;
+}) {
+  const [shown, setShown] = useState(20);
+  const schedule = useMemo(() => scheduledJobsByDay(jobs), [jobs]);
+  const key = localWorkDate(date);
+  const today = key === localWorkDate();
+  const rows = register ? jobs.filter(job => completed === isFinishedJob(job)) : schedule.get(key) ?? [];
+  const heading = register ? completed ? 'Completed jobs' : 'Active jobs'
+    : today ? 'Today' : date.toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' });
+  const other = !register && today && !rows.length ? otherOpenJobs(jobs) : [];
+  const visible = other.length ? other : rows;
+  return <>
+    {!register && <ScheduleWeek selectedDate={date} selectDay={selectDay} scheduled={schedule} />}
+    <Text accessibilityRole="header" style={styles.section}>{other.length ? 'Other open jobs' : heading + ' (' + visible.length + ')'}</Text>
+    {visible.slice(0, shown).map(job => (
+      <View key={job.id} accessible style={styles.card}>
+        <View style={styles.cardIdentity}>
+          <View style={styles.number}><Text style={styles.numberText}>{job.workNumber}</Text></View>
+          <View style={styles.stage}><Text style={styles.stageText}>{stageLabel(job.lifecycleStatus || job.stage)}</Text></View>
+        </View>
+        <Text style={styles.jobTitle}>{job.title || 'Field job'}</Text>
+        <Text style={styles.factText}>{dayLabel(effectiveJobStart(job))}</Text>
+      </View>
+    ))}
+    {visible.length > shown && <Pressable accessibilityRole="button" onPress={() => setShown(n => n + 20)} style={styles.scheduleToggle}>
+      <Text style={styles.toggleText}>Show more jobs</Text>
+    </Pressable>}
+  </>;
+}
+
 export default function WorkScreen() {
   const { user, openingDay, setOpeningDay } = useApp();
   useEffect(() => { if (openingDay) setOpeningDay(null); }, [openingDay, setOpeningDay]);
@@ -178,6 +210,8 @@ export default function WorkScreen() {
 
 function BusinessSchedule({ day, register = false }: { day: Date | null; register?: boolean }) {
   const { jobs, sync, syncNow, refreshLocal, user, access, businesses, choosingBusiness } = useApp();
+  const opening = !jobs.length && sync.running && sync.online && access.status === 'approved' && !choosingBusiness
+    && sync.opening && sync.opening.ownerKey === user?.localOwnerKey ? sync.opening.jobs : undefined;
   // Load the job screen code after the schedule paints. Do not mount a job,
   // start a time entry or read any customer records before a tap.
   const hasJobs = !register && jobs.length > 0;
@@ -226,11 +260,11 @@ function BusinessSchedule({ day, register = false }: { day: Date | null; registe
   const showingTasks = filter === 'todo' && due.length > 0;
   const showingDay = !showingBacklog && !showingTasks;
   const dayJobs = showingBacklog ? unscheduledJobs : scheduled?.get(selectedKey) ?? [];
+  const other = !register && showingDay && selectedKey === today && !dayJobs.length ? otherOpenJobs(visibleJobs) : [];
   const selectedLabel = selectedDate.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long' });
   const activeJobs = useMemo(() => {
     if (!register || completed || searching) return [];
-    const closed = new Set(completedJobs(visibleJobs).map(job => job.id));
-    return visibleJobs.filter(job => !closed.has(job.id));
+    return visibleJobs.filter(job => !isFinishedJob(job));
   }, [register, completed, searching, visibleJobs]);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -274,7 +308,7 @@ function BusinessSchedule({ day, register = false }: { day: Date | null; registe
           <View style={[styles.syncNote, !sync.online && styles.offline]}>
             <MaterialCommunityIcons name={sync.online ? 'cloud-outline' : 'cloud-off-outline'} size={19} color={sync.online ? colours.muted : colours.amber} />
             <Text style={styles.syncText}>{!sync.online ? 'Offline. ' : ''}{sync.running && sync.online && !jobs.length
-              ? 'Checking for jobs in the background...' : sync.message}</Text>
+              ? opening ? 'Loading job details…' : 'Checking for jobs in the background...' : sync.message}</Text>
           </View>
         ) : null}
         {appointmentMessage ? <View style={styles.syncNote}><Text accessibilityLiveRegion="polite" style={styles.syncText}>{appointmentMessage}</Text><Pressable accessibilityRole="button" accessibilityLabel="Dismiss appointment update" onPress={() => setAppointmentMessage('')} style={styles.iconButton}><MaterialCommunityIcons name="close" size={20} color={colours.ink} /></Pressable></View> : null}
@@ -288,7 +322,9 @@ function BusinessSchedule({ day, register = false }: { day: Date | null; registe
           {user?.authMode === 'firebase' && activeOffice(user, businesses, access.status === 'approved', choosingBusiness) && <Pressable accessibilityRole="button" style={styles.scheduleToggle} onPress={() => router.push('/business')}><Text style={styles.toggleText}>Business</Text></Pressable>}
         </View> : <JobToolsButton />}
         {searching ? <JobSearchResults key={`${onlineSearch}:${completed}:${search.trim()}`} query={search.trim()}
-          completed={completed} online={onlineSearch} jobs={visibleJobs} deleted={deletedJobs} onActions={setActionJob} /> : completed ? <>
+          completed={completed} online={onlineSearch} jobs={visibleJobs} deleted={deletedJobs} onActions={setActionJob} />
+          : opening ? <OpeningSchedule jobs={opening} date={selectedDate} selectDay={selectDay}
+              register={register} completed={completed} /> : completed ? <>
           <Text accessibilityRole="header" style={styles.section}>Completed jobs ({finished.length})</Text>
           {finished.slice(0, shown).map(job => <JobCard key={job.id} job={job} onActions={setActionJob} />)}
           {!finished.length && <Text style={styles.emptyText}>No completed jobs on this device. Pull down to sync or search above.</Text>}
@@ -305,7 +341,7 @@ function BusinessSchedule({ day, register = false }: { day: Date | null; registe
         </> : <>
         <ScheduleWeek selectedDate={selectedDate} selectDay={selectDay} showingDay={showingDay}
           scheduled={sync.running && !jobs.length ? undefined : scheduled} />
-        {showingDay && selectedKey === today && next ? <NextVisit job={next} /> : null}
+        {showingDay && selectedKey === today && next && !other.some(job => job.id === next.id) ? <NextVisit job={next} /> : null}
         <View style={styles.dayHeading}>
           <Text accessibilityRole="header" style={styles.section}>{showingTasks ? 'To do' : showingBacklog ? 'Unscheduled' : today === selectedKey ? 'Today' : selectedLabel} ({showingTasks ? due.length : dayJobs.length})</Text>
           {!showingDay ? (
@@ -323,11 +359,15 @@ function BusinessSchedule({ day, register = false }: { day: Date | null; registe
         </View>
         {showingTasks ? due.map(({ job, reason }) => <JobCard key={job.id} job={job} reason={reason} onActions={setActionJob} />)
           : dayJobs.map((job) => <JobCard key={job.id} job={job} onActions={setActionJob} />)}
+        {other.length > 0 && <>
+          <Text accessibilityRole="header" style={styles.section}>Other open jobs</Text>
+          {other.map(job => <JobCard key={job.id} job={job} onActions={setActionJob} />)}
+        </>}
         {showingDay && selectedKey === today && user?.localOwnerKey && !user.ownerId?.startsWith('compliance:') &&
           <Pressable accessibilityRole="button" style={styles.scheduleToggle} onPress={() => router.push('/day-review')}>
             <Text style={styles.toggleText}>Review today</Text>
           </Pressable>}
-        {showingDay && !dayJobs.length && !sync.running ? <View style={styles.empty}><Text style={styles.emptyTitle}>No jobs on this day</Text><Text style={styles.emptyText}>Choose another date or pull down to refresh.</Text>
+        {showingDay && !dayJobs.length && !other.length && !sync.running ? <View style={styles.empty}><Text style={styles.emptyTitle}>No jobs on this day</Text><Text style={styles.emptyText}>Choose another date or pull down to refresh.</Text>
           {user?.permissions?.canCreateJobs && <Pressable accessibilityRole="button" accessibilityLabel="Open new action menu" style={styles.scheduleToggle} onPress={() => router.navigate('/(tabs)/create')}><Text style={styles.toggleText}>Create</Text></Pressable>}
         </View> : null}
         </>}

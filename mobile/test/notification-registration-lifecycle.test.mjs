@@ -264,6 +264,43 @@ test('the one-time launch check cannot replace storage approval, suppress denial
   }
 });
 
+test('opening cards wait for the active member and storage, then retire when the full sync settles', async () => {
+  for (const scenario of ['field', 'office', 'other member', 'locked', 'manual only', 'failure', 'changed']) {
+    const field = scenario !== 'office';
+    const owner = field ? { ...principal, localOwnerKey: 'field:business-a:member-a', authMode: 'field_pin' } : principal;
+    const preview = [{ id: 'j1', title: 'Heat pump' }];
+    const verify = { modes: scenario === 'manual only' ? ['creditex_manual'] : ['trade_team'],
+      memberId: scenario === 'other member' ? 'new' : owner.memberId, ownerUid: owner.ownerId, openingJobs: preview };
+    const prepared = deferred(), download = deferred(), records = [];
+    const h = harness({
+      networkAvailable: async () => true, getFieldPrincipal: async () => field ? owner : null,
+      verifyFieldAccess: async (key, _, opening) => {
+        assert.equal(key, owner.localOwnerKey); assert.equal(opening, true); return verify;
+      },
+      prepareLocalDataOwner: async () => prepared.promise,
+      runSync: () => download.promise, listJobs: async () => [{ id: 'j1', tasks: [] }],
+      setJobs: values => records.push(...values),
+    });
+    if (scenario === 'locked') h.dependencies.AppState.currentState = 'background';
+    const sync = new Function(...Object.keys(h.dependencies), compile(`return ${callbacks.get('syncNow')};`))(...Object.values(h.dependencies));
+    const task = sync(field ? undefined : { key: owner.localOwnerKey, generation: 1, result: { status: 'fulfilled', value: verify } }, false, true);
+    await settle();
+    assert.equal(h.state.sync.opening, undefined);
+    if (scenario === 'changed') h.authGeneration.current++;
+    prepared.resolve(); await settle();
+    if (['field', 'office', 'failure'].includes(scenario)) {
+      assert.deepEqual(h.state.sync.opening, { ownerKey: owner.localOwnerKey, jobs: preview });
+      assert.equal(h.state.access.status, 'approved');
+    } else assert.equal(h.state.sync.opening, undefined);
+    assert.deepEqual(records, []);
+    if (scenario === 'failure') download.reject(new Error('Offline'));
+    else download.resolve({ queuedActions: 0, queuedUploads: 0 });
+    await task;
+    assert.equal(h.state.sync.opening, undefined);
+    if (scenario === 'field' || scenario === 'office') assert.deepEqual(records, [{ id: 'j1', tasks: [] }]);
+  }
+});
+
 test('failed discovery cannot offer a retry before sync stops or activate a fallback business', async () => {
   const draining = deferred(), errors = [];
   const h = harness({

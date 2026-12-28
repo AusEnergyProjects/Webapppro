@@ -14,7 +14,12 @@ export function ScheduleWeek({ selectedDate, selectDay, showingDay = true, sched
   const selectedKey = localWorkDate(selectedDate);
   const week = useMemo(() => {
     const start = startOfWeek(selectedDate);
-    return Array.from({ length: 7 }, (_, index) => addDays(start, index));
+    const full = new Intl.DateTimeFormat('en-AU', { weekday: 'long', day: 'numeric', month: 'long' });
+    const narrow = new Intl.DateTimeFormat('en-AU', { weekday: 'narrow' });
+    return Array.from({ length: 7 }, (_, index) => {
+      const date = addDays(start, index);
+      return { date, key: localWorkDate(date), label: full.format(date), narrow: narrow.format(date) };
+    });
   }, [selectedDate]);
   return <View style={styles.calendarCard}>
     <View style={styles.calendarTop}>
@@ -25,15 +30,13 @@ export function ScheduleWeek({ selectedDate, selectDay, showingDay = true, sched
       </Pressable>
       <Pressable accessibilityRole="button" accessibilityLabel="Next week" onPress={() => selectDay(addDays(selectedDate, 7))} style={styles.iconButton}><MaterialCommunityIcons name="chevron-right" size={26} color={colours.ink} /></Pressable>
     </View>
-    <View style={styles.dayStrip}>{week.map((date) => {
-      const key = localWorkDate(date);
+    <View style={styles.dayStrip}>{week.map(({ date, key, label, narrow }) => {
       const active = key === selectedKey && showingDay;
       const count = scheduled?.get(key)?.length ?? 0;
-      const label = date.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long' });
       return <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected: active }}
         accessibilityLabel={!scheduled ? label : `${label}, ${count} ${count === 1 ? 'job' : 'jobs'}`}
         onPress={() => selectDay(date)} style={[styles.day, active && styles.dayActive]}>
-        <Text style={[styles.dayName, active && styles.dayTextActive]}>{date.toLocaleDateString('en-AU', { weekday: 'narrow' })}</Text>
+        <Text style={[styles.dayName, active && styles.dayTextActive]}>{narrow}</Text>
         <Text style={[styles.dayNumber, active && styles.dayTextActive]}>{date.getDate()}</Text>
         <View style={[styles.jobDot, count > 0 && (active ? styles.jobDotActive : styles.jobDotAvailable)]} />
       </Pressable>;

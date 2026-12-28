@@ -35,9 +35,8 @@ async function bearer(user?: User | null) {
 }
 
 async function authenticatedHeaders(init: RequestInit, user?: User | null, discovery = false, expectedBusinessKey?: string, restoring = false) {
-  const deviceId = await getDeviceId();
+  const [deviceId, fieldToken] = await Promise.all([getDeviceId(), getFieldSessionToken()]);
   const headers = new Headers(init.headers);
-  const fieldToken = await getFieldSessionToken();
   headers.delete('X-TLink-Business');
   if (restoring && (fieldToken || !expectedBusinessKey || !user || firebaseAuth.currentUser?.uid !== user.uid)) {
     throw new ApiError('Your sign-in changed. Open TLink again.', 409, 'BUSINESS_CHANGED');
@@ -137,9 +136,10 @@ async function responseBody(response: Response): Promise<Record<string, unknown>
 export async function apiRequest<T>(path: string, init: RequestInit = {}, user?: User | null, options: ApiRequestOptions = {}) {
   const revision = businessSessionRevision();
   // Only the read-only access check for the last signed-in business may
-  // overlap discovery. All data requests remain paused until selection.
+  // overlap discovery. Its schedule stays private until that choice is verified.
   const restoring = options.operation === 'restore-access';
-  if (restoring && (path !== '/api/field/access' || (init.method ?? 'GET') !== 'GET' || init.body != null)) {
+  if (restoring && ((path !== '/api/field/access' && path !== '/api/field/access?openingJobs=1')
+    || (init.method ?? 'GET') !== 'GET' || init.body != null)) {
     throw new ApiError('Choose a business to continue.', 409, 'BUSINESS_SELECTION_REQUIRED');
   }
   const headers = await authenticatedHeaders(init, user,

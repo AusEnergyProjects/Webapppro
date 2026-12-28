@@ -3,7 +3,8 @@ import '@/lib/shift-location';
 import '@/lib/notifications';
 
 import { Stack } from 'expo-router';
-import { Platform } from 'react-native';
+import { lazy, Suspense } from 'react';
+import { ActivityIndicator, Platform } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 
 import { DashboardAppUpdate } from '@/components/dashboard-app-update';
@@ -14,7 +15,6 @@ import { AppProvider, useApp } from '@/providers/app-provider';
 import { NativeTeamCallProvider } from '@/providers/native-team-call-provider';
 import { NativeWorkTimeProvider } from '@/components/work-time-tracking';
 import { NativeWorkspaceProvider, useNativeWorkspace } from '@/providers/native-workspace-provider';
-import { CreditexNativeApp } from '@/components/creditex-native-app';
 
 function AppNavigation() {
   const { access } = useApp();
@@ -46,9 +46,16 @@ function AppNavigation() {
   );
 }
 
+const CreditexNativeApp = lazy(() => import('@/components/creditex-native-app')
+  .then(module => ({ default: module.CreditexNativeApp })));
+
 function WorkspaceApp() {
   const { workspace } = useNativeWorkspace();
-  if (workspace === 'creditex') return <CreditexNativeApp />;
+  if (workspace === 'creditex') {
+    return <Suspense fallback={<ActivityIndicator accessibilityLabel="Opening Creditex" />}>
+      <CreditexNativeApp />
+    </Suspense>;
+  }
   return (
     <AppProvider>
       <NativeWorkTimeProvider>

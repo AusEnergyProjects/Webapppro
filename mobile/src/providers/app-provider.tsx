@@ -45,7 +45,7 @@ import {
   updateFieldPrincipalDisplayName,
   type FieldPrincipal,
 } from '@/lib/field-session';
-import { isSyncInProgress, localSyncOutcome, resolveFieldAccessModes, runSync, verifyFieldAccess, waitForActiveSync, type SyncOutcome } from '@/lib/sync';
+import { isSyncInProgress, localSyncOutcome, resolveFieldAccessModes, runSync, verifyFieldAccess, waitForActiveSync, type OpeningJob, type SyncOutcome } from '@/lib/sync';
 import type { FieldAccessMode, FieldJob, OfflineAction } from '@/lib/types';
 
 type UploadInput = {
@@ -67,7 +67,8 @@ type AppValue = {
   setOpeningDay: (date: Date | null) => void;
   access: FieldAccessState & { messagePolling?: { ownerKey: string; tradeTeam: boolean } };
   jobs: FieldJob[];
-  sync: SyncOutcome & { running: boolean; online: boolean };
+  sync: SyncOutcome & { running: boolean; online: boolean;
+    opening?: { ownerKey: string; jobs: OpeningJob[] } };
   refreshLocal: () => Promise<void>;
   syncNow: () => Promise<void>;
   findJob: (id: string) => Promise<FieldJob | null>;
@@ -207,7 +208,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return true;
   }, [stopNotificationRegistration]);
 
-  const syncNow = useCallback(async (launch?: LaunchCheck, afterSave = false) => {
+  const syncNow = useCallback(async (launch?: LaunchCheck, afterSave = false, opening = false) => {
     if (switching.current) return;
     const generation = authGeneration.current;
     // A save can arrive after the running sync took its queue snapshot. Joining
@@ -243,15 +244,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
           message: 'Reconnect so TLink can prepare secure field work on this device.',
         }));
       if (generation !== authGeneration.current || switching.current) return;
-      setSync((value) => ({ ...value, ...local, running: false, online: false }));
+      setSync((value) => ({ ...value, ...local, opening: undefined, running: false, online: false }));
       setAccess((value) => value.status === 'approved' ? value : networkVerificationRequired);
       return;
     }
-    setSync((value) => ({ ...value, running: true, online: true, message: 'Syncing secure field work...' }));
+    setSync((value) => ({ ...value, opening: undefined, running: true, online: true, message: 'Syncing secure field work...' }));
     let storageReady = false;
     try {
       if (checked?.status === 'rejected') throw checked.reason;
-      const verified = checked?.value ?? await verifyFieldAccess(principal.localOwnerKey);
+      const verified = checked?.value ?? await verifyFieldAccess(principal.localOwnerKey, undefined, opening);
       if (generation !== authGeneration.current || switching.current) return;
       if (fieldPrincipal && verified.displayName && verified.displayName !== principal.displayName) {
         const updatedPrincipal = await updateFieldPrincipalDisplayName(verified.displayName, localOwnerKey,
@@ -281,13 +282,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
       await prepareLocalDataOwner(localOwnerKey);
       if (generation !== authGeneration.current || switching.current) return;
       storageReady = true;
+      const preview = verified.openingJobs;
+      if (preview?.length && verified.ownerUid === principal.ownerId && verified.memberId === principal.memberId
+        && verified.modes.includes('trade_team') && AppState.currentState === 'active') {
+        setSync(value => ({ ...value, opening: { ownerKey: localOwnerKey, jobs: preview } }));
+      }
       setAccess({ ...approvedAccess, messagePolling: { ownerKey: localOwnerKey, tradeTeam: verified.modes.includes('trade_team') } });
       const result = await runSync(verified.modes);
       if (generation !== authGeneration.current || switching.current) return;
-      setSync((value) => ({ ...value, ...result, running: false, online: true }));
       const refreshed = await listJobs();
       if (generation !== authGeneration.current || switching.current) return;
       setJobs(refreshed);
+      setSync((value) => ({ ...value, ...result, opening: undefined, running: false, online: true }));
     } catch (error) {
       if (generation !== authGeneration.current || switching.current) return;
       if (error instanceof ApiError && error.code.startsWith('BUSINESS_')) {
@@ -309,6 +315,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (generation !== authGeneration.current || switching.current) return;
       setSync((value) => ({
         ...value,
+        opening: undefined,
         running: false,
         online: true,
         queuedActions: counts ? counts.actions : value.queuedActions,
@@ -394,7 +401,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       // Recheck the last business with the server while discovering memberships.
       // This result lives for this launch only. A chooser or different account
       // always starts a fresh check after selection.
-      const pending = previousKey ? Promise.allSettled([verifyFieldAccess(previousKey, identity)]) : null;
+      const pending = previousKey ? Promise.allSettled([verifyFieldAccess(previousKey, identity, true)]) : null;
       // Discovery has no business header. Start it immediately but finish the old
       // sync before changing tenant, touching its cache or allowing a retry.
       const [discovery] = await Promise.allSettled([
@@ -538,7 +545,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setAccess(checkingAccess);
     setLoading(false);
     void registerBackgroundSync().catch(() => undefined);
-    void syncNow();
+    void syncNow(undefined, false, true);
     };
     const hydrate = async (nextUser: FirebaseUser | null) => {
       const expectedGeneration = authGeneration.current + 1;
@@ -626,13 +633,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       lastNetwork.current = state;
       if (previous && previous.isConnected === state.isConnected &&
           previous.isInternetReachable === state.isInternetReachable && previous.type === state.type) return;
-      setSync((value) => value.online === online ? value : { ...value, online });
+      setSync((value) => value.online === online ? value : { ...value, online, opening: undefined });
       if (online && signedIn && (!previous || previous.isConnected === false ||
         previous.isInternetReachable === false || previous.type !== state.type)) void syncNow();
     });
     const response = Notifications.addNotificationResponseReceivedListener(() => { void syncNow(); });
     const foreground = AppState.addEventListener('change', (state) => {
       if (state === 'active' && signedIn && access.status !== 'approved') void syncNow();
+      if (state !== 'active') setSync(value => value.opening ? { ...value, opening: undefined } : value);
     });
     const token = Notifications.addPushTokenListener(async (nextToken) => {
       if (!signedIn || switching.current) return;

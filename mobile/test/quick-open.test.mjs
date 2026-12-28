@@ -25,7 +25,7 @@ const empty = { actions: 0, uploads: 0, conflicts: 0 };
 const page = { changes: [{ entityId: 'removed', operation: 'delete' }], hasMore: false,
   bootstrap: false, serverTime: 'now', safetyChecks: [{ job: 'safety' }], nextCursor: 'v1:21' };
 
-function fixture({ cursor = 'v1:20', mode = 'trade_team', pending = empty,
+function fixture({ cursor = 'v1:20', mode = 'trade_team', pending = empty, openingRows,
   register = async () => {}, download = async () => page } = {}) {
   const events = [], writes = [], requests = [];
   const api = load(sync, {
@@ -34,6 +34,10 @@ function fixture({ cursor = 'v1:20', mode = 'trade_team', pending = empty,
     '@/lib/business-session': { getBusinessSession: async () => ({ principal: { localOwnerKey: 'owner' } }), clearBusinessSession: async () => {} },
     '@/lib/config': { APP_VERSION: '1.3.8', MOBILE_PLATFORM: 'android' },
     '@/lib/api': { ApiError, apiRequest: async (path, init, user, options) => {
+      if (path.startsWith('/api/field/access')) {
+        requests.push({ path, cache: init.cache });
+        return { mode, openingJobs: openingRows };
+      }
       if (path.endsWith('/devices')) {
         events.push('register');
         assert.equal(options.expectedBusinessKey, 'owner');
@@ -58,8 +62,27 @@ function fixture({ cursor = 'v1:20', mode = 'trade_team', pending = empty,
     '@/lib/rental-save-queue': { purgeDeletedRentalJob: async () => events.push('purge'), processRentalSaveQueue: async () => events.push('rental') },
     '@/lib/activity-form-completion': { processActivityFormCompletionQueue: async () => events.push('forms') },
   });
-  return { events, writes, requests, run: () => api.runSync([mode]) };
+  return { events, writes, requests, verify: api.verifyFieldAccess, run: () => api.runSync([mode]) };
 }
+
+test('the opening schedule requests only the new read-only view and keeps minimal fields in memory', async () => {
+  const card = { id: 'job', title: 'Pump service', workNumber: 'TL-1', scheduledStart: '2026-12-28',
+    appointmentStartsAt: '', lifecycleStatus: 'scheduled', stage: 'scheduled' };
+  const f = fixture({ openingRows: [{ ...card, customerPhone: 'private', serviceAddress: 'private' },
+    { ...card, id: 'cancelled', lifecycleStatus: 'cancelled' }] });
+  assert.equal((await f.verify('owner')).openingJobs, undefined);
+  assert.deepEqual((await f.verify('owner', undefined, true)).openingJobs, [card]);
+  assert.deepEqual(f.requests, [{ path: '/api/field/access', cache: 'no-store' },
+    { path: '/api/field/access?openingJobs=1', cache: 'no-store' }]);
+  assert.deepEqual(f.events, []);
+  assert.deepEqual(f.writes, []);
+  for (const openingRows of [null, {}, [{ id: 'a' }], [card, card], [null], Array(501).fill(card),
+    [{ ...card, id: 'x'.repeat(181) }], [{ ...card, title: 'x'.repeat(161) }]]) {
+    assert.equal((await fixture({ openingRows }).verify('owner', undefined, true)).openingJobs, undefined);
+  }
+  assert.equal((await fixture({ mode: 'creditex_manual', openingRows: [card] })
+    .verify('owner', undefined, true)).openingJobs, undefined);
+});
 
 test('a clean returning device overlaps registration and download, then applies removals before moving the cursor', async () => {
   const registration = Promise.withResolvers();

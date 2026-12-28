@@ -93,9 +93,18 @@ export function isVisibleScheduleJob(job: ScheduledJob): boolean {
   return job.stage !== 'cancelled' && job.lifecycleStatus !== 'cancelled';
 }
 
+export function isFinishedJob(job: ScheduledJob): boolean {
+  return job.stage === 'completed' || job.lifecycleStatus === 'completed' || job.lifecycleStatus === 'audited';
+}
+
+// A day off should still show the worker's open jobs, clearly separated from
+// today's visits. Limit these extra cards on both sides of the sync handover.
+export function otherOpenJobs<T extends ScheduledJob>(jobs: readonly T[]): T[] {
+  return jobs.filter(job => isVisibleScheduleJob(job) && !isFinishedJob(job)).slice(0, 3);
+}
+
 export function completedJobs<T extends ScheduledJob & { completedAt: string; updatedAt: string }>(jobs: readonly T[]) {
-  return jobs.filter(job => isVisibleScheduleJob(job) && (job.stage === 'completed'
-    || job.lifecycleStatus === 'completed' || job.lifecycleStatus === 'audited'))
+  return jobs.filter(job => isVisibleScheduleJob(job) && isFinishedJob(job))
     .sort((a, b) => (b.completedAt || b.updatedAt).localeCompare(a.completedAt || a.updatedAt));
 }
 
@@ -108,8 +117,7 @@ export function dailyAgenda<T extends AgendaJob>(jobs: readonly T[], now: Date) 
   let next: T | undefined;
   let nextTime = Infinity;
   for (const job of jobs) {
-    if (!isVisibleScheduleJob(job) || job.stage === 'completed'
-      || job.lifecycleStatus === 'completed' || job.lifecycleStatus === 'audited') continue;
+    if (!isVisibleScheduleJob(job) || isFinishedJob(job)) continue;
     const missed = job.stage === 'no_show' || job.lifecycleStatus === 'no_show';
     const activeVisit = !['completed', 'cancelled', 'no_show'].includes(job.appointmentStatus);
     const value = effectiveJobStart(job);
