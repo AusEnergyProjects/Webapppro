@@ -101,6 +101,32 @@ test('launch can only check access for its own saved business while discovery pa
   assert.equal(h.state.requests.length, 1);
 });
 
+test('combined restore sends only the saved identity and device on an exact, read-only request', async () => {
+  const h = apiHarness();
+  const expectedBusinessKey = 'firebase:alex:business-a:member-1';
+  h.state.paused = true;
+  h.state.session = { business: choice('business-a'), principal: { localOwnerKey: expectedBusinessKey } };
+  const restore = { expectedBusinessKey, operation: 'restore-access' };
+  const path = '/api/trade-businesses?restoreAccess=1';
+  await assert.rejects(h.apiRequest(path), { code: 'BUSINESS_SELECTION_REQUIRED' });
+  for (const [url, init] of [[path + '&ownerUid=other', {}], [path, { method: 'POST' }], [path, { body: '{}' }]]) {
+    await assert.rejects(h.apiRequest(url, init, h.user, restore), { code: 'BUSINESS_SELECTION_REQUIRED' });
+  }
+  await assert.rejects(h.apiRequest(path, {}, h.user, { ...restore, expectedBusinessKey: 'other' }), { code: 'BUSINESS_CHANGED' });
+  h.state.field = 'field-token';
+  await assert.rejects(h.apiRequest(path, {}, h.user, restore), { code: 'BUSINESS_CHANGED' });
+  h.state.field = '';
+  await h.apiRequest(path, { headers: { 'X-TLink-Business': 'other' } }, h.user, restore);
+  assert.equal(h.state.requests.length, 1);
+  const headers = h.state.requests[0].init.headers;
+  assert.equal(headers.get('X-TLink-Business'), 'business-a');
+  assert.equal(headers.get('X-AEA-Device-Id'), 'phone-1');
+  assert.equal(headers.get('Authorization'), 'Bearer firebase-token');
+  h.state.beforeToken = () => h.state.revision++;
+  await assert.rejects(h.apiRequest(path, {}, h.user, restore), { code: 'BUSINESS_CHANGED' });
+  assert.equal(h.state.requests.length, 1);
+});
+
 test('authenticated mobile API requires choice, while discovery is allowed without one', async () => {
   const h = apiHarness();
   await assert.rejects(h.apiRequest('/api/trade-team/messages'), error => error.code === 'BUSINESS_SELECTION_REQUIRED');

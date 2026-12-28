@@ -19,6 +19,9 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 const principal = { localOwnerKey: 'firebase:alex:business-a:member-a', authMode: 'firebase', ownerId: 'business-a', memberId: 'member-a' };
 const identity = { uid: 'alex', email: 'alex@example.test' };
 const business = { ownerUid: 'business-a', memberId: 'member-a', businessName: 'Synthetic business', role: 'member' };
+const syncLibrary = {};
+new Function('require', 'exports', compile(readFileSync(new URL('../src/lib/sync.ts', import.meta.url), 'utf8')))(
+  name => name === '@/lib/api' ? { ApiError: class extends Error {} } : {}, syncLibrary);
 
 function harness(overrides = {}) {
   const state = { events: [], requests: [], registrations: [], invalidations: 0, nativeEnabled: true, serverToken: '', modes: ['trade_team'], sync: {}, tokenListener: null };
@@ -27,7 +30,7 @@ function harness(overrides = {}) {
     ...refs, signedIn: true, access: { status: 'approved' }, user: principal,
     APP_VERSION: '1.0.2', MOBILE_PLATFORM: 'ios', firebaseAuth: { currentUser: identity },
     checkingAccess: { status: 'checking' }, approvedAccess: { status: 'approved' }, signedOutAccess: { status: 'signed_out' }, emptySync: {},
-    ApiError: class extends Error {},
+    ApiError: class extends Error {}, readFieldAccess: syncLibrary.readFieldAccess,
     DeviceEventEmitter: { emit: event => { assert.equal(event, 'tlink:call-identity-invalidated'); state.invalidations++; } },
     networkVerificationRequired: { status: 'network_verification_required' },
     deviceRegistration: async options => { state.registrations.push(options); return { pushToken: 'message-token', voipPushToken: 'call-token', nativeCallCapable: true }; },
@@ -201,42 +204,78 @@ test('business discovery overlaps background shutdown but activation waits for p
   assert.equal(h.state.user, principal);
 });
 
-test('a returning worker checks membership and field access together without opening early', async () => {
-  const discovery = deferred(), access = deferred(), events = [];
+test('a returning worker checks membership and field access in one read without opening early', async () => {
+  const discovery = deferred(), draining = deferred(), events = [];
   const h = harness({
-    apiRequest: async path => { events.push(path); return discovery.promise; },
-    verifyFieldAccess: async (key, user) => {
-      assert.equal(user, identity); events.push(key); return access.promise;
-    },
+    apiRequest: async (...args) => { events.push(args); return discovery.promise; },
+    waitForActiveSync: () => draining.promise,
     syncNow: async launch => { events.push(launch); },
   });
   const restoring = h.api.discover(identity, principal.localOwnerKey);
   await settle();
-  assert.deepEqual(events.sort(), ['/api/trade-businesses', principal.localOwnerKey]);
-  discovery.resolve({ businesses: [business] });
+  assert.deepEqual(events, [['/api/trade-businesses?restoreAccess=1', { cache: 'no-store' }, identity,
+    { operation: 'restore-access', expectedBusinessKey: principal.localOwnerKey }]]);
+  const card = { id: 'sample', workNumber: 'TL-1', title: 'Approved job', stage: 'scheduled',
+    lifecycleStatus: 'scheduled', scheduledStart: '', appointmentStartsAt: '' };
+  const verified = { ownerUid: business.ownerUid, memberId: business.memberId, isOwner: false,
+    mode: 'trade_team', modes: ['trade_team'], fieldUsername: '', openingJobs: [card] };
+  discovery.resolve({ businesses: [business], requiresSelection: false,
+    access: { ...verified, openingJobs: [{ ...card, privateNotes: 'not for preview' }] } });
   await settle();
   assert.equal(h.state.user, undefined);
-  const verified = { ownerUid: business.ownerUid, memberId: business.memberId, isOwner: false, modes: ['trade_team'] };
-  access.resolve(verified);
+  assert.equal(h.state.businesses, undefined);
+  draining.resolve();
   await restoring;
-  assert.deepEqual(events[2], { key: principal.localOwnerKey, generation: 1, result: { status: 'fulfilled', value: verified } });
+  assert.equal(events.length, 2);
+  assert.deepEqual(events[1], { key: principal.localOwnerKey, generation: 1, result: { status: 'fulfilled', value: verified } });
   assert.equal(h.state.access.status, 'checking');
 });
 
 test('a chooser, new business or changed identity cannot use the previous business check', async () => {
-  for (const scenario of ['multiple', 'new', 'different member', 'changed sign-in']) {
+  for (const scenario of ['multiple', 'new', 'different member', 'wrong owner', 'wrong role', 'legacy', 'changed sign-in', 'manual only']) {
     const access = deferred(), checks = [];
     const h = harness({
-      apiRequest: async () => ({ businesses: scenario === 'multiple' ? [business, { ...business, ownerUid: 'another' }] : [business] }),
-      verifyFieldAccess: () => access.promise,
+      apiRequest: () => access.promise,
       syncNow: async launch => { checks.push(launch); },
     });
     const task = h.api.discover(identity, scenario === 'new' ? 'other-key' : principal.localOwnerKey);
     await settle();
     if (scenario === 'changed sign-in') h.authGeneration.current++;
-    access.resolve({ ownerUid: business.ownerUid, memberId: scenario === 'different member' ? 'another' : business.memberId, isOwner: false });
+    const businesses = scenario === 'multiple' ? [business, { ...business, ownerUid: 'another' }] : scenario === 'manual only' ? [] : [business];
+    access.resolve({ businesses, access: scenario === 'legacy' ? undefined : {
+      ownerUid: scenario === 'wrong owner' ? 'another' : business.ownerUid, mode: 'trade_team',
+      memberId: scenario === 'different member' ? 'another' : business.memberId, isOwner: scenario === 'wrong role' } });
     await task;
-    assert.deepEqual(checks, scenario === 'new' || scenario === 'different member' ? [undefined] : [], scenario);
+    assert.deepEqual(checks, ['multiple', 'changed sign-in'].includes(scenario) ? [] : [undefined], scenario);
+  }
+});
+
+test('a combined restore denial cannot become approval through discovery, MFA or a different access lane', async () => {
+  for (const code of ['FIELD_ACCESS_REQUIRED', 'AUTH_REQUIRED', 'MFA_REQUIRED', 'NETWORK_TIMEOUT', 'manual', 'denied']) {
+    const attempts = [], checks = [];
+    const h = harness({
+      apiRequest: async path => {
+        attempts.push(path);
+        if (path === '/api/trade-businesses') return { businesses: [business] };
+        if (['manual', 'denied'].includes(code)) return { businesses: [business], access: {
+          ...business, isOwner: false, mode: code === 'manual' ? 'creditex_manual' : 'trade_team', ok: code !== 'denied' } };
+        throw Object.assign(new h.dependencies.ApiError(code), {
+          status: code === 'AUTH_REQUIRED' ? 401 : code === 'NETWORK_TIMEOUT' ? 408 : 403, code });
+      },
+      syncNow: async launch => { checks.push(launch); },
+    });
+    await h.api.discover(identity, principal.localOwnerKey);
+    assert.equal(h.state.access.status, 'checking');
+    if (['FIELD_ACCESS_REQUIRED', 'AUTH_REQUIRED'].includes(code)) {
+      assert.deepEqual(attempts, ['/api/trade-businesses?restoreAccess=1', '/api/trade-businesses']);
+      assert.equal(checks.length, 1);
+      assert.equal(checks[0].result.status, 'rejected');
+      assert.equal(checks[0].result.reason.code, code);
+    } else {
+      assert.deepEqual(attempts, ['/api/trade-businesses?restoreAccess=1']);
+      assert.deepEqual(checks, []);
+      assert.equal(h.state.user, undefined);
+    }
   }
 });
 

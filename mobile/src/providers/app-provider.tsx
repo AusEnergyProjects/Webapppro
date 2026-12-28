@@ -45,7 +45,7 @@ import {
   updateFieldPrincipalDisplayName,
   type FieldPrincipal,
 } from '@/lib/field-session';
-import { isSyncInProgress, localSyncOutcome, resolveFieldAccessModes, runSync, verifyFieldAccess, waitForActiveSync, type OpeningJob, type SyncOutcome } from '@/lib/sync';
+import { isSyncInProgress, localSyncOutcome, readFieldAccess, resolveFieldAccessModes, runSync, verifyFieldAccess, waitForActiveSync, type FieldAccessResponse, type OpeningJob, type SyncOutcome } from '@/lib/sync';
 import type { FieldAccessMode, FieldJob, OfflineAction } from '@/lib/types';
 
 type UploadInput = {
@@ -398,14 +398,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const generation = authGeneration.current;
     const current = () => generation === authGeneration.current && firebaseAuth.currentUser?.uid === identity.uid;
     try {
-      // Recheck the last business with the server while discovering memberships.
-      // This result lives for this launch only. A chooser or different account
-      // always starts a fresh check after selection.
-      const pending = previousKey ? Promise.allSettled([verifyFieldAccess(previousKey, identity, true)]) : null;
-      // Discovery has no business header. Start it immediately but finish the old
-      // sync before changing tenant, touching its cache or allowing a retry.
+      // Only a returning login sends its last business. The server can use one
+      // current membership list to choose and check that exact workspace.
+      type Discovery = { businesses: BusinessChoice[]; requiresSelection?: boolean; access?: FieldAccessResponse };
+      const discover = () => apiRequest<Discovery>('/api/trade-businesses', {}, identity);
+      let denial: ApiError | undefined;
+      const request = previousKey
+        ? apiRequest<Discovery>('/api/trade-businesses?restoreAccess=1', { cache: 'no-store' }, identity,
+            { operation: 'restore-access', expectedBusinessKey: previousKey }).catch(error => {
+              // A revoked membership can leave other choices available. Retain
+              // the denial if discovery still selects the same workspace.
+              if (!current() || !(error instanceof ApiError) || ![401, 403].includes(error.status)
+                || !['AUTH_REQUIRED', 'FIELD_ACCESS_REQUIRED', 'BUSINESS_ACCESS_REQUIRED', 'TEAM_ACCESS_RECORD_REQUIRED'].includes(error.code)) throw error;
+              denial = error;
+              return discover();
+            })
+        : discover();
+      // Finish the old sync before touching a tenant's cache or allowing a retry.
       const [discovery] = await Promise.allSettled([
-        apiRequest<{ businesses: BusinessChoice[] }>('/api/trade-businesses', {}, identity),
+        request,
         unregisterBackgroundSync().catch(() => undefined).then(waitForActiveSync),
       ]);
       if (!current()) return;
@@ -415,12 +426,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (result.businesses.length === 1) {
         const choice = result.businesses[0];
         let launch: LaunchCheck | undefined;
-        if (pending && previousKey && businessPrincipal(identity.uid, identity.email || '', choice).localOwnerKey === previousKey) {
-          const [check] = await pending;
-          if (!current()) return;
-          if (check.status === 'rejected' || (check.value.ownerUid === choice.ownerUid &&
-              check.value.memberId === choice.memberId && check.value.isOwner === (choice.role === 'owner'))) {
-            launch = { key: previousKey, generation, result: check };
+        if (previousKey && businessPrincipal(identity.uid, identity.email || '', choice).localOwnerKey === previousKey) {
+          const access = result.access;
+          if (denial) {
+            launch = { key: previousKey, generation, result: { status: 'rejected', reason: denial } };
+          } else if (!result.requiresSelection && access && access.ownerUid === choice.ownerUid &&
+              access.memberId === choice.memberId && access.isOwner === (choice.role === 'owner')) {
+            const verified = readFieldAccess(access, true);
+            if (verified.modes.length !== 1 || verified.modes[0] !== 'trade_team') {
+              throw new Error('Choose your business to verify your access again.');
+            }
+            launch = { key: previousKey, generation, result: { status: 'fulfilled', value: verified } };
           }
         }
         await activateBusiness(identity, choice, launch);

@@ -135,10 +135,11 @@ async function responseBody(response: Response): Promise<Record<string, unknown>
 
 export async function apiRequest<T>(path: string, init: RequestInit = {}, user?: User | null, options: ApiRequestOptions = {}) {
   const revision = businessSessionRevision();
-  // Only the read-only access check for the last signed-in business may
-  // overlap discovery. Its schedule stays private until that choice is verified.
+  // Only read-only verification for the last signed-in business may use
+  // its paused session. Unselected discovery never receives a business header.
   const restoring = options.operation === 'restore-access';
-  if (restoring && ((path !== '/api/field/access' && path !== '/api/field/access?openingJobs=1')
+  if (restoring && ((path !== '/api/field/access' && path !== '/api/field/access?openingJobs=1'
+    && path !== '/api/trade-businesses?restoreAccess=1')
     || (init.method ?? 'GET') !== 'GET' || init.body != null)) {
     throw new ApiError('Choose a business to continue.', 409, 'BUSINESS_SELECTION_REQUIRED');
   }

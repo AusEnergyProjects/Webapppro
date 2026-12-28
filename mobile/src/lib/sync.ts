@@ -65,27 +65,34 @@ function readOpeningJobs(rows: unknown): OpeningJob[] | undefined {
   return jobs;
 }
 
-export async function verifyFieldAccess(expectedBusinessKey?: string, restoringUser?: User, opening = false) {
-  const response = await apiRequest<{
-    mode: FieldAccessMode;
-    modes?: FieldAccessMode[];
-    fieldUsername?: string;
-    ownerUid?: string;
-    memberId?: string;
-    isOwner?: boolean;
-    openingJobs?: unknown;
-    businessName?: string;
-    displayName?: string;
-    permissions?: { canCreateJobs: boolean; canManageCustomers: boolean; canViewCustomers: boolean };
-  }>(opening ? '/api/field/access?openingJobs=1' : '/api/field/access', { cache: 'no-store' }, restoringUser,
-    { expectedBusinessKey, operation: restoringUser ? 'restore-access' : undefined });
+export type FieldAccessResponse = {
+  ok?: boolean;
+  mode: FieldAccessMode;
+  modes?: FieldAccessMode[];
+  fieldUsername?: string;
+  ownerUid?: string;
+  memberId?: string;
+  isOwner?: boolean;
+  openingJobs?: unknown;
+  businessName?: string;
+  displayName?: string;
+  permissions?: { canCreateJobs: boolean; canManageCustomers: boolean; canViewCustomers: boolean };
+};
+
+export function readFieldAccess(response: FieldAccessResponse, opening: boolean) {
   const modes = [...new Set((response.modes?.length ? response.modes : [response.mode])
     .filter(isFieldAccessMode))];
-  if (!modes.length) {
+  if (response.ok === false || !modes.length) {
     throw new ApiError('No active field access was returned.', 403, 'FIELD_ACCESS_REQUIRED');
   }
   const openingJobs = opening && modes.includes('trade_team') ? readOpeningJobs(response.openingJobs) : undefined;
   return { ...response, modes, openingJobs, fieldUsername: String(response.fieldUsername || '').trim() };
+}
+
+export async function verifyFieldAccess(expectedBusinessKey?: string, restoringUser?: User, opening = false) {
+  const response = await apiRequest<FieldAccessResponse>(opening ? '/api/field/access?openingJobs=1' : '/api/field/access',
+    { cache: 'no-store' }, restoringUser, { expectedBusinessKey, operation: restoringUser ? 'restore-access' : undefined });
+  return readFieldAccess(response, opening);
 }
 
 export async function verifyFieldAccessModes() {
