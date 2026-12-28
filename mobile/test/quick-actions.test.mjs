@@ -22,7 +22,9 @@ test('schedule plus menu offers permission-aware job, quote and invoice actions'
   assert.match(work, /New quote/);
   assert.match(work, /New invoice/);
   assert.match(work, /apiRequest<\{ permissions: FieldPermissions \| null \}>\('\/api\/field\/access'\)/);
-  assert.match(work, /user\?\.permissions\.canCreateJobs/);
+  assert.match(work, /user\?\.permissions\?\.canCreateJobs/);
+  assert.match(work, /const canAddJob = sync\.online && commercialPermissions\?\.canCreateJobs/);
+  assert.match(work, /Reconnect to save a job, quote or invoice/);
   assert.match(work, /commercialPermissions\?\.canManageQuotes/);
   assert.match(work, /commercialPermissions\?\.canManageInvoices/);
   assert.match(work, /pathname: '\/new-commercial'/);

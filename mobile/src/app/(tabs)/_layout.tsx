@@ -22,11 +22,13 @@ export default function FieldTabs() {
       tabBarStyle: { backgroundColor: colours.surface, borderTopColor: colours.line, height: 58 + bottomPadding, paddingBottom: bottomPadding, paddingTop: 6 },
       tabBarLabelStyle: { fontSize: 12, fontWeight: '700' },
     }}>
-      <Tabs.Screen name="work" options={{ title: 'Schedule', headerRight: () => <GemsProductsButton />, tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="calendar-check-outline" color={color} size={size} /> }} />
+      <Tabs.Screen name="work" options={{ title: 'Schedule', tabBarLabel: 'Today', headerRight: () => <GemsProductsButton />, tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="calendar-check-outline" color={color} size={size} /> }} />
+      <Tabs.Screen name="jobs" options={{ title: 'Jobs', tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="clipboard-text-search-outline" color={color} size={size} /> }} />
+      <Tabs.Screen name="create" options={{ title: 'Create', tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="plus-circle" color={color} size={size} /> }} />
       <Tabs.Screen name="messages" options={{ title: 'Connect', tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="phone-outline" color={color} size={size} /> }} />
-      <Tabs.Screen name="training" options={{ title: 'Training', tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="school-outline" color={color} size={size} /> }} />
-      <Tabs.Screen name="sync" options={{ title: 'Sync', tabBarBadge: sync.conflicts || undefined, tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="sync" color={color} size={size} /> }} />
-      <Tabs.Screen name="settings" options={{ title: 'Account', tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="account-circle-outline" color={color} size={size} /> }} />
+      <Tabs.Screen name="settings" options={{ title: 'More', tabBarBadge: sync.conflicts || undefined, tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="dots-horizontal" color={color} size={size} /> }} />
+      <Tabs.Screen name="training" options={{ title: 'Training', href: null }} />
+      <Tabs.Screen name="sync" options={{ title: 'Sync', href: null }} />
     </Tabs>
   );
 }

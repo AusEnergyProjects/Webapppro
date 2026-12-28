@@ -111,7 +111,7 @@ async function registerDevice(mode: FieldAccessMode, expectedBusinessKey: string
   await persistDeviceRegistration(async registration => {
     await apiRequest(devicePath(mode), {
       method: 'POST',
-      body: JSON.stringify(registration),
+      body: JSON.stringify(mode === 'trade_team' ? { ...registration, registrationOnly: true } : registration),
     }, undefined, { expectedBusinessKey });
   });
 }
@@ -134,9 +134,9 @@ async function sendActions(mode: FieldAccessMode) {
   for (const result of response.results) await resolveAction(result.clientActionId, result);
 }
 
-async function fetchChanges(mode: FieldAccessMode) {
+async function fetchChanges(mode: FieldAccessMode, returning?: { registrationOwner: string; cursor: string }) {
   const setting = cursorSetting(mode);
-  let cursor = await getSetting(setting);
+  let cursor = returning?.cursor || await getSetting(setting);
   let hasMore = true;
   let pages = 0;
   let safetyChecks: SyncResponse['safetyChecks'];
@@ -153,7 +153,24 @@ async function fetchChanges(mode: FieldAccessMode) {
     });
     if (cursor) params.set('cursor', cursor);
     if (mode === 'trade_team' && pages === 1) params.set('includeSafetyPreview', '1');
-    const response = await apiRequest<SyncResponse>(`${syncPath(mode)}?${params}`);
+    const download = () => apiRequest<SyncResponse>(`${syncPath(mode)}?${params}`, {}, undefined,
+      { expectedBusinessKey: returning?.registrationOwner });
+    let response: SyncResponse;
+    if (returning && pages === 1) {
+      // A returning device can ask for its delta while refreshing push details.
+      // The server checks the device on both requests. Never apply a response,
+      // remove a job or advance the cursor until both checks have succeeded.
+      const [registered, changes] = await Promise.allSettled([registerDevice(mode, returning.registrationOwner), download()]);
+      if (changes.status === 'rejected' && changes.reason instanceof ApiError
+          && ['DEVICE_REVOKED', 'DEVICE_REAUTHORISATION_REQUIRED'].includes(changes.reason.code)) throw changes.reason;
+      if (registered.status === 'rejected') throw registered.reason;
+      if (changes.status === 'rejected') {
+        // An old cursor can survive a new device ID. Only the explicit
+        // not-registered response can be resolved by the write that just finished.
+        if (!(changes.reason instanceof ApiError) || changes.reason.code !== 'DEVICE_NOT_REGISTERED') throw changes.reason;
+        response = await download();
+      } else response = changes.value;
+    } else response = await download();
     if (pages === 1 && mode === 'trade_team' && Array.isArray(response.safetyChecks)) safetyChecks = response.safetyChecks;
     // Authoritative removals must also retire retained rental drafts, finish requests and photos.
     // Do this before advancing the cursor, so interrupted cleanup is replayed on the next sync.
@@ -194,18 +211,21 @@ async function performSync(verifiedModes?: FieldAccessMode[]): Promise<SyncOutco
     await purgeExpiredAddresses();
     let safetyPreview: SyncOutcome['safetyPreview'];
     for (const mode of modes) {
-      await registerDevice(mode, principal.localOwnerKey);
-      if (mode === 'trade_team') await processActivityFormCompletionQueue();
-      // A large photo backlog must not hold up new assignments, ordinary actions or the next job.
-      if (mode === 'trade_team') void processRentalSaveQueue().catch(() => {
-        // The rental queue retains each failed answer and its error for retry or review.
-      });
-      // Work-pack artifact commits and prepared-revision signature captures
-      // reference exact uploaded bytes by stable clientUploadId. Complete the
-      // uploads before sending either authoritative action.
-      await processUploadQueue(mode);
-      await sendActions(mode);
-      const records = await fetchChanges(mode);
+      const pending = mode === 'trade_team' ? await queueCounts() : null;
+      const cursor = pending && !pending.actions && !pending.uploads && !pending.conflicts
+        ? await getSetting(cursorSetting(mode)) : '';
+      if (!cursor) {
+        await registerDevice(mode, principal.localOwnerKey);
+        if (mode === 'trade_team') await processActivityFormCompletionQueue();
+        // Rental photos upload independently. Work-pack actions and signatures
+        // must wait for their exact uploaded bytes before the authoritative read.
+        if (mode === 'trade_team') void processRentalSaveQueue().catch(() => {
+          // The rental queue retains each failed answer and its error for review.
+        });
+        await processUploadQueue(mode);
+        await sendActions(mode);
+      }
+      const records = await fetchChanges(mode, cursor ? { registrationOwner: principal.localOwnerKey, cursor } : undefined);
       if (records) safetyPreview = { ownerKey: principal.localOwnerKey, records };
     }
     const lastSyncedAt = new Date().toISOString();
@@ -249,7 +269,7 @@ export function runSync(verifiedModes?: FieldAccessMode[]) {
 
 export function isSyncInProgress() { return activeSync !== null; }
 
-export async function waitForActiveSync() { await activeSync; }
+export async function waitForActiveSync() { return activeSync; }
 
 export async function localSyncOutcome(message?: string) {
   const counts = await queueCounts();

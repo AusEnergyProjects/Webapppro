@@ -1235,6 +1235,28 @@ export async function listProblemUploads() {
   );
 }
 
+// Read only the evidence references needed to avoid asking for a second copy.
+// The upload dispatcher reads a limited batch and cannot represent the whole job.
+export type JobUploadStatus = {
+  caseId: string | null;
+  policyId: string | null;
+  requirementId: string | null;
+  status: Exclude<UploadRow['status'], 'completed'>;
+};
+
+export async function getJobUploadStatus(workOrderId: string) {
+  const db = await getDatabase();
+  return db.getAllAsync<JobUploadStatus>(`SELECT status,
+      json_extract(envelope, '$.identifiers.complianceCaseId') AS caseId,
+      json_extract(envelope, '$.identifiers.evidencePolicyVersionId') AS policyId,
+      json_extract(envelope, '$.identifiers.evidenceRequirementId') AS requirementId
+    FROM (
+      SELECT u.status, CASE WHEN json_valid(u.evidence_envelope) THEN u.evidence_envelope ELSE '{}' END AS envelope
+      FROM upload_queue u JOIN jobs j ON j.id = u.work_order_id AND j.field_lane = u.field_lane
+      WHERE u.work_order_id = ? AND u.status IN ('queued', 'uploading', 'retry', 'rejected')
+    )`, workOrderId);
+}
+
 export async function updateUpload(id: string, values: Partial<Pick<UploadRow, 'client_upload_id' | 'session_id' | 'uploaded_parts' | 'status' | 'attempts' | 'error_message'>>) {
   const db = await getDatabase();
   const current = await db.getFirstAsync<UploadRow>('SELECT * FROM upload_queue WHERE id = ?', id);
@@ -1317,18 +1339,23 @@ export async function queueCounts() {
   };
 }
 
-export async function getSetting(key: string) {
+export async function getSetting(key: string, owner?: LocalDataOwner) {
   const db = await getDatabase();
-  return (await db.getFirstAsync<{ value: string }>('SELECT value FROM settings WHERE key = ?', key))?.value || '';
+  if (owner) assertLocalDataOwner(owner);
+  const row = await db.getFirstAsync<{ value: string }>('SELECT value FROM settings WHERE key = ?', key);
+  if (owner) assertLocalDataOwner(owner);
+  return row?.value || '';
 }
 
-export async function setSetting(key: string, value: string) {
+export async function setSetting(key: string, value: string, owner?: LocalDataOwner) {
   const db = await getDatabase();
+  if (owner) assertLocalDataOwner(owner);
   await db.runAsync(
     'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
     key,
     value,
   );
+  if (owner) assertLocalDataOwner(owner);
 }
 
 export async function listActivityFormCacheSettings() {

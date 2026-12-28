@@ -104,11 +104,27 @@ test('job opens live rebates without sending job details and binds measurements 
 
 test('offline phone opens completed jobs, live tools explain the connection requirement', () => {
   const { buttons, calls } = setup(false, 'member');
-  let toggled = false;
-  const [rebate, measure, completed] = buttons({ completed: false, toggleCompleted() { toggled = true; } });
+  const [rebate, measure] = buttons({});
   rebate.props.onPress();
   measure.props.onPress();
-  completed.props.onPress();
-  assert.equal(toggled, true);
+  // The offline toggle moved into Jobs. Exercise both buttons from the screen.
+  const source = readFileSync(new URL('../src/app/(tabs)/work.tsx', import.meta.url), 'utf8');
+  const start = source.indexOf('{register ? <View style={styles.dayHeading}>');
+  const end = source.indexOf('</View> : <JobToolsButton />}', start);
+  assert.ok(start > 0 && end > start);
+  const render = ts.transpileModule('const controls = () => ' + source.slice(start + '{register ? '.length, end) + '</View>;', {
+    compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  let selected = false, shown = 40;
+  const screen = () => Function('React', 'View', 'Pressable', 'Text', 'styles', 'user', 'completed', 'searching', 'setCompleted', 'setShown',
+    render + '\nreturn controls();')({ createElement: (type, props, ...children) => ({ type, props, children }) },
+    'View', 'Pressable', 'Text', {}, { authMode: 'field_pin' }, selected, false,
+    value => { selected = value; }, value => { shown = value; });
+  screen().children[1].props.onPress();
+  assert.equal(selected, true);
+  assert.equal(shown, 20);
+  assert.equal(screen().children[1].props.accessibilityState.selected, true);
+  screen().children[0].props.onPress();
+  assert.equal(selected, false);
   assert.deepEqual(calls, ['Connection needed', 'Connection needed']);
 });

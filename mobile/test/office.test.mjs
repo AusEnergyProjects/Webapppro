@@ -1,5 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { fieldHistoryRecord } from '../src/lib/office.ts';
+
+test('opening online history requires the exact visible job and only returns a read-only summary', () => {
+  const page = { access: { permissions: { jobScope: 'own' } }, pagination: { hasNext: false },
+    items: [{ id: 'a', workNumber: 'TL-1', stage: 'completed', sourceType: 'opportunity', title: 'private',
+      history: { createdAt: '2026-01-01', updatedAt: '2026-02-01', service: 'Electrical', address: 'private' } }] };
+  assert.deepEqual(fieldHistoryRecord(page, 'a'), { id: 'a', status: 'completed', workNumber: 'TL-1',
+    title: 'Protected job', createdAt: '2026-01-01', updatedAt: '2026-02-01', scheduledStart: '', service: 'Electrical' });
+  assert.throws(() => fieldHistoryRecord(page, 'b'), /no longer available/);
+  assert.throws(() => fieldHistoryRecord({ ...page, items: [] }, 'a'), /no longer available/);
+  page.items[0].stage = 'cancelled';
+  assert.throws(() => fieldHistoryRecord(page, 'a'), /no longer available/);
+});
 import { checkOfficeAccess, invoiceDueLabel, officeRegisters, officeRequest, officeLinks, isDirectJob, receiptPayload, canRecordReceipt, scheduleSearchPage, scheduleSearchRequest } from '../src/lib/office.ts';
 
 test('schedule uses the job register with scoped filters, literal search and cursor paging', () => {

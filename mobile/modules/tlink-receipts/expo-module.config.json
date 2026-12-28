@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["TLinkReceiptsModule"] },
+  "android": { "modules": ["au.com.australianenergyassessments.receipts.TLinkReceiptsModule"] }
+}

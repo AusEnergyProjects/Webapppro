@@ -75,7 +75,7 @@ test('PIN-only learner API uses existing device authentication for list, start a
   const answers = Object.fromEntries(attempt.questions.map(q => [q.id, q.options[0].id]));
   await adapter.submitTrainingAssessment(attempt.id, answers);
   assert.equal(calls.length, 3); assert.equal(calls[0].cache, 'no-store');
-  for (const call of calls) { assert.equal(call.headers.get('Authorization'), 'TLinkField test-field-token'); assert.equal(call.headers.get('x-aea-device-id'), 'test-device'); assert.equal(call.url, 'https://tlink.energy/api/trade-training'); }
+  for (const [index, call] of calls.entries()) { assert.equal(call.headers.get('Authorization'), 'TLinkField test-field-token'); assert.equal(call.headers.get('x-aea-device-id'), 'test-device'); assert.equal(call.url, 'https://tlink.energy/api/trade-training' + (index === 0 ? '?view=personal' : '')); }
   assert.deepEqual(JSON.parse(calls[1].body), { action: 'start', moduleId: 'veu-6' });
   assert.deepEqual(JSON.parse(calls[2].body), { action: 'submit', attemptId: 'attempt-25', answers });
 });

@@ -1,0 +1,20 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'au.com.australianenergyassessments.receipts'
+version = '1.0.0'
+
+android {
+  namespace 'au.com.australianenergyassessments.receipts'
+  defaultConfig {
+    versionName '1.0.0'
+    versionCode 1
+    consumerProguardFiles 'consumer-rules.pro'
+  }
+}
+
+dependencies {
+  implementation 'cz.adaptech.tesseract4android:tesseract4android:4.9.0'
+}

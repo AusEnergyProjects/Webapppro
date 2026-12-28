@@ -5,7 +5,7 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { router, useFocusEffect } from 'expo-router';
 import { ScheduleWeek } from '@/components/schedule-week';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, AppState, Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, AppState, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { KeyboardAwareScrollView } from '@/components/keyboard-aware-scroll-view';
 import { JobAppointmentActions } from '@/components/job-appointment-actions';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -104,6 +104,10 @@ function JobSearchResults({ query, completed, online, jobs, deleted, onActions }
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState({ cursor: '' });
   const [shown, setShown] = useState(20);
+  useFocusEffect(useCallback(() => () => {
+    setResults({ items: [], next: '' });
+    setAttempt(current => current.cursor ? { cursor: '' } : current);
+  }, []));
   useFocusEffect(useCallback(() => {
     if (!online) return;
     const controller = new AbortController();
@@ -120,7 +124,10 @@ function JobSearchResults({ query, completed, online, jobs, deleted, onActions }
           return { items: [...items.values()], next: page.next };
         });
       }).catch(() => {
-        if (!controller.signal.aborted) setFailed(true);
+        if (!controller.signal.aborted) {
+          setResults({ items: [], next: '' });
+          setFailed(true);
+        }
       }).finally(() => {
         if (!controller.signal.aborted) setPending(false);
       });
@@ -142,7 +149,7 @@ function JobSearchResults({ query, completed, online, jobs, deleted, onActions }
     <Text accessibilityRole="header" style={styles.section}>{completed ? 'Completed jobs' : 'Search results'} ({count}{results.next ? '+' : ''})</Text>
     {pending && <Text accessibilityLiveRegion="polite" style={styles.jobCount}>Checking the job register…</Text>}
     {!online && <Text style={styles.jobCount}>Searching downloaded details only. Customer emails and older addresses may need an online search.</Text>}
-    {failed && <Pressable accessibilityRole="button" onPress={() => setAttempt({ cursor: attempt.cursor })} style={styles.scheduleToggle}>
+    {failed && <Pressable accessibilityRole="button" onPress={() => setAttempt({ cursor: '' })} style={styles.scheduleToggle}>
       <Text style={styles.toggleText}>Couldn’t check the job register. Check your connection and tap to try again.</Text>
     </Pressable>}
     {!count && !pending && !failed && !results.next && <Text style={styles.emptyText}>{completed ? 'No matching completed jobs.' : 'No matching jobs.'}</Text>}
@@ -151,10 +158,12 @@ function JobSearchResults({ query, completed, online, jobs, deleted, onActions }
       <Text style={styles.toggleText}>Show more downloaded jobs</Text>
     </Pressable>}
     {older.length > 0 && <Text style={styles.jobCount}>Online matches outside this device’s schedule</Text>}
-    {older.map(job => <View key={job.id} style={styles.card}>
+    {older.map(job => <Pressable key={job.id} accessibilityRole="button" style={styles.card}
+      onPress={() => router.push({ pathname: '/job-history', params: { id: job.id } })}>
       <Text selectable style={styles.jobTitle}>{job.workNumber} · {stageLabel(job.status)}</Text>
       <Text style={styles.factText}>{job.title}</Text>
-    </View>)}
+      <Text style={styles.toggleText}>View job history</Text>
+    </Pressable>)}
     {results.next && !pending && !failed && <Pressable accessibilityRole="button" onPress={() => setAttempt({ cursor: results.next })} style={styles.scheduleToggle}>
       <Text style={styles.toggleText}>Show more online matches</Text>
     </Pressable>}
@@ -167,11 +176,11 @@ export default function WorkScreen() {
   return <BusinessSchedule key={user?.localOwnerKey} day={openingDay} />;
 }
 
-function BusinessSchedule({ day }: { day: Date | null }) {
+function BusinessSchedule({ day, register = false }: { day: Date | null; register?: boolean }) {
   const { jobs, sync, syncNow, refreshLocal, user, access, businesses, choosingBusiness } = useApp();
   // Load the job screen code after the schedule paints. Do not mount a job,
   // start a time entry or read any customer records before a tap.
-  const hasJobs = jobs.length > 0;
+  const hasJobs = !register && jobs.length > 0;
   useEffect(() => {
     if (!hasJobs) return;
     const idle = requestIdleCallback(() => {
@@ -203,7 +212,7 @@ function BusinessSchedule({ day }: { day: Date | null }) {
   const today = localWorkDate(now);
   const selectedDate = pickedDate ?? now;
   const selectedKey = localWorkDate(selectedDate);
-  const { next, due } = useMemo(() => dailyAgenda(visibleJobs, now), [visibleJobs, now]);
+  const { next, due } = useMemo(() => register ? { next: null, due: [] } : dailyAgenda(visibleJobs, now), [register, visibleJobs, now]);
   const [search, setSearch] = useState('');
   const [completed, setCompleted] = useState(false);
   const [shown, setShown] = useState(20);
@@ -211,14 +220,18 @@ function BusinessSchedule({ day }: { day: Date | null }) {
   const onlineSearch = sync.online && access.status === 'approved' && !choosingBusiness
     && (user?.authMode === 'field_pin' || !!activeOffice(user, businesses, true, false));
   const finished = useMemo(() => completed ? completedJobs(visibleJobs) : [], [completed, visibleJobs]);
-  const scheduled = useMemo(() => scheduledJobsByDay(visibleJobs), [visibleJobs]);
-  const unscheduledJobs = useMemo(() => visibleJobs.filter(isUnscheduledJob), [visibleJobs]);
+  const scheduled = useMemo(() => register ? undefined : scheduledJobsByDay(visibleJobs), [register, visibleJobs]);
+  const unscheduledJobs = useMemo(() => register ? [] : visibleJobs.filter(isUnscheduledJob), [register, visibleJobs]);
   const showingBacklog = filter === 'unscheduled' && unscheduledJobs.length > 0;
   const showingTasks = filter === 'todo' && due.length > 0;
   const showingDay = !showingBacklog && !showingTasks;
-  const dayJobs = showingBacklog ? unscheduledJobs : scheduled.get(selectedKey) ?? [];
+  const dayJobs = showingBacklog ? unscheduledJobs : scheduled?.get(selectedKey) ?? [];
   const selectedLabel = selectedDate.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long' });
-  const [createOpen, setCreateOpen] = useState(false);
+  const activeJobs = useMemo(() => {
+    if (!register || completed || searching) return [];
+    const closed = new Set(completedJobs(visibleJobs).map(job => job.id));
+    return visibleJobs.filter(job => !closed.has(job.id));
+  }, [register, completed, searching, visibleJobs]);
   const [refreshing, setRefreshing] = useState(false);
 
   async function pullToRefresh() {
@@ -252,8 +265,12 @@ function BusinessSchedule({ day }: { day: Date | null }) {
   return (
     <SafeAreaView edges={['bottom']} style={styles.safe}>
       <KeyboardAwareScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pullToRefresh} tintColor={colours.green} />}>
-        <View style={styles.searchRow}><MaterialCommunityIcons name="magnify" size={24} color={colours.muted} /><TextInput accessibilityLabel={completed ? 'Search completed jobs' : 'Search jobs'} value={search} maxLength={100} onChangeText={value => { setSearch(value); setShown(20); }} placeholder="Name, phone, email, address or job no." placeholderTextColor={colours.muted} autoCorrect={false} autoCapitalize="none" returnKeyType="search" style={styles.searchInput} />{search ? <Pressable accessibilityRole="button" accessibilityLabel="Clear job search" onPress={() => setSearch('')} style={styles.iconButton}><MaterialCommunityIcons name="close" size={22} color={colours.ink} /></Pressable> : null}</View>
-        {sync.message || !sync.online ? (
+        {register && <View style={styles.searchRow}><MaterialCommunityIcons name="magnify" size={24} color={colours.muted} /><TextInput accessibilityLabel={completed ? 'Search completed jobs' : 'Search jobs'} value={search} maxLength={100} onChangeText={value => { setSearch(value); setShown(20); }} placeholder="Name, phone, email, address or job no." placeholderTextColor={colours.muted} autoCorrect={false} autoCapitalize="none" returnKeyType="search" style={styles.searchInput} />{search ? <Pressable accessibilityRole="button" accessibilityLabel="Clear job search" onPress={() => setSearch('')} style={styles.iconButton}><MaterialCommunityIcons name="close" size={22} color={colours.ink} /></Pressable> : null}</View>}
+        {sync.conflicts || sync.updateRequired ? (
+          <Pressable accessibilityRole="button" style={styles.scheduleToggle} onPress={() => router.navigate('/(tabs)/sync')}>
+            <Text style={styles.reason}>{sync.updateRequired ? 'Update TLink to sync your work' : `Review saved work (${sync.conflicts})`}</Text>
+          </Pressable>
+        ) : !sync.online || (sync.message && (sync.running || sync.queuedActions || sync.queuedUploads || sync.message !== 'All field work is safely synced.')) ? (
           <View style={[styles.syncNote, !sync.online && styles.offline]}>
             <MaterialCommunityIcons name={sync.online ? 'cloud-outline' : 'cloud-off-outline'} size={19} color={sync.online ? colours.muted : colours.amber} />
             <Text style={styles.syncText}>{!sync.online ? 'Offline. ' : ''}{sync.running && sync.online && !jobs.length
@@ -261,7 +278,15 @@ function BusinessSchedule({ day }: { day: Date | null }) {
           </View>
         ) : null}
         {appointmentMessage ? <View style={styles.syncNote}><Text accessibilityLiveRegion="polite" style={styles.syncText}>{appointmentMessage}</Text><Pressable accessibilityRole="button" accessibilityLabel="Dismiss appointment update" onPress={() => setAppointmentMessage('')} style={styles.iconButton}><MaterialCommunityIcons name="close" size={20} color={colours.ink} /></Pressable></View> : null}
-        <JobToolsButton completed={completed} toggleCompleted={() => { setCompleted(!completed); setShown(20); }} />
+        {register ? <View style={styles.dayHeading}>
+          <Pressable accessibilityRole="button" accessibilityState={{ selected: !completed }} onPress={() => { setCompleted(false); setShown(20); }} style={[styles.scheduleToggle, !completed && styles.selected]}>
+            <Text style={styles.toggleText}>{searching ? 'All matches' : 'Active'}</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityState={{ selected: completed }} onPress={() => { setCompleted(true); setShown(20); }} style={[styles.scheduleToggle, completed && styles.selected]}>
+            <Text style={styles.toggleText}>Completed</Text>
+          </Pressable>
+          {user?.authMode === 'firebase' && activeOffice(user, businesses, access.status === 'approved', choosingBusiness) && <Pressable accessibilityRole="button" style={styles.scheduleToggle} onPress={() => router.push('/business')}><Text style={styles.toggleText}>Business</Text></Pressable>}
+        </View> : <JobToolsButton />}
         {searching ? <JobSearchResults key={`${onlineSearch}:${completed}:${search.trim()}`} query={search.trim()}
           completed={completed} online={onlineSearch} jobs={visibleJobs} deleted={deletedJobs} onActions={setActionJob} /> : completed ? <>
           <Text accessibilityRole="header" style={styles.section}>Completed jobs ({finished.length})</Text>
@@ -269,6 +294,13 @@ function BusinessSchedule({ day }: { day: Date | null }) {
           {!finished.length && <Text style={styles.emptyText}>No completed jobs on this device. Pull down to sync or search above.</Text>}
           {finished.length > shown && <Pressable accessibilityRole="button" onPress={() => setShown(count => count + 20)} style={styles.scheduleToggle}>
             <Text style={styles.toggleText}>Show more completed jobs</Text>
+          </Pressable>}
+        </> : register ? <>
+          <Text accessibilityRole="header" style={styles.section}>Active jobs ({activeJobs.length})</Text>
+          {activeJobs.slice(0, shown).map(job => <JobCard key={job.id} job={job} onActions={setActionJob} />)}
+          {!activeJobs.length && !sync.running && <Text style={styles.emptyText}>No active jobs on this phone. Search above or choose Completed.</Text>}
+          {activeJobs.length > shown && <Pressable accessibilityRole="button" onPress={() => setShown(count => count + 20)} style={styles.scheduleToggle}>
+            <Text style={styles.toggleText}>Show more active jobs</Text>
           </Pressable>}
         </> : <>
         <ScheduleWeek selectedDate={selectedDate} selectDay={selectDay} showingDay={showingDay}
@@ -291,17 +323,21 @@ function BusinessSchedule({ day }: { day: Date | null }) {
         </View>
         {showingTasks ? due.map(({ job, reason }) => <JobCard key={job.id} job={job} reason={reason} onActions={setActionJob} />)
           : dayJobs.map((job) => <JobCard key={job.id} job={job} onActions={setActionJob} />)}
-        {showingDay && !dayJobs.length && !sync.running ? <View style={styles.empty}><Text style={styles.emptyTitle}>No jobs on this day</Text><Text style={styles.emptyText}>Choose another date or pull down to refresh.</Text></View> : null}
+        {showingDay && selectedKey === today && user?.localOwnerKey && !user.ownerId?.startsWith('compliance:') &&
+          <Pressable accessibilityRole="button" style={styles.scheduleToggle} onPress={() => router.push('/day-review')}>
+            <Text style={styles.toggleText}>Review today</Text>
+          </Pressable>}
+        {showingDay && !dayJobs.length && !sync.running ? <View style={styles.empty}><Text style={styles.emptyTitle}>No jobs on this day</Text><Text style={styles.emptyText}>Choose another date or pull down to refresh.</Text>
+          {user?.permissions?.canCreateJobs && <Pressable accessibilityRole="button" accessibilityLabel="Open new action menu" style={styles.scheduleToggle} onPress={() => router.navigate('/(tabs)/create')}><Text style={styles.toggleText}>Create</Text></Pressable>}
+        </View> : null}
         </>}
       </KeyboardAwareScrollView>
       {actionJob ? <JobAppointmentActions key={actionJob.id} job={actionJob} online={sync.online} onClose={() => setActionJob(null)} onSaved={appointmentSaved} /> : null}
-      {createOpen && <NewActions key={JSON.stringify([user?.localOwnerKey, sync.online])} onClose={() => setCreateOpen(false)} />}
-      <Pressable accessibilityRole="button" accessibilityLabel="Open new action menu" onPress={() => setCreateOpen(true)} style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}><MaterialCommunityIcons name="plus" color={colours.forest} size={28} /><Text style={styles.addButtonText}>New</Text></Pressable>
     </SafeAreaView>
   );
 }
 
-function NewActions({ onClose }: { onClose: () => void }) {
+function NewActions() {
   const apiRequest = useBusinessApi();
   const { user, sync } = useApp();
   const [commercialPermissions, setPermissions] = useState<FieldPermissions | null>();
@@ -317,69 +353,57 @@ function NewActions({ onClose }: { onClose: () => void }) {
     return () => { active = false; };
   }, [apiRequest, attempt, sync.online]);
 
-  const canAddJob = sync.online ? commercialPermissions?.canCreateJobs : user?.permissions.canCreateJobs;
+  const canAddJob = sync.online && commercialPermissions?.canCreateJobs;
   const canQuote = sync.online && commercialPermissions?.canManageQuotes && commercialPermissions.canCreateQuickQuotes;
   const canInvoice = sync.online && commercialPermissions?.canManageInvoices;
 
   function open(kind: 'job' | 'quote' | 'invoice') {
-    onClose();
     if (kind === 'job') router.push('/new-job');
     else router.push({ pathname: '/new-commercial', params: { kind } });
   }
 
   return (
-    <Modal animationType="fade" transparent visible onRequestClose={onClose}>
-      <View style={styles.modalBackdrop}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close new action menu" onPress={onClose} style={StyleSheet.absoluteFill} />
-        <View accessibilityViewIsModal style={styles.actionSheet}>
-          <View style={styles.actionHeader}>
-            <Text style={styles.actionTitle}>Create</Text>
-            <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={styles.actionClose}>
-              <MaterialCommunityIcons name="close" color={colours.ink} size={25} />
-            </Pressable>
-          </View>
-          <ScrollView contentContainerStyle={styles.actionList}>
-            {canAddJob && <Pressable accessibilityRole="button" onPress={() => open('job')} style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}>
-              <MaterialCommunityIcons name="calendar-plus" color={colours.green} size={26} />
-              <Text style={styles.actionLabel}>New job</Text>
-            </Pressable>}
-            {canQuote && <Pressable accessibilityRole="button" onPress={() => open('quote')} style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}>
-              <MaterialCommunityIcons name="file-document-edit-outline" color={colours.green} size={26} />
-              <Text style={styles.actionLabel}>New quote</Text>
-            </Pressable>}
-            {canInvoice && <Pressable accessibilityRole="button" onPress={() => open('invoice')} style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}>
-              <MaterialCommunityIcons name="receipt-text-plus-outline" color={colours.green} size={26} />
-              <Text style={styles.actionLabel}>New invoice</Text>
-            </Pressable>}
-            {user?.localOwnerKey && !user.ownerId.startsWith('compliance:') && <Pressable accessibilityRole="button"
-              onPress={() => { onClose(); router.push('/expenses'); }} style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}>
-              <MaterialCommunityIcons name="receipt-text-outline" color={colours.green} size={26} />
-              <Text style={styles.actionLabel}>Expenses & mileage</Text>
-            </Pressable>}
-            {!sync.online ? <Text style={styles.actionDetail}>Reconnect to save a job, quote or invoice.</Text>
-              : failed ? <Pressable accessibilityRole="button" onPress={() => { setFailed(false); setAttempt(value => value + 1); }} style={styles.actionRow}>
-                <Text accessibilityLiveRegion="polite" style={styles.actionError}>Could not check access. Tap to try again.</Text>
-              </Pressable>
-              : commercialPermissions === undefined ? <Text accessibilityLiveRegion="polite" style={styles.actionDetail}>Checking access...</Text>
-              : !canAddJob && !canQuote && !canInvoice ? <Text style={styles.actionDetail}>Ask your team admin for access to create jobs, quotes or invoices.</Text>
-              : null}
-          </ScrollView>
-        </View>
-      </View>
-    </Modal>
+    <View style={styles.safe}>
+      <ScrollView contentContainerStyle={styles.actionList}>
+        {canAddJob && <Pressable accessibilityRole="button" onPress={() => open('job')} style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}>
+          <MaterialCommunityIcons name="calendar-plus" color={colours.green} size={26} />
+          <Text style={styles.actionLabel}>New job</Text>
+        </Pressable>}
+        {canQuote && <Pressable accessibilityRole="button" onPress={() => open('quote')} style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}>
+          <MaterialCommunityIcons name="file-document-edit-outline" color={colours.green} size={26} />
+          <Text style={styles.actionLabel}>New quote</Text>
+        </Pressable>}
+        {canInvoice && <Pressable accessibilityRole="button" onPress={() => open('invoice')} style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}>
+          <MaterialCommunityIcons name="receipt-text-plus-outline" color={colours.green} size={26} />
+          <Text style={styles.actionLabel}>New invoice</Text>
+        </Pressable>}
+        {user?.localOwnerKey && !user.ownerId.startsWith('compliance:') && <Pressable accessibilityRole="button"
+          onPress={() => router.push('/expenses')} style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}>
+          <MaterialCommunityIcons name="receipt-text-outline" color={colours.green} size={26} />
+          <Text style={styles.actionLabel}>Expenses & mileage</Text>
+        </Pressable>}
+        {!sync.online ? <Text style={styles.actionDetail}>Reconnect to save a job, quote or invoice.</Text>
+          : failed ? <Pressable accessibilityRole="button" onPress={() => { setFailed(false); setAttempt(value => value + 1); }} style={styles.actionRow}>
+            <Text accessibilityLiveRegion="polite" style={styles.actionError}>Could not check access. Tap to try again.</Text>
+          </Pressable>
+          : commercialPermissions === undefined ? <Text accessibilityLiveRegion="polite" style={styles.actionDetail}>Checking access...</Text>
+          : !canAddJob && !canQuote && !canInvoice ? <Text style={styles.actionDetail}>Ask your team admin for access to create jobs, quotes or invoices.</Text>
+          : null}
+      </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colours.cream },
-  content: { padding: spacing.md, gap: spacing.sm, paddingBottom: 112 },
+  content: { padding: spacing.md, gap: spacing.sm, paddingBottom: spacing.lg },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colours.surface, borderRadius: radius.md, borderColor: colours.line, borderWidth: 1, paddingHorizontal: spacing.sm, minHeight: 54 },
   searchInput: { flex: 1, minWidth: 0, minHeight: 52, color: colours.ink, fontSize: 15 },
   nextVisit: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.sm, backgroundColor: colours.mint, borderRadius: radius.md },
   visitIdentity: { flex: 1, gap: 2, minHeight: 44, justifyContent: 'center' },
   nextTitle: { color: colours.ink, fontWeight: '700' },
   reason: { color: colours.amber, fontWeight: '700' },
-  addButtonText: { color: colours.forest, fontWeight: '800', fontSize: 17 },
+  selected: { backgroundColor: colours.mintStrong, borderColor: colours.green, borderWidth: 1 },
   offline: { backgroundColor: colours.amberSoft },
   syncNote: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.sm },
   syncText: { flex: 1, color: colours.muted, fontSize: 13, lineHeight: 18 },
@@ -407,15 +431,12 @@ const styles = StyleSheet.create({
   empty: { alignItems: 'center', padding: spacing.xl, backgroundColor: colours.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colours.line, gap: spacing.sm },
   emptyTitle: { color: colours.ink, fontSize: 20, fontWeight: '800', textAlign: 'center' },
   emptyText: { color: colours.muted, lineHeight: 21, textAlign: 'center' },
-  modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0, 31, 33, 0.58)' },
-  actionSheet: { maxHeight: '78%', backgroundColor: colours.surface, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, padding: spacing.lg, paddingBottom: spacing.xl, gap: spacing.sm, borderWidth: 1, borderColor: colours.line },
-  actionHeader: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.sm, marginBottom: spacing.xs },
-  actionList: { gap: spacing.sm },
-  actionTitle: { color: colours.ink, fontSize: 22, lineHeight: 28, fontWeight: '800', marginTop: 3 },
-  actionClose: { width: 42, height: 42, borderRadius: 14, backgroundColor: colours.mint, alignItems: 'center', justifyContent: 'center' },
+  actionList: { gap: spacing.sm, padding: spacing.md },
   actionRow: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colours.line, backgroundColor: colours.surfaceRaised },
   actionLabel: { flexShrink: 1, color: colours.ink, fontSize: 17, fontWeight: '800' },
   actionDetail: { color: colours.muted, lineHeight: 19 },
   actionError: { color: colours.red, lineHeight: 20, padding: spacing.sm },
-  addButton: { position: 'absolute', right: spacing.lg, bottom: spacing.lg, paddingHorizontal: spacing.md, height: 58, borderRadius: 22, flexDirection: 'row', gap: spacing.xs, backgroundColor: colours.green, alignItems: 'center', justifyContent: 'center', elevation: 8, shadowColor: '#001f21', shadowOpacity: 0.24, shadowRadius: 10, shadowOffset: { width: 0, height: 5 } },
+
 });
+
+export { BusinessSchedule, NewActions };

@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import ts from 'typescript';
+
+const compile = name => ts.transpileModule(
+  readFileSync(new URL('../src/lib/' + name + '.ts', import.meta.url), 'utf8'),
+  { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } },
+).outputText;
+const sync = compile('sync');
+function load(code, modules) {
+  const api = {};
+  new Function('exports', 'require', code)(api, name => {
+    assert.ok(Object.hasOwn(modules, name), name);
+    return modules[name];
+  });
+  return api;
+}
+const flush = () => new Promise(resolve => setImmediate(resolve));
+class ApiError extends Error {
+  constructor(message, status, code) { super(message); this.status = status; this.code = code; }
+}
+const failure = code => new ApiError(code, 403, code);
+const empty = { actions: 0, uploads: 0, conflicts: 0 };
+const page = { changes: [{ entityId: 'removed', operation: 'delete' }], hasMore: false,
+  bootstrap: false, serverTime: 'now', safetyChecks: [{ job: 'safety' }], nextCursor: 'v1:21' };
+
+function fixture({ cursor = 'v1:20', mode = 'trade_team', pending = empty,
+  register = async () => {}, download = async () => page } = {}) {
+  const events = [], writes = [], requests = [];
+  const api = load(sync, {
+    '@/lib/auth': { firebaseAuth: { currentUser: { uid: 'user' } }, firebaseSignOut: async () => events.push('signed-out') },
+    '@/lib/field-session': { getFieldPrincipal: async () => null, clearFieldSession: async () => {} },
+    '@/lib/business-session': { getBusinessSession: async () => ({ principal: { localOwnerKey: 'owner' } }), clearBusinessSession: async () => {} },
+    '@/lib/config': { APP_VERSION: '1.3.8', MOBILE_PLATFORM: 'android' },
+    '@/lib/api': { ApiError, apiRequest: async (path, init, user, options) => {
+      if (path.endsWith('/devices')) {
+        events.push('register');
+        assert.equal(options.expectedBusinessKey, 'owner');
+        writes.push(JSON.parse(init.body));
+        return register();
+      }
+      assert.match(path, /\/sync\?/);
+      events.push('get');
+      requests.push({ query: new URLSearchParams(path.split('?')[1]), owner: options.expectedBusinessKey });
+      return download(requests.length);
+    } },
+    '@/lib/database': {
+      prepareLocalDataOwner: async () => {}, purgeExpiredAddresses: async () => {},
+      getSetting: async key => key === 'sync_cursor_' + mode ? cursor : '',
+      setSetting: async key => { if (key === 'sync_cursor_' + mode) events.push('cursor'); },
+      queueCounts: async () => pending, queuedActions: async () => { events.push('actions'); return []; },
+      applyChanges: async () => events.push('apply'),
+    },
+    '@/lib/device': { getDeviceId: async () => 'phone', forgetPushToken: async () => {} },
+    '@/lib/device-registration': { persistDeviceRegistration: async post => post({ deviceId: 'phone', pushToken: 'sample' }) },
+    '@/lib/uploads': { processUploadQueue: async () => events.push('upload') },
+    '@/lib/rental-save-queue': { purgeDeletedRentalJob: async () => events.push('purge'), processRentalSaveQueue: async () => events.push('rental') },
+    '@/lib/activity-form-completion': { processActivityFormCompletionQueue: async () => events.push('forms') },
+  });
+  return { events, writes, requests, run: () => api.runSync([mode]) };
+}
+
+test('a clean returning device overlaps registration and download, then applies removals before moving the cursor', async () => {
+  const registration = Promise.withResolvers();
+  const h = fixture({ register: () => registration.promise });
+  const refreshing = h.run();
+  await flush();
+  assert.deepEqual(h.events, ['register', 'get']);
+  assert.deepEqual(h.writes, [{ deviceId: 'phone', pushToken: 'sample', registrationOnly: true }]);
+  assert.equal(h.requests[0].owner, 'owner');
+  assert.equal(h.requests[0].query.get('cursor'), 'v1:20');
+  assert.equal(h.requests[0].query.get('includeSafetyPreview'), '1');
+  registration.resolve();
+  const result = await refreshing;
+  assert.deepEqual(h.events, ['register', 'get', 'purge', 'apply', 'cursor']);
+  assert.deepEqual(result.safetyPreview, { ownerKey: 'owner', records: page.safetyChecks });
+});
+
+test('first installation and queued changes preserve ordered registration, file uploads and action submission', async () => {
+  for (const input of [{ cursor: '' }, ...Object.keys(empty).map(key => ({ pending: { ...empty, [key]: 1 } }))]) {
+    const registration = Promise.withResolvers();
+    const h = fixture({ ...input, register: () => registration.promise });
+    const syncing = h.run();
+    await flush();
+    assert.deepEqual(h.events, ['register']);
+    registration.resolve();
+    await syncing;
+    assert.deepEqual(h.events, ['register', 'forms', 'rental', 'upload', 'actions', 'get', 'purge', 'apply', 'cursor']);
+  }
+});
+
+test('Creditex keeps its own ordered device contract and never requests trade registration options', async () => {
+  const h = fixture({ mode: 'creditex_manual' });
+  await h.run();
+  assert.deepEqual(h.writes, [{ deviceId: 'phone', pushToken: 'sample' }]);
+  assert.deepEqual(h.events, ['register', 'upload', 'actions', 'get', 'apply', 'cursor']);
+});
+
+test('neither an offline registration nor access denial can apply a concurrent page or advance the cursor', async () => {
+  for (const side of ['register', 'download']) {
+    const h = fixture({ [side]: async () => { throw failure('BUSINESS_CHANGED'); } });
+    await assert.rejects(h.run(), { code: 'BUSINESS_CHANGED' });
+    assert.deepEqual(h.events, ['register', 'get']);
+  }
+});
+
+test('revocation on either channel retires authentication without applying local changes or retrying', async () => {
+  for (const side of ['register', 'download']) {
+    const h = fixture({ [side]: async () => { throw failure('DEVICE_REVOKED'); } });
+    await assert.rejects(h.run(), { code: 'DEVICE_REVOKED' });
+    assert.deepEqual(h.events, ['register', 'get', 'signed-out']);
+  }
+});
+
+test('registration can resolve one missing device response, never a repeated refusal', async () => {
+  for (const recover of [true, false]) {
+    const h = fixture({ download: async n => {
+      if (recover && n === 2) return page;
+      throw failure('DEVICE_NOT_REGISTERED');
+    } });
+    if (recover) await h.run();
+    else await assert.rejects(h.run(), { code: 'DEVICE_NOT_REGISTERED' });
+    assert.deepEqual(h.events, ['register', 'get', 'get', ...(recover ? ['purge', 'apply', 'cursor'] : [])]);
+  }
+});
+
+test('only the first page refreshes the device, later pages keep the business binding', async () => {
+  const h = fixture({ download: async n => ({ ...page, changes: [], hasMore: n === 1, nextCursor: 'v1:' + (20 + n) }) });
+  await h.run();
+  assert.deepEqual(h.events, ['register', 'get', 'apply', 'cursor', 'get', 'apply', 'cursor']);
+  assert.equal(h.requests[1].owner, 'owner');
+  assert.equal(h.requests[1].query.get('cursor'), 'v1:21');
+  assert.equal(h.requests[1].query.has('includeSafetyPreview'), false);
+});
+
+test('concurrent startup headers share one device ID, but storage is checked again after unlock', async () => {
+  let stored, reads = 0, created = 0, locked = true;
+  const device = load(compile('device'), {
+    'expo-application': {}, 'expo-device': {}, 'expo-notifications': {}, 'react-native': {},
+    '@/lib/config': {}, '@/lib/native-system-calls': {}, 'expo-crypto': { randomUUID: () => ++created },
+    'expo-secure-store': {
+      getItemAsync: async () => { reads++; if (locked) throw new Error('Locked'); return stored; },
+      setItemAsync: async (_, value) => { stored = value; },
+    },
+  });
+  await assert.rejects(Promise.all([device.getDeviceId(), device.getDeviceId()]), /Locked/);
+  locked = false;
+  assert.deepEqual(await Promise.all([device.getDeviceId(), device.getDeviceId()]), ['aea-1', 'aea-1']);
+  assert.equal(await device.getDeviceId(), 'aea-1');
+  assert.equal(reads, 3);
+  assert.equal(created, 1);
+});

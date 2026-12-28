@@ -207,9 +207,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return true;
   }, [stopNotificationRegistration]);
 
-  const syncNow = useCallback(async (launch?: LaunchCheck) => {
+  const syncNow = useCallback(async (launch?: LaunchCheck, afterSave = false) => {
     if (switching.current) return;
     const generation = authGeneration.current;
+    // A save can arrive after the running sync took its queue snapshot. Joining
+    // that same promise would leave the new work waiting for another app open.
+    if (afterSave && isSyncInProgress()) {
+      const previous = await waitForActiveSync().catch(() => null);
+      // The existing caller handles access loss, outages and mandatory updates.
+      if (!previous || previous.updateRequired || switching.current || generation !== authGeneration.current) return;
+      if (!previous.queuedActions && !previous.queuedUploads) {
+        // A local write can finish between the last count and the sync resolving.
+        const pending = await queueCounts().catch(() => null);
+        if (pending && !pending.actions && !pending.uploads) return;
+        if (switching.current || generation !== authGeneration.current) return;
+      }
+    }
     const fieldPrincipal = await getFieldPrincipal();
     const currentUser = firebaseAuth.currentUser;
     if (!fieldPrincipal && !currentUser) return;
@@ -240,13 +253,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (checked?.status === 'rejected') throw checked.reason;
       const verified = checked?.value ?? await verifyFieldAccess(principal.localOwnerKey);
       if (generation !== authGeneration.current || switching.current) return;
-      if (fieldPrincipal && verified.displayName) {
+      if (fieldPrincipal && verified.displayName && verified.displayName !== principal.displayName) {
         const updatedPrincipal = await updateFieldPrincipalDisplayName(verified.displayName, localOwnerKey,
           () => generation === authGeneration.current && !switching.current);
         if (generation !== authGeneration.current || switching.current) return;
         if (updatedPrincipal) setUser(updatedPrincipal);
       }
       if (!fieldPrincipal && currentUser && business) {
+        if (firebaseAuth.currentUser?.uid !== currentUser.uid) return;
         if (!business.business.manualOnly && verified.ownerUid !== principal.ownerId) {
           throw new ApiError('Business access changed. Choose your business again.', 403, 'BUSINESS_ACCESS_REQUIRED');
         }
@@ -254,10 +268,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
           businessName: verified.businessName || principal.businessName,
           displayName: verified.displayName || principal.displayName,
           permissions: verified.permissions || principal.permissions };
-        await saveBusinessSession(currentUser.uid, business.business, updated,
-          () => generation === authGeneration.current && !switching.current && firebaseAuth.currentUser?.uid === currentUser.uid);
-        if (generation !== authGeneration.current || switching.current) return;
-        setUser(updated);
+        if (updated.memberId !== principal.memberId || updated.displayName !== principal.displayName
+            || updated.businessName !== principal.businessName
+            || JSON.stringify(updated.permissions) !== JSON.stringify(principal.permissions)) {
+          await saveBusinessSession(currentUser.uid, business.business, updated,
+            () => generation === authGeneration.current && !switching.current && firebaseAuth.currentUser?.uid === currentUser.uid);
+          if (generation !== authGeneration.current || switching.current || firebaseAuth.currentUser?.uid !== currentUser.uid) return;
+          setUser(updated);
+        }
       }
       // Approval mounts screens and notification handlers that immediately use SQLite.
       await prepareLocalDataOwner(localOwnerKey);
@@ -303,9 +321,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [handleAccessError, stopNotificationRegistration]);
 
   const activateBusiness = useCallback(async (identity: FirebaseUser, choice: BusinessChoice, launch?: LaunchCheck) => {
+    const generation = authGeneration.current;
+    const current = () => generation === authGeneration.current && firebaseAuth.currentUser?.uid === identity.uid;
     const principal = businessPrincipal(identity.uid, identity.email || '', choice);
-    await stopShiftOutside(principal.localOwnerKey);
-    const legacy = await legacyLocalWork(identity.uid);
+    // Read the previous owner while retiring a shift. A failed read must still
+    // wait for cleanup before the chooser allows another activation.
+    const [retired, local, session] = await Promise.allSettled([
+      stopShiftOutside(principal.localOwnerKey), legacyLocalWork(identity.uid), getBusinessSession(identity.uid, true),
+    ]);
+    if (!current()) return;
+    if (retired.status === 'rejected') throw retired.reason;
+    if (local.status === 'rejected') throw local.reason;
+    if (session.status === 'rejected') throw session.reason;
+    const legacy = local.value;
+    const previous = session.value;
     if (legacy) {
       if (legacy.lanes.some(lane => lane !== (choice.manualOnly ? 'creditex_manual' : 'trade_team'))) {
         throw new Error('This phone has saved work in more than one workspace. The files are retained; contact TLink support before changing business.');
@@ -320,7 +349,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       await migrateLegacyLocalOwner(identity.uid, principal.localOwnerKey);
     }
-    const previous = await getBusinessSession(identity.uid, true);
     if (previous && previous.business.ownerUid !== choice.ownerUid && !previous.business.manualOnly) {
       await stopNotificationRegistration();
       // A fresh app launch also needs to retire the last business's push delivery.
@@ -338,8 +366,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       await Notifications.dismissAllNotificationsAsync();
       await Notifications.clearLastNotificationResponseAsync();
     }
+    if (!current()) return;
     await prepareLocalDataOwner(principal.localOwnerKey);
-    await saveBusinessSession(identity.uid, choice, principal);
+    if (!current()) return;
+    await saveBusinessSession(identity.uid, choice, principal, current);
+    if (!current()) return;
     pauseBusinessSession(false);
     switching.current = false;
     setChoosingBusiness(false);
@@ -641,7 +672,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       assertLocalDataOwner(owner);
       await refreshLocal();
     } finally { localWrites.current--; }
-    if (sync.online) await syncNow();
+    if (sync.online) await syncNow(undefined, true);
   }, [refreshLocal, savedWorkOwner, sync.online, syncNow]);
 
   const saveActionInBackground = useCallback(async (action: Omit<OfflineAction, 'clientActionId'>) => {
@@ -652,7 +683,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       assertLocalDataOwner(owner);
       await refreshLocal();
     } finally { localWrites.current--; }
-    if (sync.online) void syncNow();
+    if (sync.online) void syncNow(undefined, true);
   }, [refreshLocal, savedWorkOwner, sync.online, syncNow]);
 
   const saveUpload = useCallback(async (input: UploadInput) => {
@@ -674,7 +705,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       assertLocalDataOwner(owner);
       await refreshLocal();
     } finally { localWrites.current--; }
-    if (sync.online) void syncNow();
+    if (sync.online) void syncNow(undefined, true);
   }, [refreshLocal, savedWorkOwner, sync.online, syncNow]);
 
   const pinSignIn = useCallback(async (displayName: string, pin: string) => {

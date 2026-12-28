@@ -34,6 +34,8 @@ function AppNavigation() {
         <Stack.Protected guard={access.status === 'approved'}>
           <Stack.Screen name="(tabs)" options={{ headerShown: false, animation: 'none' }} />
           <Stack.Screen name="business" options={{ title: 'Business', headerBackTitle: 'Schedule' }} />
+          <Stack.Screen name="job-history" options={{ title: 'Job history', headerBackTitle: 'Jobs' }} />
+          <Stack.Screen name="day-review" options={{ title: 'Review today', headerBackTitle: 'Today' }} />
           <Stack.Screen name="job/[id]" options={{ title: 'Job details', headerBackTitle: 'Work', animation: Platform.OS === 'android' ? 'none' : 'default' }} />
           <Stack.Screen name="new-job" options={{ title: 'New field job', headerBackTitle: 'Schedule' }} />
           <Stack.Screen name="new-commercial" options={{ title: 'Quote or invoice', headerBackTitle: 'Work' }} />

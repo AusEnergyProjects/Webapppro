@@ -33,7 +33,7 @@ function fixture() {
     saveJob: async (_db, job) => { sql.prepare('INSERT OR REPLACE INTO jobs VALUES (?, ?, ?)').run(job.id, job.fieldLane, JSON.stringify(job)); },
     workPackUploadIds: () => [], Crypto: { randomUUID: () => 'new-retry-id' }, deleteEncryptedBundle: () => {},
   };
-  const names = ['jobWorkPackIssues', 'persistQueuedAction', 'queueAction', 'queuedActions', 'resolveAction', 'retryConflict', 'discardAction', 'getJobCompletionQueueState', 'applyQueuedForm', 'applyQueuedProjection', 'applyChanges', 'resolvedWorkPackAnswerPatches', 'resolveWorkPackAnswerConflict', 'mergeSectionPatches', 'patchKey'];
+  const names = ['jobWorkPackIssues', 'persistQueuedAction', 'queueAction', 'queuedActions', 'resolveAction', 'retryConflict', 'discardAction', 'getJobCompletionQueueState', 'getJobUploadStatus', 'applyQueuedForm', 'applyQueuedProjection', 'applyChanges', 'resolvedWorkPackAnswerPatches', 'resolveWorkPackAnswerConflict', 'mergeSectionPatches', 'patchKey'];
   const functions = names.map((name) => {
     const node = ast.statements.find((entry) => ts.isFunctionDeclaration(entry) && entry.name?.text === name);
     assert.ok(node, name); return node.getText(ast).replace(/^export\s+/, '');
@@ -43,6 +43,32 @@ function fixture() {
   return { sql, api, reads, interceptUpdate(hook) { beforeUpdate = hook; }, rows: () => sql.prepare('SELECT * FROM action_queue ORDER BY rowid').all() };
 }
 const formAction = (id, answer) => ({ clientActionId: id, type: 'save_job_form', workOrderId: 'job', formId: 'form', baseRevision: 1, answers: { name: answer }, complete: false });
+
+test('job upload guidance reads only active job and lane references, including later batches and rejected files', async t => {
+  const f = fixture(); t.after(() => f.sql.close());
+  f.sql.exec(`ALTER TABLE upload_queue ADD COLUMN evidence_envelope TEXT;
+    INSERT INTO jobs VALUES('job','trade_team','{}'),('other','trade_team','{}');`);
+  const add = f.sql.prepare("INSERT INTO upload_queue VALUES ('id',?,?,?,'private URI',?)");
+  const proof = JSON.stringify({ identifiers: {
+    complianceCaseId: 'case', evidencePolicyVersionId: 'policy', evidenceRequirementId: 'requirement',
+  }, location: 'private' });
+  for (let i = 0; i < 12; i++) add.run('queued', 'job', 'trade_team', '{}');
+  add.run('retry', 'job', 'trade_team', proof);
+  add.run('uploading', 'job', 'trade_team', proof);
+  add.run('rejected', 'job', 'trade_team', 'malformed legacy envelope');
+  add.run('queued', 'job', 'creditex_manual', proof);
+  add.run('completed', 'job', 'trade_team', proof);
+  add.run('queued', 'other', 'trade_team', proof);
+  const rows = await f.api.getJobUploadStatus('job');
+  assert.equal(rows.length, 15);
+  assert.deepEqual({ ...rows.find(row => row.status === 'retry') }, {
+    caseId: 'case', policyId: 'policy', requirementId: 'requirement', status: 'retry',
+  });
+  assert.equal(rows.find(row => row.status === 'rejected').requirementId, null);
+  assert.equal(rows.filter(row => row.requirementId === 'requirement').length, 2);
+  f.sql.exec("DELETE FROM jobs WHERE id='job'");
+  assert.deepEqual(await f.api.getJobUploadStatus('job'), []);
+});
 
 test('editing between lookup and dispatch keeps a new immutable action after the old acknowledgement', async (t) => {
   const f = fixture(); t.after(() => f.sql.close());

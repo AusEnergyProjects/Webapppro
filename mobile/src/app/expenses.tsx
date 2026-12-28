@@ -1,3 +1,4 @@
+import { requireOptionalNativeModule } from 'expo';
 import { randomUUID } from 'expo-crypto';
 import { Directory, File, Paths } from 'expo-file-system';
 import { Image } from 'expo-image';
@@ -11,6 +12,7 @@ import { FieldButton } from '@/components/field-button';
 import { FieldDatePicker } from '@/components/field-date-picker';
 import { Screen } from '@/components/screen';
 import { assertLocalDataOwner, getLocalDataOwner, subscribeLocalDataOwner, type LocalDataOwner } from '@/lib/database';
+import { receiptSuggestions, type ReceiptSuggestions } from '@/lib/receipt-scan';
 import { localWorkDate } from '@/lib/schedule';
 import { MILEAGE_READY } from '@/lib/shift-mileage';
 import { colours, radius, spacing } from '@/lib/theme';
@@ -96,6 +98,19 @@ async function exportMonth(owner: LocalDataOwner, month: string, entries: Expens
   }
 }
 
+async function scanReceipt(owner: LocalDataOwner, photo: string) {
+  assertLocalDataOwner(owner);
+  validateReceipt(photo);
+  const reader = requireOptionalNativeModule<{ readText: (photo: string) => Promise<unknown> }>('TLinkReceipts');
+  if (!reader) throw new ExpenseError('Receipt scanning is unavailable in this version. Enter the details by hand.');
+  const suggestions = receiptSuggestions(await reader.readText(photo), localWorkDate());
+  assertLocalDataOwner(owner);
+  if (!suggestions.date && !suggestions.amount) {
+    throw new ExpenseError('Could not read a clear purchase date or total. Retake the photo in good light or enter the details by hand.');
+  }
+  return suggestions;
+}
+
 export default function ExpensesScreen() {
   const { access, user } = useApp();
   if (access.status !== 'approved' || !user?.localOwnerKey || user.ownerId.startsWith('compliance:')) return null;
@@ -122,7 +137,7 @@ function PrivateLog({ ownerKey }: { ownerKey: string }) {
   return <MonthlyLog owner={owner} />;
 }
 
-type Editor = { previous?: ExpenseRow; draft: ExpenseDraft; changed: boolean };
+type Editor = { previous?: ExpenseRow; draft: ExpenseDraft; changed: boolean; scan?: ReceiptSuggestions };
 
 function MonthlyLog({ owner }: { owner: LocalDataOwner }) {
   const today = localWorkDate();
@@ -133,6 +148,7 @@ function MonthlyLog({ owner }: { owner: LocalDataOwner }) {
   const [error, setError] = useState('');
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [scanning, setScanning] = useState(false);
   const running = useRef(false);
   const date = new Date(month + '-01T12:00:00');
   const monthLabel = date.toLocaleDateString('en-AU', { month: 'long', year: 'numeric' });
@@ -203,8 +219,18 @@ function MonthlyLog({ owner }: { owner: LocalDataOwner }) {
   }
 
   function change(values: Partial<ExpenseDraft>) {
-    setEditor(current => current && { ...current, changed: true, draft: { ...current.draft, ...values } });
+    setEditor(current => current && {
+      ...current, changed: true, draft: { ...current.draft, ...values },
+      scan: values.receipt === undefined ? current.scan : undefined,
+    });
     setError('');
+  }
+
+  function photographReceipt() {
+    void run(async () => {
+      const receipt = await takeReceipt(owner);
+      if (receipt) change({ receipt });
+    }, 'Could not take the photo. Try again.');
   }
 
   function close() {
@@ -239,13 +265,44 @@ function MonthlyLog({ owner }: { owner: LocalDataOwner }) {
   const notice = <Text style={styles.notice}>{retention}</Text>;
   const warning = error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null;
   if (editor) {
-    const { draft, previous } = editor;
+    const { draft, previous, scan } = editor;
+    const photo = draft.receipt;
     const trip = draft.kind === 'trip';
     const purpose = trip ? 'Business purpose' : 'What did you pay for?';
     const amount = trip ? 'Distance (km)' : 'Amount (AUD)';
     return <Screen scrollKey="entry">
       <Text style={styles.title}>{previous ? 'Edit' : 'Add'} {trip ? 'business trip' : 'expense'}</Text>
       {notice}
+      {!trip && !photo && <FieldButton variant="secondary" disabled={busy} onPress={photographReceipt}>Take receipt photo</FieldButton>}
+      {!trip && photo && <View style={styles.fields}>
+        <Image source={{ uri: 'data:image/jpeg;base64,' + photo }} cachePolicy="none"
+          alt="Receipt photo" style={styles.photo} contentFit="contain" />
+        {!scan ? <FieldButton variant="secondary" disabled={busy} loading={scanning} onPress={() => void run(async () => {
+          setScanning(true);
+          try {
+            const result = await scanReceipt(owner, photo);
+            setEditor(current => current === editor ? { ...current, scan: result } : current);
+          } finally { setScanning(false); }
+        }, 'Could not scan the receipt. Retake the photo or enter the details by hand.')}>Scan date and total on this phone</FieldButton>
+          : <View style={styles.card}>
+            <Text accessibilityLiveRegion="polite" style={styles.label}>Check against your receipt</Text>
+            {scan.date ? <FieldButton variant="secondary" disabled={busy || draft.date === scan.date}
+              onPress={() => change({ date: scan.date })}>
+              {draft.date === scan.date ? 'Date matches · ' : 'Use date · '}{new Date(scan.date + 'T12:00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' })}
+            </FieldButton> : <Text style={styles.detail}>Check the date below. It was unclear in the photo.</Text>}
+            {scan.amount ? <FieldButton variant="secondary" disabled={busy || draft.amount === scan.amount}
+              onPress={() => change({ amount: scan.amount })}>
+              {draft.amount === scan.amount ? 'Total matches · $' : 'Use total · $'}{scan.amount}
+            </FieldButton> : <Text style={styles.detail}>Enter the amount below. The total was unclear in the photo.</Text>}
+          </View>}
+        <View style={styles.row}>
+          <FieldButton style={styles.column} variant="quiet" disabled={busy} onPress={photographReceipt}>Retake photo</FieldButton>
+          <FieldButton style={styles.column} variant="quiet" disabled={busy} onPress={() => Alert.alert('Remove receipt?', 'Save the entry to apply this change.', [
+            { text: 'Cancel', style: 'cancel' }, { text: 'Remove', style: 'destructive', onPress: () => change({ receipt: null }) },
+          ])}>Remove photo</FieldButton>
+        </View>
+      </View>}
+      {warning}
       <FieldDatePicker label="Date" value={draft.date} onChange={value => change({ date: value })} disabled={busy} />
       <View style={styles.fields}>
         <Text style={styles.label}>{purpose}</Text>
@@ -255,18 +312,6 @@ function MonthlyLog({ owner }: { owner: LocalDataOwner }) {
         <TextInput accessibilityLabel={amount} style={styles.input} editable={!busy} keyboardType="decimal-pad"
           value={draft.amount} onChangeText={value => change({ amount: value })} />
       </View>
-      {!trip && <>
-        {draft.receipt && <Image source={{ uri: 'data:image/jpeg;base64,' + draft.receipt }} cachePolicy="none"
-          alt="Receipt photo" style={styles.photo} contentFit="contain" />}
-        <FieldButton variant="secondary" disabled={busy} onPress={() => void run(async () => {
-          const receipt = await takeReceipt(owner);
-          if (receipt) change({ receipt });
-        }, 'Could not take the photo. Try again.')}>{draft.receipt ? 'Retake receipt' : 'Take receipt photo'}</FieldButton>
-        {draft.receipt && <FieldButton variant="quiet" disabled={busy} onPress={() => Alert.alert('Remove receipt?', 'Save the entry to apply this change.', [
-          { text: 'Cancel', style: 'cancel' }, { text: 'Remove', style: 'destructive', onPress: () => change({ receipt: null }) },
-        ])}>Remove photo</FieldButton>}
-      </>}
-      {warning}
       <FieldButton disabled={busy || !editor.changed} onPress={() => void run(async () => {
         await saveExpense(owner, draft, previous);
         refresh(draft.date.slice(0, 7));

@@ -34,7 +34,7 @@ export type TrainingAnswerFeedback = { questionId: string; correct: boolean; exp
 // apiRequest uses the existing device-bound TLinkField session, including for PIN-only workers.
 // Checked progress is saved online; training is never put in the offline job queue.
 export function loadTrainingOverview() {
-  return apiRequest<TrainingOverview>('/api/trade-training', { cache: 'no-store' });
+  return apiRequest<TrainingOverview>('/api/trade-training?view=personal', { cache: 'no-store' });
 }
 export async function startTrainingAssessment(moduleId: string) {
   const result = await apiRequest<{ ok: boolean; attempt: TrainingAttempt }>('/api/trade-training', {

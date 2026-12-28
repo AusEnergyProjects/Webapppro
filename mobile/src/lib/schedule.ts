@@ -143,6 +143,28 @@ export function dailyAgenda<T extends AgendaJob>(jobs: readonly T[], now: Date) 
   return { next, due: due.sort((a, b) => a.order - b.order) };
 }
 
+export function closeOutJobs(jobs: readonly FieldJob[], now: Date) {
+  const day = localWorkDate(now);
+  const today = scheduledJobsByDay(jobs).get(day) || [];
+  const done = new Set(completedJobs(jobs).map(job => job.id));
+  const visits = new Set(today.map(job => job.id));
+  const attention = new Map(dailyAgenda(jobs, now).due.map(({ job, reason }) => [job.id, { job, reason }]));
+  for (const job of jobs) {
+    if (!isVisibleScheduleJob(job) || done.has(job.id)) continue;
+    if (!visits.has(job.id) && !attention.has(job.id)) continue;
+    const detail = [];
+    const forms = job.forms.filter(form => form.status === 'draft').length;
+    if (forms) detail.push(forms === 1 ? '1 unfinished form' : forms + ' unfinished forms');
+    if (job.openIssues) detail.push(job.openIssues === 1 ? '1 open issue' : job.openIssues + ' open issues');
+    if (detail.length) {
+      const reason = [attention.get(job.id)?.reason, ...detail].filter(Boolean).join(' · ');
+      attention.set(job.id, { job, reason });
+    }
+  }
+  return { visits: today.length, finished: today.filter(job => done.has(job.id) || job.appointmentStatus === 'completed').length,
+    attention: [...attention.values()] };
+}
+
 export function isUnscheduledJob(job: ScheduledJob): boolean {
   return !effectiveJobStart(job)
     && !['completed', 'cancelled', 'audited'].includes(job.lifecycleStatus || job.stage)

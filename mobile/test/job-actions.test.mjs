@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 import { normalizeTradeFormAnswers, tradeFormCompletion } from '../../src/lib/trade-form-library.mjs';
+import { draftQuestionIndex } from '../src/lib/job-guidance.ts';
 
 const source = fs.readFileSync(new URL('../src/app/job/[id].tsx', import.meta.url), 'utf8');
 function action(name, dependencies) {
@@ -47,11 +48,12 @@ test('document picking excludes double taps and clears its guard after cancellat
 test('time saving preserves input on failure and releases busy state', async () => {
   const busy = [];
   const alerts = [];
+  const savingTime = { current: false };
   let cleared = false;
   const addTime = action('addTime', {
-    job: { id: 'job', revision: 4 }, duration: '60', notes: 'Work complete',
+    job: { id: 'job', revision: 4 }, duration: '60', notes: 'Work complete', savingTime,
     setBusy: (value) => busy.push(value), setSavedMessage: () => {}, localWorkDate: () => '2026-09-10',
-    saveAction: async () => { throw new Error('Device storage unavailable'); },
+    saveActionInBackground: async () => { throw new Error('Device storage unavailable'); },
     setDuration: () => { cleared = true; }, setNotes: () => { cleared = true; },
     Alert: { alert: (...args) => alerts.push(args) },
   });
@@ -59,6 +61,26 @@ test('time saving preserves input on failure and releases busy state', async () 
   assert.equal(cleared, false);
   assert.deepEqual(busy, ['time', '']);
   assert.equal(alerts[0][0], 'Time could not be saved');
+  assert.equal(alerts[0][1], 'Device storage unavailable');
+  assert.equal(savingTime.current, false);
+});
+
+test('manual time returns to job only after durable queueing, even on a double tap', async () => {
+  const writes = [], destinations = [], messages = [];
+  let saved;
+  const addTime = action('addTime', {
+    job: { id: 'job', revision: 4 }, duration: '30', notes: '  Extra work  ', savingTime: { current: false },
+    setBusy() {}, setSavedMessage: value => messages.push(value), localWorkDate: () => '2026-09-10',
+    saveActionInBackground: async item => { writes.push(item); await new Promise(resolve => { saved = resolve; }); },
+    setActiveFormId: value => destinations.push(value), setDuration() {}, setNotes() {},
+    Alert: { alert: (...args) => assert.fail(args.join(' ')) },
+  });
+  const first = addTime(); await addTime();
+  assert.deepEqual(destinations, []);
+  assert.deepEqual(writes, [{ type: 'add_time_entry', workOrderId: 'job', baseRevision: 4, durationMinutes: 30, workDate: '2026-09-10', notes: 'Extra work' }]);
+  saved(); await first;
+  assert.deepEqual(destinations, [null]);
+  assert.match(messages.at(-1), /30 minutes saved on this device/);
 });
 
 test('an incomplete required form rejects the save instead of advancing its caller', async () => {
@@ -272,14 +294,76 @@ test('business job tools receive the active job and stay hidden on manual Credit
   assert.equal(renderJobCard('Job actions', { job, creditexManual: true }).jobTools, undefined);
 });
 
-test('job actions prioritise Files while optional manual time lives inside Files', () => {
+test('job actions open Files and manual time independently, without exposing time on manual Creditex jobs', () => {
   const overview = renderJobCard('Job actions');
   assert.equal(overview.button('Record time'), undefined);
-  assert.equal(overview.button('Add manual time'), undefined);
   overview.button('Files').props.onPress(); assert.deepEqual(overview.destinations, ['files']);
+  overview.button('Add time').props.onPress(); assert.deepEqual(overview.destinations, ['files', 'time']);
+  assert.equal(renderJobCard('Job actions', { creditexManual: true }).button('Add time'), undefined);
   const files = renderJobCard('Photos and documents');
-  files.button('Add manual time').props.onPress(); assert.deepEqual(files.destinations, ['time']);
+  assert.equal(files.button('Add manual time'), undefined);
+  files.button('Back to job').props.onPress(); assert.deepEqual(files.destinations, [null]);
   assert.equal(renderJobCard('Photos and documents', { creditexManual: true }).button('Add manual time'), undefined);
   const time = renderJobCard('Add manual time');
-  time.button('Back to Files').props.onPress(); assert.deepEqual(time.destinations, ['files']);
+  time.button('Back to job').props.onPress(); assert.deepEqual(time.destinations, [null]);
+});
+
+test('governed jobs do not present a general upload as a required photo or file', () => {
+  const overview = renderJobCard('Job actions', { complianceCases: [{ caseId: 'case-1' }] });
+  assert.equal(overview.button('Upload file'), undefined);
+  assert.equal(overview.button('Take photo'), undefined);
+  overview.button('Files').props.onPress();
+  assert.deepEqual(overview.destinations, ['files']);
+});
+
+test('a resumed form persists only its template position, checking business and template version', async () => {
+  const saved = new Map();
+  const form = { id: 'form', status: 'draft', templateKey: 'template', templateVersion: 2,
+    template: { fields: [{ key: 'first' }, { key: 'second' }] }, answers: { first: 'Private answer' } };
+  const session = { key: 'team', epoch: 4 };
+  function mount(owner, currentForm = form, revising = false) {
+    const state = [], effects = [];
+    let cursor = 0;
+    const hook = action('useJobQuestion', {
+      useApp: () => ({ user: { localOwnerKey: owner } }), getLocalDataOwner: async () => session,
+      useRef: value => state[cursor++] ??= { current: value },
+      useState(initial) {
+        const idx = cursor++;
+        if (!(idx in state)) state[idx] = initial;
+        return [state[idx], value => { state[idx] = value; }];
+      },
+      useEffect: fn => effects.push(fn), draftQuestionIndex,
+      getSetting: async (key, bound) => { assert.equal(bound, session); return saved.get(key) || ''; },
+      setSetting: async (key, value, bound) => { assert.equal(bound, session); saved.set(key, value); },
+    });
+    const render = () => { cursor = 0; return hook(currentForm, 'job', revising, currentForm.template.fields); };
+    render(); effects[0]();
+    return async () => { await new Promise(resolve => setImmediate(resolve)); return render(); };
+  }
+  (await mount('team')()).select(0);
+  assert.deepEqual([...saved.values()], ['0']);
+  assert.doesNotMatch([...saved.keys()].join(), /Private answer/);
+  assert.equal((await mount('team')()).index, 0);
+  assert.equal((await mount('team', { ...form, templateVersion: 3 })()).index, 1);
+  const swapped = await mount('another-team')();
+  assert.match(swapped.warning, /Could not restore/);
+  swapped.select(1);
+  (await mount('team', form, true)()).select(1);
+  assert.deepEqual([...saved.values()], ['0']);
+});
+
+test('jumping to the end returns to the first visible required answer even if labels repeat', () => {
+  const positions = [], alerts = [];
+  const fields = [
+    { key: 'one', type: 'text', label: 'Condition', required: true },
+    { key: 'two', type: 'text', label: 'Condition', required: true },
+  ];
+  const check = action('showMissingAnswer', {
+    normalizeTradeFormAnswers, form: { template: { fields } }, fields, answers: { one: 'Good', two: ' ' },
+    setQuestionIndex: value => positions.push(value), setOverview: value => assert.equal(value, false),
+    Alert: { alert: (...args) => alerts.push(args) },
+  });
+  assert.equal(check(), true);
+  assert.deepEqual(positions, [1]);
+  assert.match(alerts[0][1], /Condition/);
 });

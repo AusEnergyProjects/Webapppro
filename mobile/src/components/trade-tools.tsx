@@ -12,10 +12,7 @@ import { colours, radius, spacing } from '@/lib/theme';
 import type { FieldJob } from '@/lib/types';
 import { useApp } from '@/providers/app-provider';
 
-type ToolsProps = { job: FieldJob; completed?: never; toggleCompleted?: never }
-  | { job?: never; completed: boolean; toggleCompleted: () => void };
-
-export function JobToolsButton({ job, completed, toggleCompleted }: ToolsProps) {
+export function JobToolsButton({ job }: { job?: FieldJob }) {
   const { user, sync, businesses, access, choosingBusiness } = useApp();
   const [busy, setBusy] = useState<'measure' | 'rebates'>();
   const business = !job && user?.authMode === 'firebase' && activeOffice(user, businesses, access.status === 'approved', choosingBusiness);
@@ -46,11 +43,7 @@ export function JobToolsButton({ job, completed, toggleCompleted }: ToolsProps) 
       {busy === 'measure' ? <ActivityIndicator color={colours.green} /> : <MaterialCommunityIcons name="ruler-square" size={19} color={colours.green} />}
       <Text style={styles.label}>Measure</Text>
     </Pressable> : null}
-    {toggleCompleted ? <Pressable accessibilityRole="button" accessibilityState={{ selected: completed }}
-      onPress={toggleCompleted} style={[styles.button, completed && styles.selected]}>
-      <MaterialCommunityIcons name={completed ? 'calendar-today' : 'clipboard-check-outline'} size={19} color={colours.green} />
-      <Text style={styles.label}>{completed ? 'Schedule' : 'Completed'}</Text>
-    </Pressable> : <GemsProductsButton />}
+    {job && <GemsProductsButton />}
     {business && <Pressable accessibilityRole="button" accessibilityLabel="Business" disabled={!sync.online}
       onPress={() => router.push('/business')} style={[styles.button, styles.business]}>
       <MaterialCommunityIcons name="briefcase-outline" size={19} color={colours.green} />
@@ -64,7 +57,6 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: spacing.xs, flexWrap: 'wrap', alignItems: 'center' },
   button: { flexGrow: 1, minHeight: 46, borderRadius: radius.sm, backgroundColor: colours.mint,
     paddingHorizontal: spacing.xs, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
-  selected: { backgroundColor: colours.mintStrong, borderColor: colours.green, borderWidth: 1 },
   business: { flexBasis: '100%', borderWidth: 1, borderColor: colours.line },
   label: { color: colours.ink, fontWeight: '700', fontSize: 14, flexShrink: 1 },
 });

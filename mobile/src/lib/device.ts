@@ -13,8 +13,16 @@ const PUSH_TOKEN_KEY = 'aea-field-native-push-token-v1';
 const NOTIFICATIONS_MUTED_KEY = 'aea-field-notifications-muted-v1';
 const NOTIFICATION_PROMPT_KEY = 'aea-field-notification-prompt-v1';
 let notificationPermissionRequest: Promise<boolean> | undefined;
+let deviceIdRead: Promise<string> | undefined;
 
-export async function getDeviceId() {
+// Discovery, access and the first sync may start together. Only share an
+// in-flight keychain operation so an unlocked phone can retry a failed read.
+export function getDeviceId() {
+  deviceIdRead ??= readOrCreateDeviceId().finally(() => { deviceIdRead = undefined; });
+  return deviceIdRead;
+}
+
+async function readOrCreateDeviceId() {
   const existing = await SecureStore.getItemAsync(DEVICE_ID_KEY);
   if (existing) return existing;
   const id = `aea-${Crypto.randomUUID()}`;

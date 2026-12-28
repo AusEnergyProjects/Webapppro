@@ -437,3 +437,62 @@ test('a failed first owner preparation cannot open SQLite from the sync error ha
   assert.equal(h.state.sync.message, 'secure storage locked');
   assert.equal(reads, 0);
 });
+
+test('work saved after a running sync took its snapshot is sent by a fresh authorised pass only when still queued', async () => {
+  for (const scenario of ['actions', 'uploads', 'late write', 'drained', 'update', 'changed', 'offline']) {
+    const inFlight = deferred(), events = [];
+    const h = harness({
+      isSyncInProgress: () => true, waitForActiveSync: () => inFlight.promise,
+      queueCounts: async () => ({ actions: scenario === 'late write' ? 1 : 0, uploads: 0, conflicts: 0 }),
+      networkAvailable: async () => true,
+      verifyFieldAccess: async () => { events.push('verify'); return { ownerUid: principal.ownerId, modes: ['trade_team'] }; },
+      saveBusinessSession: async () => events.push('unexpected rewrite'),
+      runSync: async () => { events.push('sync'); return {}; }, listJobs: async () => [],
+    });
+    const sync = new Function(...Object.keys(h.dependencies), compile(`return ${callbacks.get('syncNow')};`))(...Object.values(h.dependencies));
+    const task = sync(undefined, true);
+    await settle();
+    assert.deepEqual(events, []);
+    if (scenario === 'changed') h.authGeneration.current++;
+    if (scenario === 'offline') inFlight.reject(new Error('Offline'));
+    else inFlight.resolve({
+      queuedActions: ['actions', 'changed', 'update'].includes(scenario) ? 1 : 0,
+      queuedUploads: scenario === 'uploads' ? 1 : 0,
+      updateRequired: scenario === 'update' ? 'current' : '',
+    });
+    await task;
+    assert.deepEqual(events, ['actions', 'uploads', 'late write'].includes(scenario) ? ['verify', 'sync'] : [], scenario);
+  }
+});
+
+test('an early read failure does not release activation while the previous shift is stopping', async () => {
+  const cleanup = deferred();
+  let released = false;
+  const h = harness({
+    stopShiftOutside: () => cleanup.promise,
+    legacyLocalWork: async () => { throw new Error('Storage locked'); },
+  });
+  const activation = assert.rejects(h.api.activateBusiness(identity, business), /Storage locked/).then(() => { released = true; });
+  await settle();
+  assert.equal(released, false);
+  cleanup.resolve();
+  await activation;
+  assert.equal(h.state.user, undefined);
+});
+
+test('an account change during parallel startup reads cannot switch the local owner or save stale credentials', async () => {
+  const cleanup = deferred();
+  const events = [];
+  const h = harness({
+    stopShiftOutside: () => cleanup.promise,
+    prepareLocalDataOwner: async () => events.push('owner'),
+    saveBusinessSession: async () => events.push('session'),
+  });
+  const activation = h.api.activateBusiness(identity, business);
+  await settle();
+  h.authGeneration.current++;
+  cleanup.resolve();
+  await activation;
+  assert.deepEqual(events, []);
+  assert.equal(h.state.user, undefined);
+});

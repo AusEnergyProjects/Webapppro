@@ -1,3 +1,5 @@
+import { ApprovedQuoteAction } from '@/components/approved-quote-action';
+import { draftWorkNote } from '@/lib/work-note';
 import { JobToolsButton } from '@/components/trade-tools';
 import { JobFormManagement, CompletedJobForm, useJobForms } from '@/components/job-form-management';
 import { useBusinessApi } from '@/lib/use-business-api';
@@ -11,7 +13,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import * as Linking from 'expo-linking';
-import { useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { usePreventRemove } from 'expo-router/react-navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -43,6 +45,8 @@ import {
   addUpload,
   discardUpload,
   getJobCompletionQueueState,
+  getJobUploadStatus,
+  getLocalDataOwner,
   getSetting,
   listLocallyFinishedActivityIntentIds,
   listPendingWorkPackActions,
@@ -50,7 +54,10 @@ import {
   resolveWorkPackAnswerConflict,
   setSetting,
   type JobCompletionQueueState,
+  type JobUploadStatus,
+  type LocalDataOwner,
 } from '@/lib/database';
+import { draftQuestionIndex, nextJobStep, type JobNextStep } from '@/lib/job-guidance';
 import { activityIntentComplete } from '@/lib/activity-field-completion';
 import { APP_VERSION } from '@/lib/config';
 import { getDeviceId } from '@/lib/device';
@@ -337,6 +344,8 @@ export default function JobScreen() {
   const [pendingWorkPackActions, setPendingWorkPackActions] = useState<Record<string, string[]>>({});
   const [duration, setDuration] = useState('');
   const [notes, setNotes] = useState('');
+  const [showDoneTasks, setShowDoneTasks] = useState(false);
+  const [showDoneForms, setShowDoneForms] = useState(false);
   const [busy, setBusy] = useState('');
   const [activeFormId, setActiveFormId] = useState<string | null>(() => openCommercial === 'quote' || openCommercial === 'invoice' ? openCommercial : null);
   const [swmsDraft, setSwmsDraft] = useState<SwmsPayload | null>(null);
@@ -356,7 +365,9 @@ export default function JobScreen() {
   const jobForms = useJobForms(syncedJob, sync.online, (!activeFormId || viewingBusinessReport === true) && !safetyCheckId && !electricalAssessmentId, viewingBusinessReport);
   const job = jobForms.visible;
   const [completionQueue, setCompletionQueue] = useState<{ workOrderId: string; state: JobCompletionQueueState } | null>(null);
+  const [uploadQueue, setUploadQueue] = useState<{ workOrderId: string; rows: JobUploadStatus[] } | null>(null);
   const finishingJob = useRef(false);
+  const savingTime = useRef(false);
   const recoveringPhoto = useRef(false);
   const launchingCamera = useRef(false);
   const pickingDocument = useRef(false);
@@ -364,15 +375,17 @@ export default function JobScreen() {
   const load = useCallback(async (refreshActivityForms = true) => {
     const workOrderId = String(id);
     try {
-    const [nextJob, { problems, conflicts: nextAnswerConflicts }, pendingActions, finishedActivityIntents, nextCompletionQueue] = await Promise.all([
+    const [nextJob, { problems, conflicts: nextAnswerConflicts }, pendingActions, finishedActivityIntents, nextCompletionQueue, uploads] = await Promise.all([
       findJob(workOrderId),
       jobWorkPackIssues(workOrderId),
       listPendingWorkPackActions(workOrderId),
       listLocallyFinishedActivityIntentIds(workOrderId),
       getJobCompletionQueueState(workOrderId),
+      getJobUploadStatus(workOrderId),
     ]);
     setJob(nextJob);
     setCompletionQueue({ workOrderId, state: nextCompletionQueue });
+    setUploadQueue({ workOrderId, rows: uploads });
     setAnswerConflicts(nextAnswerConflicts);
     setLoadingJob(false);
     setJobLoadError('');
@@ -486,7 +499,10 @@ export default function JobScreen() {
           clearSettingKey: PENDING_PHOTO_SETTING,
         });
       }
-      setSavedMessage('Photo saved on this device. Upload progress is shown in Sync.');
+      if (pending.identifiers.jobId === id) {
+        if (pending.identifiers.evidenceRequirementId) await load(false);
+        setSavedMessage('Photo saved on this device. Check Sync for upload progress.');
+      }
       return linkedClientUploadId;
     } catch (error) {
       if (linkedClientUploadId) await discardUpload(linkedClientUploadId);
@@ -498,7 +514,7 @@ export default function JobScreen() {
       setBusy('');
       recoveringPhoto.current = false;
     }
-  }, [findJob, saveAction, saveUpload]);
+  }, [findJob, id, load, saveAction, saveUpload]);
 
   const recoverPendingPhoto = useCallback(async () => {
     if (recoveringPhoto.current) return;
@@ -621,7 +637,7 @@ export default function JobScreen() {
   }
 
   async function addTime() {
-    if (!job) return;
+    if (!job || savingTime.current) return;
     if (job.fieldLane === 'creditex_manual') {
       return Alert.alert(
         'Time entry unavailable',
@@ -630,16 +646,17 @@ export default function JobScreen() {
     }
     const minutes = Number(duration);
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) return Alert.alert('Check the time', 'Enter the number of minutes worked, from 1 to 1440.');
+    savingTime.current = true;
     setBusy('time');
     setSavedMessage('');
     try {
-      await saveAction({ type: 'add_time_entry', workOrderId: job.id, baseRevision: job.revision, workDate: localWorkDate(), durationMinutes: minutes, notes: notes.trim() });
+      await saveActionInBackground({ type: 'add_time_entry', workOrderId: job.id, baseRevision: job.revision, workDate: localWorkDate(), durationMinutes: minutes, notes: notes.trim() });
       setDuration(''); setNotes('');
-      await load(false);
-      setSavedMessage(`${minutes} minutes saved on this device. Check Sync for upload status.`);
+      setActiveFormId(null);
+      setSavedMessage(`${minutes} minute${minutes === 1 ? '' : 's'} saved on this device. Check Sync for progress.`);
     } catch (error) {
       Alert.alert('Time could not be saved', error instanceof Error ? error.message : 'Your entry is still here. Try again.');
-    } finally { setBusy(''); }
+    } finally { savingTime.current = false; setBusy(''); }
   }
 
   async function saveForm(form: FieldForm, answers: Record<string, string | boolean>, complete: boolean) {
@@ -671,6 +688,7 @@ export default function JobScreen() {
       if (blocker) return Alert.alert('Camera capture is unavailable', blocker);
     }
     launchingCamera.current = true;
+    setSavedMessage('');
     setBusy(evidenceBusyKey('photo', selection));
     try {
       const permission = await ImagePicker.requestCameraPermissionsAsync();
@@ -778,7 +796,8 @@ export default function JobScreen() {
         caption: evidenceCaption(selection),
         evidenceEnvelope: envelope,
       });
-      setSavedMessage('Document saved on this device. Upload progress is shown in Sync.');
+      if (selection) await load(false);
+      setSavedMessage('Document saved on this device. Check Sync for upload progress.');
     } catch (error) {
       Alert.alert('File was not saved', error instanceof Error ? error.message : 'Choose the original file and try again.');
     } finally {
@@ -1408,6 +1427,7 @@ export default function JobScreen() {
 
   const completed = job.tasks.filter((task) => task.status === 'done').length;
   const fieldForms = job.forms || [];
+  const completedForms = fieldForms.filter(form => form.status === 'complete').length;
   const complianceIntents = job.complianceIntents || [];
   const complianceCases = complianceCasesForJob(job);
   const finishBlockers = jobFinishLocalBlockers(job);
@@ -1416,7 +1436,10 @@ export default function JobScreen() {
   const completionPending = Boolean(completionState?.finish && ['queued', 'retry'].includes(completionState.finish.status));
   const completionProblem = Boolean(completionState?.finish && !completionPending);
   const completionLabel = job.collaborativeJob && (job.remainingActiveVisits || 0) > 1 ? 'Complete visit' : 'Complete job';
-  const syncLabel = !sync.online ? 'Offline' : sync.conflicts ? 'Action required' : sync.running || sync.queuedActions || sync.queuedUploads ? 'Syncing' : 'Saved';
+  const uploads = uploadQueue?.workOrderId === job.id ? uploadQueue.rows : [];
+  const waitingFiles = uploads.filter(row => row.status !== 'rejected').length;
+  const syncLabel = !sync.online ? 'Offline. Saved work will sync when you reconnect.' : sync.conflicts ? 'Open Sync to review saved work.'
+    : sync.running ? 'Syncing' : sync.queuedActions || sync.queuedUploads ? 'Work saved on this phone. Waiting to sync.' : 'Saved';
   const creditexManual = job.fieldLane === 'creditex_manual';
   const checkingForms = !creditexManual && sync.online && !jobForms.index && !jobForms.error;
   const checkButtons = checkingForms ? syncedSafetyChecks(sync.safetyPreview, user?.localOwnerKey, job.id) : [];
@@ -1451,17 +1474,44 @@ export default function JobScreen() {
         onSave={async (_form,answers,complete) => { if (revising && complete) await save(answers); }} />}
     </CompletedJobForm></Screen>;
   }
-  if (selectedBusinessForm) return <Screen><JobFieldForm key={selectedBusinessForm.id} form={selectedBusinessForm} workOrderId={job.id} busy={busy === 'form:' + selectedBusinessForm.id} onSave={saveForm} onReturnToJob={() => setActiveFormId(null)} /></Screen>;
+  if (selectedBusinessForm) return <Screen><JobFieldForm key={JSON.stringify([job.id, selectedBusinessForm.id, selectedBusinessForm.templateVersion])} form={selectedBusinessForm} workOrderId={job.id} busy={busy === 'form:' + selectedBusinessForm.id} onSave={saveForm} onReturnToJob={() => setActiveFormId(null)} /></Screen>;
   if (job.rentalInspection && activeFormId === 'rental') return <Screen scroll={false} style={{ padding: 0 }}><RentalInspectionWorkflow workOrderId={job.id} summary={job.rentalInspection} online={sync.online} onReturnToJob={() => { setActiveFormId(null); void load(false); }} onChanged={async () => { await load(false); await syncNow(); await load(false); }} /></Screen>;
-  const formsFirst = Boolean(job.rentalInspection || fieldForms.length || complianceIntents.length
+  const finishedActivities = new Set(complianceIntents.filter(intent => activityIntentComplete(
+    intent.id, activityRecords, job.activityWorkPacks || [], creditexManual ? [] : locallyFinishedActivityIntentIds,
+  )).map(intent => intent.id));
+  const guide: JobNextStep | undefined = !activeFormId && !completionPending && !creditexManual && !jobLoadError
+    ? completionProblem ? { label: 'Review completion', detail: 'TLink could not confirm completion. Check the reason and correct the saved work.', target: { kind: 'sync' } }
+      : nextJobStep(job, complianceCases, uploads, {
+        needsReview: localActivity.needsReview,
+        unfinished: complianceIntents.filter(intent => !finishedActivities.has(intent.id) && !localActivity.waiting.includes(intent.id)).map(intent => intent.id),
+      }, sync.online && !jobForms.error ? jobForms.index : undefined)
+    : undefined;
+  function openStep(target: JobNextStep['target']) {
+    if (busy) return;
+    switch (target.kind) {
+      case 'sync': return router.push('/(tabs)/sync');
+      case 'safety': return setSafetyCheckId(target.id);
+      case 'electrical': return setElectricalAssessmentId(target.id);
+      case 'form': return setActiveFormId(target.id);
+      case 'camera': return void capturePhoto(target.selection);
+      case 'document': return void chooseDocument(target.selection);
+    }
+  }
+  const formsFirst = !guide && Boolean(job.rentalInspection || fieldForms.length > completedForms || complianceIntents.length
     || checkButtons.length || jobForms.index?.forms.some(item => !item.removed && item.key.startsWith('safety:')));
   const jobActions = !activeFormId ? <View style={styles.card}>
         <Text style={styles.cardTitle}>Job actions</Text>
         {!job.protectedJob && (job.customerPhone || job.serviceAddress) ? <View style={styles.row}>{job.customerPhone ? <><Pressable accessibilityRole="link" onPress={() => void Linking.openURL(`tel:${job.customerPhone.replace(/[^+\d]/g, '')}`)} style={[styles.contactAction, styles.flex]}><Text style={styles.contactActionText}>Call</Text></Pressable><Pressable accessibilityRole="link" onPress={() => void Linking.openURL(`sms:${job.customerPhone.replace(/[^+\d]/g, '')}`)} style={[styles.contactAction, styles.flex]}><Text style={styles.contactActionText}>Text</Text></Pressable></> : null}{job.serviceAddress ? <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(job.serviceAddress)}`)} style={[styles.contactAction, styles.flex]}><Text style={styles.contactActionText}>Directions</Text></Pressable> : null}</View> : null}
+        <View style={styles.row}>
+          <FieldButton style={styles.flex} variant="secondary" onPress={() => setActiveFormId('files')}>Files</FieldButton>
+          {!creditexManual ? <FieldButton style={styles.flex} variant="secondary" disabled={Boolean(busy)} onPress={() => setActiveFormId('time')}>Add time</FieldButton> : null}
+        </View>
+        {!syntheticManual && !complianceCases.length ? <View style={styles.row}>
+          <FieldButton style={styles.flex} variant="secondary" disabled={Boolean(busy)} loading={busy === 'photo:general'} onPress={() => void capturePhoto()}>Take photo</FieldButton>
+          <FieldButton style={styles.flex} variant="secondary" disabled={Boolean(busy)} loading={busy === 'document:general'} onPress={() => void chooseDocument()}>Upload file</FieldButton>
+        </View> : null}
+        {complianceCases.length > 0 ? <Text style={styles.meta}>Use Files to match each photo or document to its requirement.</Text> : null}
         {!creditexManual ? <JobToolsButton job={job} /> : null}
-        <FieldButton variant="secondary" onPress={() => setActiveFormId('files')}>Files</FieldButton>
-        {!syntheticManual ? <FieldButton variant="secondary" disabled={Boolean(busy)} loading={busy === 'document:general'} onPress={() => void chooseDocument()}>Upload file</FieldButton> : null}
-        {!syntheticManual && !complianceCases.length ? <FieldButton variant="secondary" disabled={Boolean(busy)} loading={busy === 'photo:general'} onPress={() => void capturePhoto()}>Take photo</FieldButton> : null}
         {job.description ? <Text style={styles.body}>{job.description}</Text> : null}
       </View> : null;
   return (
@@ -1474,6 +1524,7 @@ export default function JobScreen() {
       </View>
 
       {savedMessage ? <Text accessibilityLiveRegion="polite" style={styles.meta}>{savedMessage}</Text> : null}
+      {waitingFiles > 0 ? <Text accessibilityLiveRegion="polite" style={styles.meta}>{waitingFiles} {waitingFiles === 1 ? 'file' : 'files'} saved on this phone. {sync.online ? 'Upload pending.' : 'Upload will resume when you reconnect.'}</Text> : null}
       {jobLoadError ? <Text accessibilityLiveRegion="polite" style={styles.warningText}>{jobLoadError}</Text> : null}
 
       {job.protectedJob || syntheticManual ? <View style={[styles.privacy, job.protectedJob && styles.protected]}>
@@ -1481,7 +1532,29 @@ export default function JobScreen() {
         <View style={styles.flex}><Text style={styles.cardTitle}>{syntheticManual ? 'Compliance test' : 'Protected job'}</Text><Text style={styles.body}>{syntheticManual ? 'Use only the supplied test alias and synthetic postcode. This lane cannot create certificates, registry submissions, trades or settlements.' : 'Contact the customer through Australian Energy Assessments. Their contact details and street address are private.'}</Text></View>
       </View> : null}
 
+      {guide ? <View style={styles.guide}>
+        <Text style={styles.label}>NEXT STEP</Text>
+        <Text style={styles.taskTitle}>{guide.detail}</Text>
+        <FieldButton disabled={Boolean(busy)} onPress={() => openStep(guide.target)}>{guide.label}</FieldButton>
+      </View> : null}
+      {!activeFormId && job.tasks.length > 0 ? <View style={styles.card}>
+        <Text style={styles.cardTitle}>Tasks · {completed} of {job.tasks.length} done</Text>
+        {job.tasks.filter(task => showDoneTasks || task.status !== 'done').map(task => (
+          <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: task.status === 'done' }} key={task.id}
+            disabled={busy !== ''} onPress={() => void toggleTask(task.id)} style={({ pressed }) => [styles.task, pressed && styles.pressed]}>
+            <MaterialCommunityIcons name={task.status === 'done' ? 'checkbox-marked-circle' : 'checkbox-blank-circle-outline'} size={28} color={task.status === 'done' ? colours.green : colours.muted} />
+            <View style={styles.flex}>
+              <Text style={[styles.taskTitle, task.status === 'done' && styles.taskDone]}>{task.title}</Text>
+              {task.dueAt ? <Text style={styles.meta}>Due {new Date(task.dueAt).toLocaleDateString('en-AU')}</Text> : null}
+            </View>
+          </Pressable>
+        ))}
+        {completed > 0 && <FieldButton variant="quiet" onPress={() => setShowDoneTasks(shown => !shown)}>
+          {showDoneTasks ? 'Hide completed tasks' : 'Show completed tasks (' + completed + ')'}
+        </FieldButton>}
+      </View> : null}
       {!formsFirst ? jobActions : null}
+      {!activeFormId && !creditexManual && !syntheticManual && <ApprovedQuoteAction key={job.id} job={job} />}
 
       {!activeFormId ? <View style={styles.card}>
         <Text style={styles.cardTitle}>Forms</Text>
@@ -1492,12 +1565,7 @@ export default function JobScreen() {
         {activityLoadError ? <Text style={styles.meta}>{activityLoadError}</Text> : null}
         {complianceIntents.map((intent) => {
           const pack = (job.activityWorkPacks || []).find((item) => item.instance.complianceIntentId === intent.id);
-          const done = activityIntentComplete(
-            intent.id,
-            activityRecords,
-            job.activityWorkPacks || [],
-            creditexManual ? [] : locallyFinishedActivityIntentIds,
-          );
+          const done = finishedActivities.has(intent.id);
           const activityRecord = activityRecords.find((record) => record.intentId === intent.id);
           const needsReview = !creditexManual && localActivity.needsReview.includes(intent.id);
           const waiting = !creditexManual && localActivity.waiting.includes(intent.id);
@@ -1512,7 +1580,10 @@ export default function JobScreen() {
           </Pressable>;
         })}
         {job.rentalInspection ? <Pressable accessibilityRole="button" onPress={() => setActiveFormId('rental')} style={styles.formRow}><MaterialCommunityIcons name={job.rentalInspection.status === 'issued' ? 'check-circle-outline' : 'home-search-outline'} size={27} color={colours.green} /><View style={styles.flex}><Text style={styles.taskTitle}>Rental assessment{rentalVersion ? ` · V${rentalVersion}` : ''}</Text><Text style={styles.meta}>{job.rentalInspection.progress.completeModules}/{job.rentalInspection.progress.moduleTotal} complete</Text></View><MaterialCommunityIcons name="chevron-right" size={24} color={colours.green} /></Pressable> : null}
-        {fieldForms.map((form) => <Pressable key={form.id} accessibilityRole="button" onPress={() => setActiveFormId(form.id)} style={styles.formRow}><MaterialCommunityIcons name={form.status === 'complete' ? 'check-circle-outline' : 'alert-circle-outline'} size={27} color={form.status === 'complete' ? colours.green : colours.amber} /><View style={styles.flex}><Text style={styles.taskTitle}>{form.name}{versionLabels.get('business:' + form.id)}</Text><Text style={styles.meta}>{form.status === 'complete' ? 'Complete' : form.missing.length ? `${form.missing.length} required fields remaining` : 'Ready to complete'}</Text></View><MaterialCommunityIcons name="chevron-right" size={24} color={colours.green} /></Pressable>)}
+        {fieldForms.filter(form => showDoneForms || form.status !== 'complete').map((form) => <Pressable key={form.id} accessibilityRole="button" onPress={() => setActiveFormId(form.id)} style={styles.formRow}><MaterialCommunityIcons name={form.status === 'complete' ? 'check-circle-outline' : 'alert-circle-outline'} size={27} color={form.status === 'complete' ? colours.green : colours.amber} /><View style={styles.flex}><Text style={styles.taskTitle}>{form.name}{versionLabels.get('business:' + form.id)}</Text><Text style={styles.meta}>{form.status === 'complete' ? 'Complete' : form.missing.length ? `${form.missing.length} required fields remaining` : 'Ready to complete'}</Text></View><MaterialCommunityIcons name="chevron-right" size={24} color={colours.green} /></Pressable>)}
+        {completedForms > 0 && <FieldButton variant="quiet" onPress={() => setShowDoneForms(shown => !shown)}>
+          {showDoneForms ? 'Hide completed business forms' : 'Show completed business forms (' + completedForms + ')'}
+        </FieldButton>}
         {!complianceIntents.length && !fieldForms.length && !job.rentalInspection && (creditexManual || electricalAssessmentState?.workOrderId === job.id && electricalAssessmentState.state === 'empty' && safetyCheckState?.workOrderId === job.id && safetyCheckState.state === 'empty') ? <Text style={styles.body}>No forms are attached to this job.</Text> : null}
         {!creditexManual && !['completed', 'cancelled'].includes(job.stage) ? <FieldButton variant="secondary" onPress={() => setActiveFormId('form-library')}>Add form</FieldButton> : null}
         {!creditexManual && sync.online && !['imported','cancelled'].includes(job.stage) ?
@@ -1566,20 +1637,14 @@ export default function JobScreen() {
         })}
       </View> : null}
 
-      {!activeFormId && job.tasks.length ? <View style={styles.card}>
-        <Text style={styles.cardTitle}>Additional tasks {completed}/{job.tasks.length}</Text>
-        {job.tasks.length ? job.tasks.map((task) => <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: task.status === 'done' }} key={task.id} disabled={busy !== ''} onPress={() => void toggleTask(task.id)} style={({ pressed }) => [styles.task, pressed && styles.pressed]}><MaterialCommunityIcons name={task.status === 'done' ? 'checkbox-marked-circle' : 'checkbox-blank-circle-outline'} size={28} color={task.status === 'done' ? colours.green : colours.muted} /><View style={styles.flex}><Text style={[styles.taskTitle, task.status === 'done' && styles.taskDone]}>{task.title}</Text>{task.dueAt ? <Text style={styles.meta}>Due {new Date(task.dueAt).toLocaleDateString('en-AU')}</Text> : null}</View></Pressable>) : <Text style={styles.body}>No checklist has been added by the office.</Text>}
-      </View> : null}
-
-
       {!creditexManual && activeFormId === 'form-library' ? <FieldFormLibrary workOrderId={job.id} serviceCategory={job.serviceCategory} online={sync.online} onBack={() => setActiveFormId(null)} onOpenElectricalAssessment={setElectricalAssessmentId} onOpenSafetyCheck={setSafetyCheckId} onChanged={async () => { await syncNow(); await load(); }} /> : null}
 
       {!creditexManual && activeFormId === 'swms' && swmsDraft?.record?.workOrderId === job.id ? <FieldSwmsForm key={swmsDraft.record.id} initial={{ ...swmsDraft, record: swmsDraft.record }} online={sync.online} onBack={() => { setSwmsDraft(null); setActiveFormId('files'); }} onChanged={async () => { await syncNow(); await load(); }} /> : null}
 
       {activeFormId === 'files' ? <View style={styles.card}>
+        <FieldButton variant="secondary" onPress={() => setActiveFormId(null)}>Back to job</FieldButton>
         {!creditexManual ? <FieldVeuElectricalAssessmentPicker key={job.id} workOrderId={job.id} online={sync.online} mode="files" onOpen={setElectricalAssessmentId} onChanged={async () => { await syncNow(); await load(); }} /> : null}
         {!creditexManual ? <FieldSafetyCheckPicker key={`safety:${job.id}`} workOrderId={job.id} online={sync.online} mode="files" onOpen={setSafetyCheckId} onChanged={async () => { await syncNow(); await load(); }} /> : null}
-        <FieldButton variant="secondary" onPress={() => setActiveFormId(null)}>Job</FieldButton>
         <Text style={styles.label}>FIELD EVIDENCE</Text><Text style={styles.cardTitle}>Photos and documents</Text>
         <Text style={styles.body}>Photos and documents save securely on this device and upload when connected. Use the matching requirement below for program evidence.</Text>
         {syntheticManual ? <Text style={styles.warningText}>Manual program testing only. A physical-device report and server-verified retained bytes are required before a prompt counts as complete. Compliance review is still separate.</Text> : null}
@@ -1602,17 +1667,22 @@ export default function JobScreen() {
         <Text style={styles.meta}>{job.media.length} field file{job.media.length === 1 ? '' : 's'} already synced</Text>
         {job.media.map(file => <View key={file.id}><Text style={styles.taskTitle}>{file.fileName}</Text>{file.caption ? <Text style={styles.meta}>{file.caption}</Text> : null}</View>)}
         {!creditexManual ? <FieldSwmsFiles key={job.id} workOrderId={job.id} online={sync.online} onOpen={data => { setSwmsDraft(data); setActiveFormId('swms'); }} /> : null}
-        {!creditexManual ? <FieldButton variant="secondary" onPress={() => setActiveFormId('time')}>Add manual time</FieldButton> : null}
       </View> : null}
 
       {!creditexManual && activeFormId === 'time' ? <View style={styles.card}>
-        <FieldButton variant="secondary" onPress={() => setActiveFormId('files')}>Back to Files</FieldButton>
+        <FieldButton variant="secondary" disabled={Boolean(busy)} onPress={() => setActiveFormId(null)}>Back to job</FieldButton>
         <Text style={styles.cardTitle}>Add manual time</Text>
         <Text style={styles.body}>For work outside your forms. This entry stays separate from automatic form timing.</Text>
+        {!job.protectedJob && <Text style={styles.meta}>Use keyboard dictation in Work note, for example “45 minutes, replaced inlet valve”. Review the time before saving.</Text>}
         <View style={styles.row}>{[15, 30, 60, 120].map((minutes) => <FieldButton key={minutes} variant="secondary" style={styles.flex} disabled={Boolean(busy)} onPress={() => setDuration(String(minutes))}>{minutes < 60 ? `${minutes}m` : `${minutes / 60}h`}</FieldButton>)}</View>
-        <Text style={styles.inputLabel}>Minutes worked</Text><TextInput style={styles.input} value={duration} onChangeText={setDuration} keyboardType="number-pad" placeholder="For example, 90" />
-        <Text style={styles.inputLabel}>Work note, optional</Text><TextInput style={[styles.input, styles.notes]} multiline value={notes} onChangeText={setNotes} placeholder={job.protectedJob ? 'Describe the work only. Do not add customer contact details.' : 'Briefly describe completed work'} maxLength={500} />
-        <FieldButton loading={busy === 'time'} disabled={!duration} onPress={() => void addTime()}>Save time entry</FieldButton>
+        <Text style={styles.inputLabel}>Minutes worked</Text><TextInput accessibilityLabel="Minutes worked" editable={!busy} style={styles.input} value={duration} onChangeText={setDuration} keyboardType="number-pad" placeholder="For example, 90" />
+        <Text style={styles.inputLabel}>Work note, optional</Text><TextInput accessibilityLabel="Work note, optional" editable={!busy} style={[styles.input, styles.notes]} multiline value={notes} onChangeText={setNotes} placeholder={job.protectedJob ? 'Describe the work only. Do not add customer contact details.' : 'Briefly describe completed work'} maxLength={500} />
+        {!job.protectedJob && !duration && Boolean(notes.trim()) && draftWorkNote(notes) && <FieldButton variant="secondary" disabled={Boolean(busy)}
+          onPress={() => {
+            const draft = draftWorkNote(notes);
+            if (draft) { setDuration(String(draft.minutes)); setNotes(draft.note); }
+          }}>Use time from note</FieldButton>}
+        <FieldButton loading={busy === 'time'} disabled={!duration || Boolean(busy)} onPress={() => void addTime()}>Save time entry</FieldButton>
       </View> : null}
 
       {!activeFormId && !creditexManual ? <View style={styles.card}>
@@ -1624,7 +1694,7 @@ export default function JobScreen() {
         <WorkTimeStatus />
       </View> : null}
 
-      <View style={styles.syncLine}><MaterialCommunityIcons name={sync.online ? sync.conflicts ? 'cloud-alert-outline' : 'cloud-check-outline' : 'cloud-off-outline'} size={20} color={colours.green} /><Text style={styles.body}>{syncLabel}</Text></View>
+      <Pressable accessibilityRole="button" accessibilityLabel={syncLabel + ' Open Sync'} onPress={() => router.push('/(tabs)/sync')} style={styles.syncLine}><MaterialCommunityIcons name={sync.conflicts ? 'cloud-alert-outline' : !sync.online ? 'cloud-off-outline' : sync.running || sync.queuedActions || sync.queuedUploads ? 'cloud-upload-outline' : 'cloud-check-outline'} size={20} color={sync.conflicts ? colours.amber : colours.green} /><Text style={[styles.body, styles.flex]}>{syncLabel}</Text></Pressable>
     </Screen>
   );
 }
@@ -1762,16 +1832,50 @@ function ComplianceCaseEvidence({
   </View>;
 }
 
+function useJobQuestion(form: FieldForm, workOrderId: string, revising: boolean, fields: FieldForm['template']['fields']) {
+  const { user } = useApp();
+  const ownerKey = user?.localOwnerKey;
+  const owner = useRef<LocalDataOwner | null>(null);
+  const key = !revising && form.status === 'draft' && ownerKey
+    ? 'job-form-step:' + JSON.stringify([workOrderId, form.id, form.templateKey, form.templateVersion]) : '';
+  const [saved, setSaved] = useState<string | null>(key ? null : '');
+  const [warning, setWarning] = useState('');
+  const [chosen, setChosen] = useState<number | null>(null);
+  useEffect(() => {
+    if (!key) return;
+    let active = true;
+    async function restore() {
+      const session = await getLocalDataOwner();
+      if (session.key !== ownerKey) throw new Error('Business changed.');
+      const value = await getSetting(key, session);
+      if (active) { owner.current = session; setSaved(value); }
+    }
+    void restore().catch(() => {
+      if (active) { setSaved(''); setWarning('Could not restore your last question. Check your answers in Sections.'); }
+    });
+    return () => { active = false; owner.current = null; };
+  }, [key, ownerKey]);
+  function select(index: number) {
+    setChosen(index);
+    if (!key || !owner.current || !fields[index]) return;
+    const position = form.template.fields.findIndex(field => field.key === fields[index].key);
+    if (position >= 0) void setSetting(key, String(position), owner.current)
+      .catch(() => setWarning('Could not remember this question. Use Sections to find it next time.'));
+  }
+  const index = chosen ?? (key && saved !== null ? draftQuestionIndex(form, fields, saved) : 0);
+  return { index, select, warning, loading: Boolean(key && saved === null) };
+}
+
 function JobFieldForm({ form, workOrderId, busy, onSave, onReturnToJob, revising = false, displayVersion = 1 }: { revising?: boolean; displayVersion?: number; form: FieldForm; workOrderId: string; busy: boolean; onReturnToJob: () => void; onSave: (form: FieldForm, answers: Record<string, string | boolean>, complete: boolean) => Promise<void> }) {
   const [answers, setAnswers] = useState<Record<string, string | boolean>>(form.answers || {});
-  const [questionIndex, setQuestionIndex] = useState(0);
   const [overview, setOverview] = useState(revising);
   const fields: FieldForm['template']['fields'] = visibleTradeFormFields(form.template, answers);
+  const { index: questionIndex, select: setQuestionIndex, warning, loading } = useJobQuestion(form, workOrderId, revising, fields);
   const activeQuestionIndex = Math.min(questionIndex, Math.max(0, fields.length - 1));
   const leaving = useRef(false);
   const timing = useFormTimeTracking({ formKind: 'job_form', formId: form.id, workOrderId,
     pageKey: fields[activeQuestionIndex]?.key || 'form', pageTitle: fields[activeQuestionIndex]?.label || form.name,
-    enabled: !revising && !overview && form.status !== 'complete' });
+    enabled: !loading && !revising && !overview && form.status !== 'complete' });
   const dirty = form.status !== 'complete' && JSON.stringify(answers) !== JSON.stringify(form.answers || {});
   async function leave() {
     if (busy || leaving.current) return;
@@ -1798,19 +1902,23 @@ function JobFieldForm({ form, workOrderId, busy, onSave, onReturnToJob, revising
       return Object.fromEntries(Object.entries(next).filter(([fieldKey]) => visible.has(fieldKey)));
     });
   }
-  function submitRevision() {
-    if (busy || !dirty) return;
+  function showMissingAnswer() {
     const clean = normalizeTradeFormAnswers(form.template, answers);
-    const { missing } = tradeFormCompletion(form.template, clean);
-    if (missing.length) {
-      setQuestionIndex(Math.max(0, fields.findIndex(field => field.label === missing[0])));
-      setOverview(false);
-      return Alert.alert('Answer required', missing[0]);
-    }
-    void onSave(form, clean, true).catch(error => Alert.alert('Form not saved', error instanceof Error ? error.message : 'Try again.'));
+    const missing = fields.findIndex(field => field.required && !clean[field.key]);
+    if (missing < 0) return false;
+    setQuestionIndex(missing);
+    setOverview(false);
+    Alert.alert('Answer required', 'Complete “' + fields[missing].label + '” to finish this form.');
+    return true;
+  }
+  function submitRevision() {
+    if (busy || !dirty || showMissingAnswer()) return;
+    void onSave(form, normalizeTradeFormAnswers(form.template, answers), true).catch(error => Alert.alert('Form not saved', error instanceof Error ? error.message : 'Try again.'));
   }
   usePreventRemove(true, () => backToSectionsOrJob());
+  if (loading) return <Text style={styles.meta}>Opening your draft…</Text>;
   return <View style={styles.formBlock}>
+    {warning ? <Text accessibilityLiveRegion="polite" style={styles.warningText}>{warning}</Text> : null}
     <WorkTimeStatus />
     <FieldButton variant="secondary" disabled={overview && busy} onPress={backToSectionsOrJob}>{overview ? revising ? 'Cancel revision' : form.status === 'complete' ? 'Back to job' : 'Save and return to job' : 'Sections'}</FieldButton>
     <View style={styles.formRow}>
@@ -1823,7 +1931,7 @@ function JobFieldForm({ form, workOrderId, busy, onSave, onReturnToJob, revising
       <Text style={styles.inputLabel}>{field.label}{field.required ? ' *' : ''}</Text>
       {field.type === 'checkbox' ? <Pressable disabled={busy || form.status === 'complete'} accessibilityRole="checkbox" accessibilityState={{ checked: answers[field.key] === true }} onPress={() => change(field.key, answers[field.key] !== true)} style={[styles.checkbox, answers[field.key] === true && styles.checkboxSelected]}><MaterialCommunityIcons name={answers[field.key] === true ? 'checkbox-marked-circle' : 'checkbox-blank-circle-outline'} size={25} color={colours.green} /><Text style={styles.body}>{answers[field.key] === true ? 'Confirmed' : 'Tap to confirm'}</Text></Pressable>
         : field.type === 'select' ? <View style={styles.optionList}>{(field.options || []).map((option) => <Pressable key={option} disabled={busy || form.status === 'complete'} onPress={() => change(field.key, option)} style={[styles.option, answers[field.key] === option && styles.optionSelected]}><Text style={styles.optionText}>{option}</Text></Pressable>)}</View>
-        : field.type === 'signature' ? <View style={styles.signatureBlocked}><MaterialCommunityIcons name="alert-circle-outline" size={20} color={colours.amber} /><Text style={styles.body}>Signature capture is not available in this tested TLink build. This required item remains blocked and cannot be marked complete.</Text></View>
+        : field.type === 'signature' ? <View style={styles.signatureBlocked}><MaterialCommunityIcons name="alert-circle-outline" size={20} color={colours.amber} /><Text style={[styles.body, styles.flex]}>This form cannot collect a signature on this phone. Save your answers and ask your office how to complete the signature.</Text></View>
         : field.type === 'date' ? <FieldDatePicker label={field.label} value={String(answers[field.key] || '')} disabled={busy || form.status === 'complete'} onChange={(value) => change(field.key, value)} /> : <TextInput editable={!busy && form.status !== 'complete'} style={[styles.input, field.type === 'textarea' && styles.notes]} multiline={field.type === 'textarea'} keyboardType={field.type === 'number' ? 'decimal-pad' : 'default'} value={String(answers[field.key] || '')} onChangeText={(value) => change(field.key, value)} maxLength={field.maxLength || 240} placeholder={field.type === 'number' ? 'Enter a number' : 'Enter technical job information'} />}
     </View>)}<View style={styles.formActions}><FieldButton variant="secondary" style={styles.flex} disabled={busy || activeQuestionIndex === 0} onPress={() => setQuestionIndex(activeQuestionIndex - 1)}>Previous</FieldButton><FieldButton loading={busy} style={styles.flex} disabled={busy || !fields.length || ((form.status === 'complete' || (revising && !dirty)) && activeQuestionIndex === fields.length - 1)} onPress={() => void (async () => {
       if (revising && activeQuestionIndex === fields.length - 1) return submitRevision();
@@ -1832,8 +1940,9 @@ function JobFieldForm({ form, workOrderId, busy, onSave, onReturnToJob, revising
         const clean = normalizeTradeFormAnswers(form.template, answers);
         if (field?.required && (clean[field.key] === undefined || clean[field.key] === '' || (field.type === 'checkbox' && clean[field.key] !== true))) return Alert.alert('Answer required', 'Complete this question before continuing.');
         const complete = activeQuestionIndex === fields.length - 1;
+        if (complete && showMissingAnswer()) return;
         await onSave(form, answers, complete);
-        if (complete && !revising) timing.markCompleted();
+        if (complete && !revising) { timing.markCompleted(); return; }
       }
       setQuestionIndex(Math.min(fields.length - 1, activeQuestionIndex + 1));
     })().catch((error) => Alert.alert('Form not saved', error instanceof Error ? error.message : 'Try again.'))}>{activeQuestionIndex === fields.length - 1 ? form.status === 'complete' ? 'Complete' : revising ? `Resubmit V${displayVersion}` : 'Complete form' : 'Next'}</FieldButton></View></View>}
@@ -1842,12 +1951,13 @@ function JobFieldForm({ form, workOrderId, busy, onSave, onReturnToJob, revising
 
 const styles = StyleSheet.create({
   hero: { gap: spacing.xs },
-  badges: { flexDirection: 'row', gap: spacing.sm, alignItems: 'center' },
+  badges: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center' },
+  guide: { backgroundColor: colours.mint, borderRadius: radius.md, padding: spacing.md, gap: spacing.sm },
   jobNumber: { backgroundColor: colours.forest, borderRadius: 7, paddingHorizontal: spacing.sm, paddingVertical: 6 },
   jobNumberText: { color: colours.white, fontSize: 12, fontWeight: '800' },
   stage: { backgroundColor: colours.mint, borderRadius: 999, paddingHorizontal: spacing.sm, paddingVertical: 6 },
   stageText: { color: colours.ink, fontSize: 12, fontWeight: '700' },
-  signatureBlocked: { alignItems: 'center', backgroundColor: '#fff4d6', borderColor: '#d99000', borderRadius: 8, borderWidth: 1, flexDirection: 'row', gap: spacing.sm, padding: spacing.sm },
+  signatureBlocked: { alignItems: 'center', backgroundColor: colours.amberSoft, borderColor: colours.amber, borderRadius: 8, borderWidth: 1, flexDirection: 'row', gap: spacing.sm, padding: spacing.sm },
   syntheticBadge: { backgroundColor: '#fff0bf', borderRadius: 999, paddingHorizontal: spacing.sm, paddingVertical: 6 },
   syntheticBadgeText: { color: '#674b00', fontSize: 11, fontWeight: '900' },
   title: { color: colours.ink, fontSize: 23, lineHeight: 29, fontWeight: '800' },

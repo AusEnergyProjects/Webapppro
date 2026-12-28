@@ -1,5 +1,7 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import * as Updates from 'expo-updates';
+import { router } from 'expo-router';
+import { activeOffice } from '@/lib/office';
 import { useEffect, useState } from 'react';
 import { Alert, Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -56,7 +58,8 @@ function PersonalNameCard({ businessKey, updatePersonalName }: {
 }
 
 export default function SettingsScreen() {
-  const { user, signOut, businesses, openBusinessChooser, updatePersonalName } = useApp();
+  const { user, signOut, businesses, openBusinessChooser, updatePersonalName, access, choosingBusiness, sync } = useApp();
+  const office = activeOffice(user, businesses, access.status === 'approved', choosingBusiness);
   const [deviceOpen, setDeviceOpen] = useState(false);
   const [deviceId, setDeviceId] = useState('');
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -81,6 +84,15 @@ export default function SettingsScreen() {
   }
   return (
     <Screen>
+      <View style={styles.card}>
+        {office && <FieldButton variant="secondary" onPress={() => router.push('/business')}>Business</FieldButton>}
+        {user?.localOwnerKey && !user.ownerId.startsWith('compliance:') && <FieldButton variant="secondary" onPress={() => router.push('/day-review')}>Review today</FieldButton>}
+        <FieldButton variant="secondary" onPress={() => router.navigate('/(tabs)/training')}>Training</FieldButton>
+        <FieldButton variant="secondary" onPress={() => router.navigate('/(tabs)/sync')}>
+          {sync.conflicts ? `Review saved work (${sync.conflicts})` : 'Sync and saved work'}
+        </FieldButton>
+        {sync.queuedUploads + sync.queuedActions > 0 && <Text style={styles.body}>{sync.queuedActions} saved changes · {sync.queuedUploads} files waiting</Text>}
+      </View>
       <View style={styles.card}>
         <Text accessibilityRole="header" style={styles.title}>{user?.businessName || 'Your team'}</Text>
         <Text style={styles.valueName}>{user?.displayName || 'Installer team member'}</Text>

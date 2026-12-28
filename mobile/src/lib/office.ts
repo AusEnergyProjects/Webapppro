@@ -86,9 +86,10 @@ export function scheduleSearchRequest(search: string, completed: boolean, cursor
   return '/api/trade-crm?' + params.toString();
 }
 
+export type FieldHistory = { createdAt: string; updatedAt: string; scheduledStart: string; service: string };
 export type ScheduleSearchResponse = Pick<OfficePage, 'pagination' | 'access'> & {
   items: (Pick<OfficeJob, 'id' | 'workNumber' | 'stage' | 'title' | 'sourceType' | 'customerSource' | 'customerDisplayName'>
-    & { jobRegister?: { operationalStatus: string } })[];
+    & { jobRegister?: { operationalStatus: string }; history?: FieldHistory })[];
 };
 
 // Discard register details immediately. Only these summaries live in memory
@@ -114,6 +115,17 @@ export function scheduleSearchPage(page: ScheduleSearchResponse, completed: bool
 }
 
 export type ScheduleSearchPage = ReturnType<typeof scheduleSearchPage>;
+
+export function fieldHistoryRecord(page: ScheduleSearchResponse, id: string) {
+  const item = scheduleSearchPage(page, false).items.find(job => job.id === id);
+  const history = page.items.find(job => job.id === id)?.history;
+  if (!item || !history || !Number.isFinite(Date.parse(history.createdAt)) || !Number.isFinite(Date.parse(history.updatedAt))) {
+    throw new Error('This record is no longer available. Refresh Jobs or ask your manager to check your assignment.');
+  }
+  const { createdAt, updatedAt, scheduledStart, service } = history;
+  return { ...item, createdAt, updatedAt, scheduledStart: Number.isFinite(Date.parse(scheduledStart)) ? scheduledStart : '',
+    service: typeof service === 'string' ? service : '' };
+}
 
 function outstandingInvoice(job: OfficeJob, access: OfficeAccess) {
   return access.permissions.canViewInvoices === true &&

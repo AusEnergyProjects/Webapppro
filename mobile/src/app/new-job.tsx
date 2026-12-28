@@ -41,6 +41,12 @@ type CustomerCandidate = {
   addressState: string; postcode: string; reasons: string[];
 };
 type CalendarInviteResult = { requested: boolean; status: 'not_requested' | 'accepted' | 'failed' | 'unavailable'; message: string };
+type JobTemplate = {
+  id: string; name: string; title: string; serviceCategory: string;
+  priority: string; description: string; taskTitles: string[];
+};
+const priorityOptions = ['low', 'standard', 'high', 'urgent'].map(value => ({ value, label: value[0].toUpperCase() + value.slice(1) }));
+const customerEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 function addDays(days: number) { const date = new Date(); date.setDate(date.getDate() + days); return date; }
 function dateKey(date: Date) { return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`; }
 function timeParts(value: string) { const [hourText, minute = '00'] = value.split(':'); const hour24 = Number(hourText); return { hour: hour24 % 12 || 12, minute, period: hour24 < 12 ? 'am' : 'pm' } as const; }
@@ -94,6 +100,15 @@ export default function NewJobScreen() {
   const [formLibrary, setFormLibrary] = useState<{ key: string; options: TradeJobFormLibraryOption[]; error: string }>({ key: '', options: [], error: '' });
   const [formLibraryAttempt, setFormLibraryAttempt] = useState(0);
   const [jobOptions, setJobOptions] = useState<FieldJobOptions | null>(null);
+  const owner = user?.localOwnerKey || '';
+  const templatesLoadedFor = useRef<string | null>(null);
+  const [library, setLibrary] = useState<{ owner: string; templates: JobTemplate[] } | null>(null);
+  const [draft, setDraft] = useState<Pick<JobTemplate, 'id' | 'priority' | 'description'> | null>(null);
+  const [adjusting, setAdjusting] = useState(false);
+  const [checkCustomer, setCheckCustomer] = useState(false);
+  const templates = library?.owner === owner && jobOptions?.permissions.canCreateJobs
+    ? library.templates.filter(item => jobOptions.services.some(service => service.id === item.serviceCategory)) : [];
+  const template = templates.find(item => item.id === draft?.id);
   const [optionsError, setOptionsError] = useState('');
   const [loadedOptionsKey, setLoadedOptionsKey] = useState('');
   const [optionsAttempt, setOptionsAttempt] = useState(0);
@@ -153,17 +168,33 @@ export default function NewJobScreen() {
     const timer = setTimeout(() => {
       setOptionsError('');
       const query = new URLSearchParams({ state: addressState, serviceCategory, search: assigneeSearch, selectedMemberId: assigneeMemberId, activities: activitiesJson, rentalModules: rentalModulesJson, safetyCheckKinds: safetyCheckKindsJson, appointmentDate: selectedDate });
-      void apiRequest<FieldJobOptions>(`/api/field/job-options?${query}`, { signal: controller.signal })
-        .then((result) => {
+      const includeTemplates = !serviceCategory && !assigneeSearch && !assigneeMemberId && templatesLoadedFor.current !== owner;
+      if (includeTemplates) query.set('templates', '1');
+      void apiRequest<FieldJobOptions & { canUseTemplates?: boolean; templates?: JobTemplate[] }>(`/api/field/job-options?${query}`, { signal: controller.signal })
+        .then(({ canUseTemplates, templates, ...result }) => {
           if (controller.signal.aborted) return;
+          if (includeTemplates) templatesLoadedFor.current = owner;
+          if (!canUseTemplates || !result.permissions.canCreateJobs) {
+            setLibrary(null);
+          } else if (includeTemplates) {
+            setLibrary({ owner, templates: templates ?? [] });
+          }
           setJobOptions(result);
           setAssigneeMemberId((current) => retainChosenAssignee(current, result.assignees));
         })
-        .catch((caught) => { if (!controller.signal.aborted) setOptionsError(caught instanceof Error ? caught.message : 'Work options could not be loaded.'); })
+        .catch((caught) => {
+          if (controller.signal.aborted) return;
+          if (caught instanceof ApiError && [401, 403, 409].includes(caught.status)) {
+            setLibrary(null);
+            setJobOptions(null);
+            templatesLoadedFor.current = null;
+          }
+          setOptionsError(caught instanceof Error ? caught.message : 'Work options could not be loaded.');
+        })
         .finally(() => { if (!controller.signal.aborted) setLoadedOptionsKey(optionsKey); });
     }, 200);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [addressState, serviceCategory, assigneeSearch, assigneeMemberId, activitiesJson, rentalModulesJson, safetyCheckKindsJson, selectedDate, optionsAttempt, optionsKey, apiRequest]);
+  }, [owner, addressState, serviceCategory, assigneeSearch, assigneeMemberId, activitiesJson, rentalModulesJson, safetyCheckKindsJson, selectedDate, optionsAttempt, optionsKey, apiRequest]);
 
   useEffect(() => {
     if (!serviceCategory || !canAddForms) return;
@@ -233,7 +264,7 @@ export default function NewJobScreen() {
 
   useEffect(() => {
     const normalEmail = email.trim().toLowerCase();
-    if (selectedCustomer || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalEmail)) return;
+    if (selectedCustomer || !customerEmail.test(normalEmail)) return;
     let cancelled = false;
     const timeout = setTimeout(() => {
       setCustomerLookupBusy(true);
@@ -324,16 +355,53 @@ export default function NewJobScreen() {
     if (!lockedToSavedCustomer) setSuburb('');
   }
 
+  function changeWork(category: string, next?: JobTemplate) {
+    const apply = () => {
+      setServiceCategory(category);
+      setDraft(next ? {
+        id: next.id, description: next.description,
+        priority: priorityOptions.some(option => option.value === next.priority) ? next.priority : 'standard',
+      } : null);
+      setAdjusting(false);
+      setError('');
+    };
+    const changingType = serviceCategory && category !== serviceCategory;
+    if (!draft && !(changingType && next)) return apply();
+    const message = [
+      draft ? 'This removes the current template tasks and any edits to its description and priority.' : '',
+      changingType ? 'The work type will change. Check your forms and worker again.' : '',
+      'Customer details, selected forms and visit notes will stay.',
+    ].filter(Boolean).join(' ');
+    Alert.alert(next ? 'Apply ' + next.name + '?' : 'Remove the template?', message, [
+      { text: 'Keep current setup', style: 'cancel' },
+      { text: next ? 'Apply template' : 'Remove template', onPress: apply },
+    ]);
+  }
+
   function customerError() {
-    if (!selectedCustomer && (!firstName.trim() || !lastName.trim() || !email.trim() || phone.replace(/\D/g, '').length < 8)) return 'Add the customer name, email and valid mobile number.';
+    if (!selectedCustomer) {
+      if (!firstName.trim()) return 'Enter the customer’s first name.';
+      if (!lastName.trim()) return 'Enter the customer’s last name.';
+      if (!customerEmail.test(email.trim())) return 'Enter a complete customer email, such as sam@example.com.';
+      if (phone.replace(/\D/g, '').length < 8) return 'Enter a customer mobile number with at least 8 digits.';
+    }
     if (selectedCustomer && !selectedCustomer.serviceSiteId) return 'This saved customer needs a property address before a field job can be added.';
-    if (!addressLine1.trim() || !suburb.trim() || !addressState || !/^\d{4}$/.test(postcode)) return 'Add the street, suburb, state and four-digit postcode.';
+    const validState = ['ACT', 'NSW', 'NT', 'QLD', 'SA', 'TAS', 'VIC', 'WA'].includes(addressState);
+    if (selectedCustomer && (!addressLine1.trim() || !suburb.trim() || !validState || !/^\d{4}$/.test(postcode))) {
+      return 'This saved address is incomplete. Update it in Customers or choose a different property.';
+    }
+    if (!addressLine1.trim()) return 'Enter the street address for this job.';
+    if (!validState) return 'Enter the state or territory abbreviation, such as VIC or NSW.';
+    if (!/^\d{4}$/.test(postcode)) return 'Enter the four-digit postcode for this address.';
     if (localities.length > 1 && !localities.some((item) => item.suburb === suburb)) return 'Choose the correct suburb for this postcode.';
+    if (!suburb.trim()) return 'Enter the suburb for this job.';
     return '';
   }
   function workError() {
-    if (!jobOptions || optionsLoading) return 'Wait for current work and team options to load.';
     if (optionsError) return optionsError;
+    if (!jobOptions || optionsLoading) return 'Wait for current work and team options to load.';
+    if (!jobOptions.permissions.canCreateJobs) return 'Your account cannot create jobs. Ask your manager to check your Team permissions.';
+    if (draft && template?.serviceCategory !== serviceCategory) return 'This template is unavailable for this work. Remove it or choose another template.';
     if (!jobOptions.services.some((service) => service.id === serviceCategory)) return 'Choose the type of work for this job.';
     if (serviceCategory === 'rental-inspection' && !selectedForms.some(selection => selection.kind === 'rental' || selection.kind === 'safety-check')) return 'Choose at least one rental assessment or official safety check.';
     if (serviceCategory === 'rental-inspection' && addressState !== 'VIC') return 'Rental inspection jobs require a Victorian service address.';
@@ -349,7 +417,12 @@ export default function NewJobScreen() {
     return '';
   }
   function nextStep() {
-    const message = step === 0 ? customerError() : workError();
+    if (step === 0) {
+      setCheckCustomer(true);
+      setError('');
+      if (customerError()) return;
+    }
+    const message = step === 0 ? '' : workError();
     if (message) return setError(message);
     setError(''); setStep((current) => current + 1);
   }
@@ -366,7 +439,7 @@ export default function NewJobScreen() {
   async function createJob() {
     setError('');
     const customerMessage = customerError();
-    if (customerMessage) { setStep(0); return setError(customerMessage); }
+    if (customerMessage) { setStep(0); return setCheckCustomer(true); }
     const workMessage = workError();
     if (workMessage) { setStep(1); return setError(workMessage); }
     if (!jobOptions || !retainChosenAssignee(assigneeMemberId, jobOptions.assignees)) return setError('Choose an available worker for this work type.');
@@ -384,14 +457,15 @@ export default function NewJobScreen() {
           addressLine1: addressLine1.trim(), addressLine2: addressLine2.trim(), suburb: suburb.trim(), addressState, postcode,
           addressEntryMode: addressProvenance.entryMode, addressProvider: addressProvenance.provider, addressProviderReference: addressProvenance.providerReference,
           addressFormatted: addressProvenance.formattedAddress, addressSelectionProof: addressProvenance.selectionProof,
-          serviceCategory, buildingType, priority: 'standard', assigneeMemberId,
+          serviceCategory, buildingType, priority: draft?.priority ?? 'standard', assigneeMemberId,
+          ...(template && draft ? { fieldTemplate: true, templateId: template.id, templateDescriptionEdited: draft.description !== template.description } : {}),
           complianceIntentMode: plannedActivities.length ? 'planned' : 'none',
           complianceActivitiesJson: JSON.stringify(plannedActivities),
           formSelectionsJson: JSON.stringify(selectedForms.flatMap((selection) => selection.kind === 'business'
             ? [{ templateKey: selection.templateKey, templateVersion: selection.templateVersion }] : [])),
           attachVeuElectricalAssessment: selectedForms.some((selection) => selection.kind === 'piesa'),
           safetyCheckKindsJson,
-          startsAt: `${selectedDate}T${time}`, durationMinutes: duration, appointmentType: 'site_visit', appointmentNotes: notes.trim(), description: notes.trim(),
+          startsAt: `${selectedDate}T${time}`, durationMinutes: duration, appointmentType: 'site_visit', appointmentNotes: notes.trim(), description: draft ? draft.description.trim() : notes.trim(),
           rentalInspectionModulesJson: rentalModulesJson, rentalAssessmentScope: 'current_minimum_standards', emailCalendarInvite,
         }),
       });
@@ -414,6 +488,10 @@ export default function NewJobScreen() {
   }
 
   const timeSelection = timeParts(time); const lockedToSavedCustomer = Boolean(selectedCustomer);
+  const customerIssue = step === 0 && checkCustomer ? customerError() : '';
+  const templateSummary = draft && template
+    ? [template.name, draft.priority + ' priority', template.taskTitles.length === 1 ? '1 task' : template.taskTitles.length + ' tasks'].join(' · ')
+    : '';
   return <Screen key={step}>
     <View style={styles.hero}><Text style={styles.eyebrow}>NEW JOB | STEP {step + 1} OF 3</Text><Text style={styles.heading}>{['Customer and property', 'Choose the work', 'Worker and appointment'][step]}</Text></View>
     {step === 0 ? <View style={styles.card}>
@@ -439,8 +517,32 @@ export default function NewJobScreen() {
       {optionsLoading ? <Text style={styles.help}>Loading current work and team options...</Text> : null}
       {optionsError ? <><Text style={styles.error}>{optionsError}</Text><FieldButton variant="secondary" onPress={() => setOptionsAttempt((value) => value + 1)}>Retry work options</FieldButton></> : null}
       {jobOptions ? <>
+        {templates.length > 0 ? <FieldSelect label="Job template (optional)" value={template?.id ?? ''} disabled={busy || optionsLoading || Boolean(optionsError)}
+          options={[{ value: '', label: 'No template' }, ...templates.map(item => ({ value: item.id, label: item.name }))]}
+          onChange={id => {
+            if (id === (draft?.id ?? '')) return;
+            const next = templates.find(item => item.id === id);
+            if (!id || next) changeWork(next?.serviceCategory ?? serviceCategory, next);
+          }} /> : null}
+        {draft && template ? <View style={styles.matches}>
+          {template.title && template.title !== template.name ? <Text style={styles.label}>{template.title}</Text> : null}
+          <Text style={styles.help}>{templateSummary}</Text>
+          {!adjusting && draft.description ? <Text numberOfLines={3} style={styles.help}>{draft.description}</Text> : null}
+          {adjusting ? <>
+            <FieldSelect label="Priority" value={draft.priority} options={priorityOptions} onChange={priority => setDraft({ ...draft, priority })} />
+            <Text style={styles.label}>Job description</Text>
+            <TextInput multiline accessibilityLabel="Job description" style={[styles.input, styles.notes]} value={draft.description} maxLength={3000}
+              onChangeText={description => setDraft({ ...draft, description })} selectionColor={colours.green} />
+            {template.taskTitles.length ? <Text style={styles.label}>Tasks added when you save</Text> : null}
+            {template.taskTitles.map((title, index) => <Text key={index} style={styles.help}>• {title}</Text>)}
+          </> : null}
+          <FieldButton variant="quiet" onPress={() => setAdjusting(current => !current)}>{adjusting ? 'Done' : 'Review and adjust for this job'}</FieldButton>
+        </View> : draft ? <View>
+          <Text role="alert" style={styles.error}>The selected template is no longer available.</Text>
+          <FieldButton variant="secondary" onPress={() => changeWork(serviceCategory)}>Remove template</FieldButton>
+        </View> : null}
         <FieldSelect label="Work type" placeholder="Choose the work you will do" value={serviceCategory} disabled={busy}
-          options={jobOptions.services.map((item) => ({ value: item.id, label: item.label }))} onChange={setServiceCategory} />
+          options={jobOptions.services.map((item) => ({ value: item.id, label: item.label }))} onChange={value => { if (value !== serviceCategory) changeWork(value); }} />
         <FieldSelect label="Premises type" value={buildingType} disabled={busy} options={fieldBuildingTypeOptions} onChange={changeBuildingType} placeholder="Choose the premises" />
       </> : null}
       {serviceCategory && (canAddForms || selectedForms.length > 0) ? <FieldNewJobFormPicker options={formOptions} selections={selectedForms}
@@ -450,6 +552,7 @@ export default function NewJobScreen() {
       {serviceCategory && jobOptions && !canAddForms ? <Text style={styles.help}>Your Team permissions do not allow adding job forms.</Text> : null}
     </View> : null}
     {step === 2 ? <View style={styles.card}>
+      {templateSummary ? <Text style={styles.label}>{templateSummary}</Text> : null}
       {jobOptions ? <>
         {jobOptions.permissions.canAssignJobs && (jobOptions.moreAssignees || assigneeSearch) ? <Field label="Find a worker" value={assigneeSearch} onChangeText={setAssigneeSearch} /> : null}
         <FieldSelect label="Assign to" placeholder="Choose who will do this job" value={assigneeMemberId} disabled={busy || optionsLoading || Boolean(optionsError)} options={jobOptions.assignees.map((item) => ({ value: item.id, label: `${item.displayName}${item.id === jobOptions.memberId ? ' (you)' : ''}` }))} onChange={setAssigneeMemberId} />
@@ -469,7 +572,7 @@ export default function NewJobScreen() {
       <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: emailCalendarInvite }} onPress={() => setEmailCalendarInvite((current) => !current)} style={[styles.inviteChoice, emailCalendarInvite && styles.inviteChoiceSelected]}><MaterialCommunityIcons name={emailCalendarInvite ? 'checkbox-marked' : 'checkbox-blank-outline'} size={26} color={emailCalendarInvite ? colours.green : colours.muted} /><View style={styles.inviteCopy}><Text style={styles.inviteTitle}>Email the customer a calendar invite</Text><Text style={styles.help}>Emails the invite and calendar file when you save.</Text></View></Pressable>
       <Text style={styles.label}>Access or visit notes, optional</Text><TextInput multiline numberOfLines={3} style={[styles.input, styles.notes]} value={notes} onChangeText={setNotes} placeholder="Keys, parking, tenant contact or hazards" placeholderTextColor={colours.muted} selectionColor={colours.green} />
     </View> : null}
-    {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
+    {error || customerIssue ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error || customerIssue}</Text> : null}
     {step < 2 ? <FieldButton onPress={nextStep}>Next</FieldButton> : <FieldButton loading={busy} disabled={optionsLoading || Boolean(optionsError) || !jobOptions || !assigneeMemberId || selectedForms.length > 0 && (formsLoading || Boolean(formLibraryError))} onPress={() => void createJob()}>Create scheduled job</FieldButton>}
     {step > 0 ? <FieldButton variant="secondary" disabled={busy} onPress={() => { setError(''); setStep((current) => previousSetupStep(current) ?? current); }}>Previous</FieldButton> : null}
     <FieldButton variant="quiet" disabled={busy} onPress={cancelSetup}>Cancel</FieldButton>
