@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { CREDITEX_SCHEMA_GUARD_DEFINITIONS } from "../src/lib/creditex-schema-guards.ts";
 import { TRADE_STOCK_SCHEMA_GUARD_DEFINITIONS } from "../src/lib/trade-stock-schema-guards.ts";
 import {
   canonicalTlinkSchemaGuardSql,
@@ -9,6 +10,11 @@ import {
   TLINK_SCHEMA_GUARD_DEFINITIONS,
 } from "../src/lib/tlink-schema-guards.ts";
 const ALL_TLINK_GUARDS = [...TLINK_SCHEMA_GUARD_DEFINITIONS, ...TRADE_STOCK_SCHEMA_GUARD_DEFINITIONS];
+
+test("parallel login readiness checks never install the same trigger", () => {
+  const tlink = new Set(ALL_TLINK_GUARDS.map(guard => guard.name));
+  assert.deepEqual(CREDITEX_SCHEMA_GUARD_DEFINITIONS.filter(guard => tlink.has(guard.name)), []);
+});
 
 function testD1(database) {
   class Statement {

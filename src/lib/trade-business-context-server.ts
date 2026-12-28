@@ -33,14 +33,24 @@ export async function listTradeBusinesses(identity: FirebaseIdentity): Promise<T
   return (await readTradeBusinessContext(identity)).businesses;
 }
 
+// Creditex and TLink install disjoint sets of database guards. Both checks
+// must finish successfully before a returning user can read any membership.
+export async function ensureBusinessRestoreGuards(db: D1Database) {
+  await Promise.all([ensureCreditexSchemaGuards(db), ensureTlinkSchemaGuards(db)]);
+}
+
 // The optional membership query runs in the same snapshot as discovery. Never
 // attach its internal columns to the list of choices returned to the phone.
 export async function readTradeBusinessContext(identity: FirebaseIdentity, membership?: D1PreparedStatement) {
   if (!identity.emailVerified) throw new TradeBusinessContextError("EMAIL_VERIFICATION_REQUIRED", 403,
     "Confirm your email address before opening your businesses.");
   const db = getD1();
-  await ensureCreditexSchemaGuards(db);
-  await ensureTlinkSchemaGuards(db);
+  if (membership) {
+    await ensureBusinessRestoreGuards(db);
+  } else {
+    await ensureCreditexSchemaGuards(db);
+    await ensureTlinkSchemaGuards(db);
+  }
   const choices = `
     SELECT owner.firebase_uid AS ownerUid, owner.business_name AS businessName, 'owner' AS role,
       COALESCE((SELECT own_member.id FROM trade_team_members own_member

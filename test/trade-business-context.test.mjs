@@ -76,7 +76,7 @@ function fixture(t, options = {}) {
         if (options.authError) throw new Error("AUTH_REQUIRED"); return identity;
       } },
       "./creditex-schema-guards": { ensureCreditexSchemaGuards: async () => { calls.schema.push("creditex"); await options.creditexGuard?.(); } },
-      "./tlink-schema-guards": { ensureTlinkSchemaGuards: async () => calls.schema.push("tlink") },
+      "./tlink-schema-guards": { ensureTlinkSchemaGuards: async () => { calls.schema.push("tlink"); await options.tlinkGuard?.(); } },
       "./trade-mfa-server": { hasTradeSecondFactor: actor => actor?.secondFactor === "totp" || actor?.secondFactor === "phone",
         // Keep this fixture's MFA boundary mocked; real policy reads are covered by trade-owner-access-batch.
         MYOB_MFA_REQUIRED_SQL: "SELECT 1 AS required WHERE ? = ?",
@@ -299,6 +299,21 @@ test("restore enforces and audits the selected employer's live MYOB policy even 
   f.identity.secondFactor = "totp";
   assert.equal((await restore()).ok, true);
   assert.equal(reads, 2);
+});
+
+test("returning staff waits for both database guard groups before discovery, including on a cold start", async t => {
+  const creditex = deferred(), tlink = Promise.withResolvers();
+  const f = fixture(t, { creditexGuard: () => creditex.promise, tlinkGuard: () => tlink.promise });
+  f.owner("employer"); f.member("worker", "employer");
+  const pending = f.teams.restoreInstallerBusiness(f.request("employer"), f.identity);
+  assert.deepEqual(f.calls.schema, ["creditex", "tlink"]);
+  assert.deepEqual(f.calls.d1, []);
+  creditex.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.calls.d1, []);
+  tlink.reject(new Error("TLink unavailable"));
+  await assert.rejects(pending, /TLink unavailable/);
+  assert.deepEqual(f.calls.d1, []);
 });
 
 test("returning staff access never reads jobs if schema checks fail or the person changes before discovery", async t => {

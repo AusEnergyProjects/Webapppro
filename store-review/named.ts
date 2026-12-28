@@ -1,5 +1,6 @@
 import { requireFirebaseIdentity, FirebaseAuthError } from "../src/lib/firebase-server";
 import { isReviewUid } from "../src/lib/store-review-identity";
+import { ensureBusinessRestoreGuards } from "../src/lib/trade-business-context-server";
 import { ensureCreditexSchemaGuards } from "../src/lib/creditex-schema-guards";
 import { MOBILE_CLIENT_ID_PATTERN } from "../src/lib/trade-mobile-server";
 import { readBoundedJsonRequest, BoundedJsonRequestError } from "../src/lib/bounded-json-request";
@@ -95,7 +96,11 @@ export async function namedReviewRequest(request: Request, reference: string, fi
     ]);
     if (workspace instanceof Response) return workspace;
     if (!named) return deny();
-    await ensureCreditexSchemaGuards(workspace.db);
+    if (path === "/api/trade-businesses" && method === "GET" && url.searchParams.get("restoreAccess") === "1") {
+      await ensureBusinessRestoreGuards(workspace.db);
+    } else {
+      await ensureCreditexSchemaGuards(workspace.db);
+    }
     await workspace.ensureBusiness();
     await prepareNamedWorkspace(named);
     const headers = new Headers(request.headers);
