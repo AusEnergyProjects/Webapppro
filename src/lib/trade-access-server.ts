@@ -80,18 +80,22 @@ export function approvedAbnAccess(
   );
 }
 
-function tradeAccountStatement(firebaseUid: string, options: Pick<AccessOptions, "requireSelectableBusiness"> = {}) {
-  return getD1().prepare(`SELECT account.firebase_uid, account.email,
-      account.business_name, account.abn, account.partner_type, account.account_status,
+// The PIN session already joins this account. Read the same approval evidence
+// in that snapshot instead of looking it up again on a second round trip.
+export const TRADE_APPROVAL_COLUMNS = `account.abn, account.partner_type, account.account_status,
       account.verification_status, account.verified_abn, account.verification_review_id,
       account.verification_reviewed_at, account.verification_reviewed_by_uid,
-      CASE WHEN ${approvedTradeReviewPredicate("account")} THEN 1 ELSE 0 END approval_review_exists
+      CASE WHEN ${approvedTradeReviewPredicate("account")} THEN 1 ELSE 0 END approval_review_exists`;
+
+function tradeAccountStatement(firebaseUid: string, options: Pick<AccessOptions, "requireSelectableBusiness"> = {}) {
+  return getD1().prepare(`SELECT account.firebase_uid, account.email,
+      account.business_name, ${TRADE_APPROVAL_COLUMNS}
     FROM trade_accounts account WHERE account.firebase_uid = ?${options.requireSelectableBusiness
       ? ` AND (${verifiedTradeAccountPredicate("account")})` : ""}`)
     .bind(firebaseUid);
 }
 
-function projectTradeAccount(row: Record<string, unknown> | null) {
+export function projectTradeAccount(row: Record<string, unknown> | null) {
   if (!row) return null;
   if (row.partner_type !== "installer" && row.partner_type !== "supplier") {
     throw new TradeAccessError(

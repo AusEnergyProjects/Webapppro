@@ -80,6 +80,12 @@ test('review service isolates devices and runs real field, job, form and chat AP
   assert.deepEqual(opening.openingJobs.map(row=>[row.id,row.title]),[[job.id,job.title]]);
   assert.deepEqual(Object.keys(opening.openingJobs[0]).sort(),
     ['appointmentStartsAt','id','lifecycleStatus','scheduledStart','stage','title','workNumber']);
+  await f.db.prepare("UPDATE trade_accounts SET verified_abn='' WHERE firebase_uid='store-review'").run();
+  const expiredApproval=await call('field/access?openingJobs=1');
+  assert.equal(expiredApproval.ok,false);
+  assert.doesNotMatch(await expiredApproval.text(),/openingJobs|Sample home energy assessment/);
+  await f.db.prepare("UPDATE trade_accounts SET verified_abn=abn WHERE firebase_uid='store-review'").run();
+  assert.equal((await read(await call('field/access?openingJobs=1'))).openingJobs[0].id,job.id);
   assert.match(JSON.stringify(job),/Pre-start risk and site readiness/);
   const schedule='trade-crm?mode=index&resource=jobs&filter=field_jobs&pageSize=25&total=0&search=alex';
   const matches=await read(await call(schedule));
@@ -196,6 +202,7 @@ test('review service isolates devices and runs real field, job, form and chat AP
   assert.equal((await call('field/session',first,device,{method:'DELETE'})).status,200);
   assert.equal((await sampleFix(f,loggedOut)).status,410);
   assert.ok([401,403].includes((await call('field/access')).status));
+  assert.ok([401,403].includes((await call('field/access?openingJobs=1')).status));
   const again=await read(await login(device));
   assert.notEqual(again.token,first.token);
   assert.equal(again.principal.memberId,first.principal.memberId);

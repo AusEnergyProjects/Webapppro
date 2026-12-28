@@ -171,30 +171,30 @@ export async function requireInstallerTeamAccess(request: Request): Promise<Team
       canRunReports: true, canSearchCustomers: true };
   }
   if (!identity.emailVerified) throw new Error("EMAIL_VERIFICATION_REQUIRED");
-  const member = await db.prepare(`SELECT m.id, m.owner_uid, m.display_name,
-      m.can_create_jobs, m.can_manage_jobs, m.can_assign_jobs, m.job_scope,
-      m.can_view_customers, m.can_manage_customers,
-      m.can_view_quotes, m.can_manage_quotes, m.can_send_quotes, m.can_send_sms,
-      m.can_receive_customer_qa_notifications,
-      m.can_view_invoices, m.can_manage_invoices, m.can_view_price_book, m.can_manage_price_book,
-      m.can_apply_discounts,
-      m.schedule_scope, m.can_reschedule_jobs, m.can_manage_team,
-      m.can_edit_team_permissions,
-      m.can_view_field_evidence, m.can_manage_field_evidence, m.can_manage_forms,
-      m.can_run_reports, m.can_search_customers, m.can_view_leads, m.can_manage_leads, a.business_name
-    FROM trade_team_members m JOIN trade_accounts a ON a.firebase_uid = m.owner_uid
-    WHERE m.member_uid = ? AND m.owner_uid = ? AND m.id = ? AND m.status = 'active'`)
-    .bind(identity.uid, selected.ownerUid, selected.memberId).first<Record<string, unknown>>();
+  const [member, ownerAccount] = await Promise.all([
+    db.prepare(`SELECT m.id, m.owner_uid, m.display_name,
+        m.can_create_jobs, m.can_manage_jobs, m.can_assign_jobs, m.job_scope,
+        m.can_view_customers, m.can_manage_customers,
+        m.can_view_quotes, m.can_manage_quotes, m.can_send_quotes, m.can_send_sms,
+        m.can_receive_customer_qa_notifications,
+        m.can_view_invoices, m.can_manage_invoices, m.can_view_price_book, m.can_manage_price_book,
+        m.can_apply_discounts,
+        m.schedule_scope, m.can_reschedule_jobs, m.can_manage_team,
+        m.can_edit_team_permissions,
+        m.can_view_field_evidence, m.can_manage_field_evidence, m.can_manage_forms,
+        m.can_run_reports, m.can_search_customers, m.can_view_leads, m.can_manage_leads, a.business_name
+      FROM trade_team_members m JOIN trade_accounts a ON a.firebase_uid = m.owner_uid
+      WHERE m.member_uid = ? AND m.owner_uid = ? AND m.id = ? AND m.status = 'active'`)
+      .bind(identity.uid, selected.ownerUid, selected.memberId).first<Record<string, unknown>>(),
+    tradeAccountProjection(selected.ownerUid),
+  ]);
   if (!member) throw new Error("TEAM_ACCESS_RECORD_REQUIRED");
   const ownerUid = String(member.owner_uid);
-  const ownerAccount = await tradeAccountProjection(ownerUid);
   if (!ownerAccount || ownerAccount.partnerType !== "installer" || !ownerAccount.approvedAbnAccess) {
     throw new Error("ABN_REVIEW_REQUIRED");
   }
   await requireTradeMyobSecondFactor(identity, ownerUid);
-  await db.prepare("UPDATE trade_team_members SET last_active_at = ? WHERE id = ? AND member_uid = ?")
-    .bind(new Date().toISOString(), member.id, identity.uid).run();
-  return applyTradeCrewAccess({ identity, ownerUid, actorUid: identity.uid, actorEmail: identity.email, memberId: String(member.id),
+  const access: TeamAccess = { identity, ownerUid, actorUid: identity.uid, actorEmail: identity.email, memberId: String(member.id),
     displayName: String(member.display_name || identity.email), isOwner: false,
     businessName: String(member.business_name || "Installer business"),
     canCreateJobs: Boolean(member.can_create_jobs), canManageJobs: Boolean(member.can_manage_jobs),
@@ -216,7 +216,13 @@ export async function requireInstallerTeamAccess(request: Request): Promise<Team
     canManageFieldEvidence: Boolean(member.can_manage_field_evidence),
     canManageForms: Boolean(member.can_manage_forms),
     canRunReports: Boolean(member.can_run_reports),
-    canSearchCustomers: Boolean(member.can_search_customers) });
+    canSearchCustomers: Boolean(member.can_search_customers) };
+  const [scoped] = await Promise.all([
+    applyTradeCrewAccess(access, db),
+    db.prepare("UPDATE trade_team_members SET last_active_at = ? WHERE id = ? AND member_uid = ?")
+      .bind(new Date().toISOString(), member.id, identity.uid).run(),
+  ]);
+  return scoped;
 }
 
 export function canDispatch(access: TeamAccess) {

@@ -8,16 +8,18 @@ import type { FirebaseIdentity } from "../src/lib/firebase-server";
 export async function prepareNamedWorkspace(identity: FirebaseIdentity) {
   const db = getD1();
   const office = "office-review";
-  const exists = await db.prepare("SELECT member_uid,can_manage_price_book,can_send_sms FROM trade_team_members WHERE id=? AND owner_uid='store-review'")
-    .bind(office).first<{member_uid:string;can_manage_price_book:number;can_send_sms:number}>();
-  // Migration 0097 provisions the partner in this private database. Never create a
-  // second partner or attach the reviewer to an independently configured organisation.
-  const organisation = await db.prepare(`SELECT id FROM compliance_organisations
-    WHERE id='org_creditex_au' AND organisation_code=? AND status='active'
-    AND created_by_uid='platform:creditex-partnership'
-    AND NOT EXISTS (SELECT 1 FROM compliance_users WHERE organisation_id='org_creditex_au'
-      AND id NOT IN ('review-auditor','review-guide'))`)
-    .bind(CREDITEX_PARTNER_ORGANISATION_CODE).first<{id:string}>();
+  const [exists, organisation] = await Promise.all([
+    db.prepare("SELECT member_uid,can_manage_price_book,can_send_sms FROM trade_team_members WHERE id=? AND owner_uid='store-review'")
+      .bind(office).first<{member_uid:string;can_manage_price_book:number;can_send_sms:number}>(),
+    // Migration 0097 provisions the partner in this private database. Never create a
+    // second partner or attach the reviewer to an independently configured organisation.
+    db.prepare(`SELECT id FROM compliance_organisations
+      WHERE id='org_creditex_au' AND organisation_code=? AND status='active'
+      AND created_by_uid='platform:creditex-partnership'
+      AND NOT EXISTS (SELECT 1 FROM compliance_users WHERE organisation_id='org_creditex_au'
+        AND id NOT IN ('review-auditor','review-guide'))`)
+      .bind(CREDITEX_PARTNER_ORGANISATION_CODE).first<{id:string}>(),
+  ]);
   if (!organisation) return false;
   async function prepareSampleTools() {
     // Only the seeded fictional customer is available to the local inbox. Both
