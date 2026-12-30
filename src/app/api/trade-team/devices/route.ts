@@ -162,25 +162,31 @@ export async function PATCH(request: Request) {
     try { body = await request.json() as Record<string, unknown>; }
     catch { return adminJson({ ok: false, error: "The device update is invalid." }, 400); }
     const action = cleanAdminText(body.action, 40); const id = cleanAdminText(body.id, 180);
-    const current = await getD1().prepare(`SELECT id, actor_uid, member_id, status, platform FROM trade_mobile_devices
+    const db = getD1();
+    const current = await db.prepare(`SELECT id, actor_uid, member_id, device_id, status, platform FROM trade_mobile_devices
       WHERE id = ? AND owner_uid = ?`).bind(id, access.ownerUid).first<Record<string, unknown>>();
     if (!current) throw new Error("DEVICE_NOT_FOUND");
     const ownDevice = current.actor_uid === access.actorUid;
     if (!ownDevice && !canManageTeam(access)) throw new Error("OWNER_REQUIRED");
     const now = new Date().toISOString();
     if (action === "revoke_device") {
-      const device = await getD1().prepare(`SELECT device_id FROM trade_mobile_devices WHERE id = ? AND owner_uid = ?`)
-        .bind(id, access.ownerUid).first<Record<string, unknown>>();
-      const changed = await getD1().prepare(`UPDATE trade_mobile_devices
+      // End existing field sessions in the same transaction. Reauthorising
+      // the phone later must never reactivate a previous sign-in.
+      const revokeDevice = db.prepare(`UPDATE trade_mobile_devices
         SET status = 'revoked', push_token = '', voip_push_token = '', native_call_capable = 0, push_token_updated_at = ?,
           revoked_at = ?, revoked_by_uid = ?, updated_at = ?
-        WHERE id = ? AND owner_uid = ? AND (actor_uid = ? OR ? = 1 OR EXISTS (
+        WHERE id = ? AND owner_uid = ? AND device_id = ? AND member_id = ? AND (actor_uid = ? OR ? = 1 OR EXISTS (
           SELECT 1 FROM trade_team_members actor WHERE actor.id = ? AND actor.owner_uid = ?
             AND actor.member_uid = ? AND actor.status = 'active' AND actor.can_manage_team = 1))`)
-        .bind(now, now, access.actorUid, now, id, access.ownerUid, access.actorUid,
-          access.isOwner ? 1 : 0, access.memberId, access.ownerUid, access.actorUid).run();
+        .bind(now, now, access.actorUid, now, id, access.ownerUid, current.device_id, current.member_id, access.actorUid,
+          access.isOwner ? 1 : 0, access.memberId, access.ownerUid, access.actorUid);
+      const endSessions = db.prepare(`UPDATE trade_field_sessions
+        SET status = 'revoked', revoked_at = ?, updated_at = ?
+        WHERE changes() = 1 AND owner_uid = ? AND team_member_id = ? AND device_id = ? AND status = 'active'`)
+        .bind(now, now, access.ownerUid, current.member_id, current.device_id);
+      const [changed] = await db.batch([revokeDevice, endSessions]);
       if (!changed.meta.changes) throw new Error("OWNER_REQUIRED");
-      await abortDeviceUploads(access.ownerUid, String(device?.device_id || ""));
+      await abortDeviceUploads(access.ownerUid, String(current.device_id));
     } else if (action === "authorise_device") {
       if (!canManageTeam(access)) throw new Error("OWNER_REQUIRED");
       if (current.member_id) {

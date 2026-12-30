@@ -206,6 +206,19 @@ test('review service isolates devices and runs real field, job, form and chat AP
   const again=await read(await login(device));
   assert.notEqual(again.token,first.token);
   assert.equal(again.principal.memberId,first.principal.memberId);
+  await f.db.prepare("UPDATE trade_mobile_devices SET status='revoked',revoked_at=? WHERE owner_uid='store-review' AND device_id=?")
+    .bind(new Date().toISOString(),device).run();
+  for(const route of ["field/access","field/access?openingJobs=1"]) {
+    const blocked=await call(route,again);
+    assert.equal(blocked.status,403);
+    const body=await blocked.json();
+    assert.equal(body.code,"DEVICE_REVOKED");
+    assert.equal(body.openingJobs,undefined);
+    assert.equal(body.permissions,undefined);
+  }
+  assert.equal((await call("field/access",other,secondDevice)).status,200);
+  await f.db.prepare("UPDATE trade_mobile_devices SET status='active',revoked_at='' WHERE owner_uid='store-review' AND device_id=?")
+    .bind(device).run();
   await f.db.prepare("UPDATE trade_accounts SET account_status='suspended'").run();
   assert.ok([401,403].includes((await call('field/access',again)).status));
 });

@@ -30,6 +30,7 @@
     "lint": "eslint --concurrency 2",
     "typecheck": "tsc --noEmit --pretty false",
     "test": "node --experimental-strip-types --test",
+    "test:security": "node scripts/check-store-review.mjs",
     "test:coverage": "node --experimental-strip-types --experimental-test-coverage --test",
     "test:integration": "node --experimental-strip-types --test test/australian-postcodes.test.mjs test/direct-trade-matching.test.mjs test/gas-tariff-engine.test.mjs test/home-energy-plan.test.mjs test/release-integrity.test.mjs test/trade-payment-reconciliation.test.mjs",
     "db:check": "node scripts/check-migrations.mjs",

@@ -303,11 +303,11 @@ test("compliance-sensitive installer and public mutation boundaries initialise s
   assert.match(tradeBusinessContext, /function readTradeBusinessContext[\s\S]+if \(membership\) \{\s*await ensureBusinessRestoreGuards\(db\);[\s\S]+await db\.batch<Record<string, unknown>>\(\[db\.prepare\(choices\)\.bind\(\.\.\.values\), membership\]\)/);
   assert.match(
     tradeBusinessContext,
-    /selectTradeBusiness[\s\S]+await listTradeBusinesses\(identity\)/,
+    /selectTradeBusiness[\s\S]+await readTradeBusinessContext\(identity, undefined, request\)[\s\S]+excludedDevice \|\| businesses\.length > 1/,
   );
   assert.match(
     tradeBusinessContext,
-    /listTradeBusinesses[\s\S]+await ensureCreditexSchemaGuards\(db\)[\s\S]+await db\.prepare/,
+    /listTradeBusinesses[\s\S]+await readTradeBusinessContext\(identity, undefined, request\)[\s\S]+await ensureCreditexSchemaGuards\(db\)[\s\S]+await db\.prepare\(choices\)/,
   );
   assert.match(
     publicJobInformation,

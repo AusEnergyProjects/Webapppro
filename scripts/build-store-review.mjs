@@ -12,6 +12,7 @@ const revision = git("rev-parse", "HEAD");
 if (!output || !isAbsolute(output) || !relative(root,output).startsWith("..") || existsSync(output)) {
   throw new Error("Choose a new, absolute review service directory outside the source checkout.");
 }
+await import("./check-store-review.mjs");
 mkdirSync(resolve(output,".openai"), { recursive:true });
 writeFileSync(resolve(output,".openai/hosting.json"), JSON.stringify({
   project_id: "appgprj_6b235b497bc08191bf06f2b915cd367c", d1: "DB", r2: "EVIDENCE",

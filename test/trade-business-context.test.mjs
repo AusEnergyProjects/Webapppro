@@ -131,6 +131,34 @@ function fixture(t, options = {}) {
     teams: load("src/lib/trade-team-server.ts"), route: load("src/app/api/trade-businesses/route.ts") };
 }
 
+test("a remote sign-out applies to the selected phone and business before permissions or opening jobs", async t => {
+  const seen = [];
+  const f = fixture(t, { readOpeningJobs: async (_, access) => { seen.push(access.ownerUid); return []; } });
+  f.owner("employer");
+  f.member("worker","employer");
+  f.database.exec(`CREATE TABLE trade_mobile_devices(owner_uid TEXT, actor_uid TEXT, device_id TEXT, status TEXT);
+    INSERT INTO trade_mobile_devices VALUES('employer','person-1','phone-a','revoked'),
+      ('employer','another','phone-b','revoked')`);
+  const native = (business, device = "phone-a") => {
+    const headers = f.request(business).headers;
+    headers.set("x-aea-device-id", device);
+    return new Request("https://test.invalid/api/trade-businesses?restoreAccess=1", { headers });
+  };
+  const denied = await f.route.GET(native("employer"));
+  assert.equal(denied.status,403);
+  assert.equal((await denied.json()).code,"DEVICE_REVOKED");
+  assert.deepEqual(seen,[]);
+  await assert.rejects(f.teams.requireInstallerTeamAccess(native("employer")), {code:"DEVICE_REVOKED"});
+  assert.equal((await f.teams.requireInstallerTeamAccess(f.request("employer"))).ownerUid,"employer");
+  assert.equal((await f.route.GET(native("employer","phone-b"))).status,200);
+  assert.deepEqual(seen,["employer"]);
+  f.owner("second");
+  f.member("second-worker","second");
+  assert.equal((await f.teams.requireInstallerTeamAccess(native("second"))).ownerUid,"second");
+  await assert.rejects(f.teams.requireInstallerTeamAccess(native("employer")), {code:"DEVICE_REVOKED"});
+  await assert.rejects(f.teams.requireInstallerTeamAccess(native(undefined)), {code:"BUSINESS_SELECTION_REQUIRED"});
+});
+
 test("business choices include eligible own business and memberships, dedupe own row, exclude other people", async t => {
   const f = fixture(t); f.owner(f.identity.uid, "Own company"); f.owner("business-a", "Employer"); f.owner("other", "Unrelated");
   f.member("own-member", f.identity.uid); f.member("staff-a", "business-a"); f.member("other-staff", "other", "someone-else");

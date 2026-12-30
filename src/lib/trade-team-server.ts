@@ -184,7 +184,7 @@ export async function restoreInstallerBusiness(request: Request, identity: Fireb
     FROM trade_team_members m JOIN trade_accounts account ON account.firebase_uid=m.owner_uid
     WHERE m.member_uid=? AND m.owner_uid=? AND m.status='active'`)
     .bind(requested, requested, identity.uid, requested);
-  const { businesses, members } = await readTradeBusinessContext(identity, membership);
+  const { businesses, members } = await readTradeBusinessContext(identity, membership, request);
   const choice = businesses.length === 1 ? businesses[0] : undefined;
   if (!choice || choice.ownerUid !== requested) return { businesses, access: undefined };
   if (requested === identity.uid) return { businesses, access: await requireSelectedTeamAccess(identity, choice) };

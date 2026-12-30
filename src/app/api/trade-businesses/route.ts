@@ -30,7 +30,7 @@ export async function GET(request: Request) {
         } : undefined,
       });
     }
-    const businesses = await listTradeBusinesses(await requireFirebaseIdentity(request));
+    const businesses = await listTradeBusinesses(await requireFirebaseIdentity(request), request);
     return adminJson({ ok: true, businesses, requiresSelection: businesses.length > 1 });
   } catch (error) {
     if (error instanceof TradeBusinessContextError) {
