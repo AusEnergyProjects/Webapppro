@@ -1412,7 +1412,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--color-aea-green)
   .planner-results { position: static; }
   .direct-trade-service-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .assessment-card-grid { grid-template-columns: 1fr; row-gap: 14px; }
-  .assessment-card { display: flex; grid-row: auto; min-height: 0; }
+  .assessment-card { display: flex; flex-direction: column; grid-row: auto; min-height: 0; overflow-wrap: anywhere; }
   .assessment-process { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .dashboard-status-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

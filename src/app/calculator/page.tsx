@@ -1,3 +1,4 @@
+import { PublicPageSchema } from "@/components/PublicPageSchema";
 import { SiteFooter, SiteHeader } from "@/components/ComparatorChrome";
 import { PublicRebateCalculatorWorkspace } from "@/components/PublicRebateCalculatorWorkspace";
 import { buildPlatformMetadata } from "@/lib/public-site";
@@ -13,6 +14,7 @@ export default function PublicRebateCalculatorPage() {
   return (
     <main className="wrap public-calculator-page">
       <SiteHeader active="calculator" />
+      <PublicPageSchema metadata={metadata} />
       <PublicRebateCalculatorWorkspace />
       <SiteFooter>
         Governed results are exact for the selected inputs and dated source and

@@ -1835,6 +1835,20 @@
         }
       ],
       "solarVictoriaLocal": []
+    },
+    {
+      "id": "sanden-eco-plus-315-fqtv",
+      "name": "Sanden Eco Plus 315L FQTV vitreous enamel",
+      "brand": "Sanden",
+      "models": [
+        "GAUS-315FQTV"
+      ],
+      "brands": [
+        "Sanden"
+      ],
+      "modelSourceUrl": "https://www.sanden-hot-water.com.au/warranty-information/",
+      "solarVictoria": [],
+      "solarVictoriaLocal": []
     }
   ]
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import { useConfirmedEnquiryAnalytics } from "./useConfirmedEnquiryAnalytics";
 import {
   type FormEvent,
   type KeyboardEvent,
@@ -78,6 +79,7 @@ export function QuickUpgradeEnquiryDialog({
   const successCloseRef = useRef<HTMLButtonElement>(null);
   const clientStartedAt = useRef(0);
   const submissionId = useRef("");
+  const trackConfirmedEnquiry = useConfirmedEnquiryAnalytics();
   const consentGrantedAt = useRef("");
   const lastAttemptCore = useRef("");
   const [step, setStep] = useState<1 | 2>(1);
@@ -356,6 +358,7 @@ export function QuickUpgradeEnquiryDialog({
         reference?: string;
       };
       if (!response.ok || !result.ok) throw new Error(result.error || "Your request could not be sent.");
+      if (!councilReference && !councilBranding) trackConfirmedEnquiry(result);
       setSubmitState({
         kind: "success",
         reference: result.reference,

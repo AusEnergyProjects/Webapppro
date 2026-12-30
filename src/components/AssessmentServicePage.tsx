@@ -6,6 +6,8 @@ import { PUBLIC_SITE } from "@/lib/public-site";
 import { AeaServicePricePanel } from "./AeaServices";
 import { getAeaService, gstInclusiveCents, AEA_SERVICE_REVIEW_DATE } from "@/lib/aea-services.mjs";
 import { PublicFaqList } from "./PublicFaqList";
+import { PageSectionLinks } from "./PageSectionLinks";
+import styles from "./PageSectionLinks.module.css";
 
 export type AssessmentServiceCard = {
   label: string;
@@ -255,6 +257,14 @@ export function AssessmentServicePage({
         <span>{eyebrow}</span>
         <h1>{title}</h1>
         <p>{introduction}</p>
+        <PageSectionLinks
+          action={pricedService ? undefined : { id: "assessment-service-contact", label: "Booking and contact" }}
+          sections={[
+            { id: "assessment-service-scope", label: cardsTitle },
+            { id: "assessment-service-process", label: processTitle },
+            { id: "assessment-service-faq", label: faqTitle },
+          ]}
+        />
       </header>
       {pricedServiceId ? <AeaServicePricePanel serviceId={pricedServiceId} /> : null}
 
@@ -271,7 +281,7 @@ export function AssessmentServicePage({
       <section className="assessment-section" aria-labelledby="assessment-service-scope">
         <div className="guide-section-heading">
           <span>{cardsEyebrow}</span>
-          <h2 id="assessment-service-scope">{cardsTitle}</h2>
+          <h2 id="assessment-service-scope" className={styles.heading} tabIndex={-1}>{cardsTitle}</h2>
         </div>
         <div className="assessment-card-grid">
           {cards.map((card) => (
@@ -302,7 +312,7 @@ export function AssessmentServicePage({
       <section className="assessment-section" aria-labelledby="assessment-service-process">
         <div className="guide-section-heading">
           <span>{processEyebrow}</span>
-          <h2 id="assessment-service-process">{processTitle}</h2>
+          <h2 id="assessment-service-process" className={styles.heading} tabIndex={-1}>{processTitle}</h2>
         </div>
         <ol className="assessment-process">
           {steps.map((step, index) => (
@@ -331,7 +341,7 @@ export function AssessmentServicePage({
       <section className="assessment-section" aria-labelledby="assessment-service-faq">
         <div className="guide-section-heading">
           <span>Clear answers</span>
-          <h2 id="assessment-service-faq">{faqTitle}</h2>
+          <h2 id="assessment-service-faq" className={styles.heading} tabIndex={-1}>{faqTitle}</h2>
         </div>
         <PublicFaqList faqs={faqs} />
       </section>
@@ -339,7 +349,7 @@ export function AssessmentServicePage({
       <section className="assessment-upload-boundary">
         <div>
           <span>{ctaEyebrow}</span>
-          <h2>{ctaTitle}</h2>
+          <h2 id="assessment-service-contact" className={styles.heading} tabIndex={-1}>{ctaTitle}</h2>
           <p>{ctaDescription}</p>
         </div>
         {ctaActions.map((action) => (

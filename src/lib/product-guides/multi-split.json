@@ -2893,5 +2893,260 @@
       "sourceUrl": "https://www.daikin.com.au/sites/default/files/brochures/files/PCRAU2208A-Daikin-Super-Multi-NX-Brochure_LR.pdf",
       "note": "The exact R2 model appears in the reviewed Australian maker documentation and the accepted VEU register for the selected date. Its release year has not been assumed."
     }
+  },
+  {
+    "id": "rinnai-px-multi-2-20-35",
+    "name": "Rinnai PX 2 rooms, MON2H05B1LA + HINRPX20M + HINRPX35M",
+    "checkedAt": "2026-12-30",
+    "addedOn": "2026-12-30",
+    "sources": [
+      {
+        "title": "Rinnai multi-split combination tables for central and room outputs",
+        "url": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf",
+        "kind": "Manufacturer Australian information",
+        "revision": "Checked 30 December 2026"
+      },
+      {
+        "title": "Rinnai residential air conditioning warranty, page 3",
+        "url": "https://www.rinnai.com.au/documents/e2c0c3efaa/ac-all-models-2512-war.pdf",
+        "kind": "Manufacturer Australian information",
+        "revision": "Checked 30 December 2026"
+      }
+    ],
+    "brand": "Rinnai",
+    "image": {
+      "src": "/products/multi-split/rinnai-multi-px.webp",
+      "alt": "Representative Rinnai PX wall unit. The photograph shows one indoor unit only.",
+      "sourceUrl": "https://a.storyblok.com/f/293064688899482/1080x1080/e7913b544b/ac-split-px-series-front-ima.png"
+    },
+    "measurements": {
+      "capacity": {
+        "value": 5.2,
+        "unit": "cooling-kw",
+        "basisId": "multi-split-rated-cooling",
+        "variant": "MON2H05B1LA + HINRPX20M + HINRPX35M",
+        "basis": "Rated system cooling with all listed wall units running together in the Rinnai combination table.",
+        "sourceUrl": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf",
+        "checkedAt": "2026-12-30"
+      },
+      "warranty": {
+        "value": 7,
+        "unit": "included-product-years",
+        "basisId": "main-product-parts",
+        "variant": "MON2H05B1LA + HINRPX20M + HINRPX35M",
+        "basis": "Residential refrigerated air conditioning includes seven years of parts and labour under the booklet conditions. Rinnai lists Wi-Fi devices separately at one year.",
+        "sourceUrl": "https://www.rinnai.com.au/documents/e2c0c3efaa/ac-all-models-2512-war.pdf",
+        "checkedAt": "2026-12-30"
+      }
+    },
+    "technicalSpecs": [
+      {
+        "label": "Outdoor model",
+        "value": "MON2H05B1LA",
+        "sourceUrl": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf"
+      },
+      {
+        "label": "Exact equipment combination",
+        "value": "MON2H05B1LA outdoor + 1 x HINRPX20M + 1 x HINRPX35M wall-mounted indoor units.",
+        "sourceUrl": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf"
+      },
+      {
+        "label": "Rooms served",
+        "value": "2",
+        "sourceUrl": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf"
+      },
+      {
+        "label": "Simultaneous rated cooling / heating",
+        "value": "5.20 / 5.20 kW",
+        "sourceUrl": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf"
+      },
+      {
+        "label": "Rated cooling by room",
+        "value": "1.9 and 3.3 kW",
+        "sourceUrl": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf"
+      }
+    ],
+    "pros": [
+      "Two rooms with different cooling needs can share one outdoor unit."
+    ],
+    "cons": [
+      "With both rooms running, the larger wall unit supplies 3.3 kW of rated cooling."
+    ],
+    "freshness": {
+      "generation": "PX wall units with MON2H05B1LA",
+      "released": null,
+      "sourceUrl": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf",
+      "note": "Rinnai Australia lists these indoor sizes together for this outdoor model. Each room shares the available system output."
+    }
+  },
+  {
+    "id": "rinnai-px-multi-2-35-35",
+    "name": "Rinnai PX 2 rooms, MON2H05B1LA + 2 x HINRPX35M",
+    "checkedAt": "2026-12-30",
+    "addedOn": "2026-12-30",
+    "sources": [
+      {
+        "title": "Rinnai multi-split combination tables for central and room outputs",
+        "url": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf",
+        "kind": "Manufacturer Australian information",
+        "revision": "Checked 30 December 2026"
+      },
+      {
+        "title": "Rinnai residential air conditioning warranty, page 3",
+        "url": "https://www.rinnai.com.au/documents/e2c0c3efaa/ac-all-models-2512-war.pdf",
+        "kind": "Manufacturer Australian information",
+        "revision": "Checked 30 December 2026"
+      }
+    ],
+    "brand": "Rinnai",
+    "image": {
+      "src": "/products/multi-split/rinnai-multi-px.webp",
+      "alt": "Representative Rinnai PX wall unit. The photograph shows one indoor unit only.",
+      "sourceUrl": "https://a.storyblok.com/f/293064688899482/1080x1080/e7913b544b/ac-split-px-series-front-ima.png"
+    },
+    "measurements": {
+      "capacity": {
+        "value": 5.2,
+        "unit": "cooling-kw",
+        "basisId": "multi-split-rated-cooling",
+        "variant": "MON2H05B1LA + 2 x HINRPX35M",
+        "basis": "Rated system cooling with all listed wall units running together in the Rinnai combination table.",
+        "sourceUrl": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf",
+        "checkedAt": "2026-12-30"
+      },
+      "warranty": {
+        "value": 7,
+        "unit": "included-product-years",
+        "basisId": "main-product-parts",
+        "variant": "MON2H05B1LA + 2 x HINRPX35M",
+        "basis": "Residential refrigerated air conditioning includes seven years of parts and labour under the booklet conditions. Rinnai lists Wi-Fi devices separately at one year.",
+        "sourceUrl": "https://www.rinnai.com.au/documents/e2c0c3efaa/ac-all-models-2512-war.pdf",
+        "checkedAt": "2026-12-30"
+      }
+    },
+    "technicalSpecs": [
+      {
+        "label": "Outdoor model",
+        "value": "MON2H05B1LA",
+        "sourceUrl": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf"
+      },
+      {
+        "label": "Exact equipment combination",
+        "value": "MON2H05B1LA outdoor + 2 x HINRPX35M wall-mounted indoor units.",
+        "sourceUrl": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf"
+      },
+      {
+        "label": "Rooms served",
+        "value": "2",
+        "sourceUrl": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf"
+      },
+      {
+        "label": "Simultaneous rated cooling / heating",
+        "value": "5.20 / 5.20 kW",
+        "sourceUrl": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf"
+      },
+      {
+        "label": "Rated cooling by room",
+        "value": "2.6 kW each",
+        "sourceUrl": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf"
+      }
+    ],
+    "pros": [
+      "Two equal wall units share one outdoor unit."
+    ],
+    "cons": [
+      "When both rooms run together, each receives 2.6 kW of rated cooling."
+    ],
+    "freshness": {
+      "generation": "PX wall units with MON2H05B1LA",
+      "released": null,
+      "sourceUrl": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf",
+      "note": "Rinnai Australia lists these indoor sizes together for this outdoor model. Each room shares the available system output."
+    }
+  },
+  {
+    "id": "rinnai-px-multi-4-20",
+    "name": "Rinnai PX 4 rooms, MON4H09B1LA + 4 x HINRPX20M",
+    "checkedAt": "2026-12-30",
+    "addedOn": "2026-12-30",
+    "sources": [
+      {
+        "title": "Rinnai multi-split combination tables for central and room outputs",
+        "url": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf",
+        "kind": "Manufacturer Australian information",
+        "revision": "Checked 30 December 2026"
+      },
+      {
+        "title": "Rinnai residential air conditioning warranty, page 3",
+        "url": "https://www.rinnai.com.au/documents/e2c0c3efaa/ac-all-models-2512-war.pdf",
+        "kind": "Manufacturer Australian information",
+        "revision": "Checked 30 December 2026"
+      }
+    ],
+    "brand": "Rinnai",
+    "image": {
+      "src": "/products/multi-split/rinnai-multi-px.webp",
+      "alt": "Representative Rinnai PX wall unit. The photograph shows one indoor unit only.",
+      "sourceUrl": "https://a.storyblok.com/f/293064688899482/1080x1080/e7913b544b/ac-split-px-series-front-ima.png"
+    },
+    "measurements": {
+      "capacity": {
+        "value": 8,
+        "unit": "cooling-kw",
+        "basisId": "multi-split-rated-cooling",
+        "variant": "MON4H09B1LA + 4 x HINRPX20M",
+        "basis": "Rated system cooling with all listed wall units running together in the Rinnai combination table.",
+        "sourceUrl": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf",
+        "checkedAt": "2026-12-30"
+      },
+      "warranty": {
+        "value": 7,
+        "unit": "included-product-years",
+        "basisId": "main-product-parts",
+        "variant": "MON4H09B1LA + 4 x HINRPX20M",
+        "basis": "Residential refrigerated air conditioning includes seven years of parts and labour under the booklet conditions. Rinnai lists Wi-Fi devices separately at one year.",
+        "sourceUrl": "https://www.rinnai.com.au/documents/e2c0c3efaa/ac-all-models-2512-war.pdf",
+        "checkedAt": "2026-12-30"
+      }
+    },
+    "technicalSpecs": [
+      {
+        "label": "Outdoor model",
+        "value": "MON4H09B1LA",
+        "sourceUrl": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf"
+      },
+      {
+        "label": "Exact equipment combination",
+        "value": "MON4H09B1LA outdoor + 4 x HINRPX20M wall-mounted indoor units.",
+        "sourceUrl": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf"
+      },
+      {
+        "label": "Rooms served",
+        "value": "4",
+        "sourceUrl": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf"
+      },
+      {
+        "label": "Simultaneous rated cooling / heating",
+        "value": "8.00 / 8.24 kW",
+        "sourceUrl": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf"
+      },
+      {
+        "label": "Rated cooling by room",
+        "value": "2.0 kW each",
+        "sourceUrl": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf"
+      }
+    ],
+    "pros": [
+      "One outdoor unit provides 2 kW of rated cooling in each of four rooms."
+    ],
+    "cons": [
+      "Each room is limited to 2 kW of rated cooling when all four run."
+    ],
+    "freshness": {
+      "generation": "PX wall units with MON4H09B1LA",
+      "released": null,
+      "sourceUrl": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf",
+      "note": "Rinnai Australia lists these indoor sizes together for this outdoor model. Each room shares the available system output."
+    }
   }
 ]

@@ -8,8 +8,8 @@ import {
 } from "@/components/AssessmentServicePage";
 
 const path = "/basix-nsw";
-const title = "BASIX Assessment Support NSW | Australian Energy Assessments";
-const description = "NSW BASIX support for thermal performance, project commitments and evidence that keeps the certificate aligned with residential plans.";
+const title = "BASIX Assessment NSW | Plans, Evidence & Certificates";
+const description = "Building or renovating in NSW? See what to prepare for a BASIX assessment, how to check the certificate against your plans and when to ask for a revision.";
 
 export const metadata = buildAssessmentMetadata({ path, title, description });
 

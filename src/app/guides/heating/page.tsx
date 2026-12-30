@@ -1,3 +1,4 @@
+import { PublicPageSchema } from "@/components/PublicPageSchema";
 import Link from "next/link";
 import { GuideShell, GuideSection } from "@/components/GuideShell";
 import { buildPlatformMetadata } from "@/lib/public-site";
@@ -9,7 +10,8 @@ export const metadata = buildPlatformMetadata({
 });
 
 export default function HeatingGuidePage() {
-  return <GuideShell label="Heating and cooling guide" title="Reduce the load before sizing the system" introduction="Comfort depends on the home, climate, rooms and operating pattern as well as the appliance. Start with draughts, insulation and shading, then compare equipment sized for the spaces you will actually use.">
+  return <GuideShell label="Heating and cooling guide" title="Heating and cooling your home efficiently" introduction="Comfort depends on the home, climate, rooms and operating pattern as well as the appliance. Start with draughts, insulation and shading, then compare equipment sized for the spaces you will actually use.">
+    <PublicPageSchema metadata={metadata} />
     <section className="guide-callout guide-callout-primary"><div><h2>Which systems could suit the rooms you use?</h2><p>See aircon photos and compare the pros and cons side by side.</p></div><Link href="/guides/products/air-conditioning">Compare aircon products</Link></section>
     <GuideSection eyebrow="Start with the home" title="Lower demand before buying capacity"><div className="guide-principle-grid">
       <article><strong>Seal and insulate</strong><p>Address uncontrolled draughts, curtains, shading and insulation where practical. A lower heating or cooling load can change the size and running pattern you need.</p></article>

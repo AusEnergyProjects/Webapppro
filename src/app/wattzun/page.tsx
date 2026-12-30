@@ -1,3 +1,4 @@
+import { PublicPageSchema } from "@/components/PublicPageSchema";
 import { SiteHeader } from "@/components/ComparatorChrome";
 import { buildPlatformMetadata } from "@/lib/public-site";
 import styles from "../surge/surge-page.module.css";
@@ -12,9 +13,13 @@ export default function WattzunPage() {
   return (
     <div className={styles.chrome}>
       <SiteHeader active="surge" />
-      <h1 style={{ clipPath: "inset(50%)", height: 1, overflow: "hidden", position: "absolute", whiteSpace: "nowrap", width: 1 }}>
-        Wattzun AI home energy guide
-      </h1>
+      <PublicPageSchema metadata={metadata} />
+      <main>
+        <h1 style={{ clipPath: "inset(50%)", height: 1, overflow: "hidden", position: "absolute", whiteSpace: "nowrap", width: 1 }}>
+          Wattzun AI home energy guide
+        </h1>
+        <noscript>Wattzun needs JavaScript to answer questions. Browse the <a href="/guides">home energy guides</a> or <a href="/book-an-assessment">book a five-minute call</a>.</noscript>
+      </main>
     </div>
   );
 }

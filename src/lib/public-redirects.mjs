@@ -11,7 +11,9 @@ const PUBLIC_ALIAS_HOSTS = new Set([
 
 const redirectByPath = new Map([
   ["/blog", "/guides"],
+  ["/book", "/book-an-assessment"],
   ["/compare/gas", "/gas-compare"],
+  ["/e-learning-resource", "/guides"],
   ["/e-learning-resources", "/guides"],
   ["/email", "/book-an-assessment"],
   ["/energyupgradeinformation-2", "/guides/home-energy-upgrades"],

@@ -1,3 +1,4 @@
+import { PublicPageSchema } from "@/components/PublicPageSchema";
 import Link from "next/link";
 import { GuideShell, GuideSection } from "@/components/GuideShell";
 import { buildPlatformMetadata } from "@/lib/public-site";
@@ -10,7 +11,8 @@ export const metadata = buildPlatformMetadata({
 });
 
 export default function GuidesPage() {
-  return <GuideShell label="Your home energy library" title="What would you like to understand?" introduction="Start with your question. Find a plain-language explanation, learn what the numbers mean and see what to check before choosing a plan or paying for an upgrade.">
+  return <GuideShell label="Your home energy library" title="Home energy guides for Australian households" introduction="Start with your question. Find a plain-language explanation, learn what the numbers mean and see what to check before choosing a plan or paying for an upgrade.">
+    <PublicPageSchema metadata={metadata} />
     <nav className={styles.jumpNav} aria-label="Choose a guide topic">
       <a href="#bills-and-solar">Bills, solar and batteries</a>
       <a href="#comfort-and-electric">Comfort and going electric</a>

@@ -38,7 +38,7 @@ const schema = {
       name: title,
       description,
       inLanguage: "en-AU",
-      dateModified: "2026-09-02",
+      dateModified: "2026-12-30",
       isPartOf: { "@id": PUBLIC_SITE.apexWebsiteId },
       about: { "@id": PUBLIC_SITE.organizationId },
       mainEntity: { "@id": `${canonical}#team` },
@@ -106,7 +106,7 @@ export default function TeamPage() {
     <TeamPageStyles />
     <JsonLd data={schema} />
     <SiteHeader active="assessments" />
-    <header className="guide-hero"><span>Our team</span><h1>Real people, clear explanations</h1><p>Meet the people behind Australian Energy Assessments. Our assessment team handles the technical work, while our operations and customer team keeps the process clear from your first question to the finished report.</p></header>
+    <header className="guide-hero"><span>Our team</span><h1>Meet the Australian Energy Assessments team</h1><p>Meet the people behind Australian Energy Assessments. Our assessment team handles the technical work, while our operations and customer team keeps the process clear from your first question to the finished report.</p></header>
     <div className="assessment-asat"><strong>Team information reviewed 2 September 2026</strong><span>The exact assessor, availability and credential needed depend on the service and location. We confirm those details before work begins.</span></div>
 
     <TeamGroup group="Leadership and operations" />

@@ -1,3 +1,4 @@
+import { PublicPageSchema } from "@/components/PublicPageSchema";
 import Link from "next/link";
 import { GuideShell, GuideSection } from "@/components/GuideShell";
 import { buildPlatformMetadata } from "@/lib/public-site";
@@ -21,6 +22,7 @@ export const metadata = buildPlatformMetadata({
 
 export default function SolarGuidePage() {
   return <GuideShell label="Rooftop solar, explained" title="Is rooftop solar worth it for your home?" introduction="Solar can reduce the electricity you buy. Its value depends on what your roof generates, how much you use at home and what your plan pays for the surplus.">
+    <PublicPageSchema metadata={metadata} />
     <section className={styles.answerPanel} aria-labelledby="solar-answer">
       <h2 id="solar-answer">Start with solar generation and your daily use</h2>
       <p>Panels generate electricity during daylight. Your home uses what it needs at that moment; surplus can go to the grid or an optional battery. A battery stores energy for later and has its own extra cost.</p>

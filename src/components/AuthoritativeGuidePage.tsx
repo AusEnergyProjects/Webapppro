@@ -3,6 +3,7 @@ import { GuideSection, GuideShell } from "@/components/GuideShell";
 import type { SiteActive } from "@/components/ComparatorChrome";
 import { JsonLd } from "@/components/JsonLd";
 import { PUBLIC_SITE } from "@/lib/public-site";
+import styles from "./PageSectionLinks.module.css";
 
 export type AuthoritativeGuideSection = {
   eyebrow: string;
@@ -10,6 +11,7 @@ export type AuthoritativeGuideSection = {
   paragraphs?: readonly string[];
   items?: readonly string[];
   note?: { title: string; text: string };
+  links?: readonly { href: `/${string}`; label: string }[];
 };
 
 export type AuthoritativeGuideSource = {
@@ -91,7 +93,8 @@ export function AuthoritativeGuidePage({
     ],
   };
 
-  return <GuideShell label={label} title={title} introduction={introduction} active={parent.active}>
+  return <GuideShell label={label} title={title} introduction={introduction} active={parent.active}
+    action={{ id: "guide-next-step", label: "Next step" }}>
     <JsonLd data={schema} />
     <div className="assessment-asat">
       <strong>Reviewed {reviewedIso}</strong>
@@ -101,10 +104,14 @@ export function AuthoritativeGuidePage({
       {section.paragraphs?.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
       {section.items && <ul className="guide-checklist">{section.items.map((item) => <li key={item}>{item}</li>)}</ul>}
       {section.note && <div className="guide-note"><strong>{section.note.title}</strong><p>{section.note.text}</p></div>}
+      {section.links && <div className="guide-source-links">{section.links.map((link) => <Link key={link.href} href={link.href}>{link.label}</Link>)}</div>}
     </GuideSection>)}
     <GuideSection eyebrow="Check the source" title="Sources and official guidance">
       <div className="guide-source-links">{sources.map((source) => <a href={source.href} target="_blank" rel="noreferrer" key={source.href}>{source.label}</a>)}</div>
     </GuideSection>
-    <section className="guide-callout"><div><h2>{cta.title}</h2><p>{cta.text}</p></div><Link href={cta.href}>{cta.label}</Link></section>
+    <section className="guide-callout">
+      <div><h2 className={styles.heading} id="guide-next-step" tabIndex={-1}>{cta.title}</h2><p>{cta.text}</p></div>
+      <Link href={cta.href}>{cta.label}</Link>
+    </section>
   </GuideShell>;
 }

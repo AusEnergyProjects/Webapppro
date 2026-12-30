@@ -9827,5 +9827,137 @@
         "basis": "Maker 315-litre reference example: four-hour heat-up at 20°C air, water 17 to 63°C, using GAU-A45HPD. Converted to the shared 45°C rise. Other selected tank sizes use the same heating unit; their tanks were not separately tested in this example."
       }
     }
+  },
+  {
+    "id": "sanden-eco-plus-315-fqtv",
+    "name": "Sanden Eco Plus 315L FQTV vitreous enamel",
+    "checkedAt": "2026-12-30",
+    "addedOn": "2026-12-30",
+    "sources": [
+      {
+        "title": "Sanden water quality guidance, question 15",
+        "url": "https://www.sanden-hot-water.com.au/faqs/",
+        "kind": "Manufacturer Australian information",
+        "revision": "Checked 30 December 2026"
+      },
+      {
+        "title": "Sanden tank and heat pump specifications",
+        "url": "https://www.sanden-hot-water.com.au/specifications/",
+        "kind": "Manufacturer Australian information",
+        "revision": "Checked 30 December 2026"
+      },
+      {
+        "title": "Sanden warranty for the enamel tank, table 1",
+        "url": "https://www.sanden-hot-water.com.au/warranty-information/",
+        "kind": "Manufacturer Australian information",
+        "revision": "Checked 30 December 2026"
+      },
+      {
+        "title": "Sanden 315 litre heating example",
+        "url": "https://www.sanden-hot-water.com.au/why-choose-sanden/",
+        "kind": "Manufacturer Australian information",
+        "revision": "Checked 30 December 2026"
+      }
+    ],
+    "brand": "Sanden",
+    "image": {
+      "src": "/products/hot-water/sanden-gau-a45hpd.webp",
+      "alt": "Representative Sanden Eco Plus GAU-A45HPD heating unit. The 315 litre enamel tank is separate and is not shown.",
+      "sourceUrl": "https://pure-electric.com.au/product/sanden-heat-pump-g5-gau-a45hpd"
+    },
+    "measurements": {
+      "capacity": {
+        "value": 315,
+        "unit": "tank-litres",
+        "basisId": "hot-water-tank-volume",
+        "variant": "GAUS-315FQTV",
+        "basis": "Storage volume of the SAN-315VE vitreous enamel tank.",
+        "sourceUrl": "https://www.sanden-hot-water.com.au/specifications/",
+        "checkedAt": "2026-12-30"
+      },
+      "warranty": {
+        "value": 5,
+        "unit": "included-product-years",
+        "basisId": "main-product-parts",
+        "variant": "GAUS-315FQTV",
+        "basis": "Sanden covers full tank replacement for five years, then partial replacement for another five. The heating unit has six years of main parts cover, subject to availability. Tank valves have a separate two-year parts term.",
+        "sourceUrl": "https://www.sanden-hot-water.com.au/warranty-information/",
+        "checkedAt": "2026-12-30"
+      }
+    },
+    "technicalSpecs": [
+      {
+        "label": "System model",
+        "value": "GAUS-315FQTV",
+        "sourceUrl": "https://www.sanden-hot-water.com.au/faqs/"
+      },
+      {
+        "label": "Heating unit / tank",
+        "value": "GAU-A45HPD / SAN-315VE",
+        "sourceUrl": "https://www.sanden-hot-water.com.au/warranty-information/"
+      },
+      {
+        "label": "Tank volume and lining",
+        "value": "315 litres, vitreous enamel",
+        "sourceUrl": "https://www.sanden-hot-water.com.au/specifications/"
+      },
+      {
+        "label": "Tank height x diameter",
+        "value": "1626 x 638 mm",
+        "sourceUrl": "https://www.sanden-hot-water.com.au/specifications/"
+      },
+      {
+        "label": "Tank weight when empty",
+        "value": "90 kg",
+        "sourceUrl": "https://www.sanden-hot-water.com.au/specifications/"
+      },
+      {
+        "label": "Water quality",
+        "value": "Sanden identifies this model for areas where water chemistry rules out its stainless steel tanks. Check the local water analysis and warranty conditions.",
+        "sourceUrl": "https://www.sanden-hot-water.com.au/faqs/"
+      },
+      {
+        "label": "Tank maintenance",
+        "value": "The tank warranty requires replacement of the magnesium anode every five years.",
+        "sourceUrl": "https://www.sanden-hot-water.com.au/warranty-information/"
+      },
+      {
+        "label": "Noise and heating test",
+        "value": "37 dB at 1 m from the heat pump, pressure/power method not stated. Sanden’s 315 litre example heats water from 17°C to 63°C in four hours at 20°C air. The example does not specify tank lining.",
+        "sourceUrl": "https://www.sanden-hot-water.com.au/why-choose-sanden/"
+      }
+    ],
+    "pros": [
+      "Sanden offers this enamel tank where local water chemistry rules out stainless steel.",
+      "The 315 litre tank stands 1.63 metres tall."
+    ],
+    "cons": [
+      "The tank warranty requires a new magnesium anode every five years.",
+      "Tank replacement cover reduces after five years."
+    ],
+    "freshness": {
+      "generation": "Eco Plus GAUS-315FQTV with SAN-315VE tank",
+      "released": null,
+      "sourceUrl": "https://www.sanden-hot-water.com.au/faqs/",
+      "note": "Sanden Australia identifies this configuration separately in its guidance on local water quality."
+    },
+    "hotWaterPerformance": {
+      "noise": {
+        "value": 37,
+        "metric": "not-stated",
+        "distanceMetres": 1,
+        "mode": "Operating mode not specified",
+        "sourceUrl": "https://www.sanden-hot-water.com.au/specifications/"
+      },
+      "recovery": {
+        "minutes": 240,
+        "heatedLitres": 315,
+        "waterStartC": 17,
+        "waterEndC": 63,
+        "airTemperatureC": 20,
+        "sourceUrl": "https://www.sanden-hot-water.com.au/why-choose-sanden/",
+        "basis": "Sanden’s 315 litre reference at 20°C air takes four hours to heat water from 17°C to 63°C. The example does not specify tank lining."
+      }
+    }
   }
 ]

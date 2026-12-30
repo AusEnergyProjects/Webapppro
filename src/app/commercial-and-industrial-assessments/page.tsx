@@ -6,8 +6,8 @@ import { PUBLIC_SITE, buildApexMetadata } from "@/lib/public-site";
 
 const path = "/commercial-and-industrial-assessments";
 const canonical = `${PUBLIC_SITE.apexUrl}${path}`;
-const title = "Commercial Energy Assessments and Audits | Australian Energy Assessments";
-const description = "Independent commercial energy assessment scoping for offices, shops, warehouses and agreed industrial sites, with clear evidence, priorities and limits.";
+const title = "Commercial Energy Audits & Industrial Assessments";
+const description = "Request a commercial energy audit scope for your office, shop, warehouse or industrial site. See which bills, operating hours and equipment details to prepare.";
 
 export const metadata = buildApexMetadata({ path, title, description });
 
@@ -54,7 +54,7 @@ const schema = {
       name: title,
       description,
       inLanguage: "en-AU",
-      dateModified: "2026-09-02",
+      dateModified: "2026-12-30",
       isPartOf: { "@id": PUBLIC_SITE.apexWebsiteId },
       about: { "@id": `${canonical}#service` },
       breadcrumb: { "@id": `${canonical}#breadcrumb` },
@@ -84,8 +84,8 @@ export default function CommercialEnergyAssessmentsPage() {
   return <GuideShell
     active="assessments"
     label="Commercial energy assessments"
-    title="Tell us what you operate and what is driving the bill"
-    introduction="An office, a warehouse and a process site do not need the same audit. We start by understanding the site, the decision you need to make and the evidence available. Then we define a useful scope before promising a report."
+    title="Commercial energy audits for businesses and industrial sites"
+    introduction="Start with the decision you need to make. Are you investigating overnight power use, replacing equipment or comparing sites? Tell us your location, operating hours and what changed on the bill. We agree the scope and report with you before work starts."
   >
     <JsonLd data={schema} />
     <div className="assessment-asat">

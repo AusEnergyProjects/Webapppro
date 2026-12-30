@@ -7079,6 +7079,324 @@
     ]
   },
   {
+    "id": "fronius-symo-gen24-plus-sc-6kw",
+    "name": "Fronius Symo GEN24 Plus SC 6 kW",
+    "brand": "Fronius",
+    "checkedAt": "2026-12-30",
+    "addedOn": "2026-12-30",
+    "sources": [
+      {
+        "title": "Fronius Symo GEN24 6.0 Plus SC technical data",
+        "url": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-6-0-plus-sc",
+        "kind": "manufacturer_specification",
+        "revision": "Technical table checked 30 December 2026"
+      },
+      {
+        "title": "Fronius Australia inverter warranty and registration guidance",
+        "url": "https://blog.fronius.com/solar-energy-australia/2026/10/02/how-long-do-solar-inverters-last/",
+        "kind": "manufacturer_warranty",
+        "revision": "2 October 2026"
+      },
+      {
+        "title": "Fronius inverter warranty and Solar.web registration",
+        "url": "https://www.fronius.com/en/help-center/warranty/solar-inverter-warranty",
+        "kind": "manufacturer_warranty",
+        "revision": "Manufacturer terms checked 30 December 2026"
+      }
+    ],
+    "image": {
+      "src": "/products/inverters/fronius-symo-gen24-plus-sc.webp",
+      "alt": "Fronius Symo GEN24 Plus SC series. The 12 kW version is pictured.",
+      "sourceUrl": "https://www.solarheroes.com.au/fronius-symo-gen24-12-0-plus-sc/"
+    },
+    "freshness": {
+      "generation": "Symo GEN24 Plus SC",
+      "released": null,
+      "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-6-0-plus-sc",
+      "note": "The 6 kW Plus SC model has a battery input and two solar trackers. The maker gives no first-sale date."
+    },
+    "measurements": {
+      "efficiency": {
+        "value": 98.3,
+        "unit": "peak-efficiency-percent",
+        "basisId": "inverter-peak-solar-grid",
+        "variant": "Symo GEN24 6.0 Plus SC",
+        "basis": "Maximum solar-to-grid conversion in the manufacturer's test. Battery conversion and European-weighted efficiency are separate.",
+        "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-6-0-plus-sc",
+        "checkedAt": "2026-12-30"
+      },
+      "warranty": null
+    },
+    "measurementGaps": {
+      "warranty": {
+        "reason": "Fronius Australia says cover depends on the model and registration. Check the term on your Solar.web certificate.",
+        "sourceUrl": "https://blog.fronius.com/solar-energy-australia/2026/10/02/how-long-do-solar-inverters-last/"
+      }
+    },
+    "technicalSpecs": [
+      {
+        "label": "Exact model",
+        "value": "Symo GEN24 6.0 Plus SC",
+        "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-6-0-plus-sc"
+      },
+      {
+        "label": "Rated solar output",
+        "value": "6 kW AC on a three-phase supply",
+        "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-6-0-plus-sc"
+      },
+      {
+        "label": "Maximum panel array rating",
+        "value": "8.6 kW peak DC in the manufacturer specifications",
+        "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-6-0-plus-sc"
+      },
+      {
+        "label": "Solar inputs",
+        "value": "Two independent maximum power point trackers",
+        "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-6-0-plus-sc"
+      },
+      {
+        "label": "Peak solar-to-grid efficiency",
+        "value": "98.3%",
+        "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-6-0-plus-sc"
+      },
+      {
+        "label": "Size",
+        "value": "529 mm wide, 595 mm high, 180 mm deep",
+        "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-6-0-plus-sc"
+      },
+      {
+        "label": "PV Point backup output",
+        "value": "3000 VA maximum continuous power. Switchover can take up to 15 seconds.",
+        "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-6-0-plus-sc"
+      },
+      {
+        "label": "Warranty registration",
+        "value": "Fronius offers a free extension up to 10 years through Solar.web. Terms vary by country and model.",
+        "sourceUrl": "https://www.fronius.com/en/help-center/warranty/solar-inverter-warranty"
+      }
+    ],
+    "pros": [
+      "Supports up to 8.6 kW of panels with 6 kW of rated AC output.",
+      "Two trackers let panels on different roof faces operate independently."
+    ],
+    "cons": [
+      "Requires a three-phase electricity supply.",
+      "The PV Point backup outlet can take up to 15 seconds to switch over."
+    ]
+  },
+  {
+    "id": "fronius-symo-gen24-plus-sc-8kw",
+    "name": "Fronius Symo GEN24 Plus SC 8 kW",
+    "brand": "Fronius",
+    "checkedAt": "2026-12-30",
+    "addedOn": "2026-12-30",
+    "sources": [
+      {
+        "title": "Fronius Symo GEN24 8.0 Plus SC technical data",
+        "url": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-8-0-plus-sc",
+        "kind": "manufacturer_specification",
+        "revision": "Technical table checked 30 December 2026"
+      },
+      {
+        "title": "Fronius Australia inverter warranty and registration guidance",
+        "url": "https://blog.fronius.com/solar-energy-australia/2026/10/02/how-long-do-solar-inverters-last/",
+        "kind": "manufacturer_warranty",
+        "revision": "2 October 2026"
+      },
+      {
+        "title": "Fronius inverter warranty and Solar.web registration",
+        "url": "https://www.fronius.com/en/help-center/warranty/solar-inverter-warranty",
+        "kind": "manufacturer_warranty",
+        "revision": "Manufacturer terms checked 30 December 2026"
+      }
+    ],
+    "image": {
+      "src": "/products/inverters/fronius-symo-gen24-plus-sc.webp",
+      "alt": "Fronius Symo GEN24 Plus SC series. The 12 kW version is pictured.",
+      "sourceUrl": "https://www.solarheroes.com.au/fronius-symo-gen24-12-0-plus-sc/"
+    },
+    "freshness": {
+      "generation": "Symo GEN24 Plus SC",
+      "released": null,
+      "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-8-0-plus-sc",
+      "note": "The 8 kW Plus SC model has a battery input and two solar trackers. The maker gives no first-sale date."
+    },
+    "measurements": {
+      "efficiency": {
+        "value": 98.3,
+        "unit": "peak-efficiency-percent",
+        "basisId": "inverter-peak-solar-grid",
+        "variant": "Symo GEN24 8.0 Plus SC",
+        "basis": "Maximum solar-to-grid conversion in the manufacturer's test. Battery conversion and European-weighted efficiency are separate.",
+        "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-8-0-plus-sc",
+        "checkedAt": "2026-12-30"
+      },
+      "warranty": null
+    },
+    "measurementGaps": {
+      "warranty": {
+        "reason": "Fronius Australia says cover depends on the model and registration. Check the term on your Solar.web certificate.",
+        "sourceUrl": "https://blog.fronius.com/solar-energy-australia/2026/10/02/how-long-do-solar-inverters-last/"
+      }
+    },
+    "technicalSpecs": [
+      {
+        "label": "Exact model",
+        "value": "Symo GEN24 8.0 Plus SC",
+        "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-8-0-plus-sc"
+      },
+      {
+        "label": "Rated solar output",
+        "value": "8 kW AC on a three-phase supply",
+        "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-8-0-plus-sc"
+      },
+      {
+        "label": "Maximum panel array rating",
+        "value": "11.4 kW peak DC in the manufacturer specifications",
+        "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-8-0-plus-sc"
+      },
+      {
+        "label": "Solar inputs",
+        "value": "Two independent maximum power point trackers",
+        "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-8-0-plus-sc"
+      },
+      {
+        "label": "Peak solar-to-grid efficiency",
+        "value": "98.3%",
+        "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-8-0-plus-sc"
+      },
+      {
+        "label": "Size",
+        "value": "529 mm wide, 595 mm high, 180 mm deep",
+        "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-8-0-plus-sc"
+      },
+      {
+        "label": "PV Point backup output",
+        "value": "3000 VA maximum continuous power. Switchover can take up to 15 seconds.",
+        "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-8-0-plus-sc"
+      },
+      {
+        "label": "Warranty registration",
+        "value": "Fronius offers a free extension up to 10 years through Solar.web. Terms vary by country and model.",
+        "sourceUrl": "https://www.fronius.com/en/help-center/warranty/solar-inverter-warranty"
+      }
+    ],
+    "pros": [
+      "Supports up to 11.4 kW of panels with 8 kW of rated AC output.",
+      "Two trackers let panels on different roof faces operate independently."
+    ],
+    "cons": [
+      "Requires a three-phase electricity supply.",
+      "The PV Point backup outlet can take up to 15 seconds to switch over."
+    ]
+  },
+  {
+    "id": "fronius-symo-gen24-plus-sc-10kw",
+    "name": "Fronius Symo GEN24 Plus SC 10 kW",
+    "brand": "Fronius",
+    "checkedAt": "2026-12-30",
+    "addedOn": "2026-12-30",
+    "sources": [
+      {
+        "title": "Fronius Symo GEN24 10.0 Plus SC technical data",
+        "url": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-10-0-plus-sc",
+        "kind": "manufacturer_specification",
+        "revision": "Technical table checked 30 December 2026"
+      },
+      {
+        "title": "Fronius Australia inverter warranty and registration guidance",
+        "url": "https://blog.fronius.com/solar-energy-australia/2026/10/02/how-long-do-solar-inverters-last/",
+        "kind": "manufacturer_warranty",
+        "revision": "2 October 2026"
+      },
+      {
+        "title": "Fronius inverter warranty and Solar.web registration",
+        "url": "https://www.fronius.com/en/help-center/warranty/solar-inverter-warranty",
+        "kind": "manufacturer_warranty",
+        "revision": "Manufacturer terms checked 30 December 2026"
+      }
+    ],
+    "image": {
+      "src": "/products/inverters/fronius-symo-gen24-plus-sc.webp",
+      "alt": "Fronius Symo GEN24 Plus SC series. The 12 kW version is pictured.",
+      "sourceUrl": "https://www.solarheroes.com.au/fronius-symo-gen24-12-0-plus-sc/"
+    },
+    "freshness": {
+      "generation": "Symo GEN24 Plus SC",
+      "released": null,
+      "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-10-0-plus-sc",
+      "note": "The 10 kW Plus SC model has a battery input and two solar trackers. The maker gives no first-sale date."
+    },
+    "measurements": {
+      "efficiency": {
+        "value": 98.3,
+        "unit": "peak-efficiency-percent",
+        "basisId": "inverter-peak-solar-grid",
+        "variant": "Symo GEN24 10.0 Plus SC",
+        "basis": "Maximum solar-to-grid conversion in the manufacturer's test. Battery conversion and European-weighted efficiency are separate.",
+        "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-10-0-plus-sc",
+        "checkedAt": "2026-12-30"
+      },
+      "warranty": null
+    },
+    "measurementGaps": {
+      "warranty": {
+        "reason": "Fronius Australia says cover depends on the model and registration. Check the term on your Solar.web certificate.",
+        "sourceUrl": "https://blog.fronius.com/solar-energy-australia/2026/10/02/how-long-do-solar-inverters-last/"
+      }
+    },
+    "technicalSpecs": [
+      {
+        "label": "Exact model",
+        "value": "Symo GEN24 10.0 Plus SC",
+        "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-10-0-plus-sc"
+      },
+      {
+        "label": "Rated solar output",
+        "value": "10 kW AC on a three-phase supply",
+        "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-10-0-plus-sc"
+      },
+      {
+        "label": "Maximum panel array rating",
+        "value": "15 kW peak DC in the manufacturer specifications",
+        "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-10-0-plus-sc"
+      },
+      {
+        "label": "Solar inputs",
+        "value": "Two independent maximum power point trackers",
+        "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-10-0-plus-sc"
+      },
+      {
+        "label": "Peak solar-to-grid efficiency",
+        "value": "98.3%",
+        "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-10-0-plus-sc"
+      },
+      {
+        "label": "Size",
+        "value": "529 mm wide, 595 mm high, 180 mm deep",
+        "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-10-0-plus-sc"
+      },
+      {
+        "label": "PV Point backup output",
+        "value": "3000 VA maximum continuous power. Switchover can take up to 15 seconds.",
+        "sourceUrl": "https://www.fronius.com/en/help-center/solar-energy/products/solar-inverters/gen24/symo-gen24-plus-sc/symo-gen24-10-0-plus-sc"
+      },
+      {
+        "label": "Warranty registration",
+        "value": "Fronius offers a free extension up to 10 years through Solar.web. Terms vary by country and model.",
+        "sourceUrl": "https://www.fronius.com/en/help-center/warranty/solar-inverter-warranty"
+      }
+    ],
+    "pros": [
+      "Supports up to 15 kW of panels with 10 kW of rated AC output.",
+      "Two trackers let panels on different roof faces operate independently."
+    ],
+    "cons": [
+      "Requires a three-phase electricity supply.",
+      "The PV Point backup outlet can take up to 15 seconds to switch over."
+    ]
+  },
+  {
     "id": "fronius-symo-gen24-plus-sc",
     "name": "Fronius Symo GEN24 Plus SC 12 kW",
     "brand": "Fronius",

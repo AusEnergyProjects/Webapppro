@@ -66,8 +66,8 @@ test("new consumer copy avoids the legacy site's unsupported claims and abbrevia
 });
 
 test("approved legacy redirects preserve high-value intent without a blanket fallback", () => {
-  assert.equal(LEGACY_BLOG_REDIRECT_ENTRIES.length, 168);
-  assert.equal(LEGACY_BLOG_RETIREMENT_PATHS.length, 61);
+  assert.equal(LEGACY_BLOG_REDIRECT_ENTRIES.length, 173);
+  assert.equal(LEGACY_BLOG_RETIREMENT_PATHS.length, 56);
   assert.equal(
     resolveLegacyBlogRedirect("/blog/the-role-of-insulation-in-creating-an-efficient-thermal-envelope"),
     "/guides/insulation-draught-proofing",

@@ -1,3 +1,4 @@
+import { PublicPageSchema } from "@/components/PublicPageSchema";
 import Link from "next/link";
 import { SiteFooter, SiteHeader } from "@/components/ComparatorChrome";
 import { WholesaleElectricity } from "@/components/WholesaleElectricity";
@@ -14,6 +15,7 @@ export const metadata = buildPlatformMetadata({
 export default function WholesaleElectricityPage() {
   return <main className="wrap">
     <SiteHeader active="wholesale" />
+    <PublicPageSchema metadata={metadata} />
     <header className={styles.intro}><h1>What is energy worth right now?</h1><p>Compare wholesale electricity with the closest available wholesale gas market or upstream reference on the same c/kWh scale. <strong>These are energy market prices, not the rates on your household bills.</strong> Choose a region to explore the last 24 hours.</p></header>
     <WholesaleElectricity />
     <section className={styles.explainers} aria-label="Understanding wholesale energy prices">

@@ -1,0 +1,74 @@
+.controls {
+  align-items: flex-start;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: .9rem;
+  gap: 8px 16px;
+  line-height: 1.4;
+  margin-top: 18px;
+  overflow-wrap: anywhere;
+}
+
+.action,
+.menu summary {
+  border: 1px solid #88c2bf;
+  border-radius: var(--radius-control);
+  color: #fff;
+  cursor: pointer;
+  font-weight: 700;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 11px 15px;
+  width: fit-content;
+}
+
+.action {
+  background: var(--action-on-dark);
+  border-color: transparent;
+  color: var(--color-aea-ink);
+  text-decoration: none;
+}
+
+.action:hover,
+.menu summary:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.menu {
+  flex: 1 1 9rem;
+  min-width: 0;
+}
+
+.menu ul {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.menu a {
+  align-items: center;
+  color: #e6f7f4;
+  display: flex;
+  min-height: 44px;
+  padding-block: 8px;
+  text-decoration: underline;
+}
+
+.menu a:hover {
+  color: var(--action-on-dark);
+}
+
+.controls :is(a, summary):focus-visible,
+.heading:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+
+.controls .action:focus-visible {
+  outline-color: white;
+}
+
+.heading {
+  scroll-margin-top: 2.5rem;
+}

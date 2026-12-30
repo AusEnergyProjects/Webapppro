@@ -2370,5 +2370,281 @@
       "sourceUrl": "https://www.se.com/au/en/product/EVH5A22N2S/charging-station-schneider-charge-1p%2Bn-3p%2Bn-1xt2s-7-4-11-22kw-16-32a/",
       "note": "Current exact Australian model and supply variant. A document or image upload date is not treated as its first launch date."
     }
+  },
+  {
+    "id": "schneider-charge-evh5a07n2c5",
+    "name": "Schneider Charge 7.4 kW, 5 m cable",
+    "brand": "Schneider Electric",
+    "checkedAt": "2026-12-30",
+    "addedOn": "2026-12-30",
+    "image": {
+      "src": "/products/ev-chargers/au-20261010-schneider-evh5a07n2c7.webp",
+      "alt": "Schneider Charge tethered range with attached cable. Representative image of the 7 m version.",
+      "sourceUrl": "https://www.clipsal.com/products/electric-vehicle-chargers/schneider-charge/charging-station-1p-n-attached-cable-7m-74kw-32a-evh5a07n2c7?itemno=EVH5A07N2C7"
+    },
+    "pros": [
+      "The attached 5 m cable stays at the charger between trips.",
+      "Supports up to 7.4 kW on a suitable single-phase circuit."
+    ],
+    "cons": [
+      "Less reach than the 7 m version if you park further away.",
+      "Its 7.4 kW limit is below the three-phase 11 kW version."
+    ],
+    "measurements": {
+      "chargingPower": {
+        "value": 7.4,
+        "unit": "ev-ac-kw",
+        "basisId": "ev-ac-rated-output",
+        "variant": "EVH5A07N2C5",
+        "basis": "Rated AC output at 32 A on a single-phase supply. Actual speed depends on your vehicle and installation.",
+        "sourceUrl": "https://www.se.com/au/en/product/EVH5A07N2C5/charging-station-schneider-charge-1p%2Bn-attached-cable-5m-7-4kw-32a/",
+        "checkedAt": "2026-12-30"
+      },
+      "warranty": {
+        "value": 2,
+        "unit": "included-product-years",
+        "basisId": "main-product-parts",
+        "variant": "EVH5A07N2C5",
+        "basis": "Schneider Electric specifies 24 months from delivery for the Schneider Charge range in Australia and New Zealand. Other sales terms still apply.",
+        "sourceUrl": "https://www.solarquotes.com.au/wp-content/uploads/2022/05/eMobility-range-Warranty-Conditions-2024_2-1.pdf",
+        "checkedAt": "2026-12-30"
+      }
+    },
+    "technicalSpecs": [
+      {
+        "label": "Product code",
+        "value": "EVH5A07N2C5",
+        "sourceUrl": "https://www.se.com/au/en/product/EVH5A07N2C5/charging-station-schneider-charge-1p%2Bn-attached-cable-5m-7-4kw-32a/"
+      },
+      {
+        "label": "Supply",
+        "value": "single-phase plus neutral",
+        "sourceUrl": "https://www.se.com/au/en/product/EVH5A07N2C5/charging-station-schneider-charge-1p%2Bn-attached-cable-5m-7-4kw-32a/"
+      },
+      {
+        "label": "Rated current",
+        "value": "32 A",
+        "sourceUrl": "https://www.se.com/au/en/product/EVH5A07N2C5/charging-station-schneider-charge-1p%2Bn-attached-cable-5m-7-4kw-32a/"
+      },
+      {
+        "label": "AC charging power",
+        "value": "7.4 kW",
+        "sourceUrl": "https://www.se.com/au/en/product/EVH5A07N2C5/charging-station-schneider-charge-1p%2Bn-attached-cable-5m-7-4kw-32a/"
+      },
+      {
+        "label": "Attached cable",
+        "value": "5 m",
+        "sourceUrl": "https://www.se.com/au/en/product/EVH5A07N2C5/charging-station-schneider-charge-1p%2Bn-attached-cable-5m-7-4kw-32a/"
+      },
+      {
+        "label": "Product warranty",
+        "value": "24 months from delivery.",
+        "sourceUrl": "https://www.solarquotes.com.au/wp-content/uploads/2022/05/eMobility-range-Warranty-Conditions-2024_2-1.pdf"
+      }
+    ],
+    "freshness": {
+      "generation": "Schneider Charge tethered",
+      "released": null,
+      "sourceUrl": "https://www.se.com/au/en/product/EVH5A07N2C5/charging-station-schneider-charge-1p%2Bn-attached-cable-5m-7-4kw-32a/",
+      "note": "Australian catalogue model with an attached charging cable. Match the product code to the phase and cable length."
+    },
+    "sources": [
+      {
+        "title": "Schneider Electric Australia EVH5A07N2C5",
+        "url": "https://www.se.com/au/en/product/EVH5A07N2C5/charging-station-schneider-charge-1p%2Bn-attached-cable-5m-7-4kw-32a/",
+        "kind": "manufacturer_specification",
+        "revision": "Australian product information checked 30 December 2026"
+      },
+      {
+        "title": "Schneider Electric eMobility warranty for Australia and New Zealand",
+        "url": "https://www.solarquotes.com.au/wp-content/uploads/2022/05/eMobility-range-Warranty-Conditions-2024_2-1.pdf",
+        "kind": "manufacturer_warranty",
+        "revision": "Pacific warranty notice for the Schneider Charge range, checked 30 December 2026"
+      }
+    ]
+  },
+  {
+    "id": "schneider-charge-evh5a11n2c5",
+    "name": "Schneider Charge 11 kW, 5 m cable",
+    "brand": "Schneider Electric",
+    "checkedAt": "2026-12-30",
+    "addedOn": "2026-12-30",
+    "image": {
+      "src": "/products/ev-chargers/au-20261010-schneider-evh5a07n2c7.webp",
+      "alt": "Schneider Charge tethered range with attached cable. Representative image of the 7 m version.",
+      "sourceUrl": "https://www.clipsal.com/products/electric-vehicle-chargers/schneider-charge/charging-station-1p-n-attached-cable-7m-74kw-32a-evh5a07n2c7?itemno=EVH5A07N2C7"
+    },
+    "pros": [
+      "The attached 5 m cable stays at the charger between trips.",
+      "Delivers up to 11 kW on a suitable three-phase supply."
+    ],
+    "cons": [
+      "Less reach than the 7 m version if you park further away.",
+      "The full 11 kW needs a compatible three-phase vehicle charger."
+    ],
+    "measurements": {
+      "chargingPower": {
+        "value": 11,
+        "unit": "ev-ac-kw",
+        "basisId": "ev-ac-rated-output",
+        "variant": "EVH5A11N2C5",
+        "basis": "Rated AC output at 16 A on a three-phase supply. Actual speed depends on your vehicle and installation.",
+        "sourceUrl": "https://www.se.com/au/en/product/EVH5A11N2C5/charging-station-schneider-charge-3p%2Bn-attached-cable-5m-11kw-16a/",
+        "checkedAt": "2026-12-30"
+      },
+      "warranty": {
+        "value": 2,
+        "unit": "included-product-years",
+        "basisId": "main-product-parts",
+        "variant": "EVH5A11N2C5",
+        "basis": "Schneider Electric specifies 24 months from delivery for the Schneider Charge range in Australia and New Zealand. Other sales terms still apply.",
+        "sourceUrl": "https://www.solarquotes.com.au/wp-content/uploads/2022/05/eMobility-range-Warranty-Conditions-2024_2-1.pdf",
+        "checkedAt": "2026-12-30"
+      }
+    },
+    "technicalSpecs": [
+      {
+        "label": "Product code",
+        "value": "EVH5A11N2C5",
+        "sourceUrl": "https://www.se.com/au/en/product/EVH5A11N2C5/charging-station-schneider-charge-3p%2Bn-attached-cable-5m-11kw-16a/"
+      },
+      {
+        "label": "Supply",
+        "value": "three-phase plus neutral",
+        "sourceUrl": "https://www.se.com/au/en/product/EVH5A11N2C5/charging-station-schneider-charge-3p%2Bn-attached-cable-5m-11kw-16a/"
+      },
+      {
+        "label": "Rated current",
+        "value": "16 A",
+        "sourceUrl": "https://www.se.com/au/en/product/EVH5A11N2C5/charging-station-schneider-charge-3p%2Bn-attached-cable-5m-11kw-16a/"
+      },
+      {
+        "label": "AC charging power",
+        "value": "11 kW",
+        "sourceUrl": "https://www.se.com/au/en/product/EVH5A11N2C5/charging-station-schneider-charge-3p%2Bn-attached-cable-5m-11kw-16a/"
+      },
+      {
+        "label": "Attached cable",
+        "value": "5 m",
+        "sourceUrl": "https://www.se.com/au/en/product/EVH5A11N2C5/charging-station-schneider-charge-3p%2Bn-attached-cable-5m-11kw-16a/"
+      },
+      {
+        "label": "Product warranty",
+        "value": "24 months from delivery.",
+        "sourceUrl": "https://www.solarquotes.com.au/wp-content/uploads/2022/05/eMobility-range-Warranty-Conditions-2024_2-1.pdf"
+      }
+    ],
+    "freshness": {
+      "generation": "Schneider Charge tethered",
+      "released": null,
+      "sourceUrl": "https://www.se.com/au/en/product/EVH5A11N2C5/charging-station-schneider-charge-3p%2Bn-attached-cable-5m-11kw-16a/",
+      "note": "Australian catalogue model with an attached charging cable. Match the product code to the phase and cable length."
+    },
+    "sources": [
+      {
+        "title": "Schneider Electric Australia EVH5A11N2C5",
+        "url": "https://www.se.com/au/en/product/EVH5A11N2C5/charging-station-schneider-charge-3p%2Bn-attached-cable-5m-11kw-16a/",
+        "kind": "manufacturer_specification",
+        "revision": "Australian product information checked 30 December 2026"
+      },
+      {
+        "title": "Schneider Electric eMobility warranty for Australia and New Zealand",
+        "url": "https://www.solarquotes.com.au/wp-content/uploads/2022/05/eMobility-range-Warranty-Conditions-2024_2-1.pdf",
+        "kind": "manufacturer_warranty",
+        "revision": "Pacific warranty notice for the Schneider Charge range, checked 30 December 2026"
+      }
+    ]
+  },
+  {
+    "id": "schneider-charge-evh5a11n2c7",
+    "name": "Schneider Charge 11 kW, 7 m cable",
+    "brand": "Schneider Electric",
+    "checkedAt": "2026-12-30",
+    "addedOn": "2026-12-30",
+    "image": {
+      "src": "/products/ev-chargers/au-20261010-schneider-evh5a07n2c7.webp",
+      "alt": "Schneider Charge tethered range with attached cable. Representative image of the 7 m version.",
+      "sourceUrl": "https://www.clipsal.com/products/electric-vehicle-chargers/schneider-charge/charging-station-1p-n-attached-cable-7m-74kw-32a-evh5a07n2c7?itemno=EVH5A07N2C7"
+    },
+    "pros": [
+      "The attached 7 m cable stays at the charger between trips.",
+      "Delivers up to 11 kW on a suitable three-phase supply."
+    ],
+    "cons": [
+      "There is more cable to store than with the 5 m version.",
+      "The full 11 kW needs a compatible three-phase vehicle charger."
+    ],
+    "measurements": {
+      "chargingPower": {
+        "value": 11,
+        "unit": "ev-ac-kw",
+        "basisId": "ev-ac-rated-output",
+        "variant": "EVH5A11N2C7",
+        "basis": "Rated AC output at 16 A on a three-phase supply. Actual speed depends on your vehicle and installation.",
+        "sourceUrl": "https://www.se.com/au/en/product/EVH5A11N2C7/charging-station-schneider-charge-3p%2Bn-attached-cable-7m-11kw-16a/",
+        "checkedAt": "2026-12-30"
+      },
+      "warranty": {
+        "value": 2,
+        "unit": "included-product-years",
+        "basisId": "main-product-parts",
+        "variant": "EVH5A11N2C7",
+        "basis": "Schneider Electric specifies 24 months from delivery for the Schneider Charge range in Australia and New Zealand. Other sales terms still apply.",
+        "sourceUrl": "https://www.solarquotes.com.au/wp-content/uploads/2022/05/eMobility-range-Warranty-Conditions-2024_2-1.pdf",
+        "checkedAt": "2026-12-30"
+      }
+    },
+    "technicalSpecs": [
+      {
+        "label": "Product code",
+        "value": "EVH5A11N2C7",
+        "sourceUrl": "https://www.se.com/au/en/product/EVH5A11N2C7/charging-station-schneider-charge-3p%2Bn-attached-cable-7m-11kw-16a/"
+      },
+      {
+        "label": "Supply",
+        "value": "three-phase plus neutral",
+        "sourceUrl": "https://www.se.com/au/en/product/EVH5A11N2C7/charging-station-schneider-charge-3p%2Bn-attached-cable-7m-11kw-16a/"
+      },
+      {
+        "label": "Rated current",
+        "value": "16 A",
+        "sourceUrl": "https://www.se.com/au/en/product/EVH5A11N2C7/charging-station-schneider-charge-3p%2Bn-attached-cable-7m-11kw-16a/"
+      },
+      {
+        "label": "AC charging power",
+        "value": "11 kW",
+        "sourceUrl": "https://www.se.com/au/en/product/EVH5A11N2C7/charging-station-schneider-charge-3p%2Bn-attached-cable-7m-11kw-16a/"
+      },
+      {
+        "label": "Attached cable",
+        "value": "7 m",
+        "sourceUrl": "https://www.se.com/au/en/product/EVH5A11N2C7/charging-station-schneider-charge-3p%2Bn-attached-cable-7m-11kw-16a/"
+      },
+      {
+        "label": "Product warranty",
+        "value": "24 months from delivery.",
+        "sourceUrl": "https://www.solarquotes.com.au/wp-content/uploads/2022/05/eMobility-range-Warranty-Conditions-2024_2-1.pdf"
+      }
+    ],
+    "freshness": {
+      "generation": "Schneider Charge tethered",
+      "released": null,
+      "sourceUrl": "https://www.se.com/au/en/product/EVH5A11N2C7/charging-station-schneider-charge-3p%2Bn-attached-cable-7m-11kw-16a/",
+      "note": "Australian catalogue model with an attached charging cable. Match the product code to the phase and cable length."
+    },
+    "sources": [
+      {
+        "title": "Schneider Electric Australia EVH5A11N2C7",
+        "url": "https://www.se.com/au/en/product/EVH5A11N2C7/charging-station-schneider-charge-3p%2Bn-attached-cable-7m-11kw-16a/",
+        "kind": "manufacturer_specification",
+        "revision": "Australian product information checked 30 December 2026"
+      },
+      {
+        "title": "Schneider Electric eMobility warranty for Australia and New Zealand",
+        "url": "https://www.solarquotes.com.au/wp-content/uploads/2022/05/eMobility-range-Warranty-Conditions-2024_2-1.pdf",
+        "kind": "manufacturer_warranty",
+        "revision": "Pacific warranty notice for the Schneider Charge range, checked 30 December 2026"
+      }
+    ]
   }
 ]

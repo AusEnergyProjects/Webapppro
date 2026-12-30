@@ -16,13 +16,12 @@ const steps = [
 export function GettingStarted() {
   return <main className={`wrap ${styles.page}`}>
     <SiteHeader active="start" />
-    <RentalComplianceNotice />
     <section className={styles.hero} aria-labelledby="home-title">
       <HomeHeroScene>
         <div className={styles.heroCopy}>
           <span className={styles.eyebrow}>Australian Energy Assessments</span>
-          <h1 id="home-title">A better home.<br /><span>A clearer next step.</span></h1>
-          <p>From rental safety checks and NatHERS assessments to everyday energy upgrades. Choose a service, see the price and find your next step.</p>
+          <h1 id="home-title">Home energy assessments <span>and rental safety checks</span></h1>
+          <p>Planning a build, upgrading your home or looking after a rental? Compare services and prices or tell us what you need.</p>
           <div className={styles.serviceActions}><Link href="/services" className={styles.cardAction}>Services + prices</Link><Link href="/offers" className={styles.cardAction}>Two-year safety offers</Link></div>
           <Link className={styles.callLink} href="/guides">Understand your options first <span aria-hidden="true">↗</span></Link>
           <a className={styles.mobileStart} href="#home-enquiry">Start your request <span aria-hidden="true">↗</span></a>
@@ -30,6 +29,7 @@ export function GettingStarted() {
       </HomeHeroScene>
       <QuickUpgradeEnquiry />
     </section>
+    <RentalComplianceNotice />
     <aside className={styles.independence} aria-label="Independent guidance">
       <div><span className={styles.eyebrow}>On your side</span><strong>Unbiased guidance. No sales pitch.</strong></div>
       <p>We don&apos;t sell products or leads. No paid placement, and no vested interest in which product or trade you choose.</p>
@@ -38,7 +38,7 @@ export function GettingStarted() {
       {steps.map(([number, title, text]) => <article key={number}><span>{number}</span><div><h2>{title}</h2><p>{text}</p></div></article>)}
     </section>
     <section className={styles.assessments} id="home-assessments" aria-labelledby="home-assessments-title">
-      <div className={styles.sectionHeading}><div><span className={styles.eyebrow}>Expertise starts at home</span><h2 id="home-assessments-title">Australian Energy Assessments.<br /><span>It is what we do.</span></h2></div><Link className={styles.textLink} href="/assessments">Compare assessment types <span aria-hidden="true">↗</span></Link></div>
+      <div className={styles.sectionHeading}><div><span className={styles.eyebrow}>A better home</span><h2 id="home-assessments-title">Which assessment <span>do you need?</span></h2></div><Link className={styles.textLink} href="/assessments">Compare assessment types <span aria-hidden="true">↗</span></Link></div>
       <div className={styles.assessmentGrid}>
         <article className={styles.nathersCard}>
           <div className={styles.cardTop}><span>Designing or building</span><span aria-hidden="true">01 /</span></div>
@@ -74,7 +74,7 @@ export function GettingStarted() {
         <article><span className={styles.toolNumber}>Compare energy plans</span><h3>Find a plan that fits.</h3><p>Compare electricity and mains gas plans with your postcode and a bill. Explore solar and batteries, or estimate what switching gas appliances to efficient electric options could save.</p><div className={styles.toolLinks}><Link href="/compare">Compare electricity + solar <span aria-hidden="true">↗</span></Link><Link href="/gas-compare">Compare gas + electric upgrades <span aria-hidden="true">↗</span></Link></div></article>
         <article><span className={styles.toolNumber}>Plan your upgrades</span><h3>Make your next move count.</h3><p>Put your home upgrades in order and explore rebates that may apply.</p><div className={styles.toolLinks}><Link href="/plan">Build my home energy plan <span aria-hidden="true">↗</span></Link><Link href="/calculator">Estimate a rebate <span aria-hidden="true">↗</span></Link></div></article>
       </div>
-      <div className={styles.resourceLinks}><Link href="/guides">Choose a plain-language guide</Link><Link href="/case-studies">See energy savings examples</Link><Link href="/platform">How we help you decide</Link><Link href="/rebates">Rebates & assistance</Link></div>
+      <div className={styles.resourceLinks}><Link href="/guides">Choose a plain-language guide</Link><Link href="/case-studies">See energy savings examples</Link><Link href="/platform">How we help you decide</Link><Link href="/rebates">Rebates & assistance</Link><Link href="/communities-schools">Energy workshops for schools and communities</Link></div>
     </section>
     <section className={styles.finalCta} aria-labelledby="home-next-title"><div><span className={styles.eyebrow}>Your next step starts here</span><h2 id="home-next-title">Let&apos;s get your home moving forward.</h2><p>One request. The right service. Your choice.</p></div><a className={styles.primaryLink} href="#home-enquiry">Tell us what you need <span aria-hidden="true">↗</span></a></section>
     <aside className={styles.partners}><p><strong>Good at what you do?</strong> Connect your trade or service business through TLink.</p><Link href="/direct-trade/for-trades">Why TLink for trades</Link><Link href="/direct-trade/for-councils">TLink for councils</Link><a href="/direct-trade/dashboard?setup=1">Trade participation</a><Link href="/direct-trade/standards">Read the marketplace standards</Link></aside>

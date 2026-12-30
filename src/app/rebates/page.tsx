@@ -1,3 +1,4 @@
+import { PublicPageSchema } from "@/components/PublicPageSchema";
 import { RebatesHub } from "@/components/RebatesHub";
 import { buildPlatformMetadata } from "@/lib/public-site";
 
@@ -8,5 +9,5 @@ export const metadata = buildPlatformMetadata({
 });
 
 export default function RebatesPage() {
-  return <RebatesHub />;
+  return <><PublicPageSchema metadata={metadata} /><RebatesHub /></>;
 }

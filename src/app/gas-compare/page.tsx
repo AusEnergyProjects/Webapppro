@@ -1,3 +1,4 @@
+import { PublicPageSchema } from "@/components/PublicPageSchema";
 import { ComparatorHero, SiteFooter, SiteHeader } from "@/components/ComparatorChrome";
 import { GasComparator } from "@/components/GasComparator";
 import { buildPlatformMetadata } from "@/lib/public-site";
@@ -12,6 +13,7 @@ export default function GasComparisonPage() {
   return (
     <main className="wrap gas-comparison-page">
       <SiteHeader active="gas" />
+      <PublicPageSchema metadata={metadata} />
       <ComparatorHero title="Compare gas plans">
         <p>Start with your postcode and gas use. We will guide you to comparable current offers and explain what to check before switching.</p>
         <div className="fresh"><span className="dot" /> Current published gas plan records</div>

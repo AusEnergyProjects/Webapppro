@@ -1962,6 +1962,136 @@
       "modelSourceUrl": "https://mdhome.com.au/wp-content/uploads/2026/04/xtreme-brochure.pdf",
       "indoorUnits": null,
       "combination": null
+    },
+    {
+      "id": "rinnai-px-25",
+      "name": "Rinnai PX 2.6 kW HSNRPX25",
+      "brand": "Rinnai",
+      "category": "air-conditioning",
+      "models": [
+        "HINRPX25M / HONRPX25",
+        "HINRPX25M/HONRPX25",
+        "HONRPX25 / HINRPX25M",
+        "HONRPX25/HINRPX25M"
+      ],
+      "brands": [
+        "Rinnai"
+      ],
+      "modelSourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf",
+      "indoorUnits": null,
+      "combination": null
+    },
+    {
+      "id": "rinnai-px-50",
+      "name": "Rinnai PX 5.0 kW HSNRPX50",
+      "brand": "Rinnai",
+      "category": "air-conditioning",
+      "models": [
+        "HINRPX50M / HONRPX50",
+        "HINRPX50M/HONRPX50",
+        "HONRPX50 / HINRPX50M",
+        "HONRPX50/HINRPX50M"
+      ],
+      "brands": [
+        "Rinnai"
+      ],
+      "modelSourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf",
+      "indoorUnits": null,
+      "combination": null
+    },
+    {
+      "id": "rinnai-px-70",
+      "name": "Rinnai PX 7.0 kW HSNRPX70",
+      "brand": "Rinnai",
+      "category": "air-conditioning",
+      "models": [
+        "HINRPX70M / HONRPX70",
+        "HINRPX70M/HONRPX70",
+        "HONRPX70 / HINRPX70M",
+        "HONRPX70/HINRPX70M"
+      ],
+      "brands": [
+        "Rinnai"
+      ],
+      "modelSourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf",
+      "indoorUnits": null,
+      "combination": null
+    },
+    {
+      "id": "rinnai-px-multi-2-20-35",
+      "name": "Rinnai PX 2 rooms, MON2H05B1LA + HINRPX20M + HINRPX35M",
+      "brand": "Rinnai",
+      "category": "multi-split",
+      "models": [
+        "MON2H05B1LA"
+      ],
+      "brands": [
+        "Rinnai"
+      ],
+      "modelSourceUrl": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf",
+      "indoorUnits": [
+        {
+          "model": "HINRPX20M",
+          "quantity": "1",
+          "heatingCapacityKw": "2.3",
+          "coolingCapacityKw": "2.0",
+          "sourceUrl": "https://www.rinnai.com.au/documents/eb64c641bc/ac-multisplit-outdoor-2603-im.pdf#page=11"
+        },
+        {
+          "model": "HINRPX35M",
+          "quantity": "1",
+          "heatingCapacityKw": "3.8",
+          "coolingCapacityKw": "3.5",
+          "sourceUrl": "https://www.rinnai.com.au/documents/eb64c641bc/ac-multisplit-outdoor-2603-im.pdf#page=11"
+        }
+      ],
+      "combination": "MON2H05B1LA outdoor + 1 x HINRPX20M + 1 x HINRPX35M wall-mounted indoor units."
+    },
+    {
+      "id": "rinnai-px-multi-2-35-35",
+      "name": "Rinnai PX 2 rooms, MON2H05B1LA + 2 x HINRPX35M",
+      "brand": "Rinnai",
+      "category": "multi-split",
+      "models": [
+        "MON2H05B1LA"
+      ],
+      "brands": [
+        "Rinnai"
+      ],
+      "modelSourceUrl": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf",
+      "indoorUnits": [
+        {
+          "model": "HINRPX35M",
+          "quantity": "2",
+          "heatingCapacityKw": "3.8",
+          "coolingCapacityKw": "3.5",
+          "sourceUrl": "https://www.rinnai.com.au/documents/eb64c641bc/ac-multisplit-outdoor-2603-im.pdf#page=11"
+        }
+      ],
+      "combination": "MON2H05B1LA outdoor + 2 x HINRPX35M wall-mounted indoor units."
+    },
+    {
+      "id": "rinnai-px-multi-4-20",
+      "name": "Rinnai PX 4 rooms, MON4H09B1LA + 4 x HINRPX20M",
+      "brand": "Rinnai",
+      "category": "multi-split",
+      "models": [
+        "MON4H09B1LA"
+      ],
+      "brands": [
+        "Rinnai"
+      ],
+      "modelSourceUrl": "https://www.rinnai.com.au/documents/063dbd57ac/ac-multisplit-combination-2607-spe.pdf",
+      "indoorUnits": [
+        {
+          "model": "HINRPX20M",
+          "quantity": "4",
+          "heatingCapacityKw": "2.3",
+          "coolingCapacityKw": "2.0",
+          "sourceUrl": "https://www.rinnai.com.au/documents/eb64c641bc/ac-multisplit-outdoor-2603-im.pdf#page=11"
+        }
+      ],
+      "combination": "MON4H09B1LA outdoor + 4 x HINRPX20M wall-mounted indoor units."
     }
   ]
 }

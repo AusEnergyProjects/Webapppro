@@ -1,8 +1,8 @@
 import { AuthoritativeGuidePage } from "@/components/AuthoritativeGuidePage";
 import { buildGuideMetadata } from "@/lib/public-site";
 
-const title = "Are Free Home Energy Assessments Available?";
-const description = "Understand when a home energy assessment may be funded, what the free five-minute call includes and what to confirm before relying on a rebate or program.";
+const title = "Who offers free home energy assessments in Australia?";
+const description = "Find out who may fund a home energy assessment, how to check eligibility and what our free five-minute call covers before you pay for a visit.";
 
 export const metadata = buildGuideMetadata({ path: "/guides/free-home-energy-assessments", title, description, publishedIso: "2026-09-01", reviewedIso: "2026-09-01" });
 
@@ -19,7 +19,12 @@ export default function FreeAssessmentGuidePage() {
     sections={[
       {
         eyebrow: "What is free",
-        title: "The five-minute call checks the service, not the home",
+        links: [
+          { href: "/rebates", label: "Check programs in your state" },
+          { href: "/assessments#existing-home-choice", label: "Compare visit prices and reports" },
+          { href: "/book-an-assessment", label: "Book a free five-minute call" },
+        ],
+        title: "What does the free booking call cover?",
         paragraphs: [
           "The call confirms the property location, whether the home is built or still on plans, why you need the assessment and what information is needed next.",
           "It is not the assessment, rating or certificate. Any paid work is scoped and quoted separately before you commit.",

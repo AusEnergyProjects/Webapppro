@@ -74,7 +74,7 @@ test("ready page destinations exist and redirects remain one hop", () => {
 });
 
 test("approved legacy articles redirect to reviewed local guides", () => {
-  assert.equal(LEGACY_BLOG_REDIRECT_ENTRIES.length, 168);
+  assert.equal(LEGACY_BLOG_REDIRECT_ENTRIES.length, 173);
   assert.equal(
     new Set(LEGACY_BLOG_REDIRECT_ENTRIES.map((entry) => entry.sourcePath)).size,
     LEGACY_BLOG_REDIRECT_ENTRIES.length,
@@ -107,10 +107,10 @@ test("every captured legacy article has one explicit redirect or retirement deci
   const retirementPaths = new Set(LEGACY_BLOG_RETIREMENT_PATHS);
 
   assert.equal(capturedBlogs.length, 229);
-  assert.equal(redirected.length, 168);
-  assert.equal(retired.length, 61);
+  assert.equal(redirected.length, 173);
+  assert.equal(retired.length, 56);
   assert.equal(capturedBlogs.every((entry) => entry.status === "ready"), true);
-  assert.equal(retirementPaths.size, 61);
+  assert.equal(retirementPaths.size, 56);
   assert.equal([...retirementPaths].some((sourcePath) => redirectPaths.has(sourcePath)), false);
 
   for (const sourcePath of retirementPaths) {

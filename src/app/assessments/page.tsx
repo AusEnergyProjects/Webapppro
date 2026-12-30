@@ -10,8 +10,8 @@ const newHomeAssessment = getAeaService("nathers-new")!;
 
 export const metadata = buildApexMetadata({
   path: "/assessments",
-  title: "Home Energy Assessments & Audits | Australian Energy Assessments",
-  description: "Find the right home energy assessment: existing-home ratings, Australia-wide NatHERS assessments from plans, and clear guidance on home energy audits.",
+  title: "Home Energy Audits & Assessments | Prices & Options",
+  description: "Compare home energy audit prices and reports for existing homes in Victoria and NSW, or arrange a NatHERS assessment from plans anywhere in Australia.",
 });
 
 const pathways = [
@@ -84,7 +84,7 @@ const assessmentHubSchema = {
       name: "Which home energy assessment do I need?",
       description: metadata.description,
       inLanguage: "en-AU",
-      dateModified: "2026-10-09",
+      dateModified: "2026-12-30",
       isPartOf: { "@id": PUBLIC_SITE.websiteId },
       publisher: { "@id": PUBLIC_SITE.organizationId },
       about: assessmentServiceNodes.map((service) => ({ "@id": service["@id"] })),
@@ -118,9 +118,9 @@ export default function AssessmentsPage() {
   return <main className="wrap assessments-page">
     <JsonLd data={assessmentHubSchema} />
     <SiteHeader active="assessments" />
-    <header className="guide-hero assessments-hero"><span>Practical advice, Home Energy Rating, NatHERS and BASIX</span><h1>Choose the right home energy assessment</h1><p>Home energy assessments are not all the same. For a new home, we rate the plans before construction. For an existing home, choose practical onsite advice or a formal Home Energy Rating with a certificate. We help you choose the right service before you pay or collect documents you do not need.</p></header>
+    <header className="guide-hero assessments-hero"><span>Practical advice, Home Energy Rating, NatHERS and BASIX</span><h1>Choose the right home energy assessment</h1><p>For an existing home, <a href="#existing-home-choice">compare visit prices and reports</a>. For a new build, <Link href="/nathers-for-new-homes">start with your plans</Link>. If you need a certificate, tell us who requested it so we can check which one you need.</p></header>
 
-    <section className="assessment-two-column" aria-label="Home energy assessment overview"><article><span>The short answer</span><h2>What is a home energy assessment?</h2><p>It is a structured check of a home&apos;s design or current condition. Depending on the job, the result may be a NatHERS certificate for proposed plans, a Home Energy Rating for an existing property or practical advice for a narrower energy question.</p></article><article><span>Where we work</span><h2>Plan-based work is available Australia-wide</h2><p>We can complete new-home NatHERS work from plans anywhere in Australia. Most of our existing-home visits are currently in New South Wales and Victoria, and we confirm availability elsewhere before booking.</p></article></section>
+    <section className="assessment-two-column" aria-label="Home energy assessment overview"><article><span>The short answer</span><h2>What is a home energy assessment?</h2><p>It is a structured check of a home&apos;s design or current condition. Depending on the job, the result may be a NatHERS certificate for proposed plans, a Home Energy Rating for an existing property or practical advice for a narrower energy question.</p></article><article><span>Where we work</span><h2>Plan-based work is available Australia-wide</h2><p>We can complete new-home NatHERS work from plans anywhere in Australia. Most of our existing-home visits are currently in New South Wales and Victoria, and we confirm availability elsewhere before booking. Looking for a home energy audit in Melbourne? <Link href="/book-an-assessment">Book a free five-minute call</Link> with your suburb and the issue you want to investigate.</p></article></section>
 
     <section className="assessment-two-column" id="existing-home-choice" aria-label="Choose advice or a formal existing-home rating"><article><span>Practical advice for an existing home</span><h2>Onsite energy assessment: advice without a certificate</h2><p>Choose this visit to understand comfort issues, energy use and which upgrades to consider first. You receive written advice and practical priorities, without a formal rating certificate.</p><p><strong>{audPrice(gstInclusiveCents(onsiteAdvice.priceExGstCents))} including GST</strong>. Visits are available mainly in NSW and Victoria; we confirm the address and access before booking.</p><Link href={onsiteAdvice.path}>See the advice visit, inclusions and enquiry options</Link></article><article><span>A formal existing-home rating</span><h2>Home Energy Rating: two ratings and a certificate</h2><p>Choose this pathway when you want a formal Home Energy Rating, a Star Rating, estimated annual energy use and upgrade guidance. It uses the current accredited assessment method for completed homes.</p><p><strong>{audPrice(gstInclusiveCents(existingHomeRating.priceExGstCents))} including GST</strong>. On-site delivery is mainly in NSW and Victoria, with location and access confirmed before booking.</p><Link href={existingHomeRating.path}>See the formal rating, inclusions and enquiry options</Link></article></section>
 

@@ -114,7 +114,7 @@ test("all seven categories provide verified model-specific trade-offs, real phot
           assert.doesNotMatch(text, /same-sunlight laboratory|usable roof space|actual roof layout determines|phone access needs internet|installer must check|confirm the exact|ask which appliances/i);
         }
       }
-      assert.ok(["2026-10-10", "2026-10-12"].includes(product.checkedAt), product.id + ": actual catalogue evidence review date");
+      assert.ok(["2026-10-10", "2026-10-12", "2026-12-30"].includes(product.checkedAt), product.id + ": actual catalogue evidence review date");
       assert.ok(product.sources.length);
       for (const source of product.sources) assert.equal(new URL(source.url).protocol, "https:");
       assert.ok(product.freshness.generation.trim());
@@ -148,7 +148,7 @@ test("all seven categories provide verified model-specific trade-offs, real phot
           continue;
         }
         assert.equal(product.measurementGaps?.[method.id], undefined, product.id + ": stale measurement gap");
-        assert.ok(["2026-10-10", "2026-10-12"].includes(figure.checkedAt), product.id + ": actual measurement review date");
+        assert.ok(["2026-10-10", "2026-10-12", "2026-12-30"].includes(figure.checkedAt), product.id + ": actual measurement review date");
         assert.equal(new URL(figure.sourceUrl).protocol, "https:");
         assert.ok(product.sources.some(source => source.url === figure.sourceUrl), product.id + ": figure must link to its reviewed source");
         assert.equal(typeof calculateProductRating(method, figure).score, "number", product.id + ": comparable measurement basis");
@@ -163,6 +163,29 @@ test("all seven categories provide verified model-specific trade-offs, real phot
   for (const olderId of ["rec-alpha-pure-rx", "enphase-iq8", "goodwe-dns-g3", "tesla-powerwall-3", "mitsubishi-electric-gs", "rheem-ambipower-mdc180", "rheem-ambiheat-hdc270", "reclaim-co2-v2", "apricus-all-in-one"]) assert.ok(!ids.includes(olderId), "older generation " + olderId);
   for (const slug of ["air-conditioning", "multi-split"]) assert.ok(guide.PRODUCT_GUIDE_CATEGORIES.find(c => c.slug === slug).options.some(p => p.brand === "Emerald"));
   assert.ok(guide.PRODUCT_GUIDE_CATEGORIES.some(category => category.options.some(product => category.options.filter(other => other.brand === product.brand).length > 1)), "distinct options from the same brand");
+});
+
+test("comparison additions keep their source evidence dates separate from release dates", () => {
+  const ids = new Set();
+  for (const category of guide.PRODUCT_GUIDE_CATEGORIES) {
+    const additions = category.options.filter(product => product.addedOn === "2026-12-30");
+    assert.ok(additions.length, category.slug);
+    const listing = page.ProductComparisonPage({ category }).props.children.find(child => child?.type === browser.ProductComparisonBrowser);
+    assert.deepEqual(listing.props.additions.ids, additions.map(item => item.id));
+    assert.match(listing.props.additions.month, /Dec.*2026/);
+    for (const item of additions) {
+      ids.add(item.id);
+      assert.equal(item.checkedAt, item.addedOn);
+      assert.ok(item.sources.every(source => source.title.trim() && source.revision.trim()));
+      for (const spec of item.technicalSpecs) {
+        assert.ok(item.sources.some(source => source.url === spec.sourceUrl), item.id + " " + spec.label);
+      }
+    }
+  }
+  assert.ok(ids.has("schneider-charge-evh5a11n2c7"));
+  const powerwalls = guide.findProductGuideCategory("batteries").options.filter(p => p.id.startsWith("tesla-powerwall-3p-au-"));
+  assert.deepEqual(powerwalls.map(item => item.measurements.capacity.value), [13.5, 27, 40.5, 54]);
+  assert.ok(powerwalls.every(item => item.freshness.released === null));
 });
 
 test("heat-pump noise and recovery are visible and use exact published test conditions", async () => {

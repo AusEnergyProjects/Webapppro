@@ -98,10 +98,10 @@ test("public input is narrow, real-dated and rejects caller certificate or prici
   assert.equal(contract.exactRebateIdentity("EHPG300VM10", "EHPG300VM"), false);
 });
 
-test("all 62 products have exact reviewed lookup identities, without copied certificate amounts or rebrand substitutions", () => {
+test("all 63 products have exact reviewed lookup identities, without copied certificate amounts or rebrand substitutions", () => {
   const catalogue = JSON.parse(readFileSync(new URL("../src/lib/product-guides/hot-water.json", import.meta.url), "utf8"));
   assert.deepEqual(new Set(modelData.products.map(p => p.id)), new Set(catalogue.map(p => p.id)));
-  assert.equal(modelData.products.length, 62);
+  assert.equal(modelData.products.length, 63);
   for (const model of modelData.products) {
     assert.ok(model.models.length > 0 && model.models.every(name => name.trim() === name && name.length > 0));
     assert.ok(!JSON.stringify(model).includes("Number of certificates"));
@@ -109,6 +109,22 @@ test("all 62 products have exact reviewed lookup identities, without copied cert
   }
   assert.ok(!modelData.products.find(p => p.id === "earthworker-neo-250").brands.includes("Neopower"));
   assert.ok(!modelData.products.find(p => p.id === "istore-r290-270").brands.includes("PHNIX"));
+});
+
+test("Sanden's enamel system cannot inherit the stainless model's registration or list evidence", async () => {
+  const productId = "sanden-eco-plus-315-fqtv";
+  const mapping = modelData.products.find(product => product.id === productId);
+  assert.deepEqual(mapping.models, ["GAUS-315FQTV"]);
+  assert.deepEqual(mapping.solarVictoria, []);
+  assert.deepEqual(mapping.solarVictoriaLocal, []);
+  const output = await run(request({ productId }), dependencies({
+    searchSres: async (_db, input) => {
+      assert.equal(input.query, "GAUS-315FQTV");
+      return { products: [{ brand: "Sanden", model: "GAUS-315FQTD", sourceRecordKey: "other-tank" }] };
+    },
+    searchVeu: async () => ({ products: [] }),
+  }));
+  assert.ok(output.results.every(result => result.status === "not-confirmed" && result.quantity === null));
 });
 
 test("current Sanden D systems keep exact suffixes and independent Solar Victoria list evidence", async () => {
@@ -623,7 +639,7 @@ test("decoder binds programme shape to product category and rejects unsafe or in
 test("every current cooling card has a reviewed exact identity and sourced selected-head data is bounded", () => {
   const catalogue = ["air-conditioning", "multi-split"].flatMap(category => JSON.parse(readFileSync(new URL(`../src/lib/product-guides/${category}.json`, import.meta.url), "utf8")));
   assert.deepEqual(new Set(coolingData.products.map(product => product.id)), new Set(catalogue.map(product => product.id)));
-  assert.equal(coolingData.products.length, 103);
+  assert.equal(coolingData.products.length, 109);
   for (const product of coolingData.products) {
     assert.equal(product.name, catalogue.find(card => card.id === product.id).name);
     assert.ok(product.models.length > 0); assert.ok(product.models.every(model => model.trim() === model));
@@ -647,8 +663,36 @@ test("every current cooling card has a reviewed exact identity and sourced selec
   assert.equal(rinnai.indoorUnits[0].coolingCapacityKw, "2.6", "Manufacturer2.6kW must not be inferred as2.5 from the model name");
 });
 
-test("new Gree and Midea pairs preserve indoor/outdoor suffixes and reject older or partial identities", async () => {
+test("Rinnai PX multi-splits keep each selected head's rated capacities separate from shared output", async () => {
+  const small = { model: "HINRPX20M", heatingCapacityKw: "2.3", coolingCapacityKw: "2.0" };
+  const large = { model: "HINRPX35M", heatingCapacityKw: "3.8", coolingCapacityKw: "3.5" };
+  for (const [productId, outdoor, units] of [
+    ["rinnai-px-multi-2-20-35", "MON2H05B1LA", [{ ...small, quantity: "1" }, { ...large, quantity: "1" }]],
+    ["rinnai-px-multi-2-35-35", "MON2H05B1LA", [{ ...large, quantity: "2" }]],
+    ["rinnai-px-multi-4-20", "MON4H09B1LA", [{ ...small, quantity: "4" }]],
+  ]) {
+    const mapping = coolingData.products.find(product => product.id === productId);
+    assert.deepEqual(mapping.models, [outdoor]);
+    let actual;
+    const selection = coolingSelection(outdoor, "multi", { brand: "Rinnai" });
+    const output = await run(coolingRequest({ productId }), coolingDependencies(selection, {
+      estimateVeu: input => { actual = input; return veu.estimateCreditexVeu(input); },
+    }));
+    assert.equal(output.results[0].status, "calculated", output.results[0].summary);
+    assert.deepEqual(actual.inputs.indoor_units, units);
+    assert.equal(output.results[0].capacityAssumption, undefined);
+    const other = await run(coolingRequest({ productId }), coolingDependencies({ ...selection, model: "MON3H07B1LA" }));
+    assert.equal(other.results[0].status, "not-confirmed");
+    assert.equal(other.results[0].quantity, null);
+  }
+});
+
+test("new Gree, Midea and Rinnai pairs preserve indoor/outdoor suffixes and reject older or partial identities", async () => {
   const cases = [
+    ...["25", "50", "70"].map(code => ({
+      productId: `rinnai-px-${code}`, brand: "Rinnai", model: `HINRPX${code}M / HONRPX${code}`,
+      wrong: [`HINRPX${code}M`, `HONRPX${code}`, `HINRPX${code}M / HONRPX35`],
+    })),
     { productId: "gree-pular-07", brand: "Gree", model: "GWH07AGAXB-K6DNA1A/I / GWH07AGAXB-K6DNA1A/O",
       wrong: ["GWH07AGAXB-K6DNA1A", "GWH07AGAXB-K6DNA1A/I", "GWH07AGAXB-K6DNA1A/O"] },
     { productId: "midea-xtreme-20", brand: "Midea", model: "MFXS20N / MFXS20W",

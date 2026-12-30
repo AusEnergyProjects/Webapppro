@@ -2,8 +2,8 @@ import { buildPlatformMetadata } from "@/lib/public-site";
 
 export const metadata = buildPlatformMetadata({
   path: "/guides/products",
-  title: "Compare Solar, Battery and Home Upgrade Products | Australian Energy Assessments",
-  description: "Compare photos, clear pros and cons, visual ratings and sourced specs for panels, inverters, batteries, heat pumps, single or multi-room aircon and EV chargers.",
+  title: "Compare home energy products in Australia",
+  description: "Compare solar panels, inverters, batteries, heat pump hot water systems, air conditioners and EV chargers. Search by model and check the specs side by side.",
 });
 
 export default async function ProductGuidesPage() {

@@ -8330,5 +8330,293 @@
       "Its quietest setting is 29.5 dB; another unit in this range reaches 24.5 dB.",
       "The indoor unit needs 108.3 cm of wall width."
     ]
+  },
+  {
+    "id": "rinnai-px-25",
+    "name": "Rinnai PX 2.6 kW HSNRPX25",
+    "checkedAt": "2026-12-30",
+    "addedOn": "2026-12-30",
+    "sources": [
+      {
+        "title": "Rinnai PX Series specifications and climate ratings",
+        "url": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf",
+        "kind": "Manufacturer Australian information",
+        "revision": "Checked 30 December 2026"
+      },
+      {
+        "title": "Rinnai residential air conditioning warranty, page 3",
+        "url": "https://www.rinnai.com.au/documents/e2c0c3efaa/ac-all-models-2512-war.pdf",
+        "kind": "Manufacturer Australian information",
+        "revision": "Checked 30 December 2026"
+      }
+    ],
+    "brand": "Rinnai",
+    "image": {
+      "src": "/products/air-conditioning/rinnai-px.webp",
+      "alt": "Representative Rinnai PX wall unit. The photograph shows one indoor unit only.",
+      "sourceUrl": "https://a.storyblok.com/f/293064688899482/1080x1080/e7913b544b/ac-split-px-series-front-ima.png"
+    },
+    "measurements": {
+      "efficiency": {
+        "value": 3.5,
+        "unit": "zoned-heating-stars",
+        "basisId": "mixed-climate-heating-stars",
+        "variant": "HSNRPX25 (HINRPX25M / HONRPX25)",
+        "basis": "Average climate heating stars for this matched indoor and outdoor pair.",
+        "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf",
+        "checkedAt": "2026-12-30"
+      },
+      "warranty": {
+        "value": 7,
+        "unit": "included-product-years",
+        "basisId": "main-product-parts",
+        "variant": "HSNRPX25 (HINRPX25M / HONRPX25)",
+        "basis": "Residential refrigerated air conditioning includes seven years of parts and labour under the booklet conditions. Rinnai lists Wi-Fi devices separately at one year.",
+        "sourceUrl": "https://www.rinnai.com.au/documents/e2c0c3efaa/ac-all-models-2512-war.pdf",
+        "checkedAt": "2026-12-30"
+      }
+    },
+    "technicalSpecs": [
+      {
+        "label": "System model",
+        "value": "HSNRPX25",
+        "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf"
+      },
+      {
+        "label": "Indoor / outdoor model",
+        "value": "HINRPX25M / HONRPX25",
+        "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf"
+      },
+      {
+        "label": "Rated cooling / heating",
+        "value": "2.6 / 3.25 kW",
+        "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf"
+      },
+      {
+        "label": "Heating stars, hot / average / cold",
+        "value": "4 / 3.5 / 3",
+        "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf"
+      },
+      {
+        "label": "Indoor width x depth x height",
+        "value": "813 x 201 x 289 mm",
+        "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf"
+      },
+      {
+        "label": "Refrigerant",
+        "value": "R32",
+        "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf"
+      },
+      {
+        "label": "Phone control",
+        "value": "Built-in Wi-Fi with the NetHome Plus app",
+        "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf"
+      }
+    ],
+    "pros": [
+      "The indoor unit is just 813 mm wide.",
+      "Built-in Wi-Fi lets you adjust the temperature from your phone."
+    ],
+    "cons": [
+      "Heating efficiency drops to three stars in the cold climate zone."
+    ],
+    "freshness": {
+      "generation": "PX Series HSNRPX25",
+      "released": null,
+      "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf",
+      "note": "Rinnai Australia lists the matched pair and climate ratings in its PX Series brochure."
+    }
+  },
+  {
+    "id": "rinnai-px-50",
+    "name": "Rinnai PX 5.0 kW HSNRPX50",
+    "checkedAt": "2026-12-30",
+    "addedOn": "2026-12-30",
+    "sources": [
+      {
+        "title": "Rinnai PX Series specifications and climate ratings",
+        "url": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf",
+        "kind": "Manufacturer Australian information",
+        "revision": "Checked 30 December 2026"
+      },
+      {
+        "title": "Rinnai residential air conditioning warranty, page 3",
+        "url": "https://www.rinnai.com.au/documents/e2c0c3efaa/ac-all-models-2512-war.pdf",
+        "kind": "Manufacturer Australian information",
+        "revision": "Checked 30 December 2026"
+      }
+    ],
+    "brand": "Rinnai",
+    "image": {
+      "src": "/products/air-conditioning/rinnai-px.webp",
+      "alt": "Representative Rinnai PX wall unit. The photograph shows one indoor unit only.",
+      "sourceUrl": "https://a.storyblok.com/f/293064688899482/1080x1080/e7913b544b/ac-split-px-series-front-ima.png"
+    },
+    "measurements": {
+      "efficiency": {
+        "value": 3,
+        "unit": "zoned-heating-stars",
+        "basisId": "mixed-climate-heating-stars",
+        "variant": "HSNRPX50 (HINRPX50M / HONRPX50)",
+        "basis": "Average climate heating stars for this matched indoor and outdoor pair.",
+        "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf",
+        "checkedAt": "2026-12-30"
+      },
+      "warranty": {
+        "value": 7,
+        "unit": "included-product-years",
+        "basisId": "main-product-parts",
+        "variant": "HSNRPX50 (HINRPX50M / HONRPX50)",
+        "basis": "Residential refrigerated air conditioning includes seven years of parts and labour under the booklet conditions. Rinnai lists Wi-Fi devices separately at one year.",
+        "sourceUrl": "https://www.rinnai.com.au/documents/e2c0c3efaa/ac-all-models-2512-war.pdf",
+        "checkedAt": "2026-12-30"
+      }
+    },
+    "technicalSpecs": [
+      {
+        "label": "System model",
+        "value": "HSNRPX50",
+        "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf"
+      },
+      {
+        "label": "Indoor / outdoor model",
+        "value": "HINRPX50M / HONRPX50",
+        "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf"
+      },
+      {
+        "label": "Rated cooling / heating",
+        "value": "5.0 / 6.0 kW",
+        "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf"
+      },
+      {
+        "label": "Heating stars, hot / average / cold",
+        "value": "4 / 3 / 2.5",
+        "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf"
+      },
+      {
+        "label": "Indoor width x depth x height",
+        "value": "975 x 218 x 308 mm",
+        "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf"
+      },
+      {
+        "label": "Refrigerant",
+        "value": "R32",
+        "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf"
+      },
+      {
+        "label": "Phone control",
+        "value": "Built-in Wi-Fi with the NetHome Plus app",
+        "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf"
+      }
+    ],
+    "pros": [
+      "Delivers 6 kW of rated heating from a wall unit under a metre wide.",
+      "Built-in Wi-Fi lets you adjust the temperature from your phone."
+    ],
+    "cons": [
+      "Heating efficiency drops to 2.5 stars in the cold climate zone."
+    ],
+    "freshness": {
+      "generation": "PX Series HSNRPX50",
+      "released": null,
+      "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf",
+      "note": "Rinnai Australia lists the matched pair and climate ratings in its PX Series brochure."
+    }
+  },
+  {
+    "id": "rinnai-px-70",
+    "name": "Rinnai PX 7.0 kW HSNRPX70",
+    "checkedAt": "2026-12-30",
+    "addedOn": "2026-12-30",
+    "sources": [
+      {
+        "title": "Rinnai PX Series specifications and climate ratings",
+        "url": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf",
+        "kind": "Manufacturer Australian information",
+        "revision": "Checked 30 December 2026"
+      },
+      {
+        "title": "Rinnai residential air conditioning warranty, page 3",
+        "url": "https://www.rinnai.com.au/documents/e2c0c3efaa/ac-all-models-2512-war.pdf",
+        "kind": "Manufacturer Australian information",
+        "revision": "Checked 30 December 2026"
+      }
+    ],
+    "brand": "Rinnai",
+    "image": {
+      "src": "/products/air-conditioning/rinnai-px.webp",
+      "alt": "Representative Rinnai PX wall unit. The photograph shows one indoor unit only.",
+      "sourceUrl": "https://a.storyblok.com/f/293064688899482/1080x1080/e7913b544b/ac-split-px-series-front-ima.png"
+    },
+    "measurements": {
+      "efficiency": {
+        "value": 2.5,
+        "unit": "zoned-heating-stars",
+        "basisId": "mixed-climate-heating-stars",
+        "variant": "HSNRPX70 (HINRPX70M / HONRPX70)",
+        "basis": "Average climate heating stars for this matched indoor and outdoor pair.",
+        "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf",
+        "checkedAt": "2026-12-30"
+      },
+      "warranty": {
+        "value": 7,
+        "unit": "included-product-years",
+        "basisId": "main-product-parts",
+        "variant": "HSNRPX70 (HINRPX70M / HONRPX70)",
+        "basis": "Residential refrigerated air conditioning includes seven years of parts and labour under the booklet conditions. Rinnai lists Wi-Fi devices separately at one year.",
+        "sourceUrl": "https://www.rinnai.com.au/documents/e2c0c3efaa/ac-all-models-2512-war.pdf",
+        "checkedAt": "2026-12-30"
+      }
+    },
+    "technicalSpecs": [
+      {
+        "label": "System model",
+        "value": "HSNRPX70",
+        "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf"
+      },
+      {
+        "label": "Indoor / outdoor model",
+        "value": "HINRPX70M / HONRPX70",
+        "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf"
+      },
+      {
+        "label": "Rated cooling / heating",
+        "value": "7.0 / 7.7 kW",
+        "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf"
+      },
+      {
+        "label": "Heating stars, hot / average / cold",
+        "value": "3 / 2.5 / 2",
+        "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf"
+      },
+      {
+        "label": "Indoor width x depth x height",
+        "value": "1055 x 231 x 330 mm",
+        "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf"
+      },
+      {
+        "label": "Refrigerant",
+        "value": "R32",
+        "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf"
+      },
+      {
+        "label": "Phone control",
+        "value": "Built-in Wi-Fi with the NetHome Plus app",
+        "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf"
+      }
+    ],
+    "pros": [
+      "Provides 7.7 kW of rated heating from one indoor unit.",
+      "Built-in Wi-Fi lets you adjust the temperature from your phone."
+    ],
+    "cons": [
+      "The wall unit needs over a metre of width before allowing for clearances."
+    ],
+    "freshness": {
+      "generation": "PX Series HSNRPX70",
+      "released": null,
+      "sourceUrl": "https://www.rinnai.com.au/documents/82f31afafe/ac-split-px-2606-bro.pdf",
+      "note": "Rinnai Australia lists the matched pair and climate ratings in its PX Series brochure."
+    }
   }
 ]

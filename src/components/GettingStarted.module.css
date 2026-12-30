@@ -5,7 +5,7 @@
 :global(body.aea-platform) main.page .heroScene { background: #061421; border: 1px solid #29424f; border-radius: 24px; overflow: hidden; position: relative; display: flex; flex-direction: column; z-index: 1; }
 :global(body.aea-platform) main.page .heroCopy { position: relative; z-index: 1; padding: clamp(28px, 3.1vw, 50px); padding-bottom: 20px; animation: home-rise .7s ease-out both; }
 :global(body.aea-platform) main.page .eyebrow { color: var(--home-mint); display: block; font-size: .8125rem; font-weight: 700; letter-spacing: .12em; line-height: 1.5; text-transform: uppercase; }
-:global(body.aea-platform) main.page .heroCopy h1 { font-size: clamp(2.5rem, 3.55vw, 4.3rem); line-height: 1.06; letter-spacing: -.05em; font-weight: 500; margin: 22px 0 22px; text-wrap: balance; }
+:global(body.aea-platform) main.page .heroCopy h1 { font-size: clamp(2.35rem, 3.45vw, 4.1rem); line-height: 1.06; letter-spacing: -.05em; font-weight: 500; margin: 22px 0 22px; text-wrap: balance; overflow-wrap: anywhere; }
 :global(body.aea-platform) main.page .heroCopy h1 span { color: var(--home-mint); }
 :global(body.aea-platform) main.page .heroCopy p { color: #e0eaee; font-size: 1.0625rem; line-height: 1.65; max-width: 470px; margin: 0; }
 :global(body.aea-platform) main.page .mobileStart { display: none; }

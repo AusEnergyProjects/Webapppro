@@ -1,3 +1,4 @@
+import { PublicPageSchema } from "@/components/PublicPageSchema";
 import Link from "next/link";
 import { GuideShell, GuideSection } from "@/components/GuideShell";
 import { buildPlatformMetadata } from "@/lib/public-site";
@@ -9,7 +10,8 @@ export const metadata = buildPlatformMetadata({
 });
 
 export default function HotWaterGuidePage() {
-  return <GuideShell label="Hot water guide" title="Match capacity and timing to household demand" introduction="A suitable hot water system must cover the household's peak demand, climate and available energy supply. Compare the full installed scope and likely operating schedule, not the tank price alone.">
+  return <GuideShell label="Hot water guide" title="Comparing hot water systems for your home" introduction="A suitable hot water system must cover the household's peak demand, climate and available energy supply. Compare the full installed scope and likely operating schedule, not the tank price alone.">
+    <PublicPageSchema metadata={metadata} />
     <section className="guide-callout guide-callout-primary"><div><h2>Which heat pumps could suit your household?</h2><p>See heat-pump photos and compare the pros and cons side by side.</p></div><Link href="/guides/products/hot-water">Compare heat pumps</Link></section>
     <GuideSection eyebrow="Prepare the evidence" title="Document demand and site constraints"><div className="guide-principle-grid">
       <article><strong>Household demand</strong><p>Record resident numbers, shower patterns, bath use, appliance connections and likely changes. Ask for the model&apos;s rated hot water delivery, not only its tank volume.</p></article>

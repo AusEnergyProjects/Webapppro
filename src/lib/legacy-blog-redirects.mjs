@@ -144,6 +144,13 @@ const redirectGroups = Object.freeze({
     "/blog/top-myths-about-energy-assessments-debunked-2",
     "/blog/top-myths-about-energy-upgrades-debunked-for-victorian-properties",
   ],
+  "/commercial-and-industrial-assessments": [
+    "/blog/commercial-energy-assessments-in-victoria--what-businesses-need-to-know",
+  ],
+  "/trusted-suppliers": [
+    "/blog/how-to-choose-the-right-melbourne-energy-efficiency-services-for-your-home",
+    "/blog/melbourne-energy-efficiency-services--choosing-the-right-provider",
+  ],
   "/assessments": [
     "/blog/comparing-energy-assessment-providers-in-melbourne--what-sets-us-apart",
     "/blog/comparing-energy-assessment-services--finding-the-right-fit-for-your-melbourne-home",
@@ -153,6 +160,7 @@ const redirectGroups = Object.freeze({
     "/blog/comparing-energy-assessments--what-sets-australian-energy-assessments-apart",
     "/blog/comprehensive-guide-to-choosing-top-rated-energy-assessment-companies-in-australia",
     "/blog/comprehensive-guide-to-energy-assessments-in-australia",
+    "/blog/enhancing-energy-efficiency--top-services-available-in-melbourne",
     "/blog/expert-insights--choosing-the-right-energy-assessor-in-melbourne",
     "/blog/how-to-choose-the-right-energy-assessment-service-in-melbourne",
     "/blog/the-ultimate-guide-to-energy-assessments-in-australia--what-homeowners-need-to-know",
@@ -162,6 +170,7 @@ const redirectGroups = Object.freeze({
     "/blog/the-benefits-of-energy-assessments-for-melbourne-properties",
     "/blog/top-5-benefits-of-conducting-regular-energy-assessments-in-melbourne",
     "/blog/top-benefits-of-energy-assessments-in-melbourne--improve-your-property-s-efficiency",
+    "/blog/top-melbourne-energy-efficiency-services-to-boost-your-home-s-performance",
     "/blog/top-rated-energy-assessment-companies-in-australia--how-to-choose-the-best-for-your-property",
     "/blog/top-tips-for-hiring-an-energy-assessor-in-victoria",
     "/blog/why-hire-an-energy-assessor-in-melbourne--key-benefits-and-insights",

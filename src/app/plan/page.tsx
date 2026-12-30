@@ -1,3 +1,4 @@
+import { PublicPageSchema } from "@/components/PublicPageSchema";
 import { HomeEnergyPlanner } from "@/components/HomeEnergyPlanner";
 import { SiteFooter, SiteHeader } from "@/components/ComparatorChrome";
 import { buildPlatformMetadata } from "@/lib/public-site";
@@ -87,6 +88,7 @@ export default async function HomeEnergyPlanPage({
   return (
     <main className="wrap planner-page">
       <SiteHeader active="plan" />
+      <PublicPageSchema metadata={metadata} />
       <header className="planner-hero">
         <div>
           <span>Private home energy planning</span>

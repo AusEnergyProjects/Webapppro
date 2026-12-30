@@ -1,3 +1,4 @@
+import { PublicPageSchema } from "@/components/PublicPageSchema";
 import Link from "next/link";
 import { GuideShell, GuideSection } from "@/components/GuideShell";
 import { buildPlatformMetadata } from "@/lib/public-site";
@@ -11,6 +12,7 @@ export const metadata = buildPlatformMetadata({
 
 export default function BatteryGuidePage() {
   return <GuideShell label="Home batteries, explained" title="What would a battery add to your solar?" introduction="A battery stores electricity for later. Its financial value depends on the energy available to charge it, the grid purchases it replaces and the extra price you pay.">
+    <PublicPageSchema metadata={metadata} />
     <section className={styles.answerPanel} aria-labelledby="battery-answer">
       <h2 id="battery-answer">Compare the extra saving with the extra cost</h2>
       <p>Solar creates electricity. A battery moves some of that energy to another time, with losses. It can reduce later grid purchases, but the stored solar no longer earns an export credit.</p>

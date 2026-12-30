@@ -1,3 +1,4 @@
+import { PublicPageSchema } from "@/components/PublicPageSchema";
 import { GuideSection, GuideShell } from "@/components/GuideShell";
 import { buildPlatformMetadata } from "@/lib/public-site";
 
@@ -21,9 +22,10 @@ export default function ProjectPreparationGuidePage() {
   return (
     <GuideShell
       label="Project preparation guide"
-      title="Know what each project step needs before you continue"
+      title="Preparing for a home energy upgrade"
       introduction="Use these checks to decide what evidence, permission and scope is needed. The budget bands organise a plan; they are not market-price estimates, quotes or savings promises."
     >
+      <PublicPageSchema metadata={metadata} />
       <div id="evidence-first">
         <GuideSection
           eyebrow="Start with evidence"

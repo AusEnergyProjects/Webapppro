@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useConfirmedEnquiryAnalytics } from "./useConfirmedEnquiryAnalytics";
 import {
   AustralianAddressLookup,
   type AustralianAddressSuggestion,
@@ -67,6 +68,7 @@ export function PublicRentalAssessmentRequestForm() {
   const [website, setWebsite] = useState("");
   const [submitState, setSubmitState] = useState<SubmitState>({ kind: "idle", message: "" });
   const submissionId = useRef("");
+  const trackConfirmedEnquiry = useConfirmedEnquiryAnalytics();
   const clientStartedAt = useRef(0);
   const lastAttemptCore = useRef("");
   const consentGrantedAt = useRef("");
@@ -225,6 +227,7 @@ export function PublicRentalAssessmentRequestForm() {
       });
       const result = await response.json().catch(() => ({})) as { ok?: boolean; error?: string; reference?: string };
       if (!response.ok || !result.ok) throw new Error(result.error || "Your request could not be sent.");
+      trackConfirmedEnquiry(result);
       setSubmitState({
         kind: "success",
         reference: result.reference,

@@ -1,3 +1,4 @@
+import { PublicPageSchema } from "@/components/PublicPageSchema";
 import { GuideShell, GuideSection } from "@/components/GuideShell";
 import { buildPlatformMetadata } from "@/lib/public-site";
 
@@ -28,7 +29,8 @@ export const metadata = buildPlatformMetadata({
 });
 
 export default function InsulationGuidePage() {
-  return <GuideShell label="Insulation and draught proofing guide" title="Reduce the building load before replacing equipment" introduction="Insulation slows unwanted heat flow and draught proofing limits uncontrolled air leakage. A good upgrade also protects ventilation, moisture management, electrical safety and the performance of the whole building fabric.">
+  return <GuideShell label="Insulation and draught proofing guide" title="Home insulation and draught proofing" introduction="Reduce the building load before replacing equipment. Insulation slows unwanted heat flow and draught proofing limits uncontrolled air leakage. A good upgrade also protects ventilation, moisture management, electrical safety and the performance of the whole building fabric.">
+    <PublicPageSchema metadata={metadata} />
     <GuideSection eyebrow="Start with evidence" title="Find the comfort problem before choosing a product"><ul className="guide-checklist">{assessmentChecks.map((item) => <li key={item}>{item}</li>)}</ul><div className="guide-note"><strong>Do not assume every cold or hot room has the same cause</strong><p>Missing insulation, air leakage, unshaded glazing, moisture, thermal bridges and an undersized or poorly distributed heating system can feel similar. A site inspection helps separate them.</p></div></GuideSection>
 
     <GuideSection eyebrow="A practical sequence" title="Improve the envelope in a controlled order"><div className="guide-principle-grid">

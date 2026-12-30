@@ -697,6 +697,366 @@
     ]
   },
   {
+    "id": "tongwei-tnc2-48hd-450",
+    "name": "TW Solar TNC 2.0 450 W",
+    "checkedAt": "2026-12-30",
+    "addedOn": "2026-12-30",
+    "brand": "Tongwei",
+    "sources": [
+      {
+        "title": "TW Solar Australia TNC 2.0 TWMNH-48HD 440 to 465 W datasheet",
+        "url": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf",
+        "kind": "manufacturer_specification",
+        "revision": "AU 260507, model data and warranty on page 2"
+      }
+    ],
+    "image": {
+      "src": "/products/solar/tongwei-tnc2-48hd.webp",
+      "alt": "TW Solar TNC 2.0 TWMNH-48HD black-frame panel. Representative photo from the 470 to 480 W range.",
+      "sourceUrl": "https://au.tongwei.cn/uploads/20260722/371fdb503528b878c41d900b4a6ecb3b.pdf"
+    },
+    "freshness": {
+      "generation": "TNC 2.0 TWMNH-48HD",
+      "released": null,
+      "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf",
+      "note": "The Australian 440 to 465 W data sheet lists TWMNH-48HD450. No first-sale date is given."
+    },
+    "measurements": {
+      "efficiency": {
+        "value": 22.52,
+        "unit": "panel-efficiency-percent",
+        "basisId": "panel-stc",
+        "variant": "TWMNH-48HD450",
+        "basis": "Front-side efficiency at 1000 W/m², 25°C cell temperature and AM1.5. Rear-side gain is excluded.",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf",
+        "checkedAt": "2026-12-30"
+      },
+      "warranty": {
+        "value": 25,
+        "unit": "included-product-years",
+        "basisId": "main-product-parts",
+        "variant": "TWMNH-48HD450",
+        "basis": "Materials and workmanship cover for the panel. The separate 30-year output warranty does not extend this cover.",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf",
+        "checkedAt": "2026-12-30"
+      }
+    },
+    "technicalSpecs": [
+      {
+        "label": "Exact panel model",
+        "value": "TWMNH-48HD450",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      },
+      {
+        "label": "Rated front-side power",
+        "value": "450 W at STC",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      },
+      {
+        "label": "Panel efficiency",
+        "value": "22.52% at STC",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      },
+      {
+        "label": "Voltage and current at maximum power",
+        "value": "30.19 V and 14.91 A at STC",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      },
+      {
+        "label": "Panel size",
+        "value": "1762 × 1134 × 30 mm",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      },
+      {
+        "label": "Panel weight",
+        "value": "22.8 kg",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      },
+      {
+        "label": "Main panel fault cover",
+        "value": "25 years for materials and workmanship",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      }
+    ],
+    "pros": [
+      "450 W output in a compact 1.76 m panel.",
+      "The transparent glass design allows light through a carport roof."
+    ],
+    "cons": [
+      "The back of the panel needs reflected light to add to its output."
+    ]
+  },
+  {
+    "id": "tongwei-tnc2-48hd-455",
+    "name": "TW Solar TNC 2.0 455 W",
+    "checkedAt": "2026-12-30",
+    "addedOn": "2026-12-30",
+    "brand": "Tongwei",
+    "sources": [
+      {
+        "title": "TW Solar Australia TNC 2.0 TWMNH-48HD 440 to 465 W datasheet",
+        "url": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf",
+        "kind": "manufacturer_specification",
+        "revision": "AU 260507, model data and warranty on page 2"
+      }
+    ],
+    "image": {
+      "src": "/products/solar/tongwei-tnc2-48hd.webp",
+      "alt": "TW Solar TNC 2.0 TWMNH-48HD black-frame panel. Representative photo from the 470 to 480 W range.",
+      "sourceUrl": "https://au.tongwei.cn/uploads/20260722/371fdb503528b878c41d900b4a6ecb3b.pdf"
+    },
+    "freshness": {
+      "generation": "TNC 2.0 TWMNH-48HD",
+      "released": null,
+      "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf",
+      "note": "The Australian 440 to 465 W data sheet lists TWMNH-48HD455. No first-sale date is given."
+    },
+    "measurements": {
+      "efficiency": {
+        "value": 22.77,
+        "unit": "panel-efficiency-percent",
+        "basisId": "panel-stc",
+        "variant": "TWMNH-48HD455",
+        "basis": "Front-side efficiency at 1000 W/m², 25°C cell temperature and AM1.5. Rear-side gain is excluded.",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf",
+        "checkedAt": "2026-12-30"
+      },
+      "warranty": {
+        "value": 25,
+        "unit": "included-product-years",
+        "basisId": "main-product-parts",
+        "variant": "TWMNH-48HD455",
+        "basis": "Materials and workmanship cover for the panel. The separate 30-year output warranty does not extend this cover.",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf",
+        "checkedAt": "2026-12-30"
+      }
+    },
+    "technicalSpecs": [
+      {
+        "label": "Exact panel model",
+        "value": "TWMNH-48HD455",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      },
+      {
+        "label": "Rated front-side power",
+        "value": "455 W at STC",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      },
+      {
+        "label": "Panel efficiency",
+        "value": "22.77% at STC",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      },
+      {
+        "label": "Voltage and current at maximum power",
+        "value": "30.44 V and 14.95 A at STC",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      },
+      {
+        "label": "Panel size",
+        "value": "1762 × 1134 × 30 mm",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      },
+      {
+        "label": "Panel weight",
+        "value": "22.8 kg",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      },
+      {
+        "label": "Main panel fault cover",
+        "value": "25 years for materials and workmanship",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      }
+    ],
+    "pros": [
+      "455 W output in a compact 1.76 m panel.",
+      "The transparent glass design allows light through a carport roof."
+    ],
+    "cons": [
+      "The back of the panel needs reflected light to add to its output."
+    ]
+  },
+  {
+    "id": "tongwei-tnc2-48hd-460",
+    "name": "TW Solar TNC 2.0 460 W",
+    "checkedAt": "2026-12-30",
+    "addedOn": "2026-12-30",
+    "brand": "Tongwei",
+    "sources": [
+      {
+        "title": "TW Solar Australia TNC 2.0 TWMNH-48HD 440 to 465 W datasheet",
+        "url": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf",
+        "kind": "manufacturer_specification",
+        "revision": "AU 260507, model data and warranty on page 2"
+      }
+    ],
+    "image": {
+      "src": "/products/solar/tongwei-tnc2-48hd.webp",
+      "alt": "TW Solar TNC 2.0 TWMNH-48HD black-frame panel. Representative photo from the 470 to 480 W range.",
+      "sourceUrl": "https://au.tongwei.cn/uploads/20260722/371fdb503528b878c41d900b4a6ecb3b.pdf"
+    },
+    "freshness": {
+      "generation": "TNC 2.0 TWMNH-48HD",
+      "released": null,
+      "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf",
+      "note": "The Australian 440 to 465 W data sheet lists TWMNH-48HD460. No first-sale date is given."
+    },
+    "measurements": {
+      "efficiency": {
+        "value": 23.02,
+        "unit": "panel-efficiency-percent",
+        "basisId": "panel-stc",
+        "variant": "TWMNH-48HD460",
+        "basis": "Front-side efficiency at 1000 W/m², 25°C cell temperature and AM1.5. Rear-side gain is excluded.",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf",
+        "checkedAt": "2026-12-30"
+      },
+      "warranty": {
+        "value": 25,
+        "unit": "included-product-years",
+        "basisId": "main-product-parts",
+        "variant": "TWMNH-48HD460",
+        "basis": "Materials and workmanship cover for the panel. The separate 30-year output warranty does not extend this cover.",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf",
+        "checkedAt": "2026-12-30"
+      }
+    },
+    "technicalSpecs": [
+      {
+        "label": "Exact panel model",
+        "value": "TWMNH-48HD460",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      },
+      {
+        "label": "Rated front-side power",
+        "value": "460 W at STC",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      },
+      {
+        "label": "Panel efficiency",
+        "value": "23.02% at STC",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      },
+      {
+        "label": "Voltage and current at maximum power",
+        "value": "30.69 V and 14.99 A at STC",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      },
+      {
+        "label": "Panel size",
+        "value": "1762 × 1134 × 30 mm",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      },
+      {
+        "label": "Panel weight",
+        "value": "22.8 kg",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      },
+      {
+        "label": "Main panel fault cover",
+        "value": "25 years for materials and workmanship",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      }
+    ],
+    "pros": [
+      "460 W output in a compact 1.76 m panel.",
+      "The transparent glass design allows light through a carport roof."
+    ],
+    "cons": [
+      "The back of the panel needs reflected light to add to its output."
+    ]
+  },
+  {
+    "id": "tongwei-tnc2-48hd-465",
+    "name": "TW Solar TNC 2.0 465 W",
+    "checkedAt": "2026-12-30",
+    "addedOn": "2026-12-30",
+    "brand": "Tongwei",
+    "sources": [
+      {
+        "title": "TW Solar Australia TNC 2.0 TWMNH-48HD 440 to 465 W datasheet",
+        "url": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf",
+        "kind": "manufacturer_specification",
+        "revision": "AU 260507, model data and warranty on page 2"
+      }
+    ],
+    "image": {
+      "src": "/products/solar/tongwei-tnc2-48hd.webp",
+      "alt": "TW Solar TNC 2.0 TWMNH-48HD black-frame panel. Representative photo from the 470 to 480 W range.",
+      "sourceUrl": "https://au.tongwei.cn/uploads/20260722/371fdb503528b878c41d900b4a6ecb3b.pdf"
+    },
+    "freshness": {
+      "generation": "TNC 2.0 TWMNH-48HD",
+      "released": null,
+      "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf",
+      "note": "The Australian 440 to 465 W data sheet lists TWMNH-48HD465. No first-sale date is given."
+    },
+    "measurements": {
+      "efficiency": {
+        "value": 23.27,
+        "unit": "panel-efficiency-percent",
+        "basisId": "panel-stc",
+        "variant": "TWMNH-48HD465",
+        "basis": "Front-side efficiency at 1000 W/m², 25°C cell temperature and AM1.5. Rear-side gain is excluded.",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf",
+        "checkedAt": "2026-12-30"
+      },
+      "warranty": {
+        "value": 25,
+        "unit": "included-product-years",
+        "basisId": "main-product-parts",
+        "variant": "TWMNH-48HD465",
+        "basis": "Materials and workmanship cover for the panel. The separate 30-year output warranty does not extend this cover.",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf",
+        "checkedAt": "2026-12-30"
+      }
+    },
+    "technicalSpecs": [
+      {
+        "label": "Exact panel model",
+        "value": "TWMNH-48HD465",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      },
+      {
+        "label": "Rated front-side power",
+        "value": "465 W at STC",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      },
+      {
+        "label": "Panel efficiency",
+        "value": "23.27% at STC",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      },
+      {
+        "label": "Voltage and current at maximum power",
+        "value": "30.94 V and 15.03 A at STC",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      },
+      {
+        "label": "Panel size",
+        "value": "1762 × 1134 × 30 mm",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      },
+      {
+        "label": "Panel weight",
+        "value": "22.8 kg",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      },
+      {
+        "label": "Main panel fault cover",
+        "value": "25 years for materials and workmanship",
+        "sourceUrl": "https://au.tongwei.cn/uploads/20260706/e9e5ad719624c36fb1fa1def9a6856c5.pdf"
+      }
+    ],
+    "pros": [
+      "465 W output in a compact 1.76 m panel.",
+      "The transparent glass design allows light through a carport roof."
+    ],
+    "cons": [
+      "The back of the panel needs reflected light to add to its output."
+    ]
+  },
+  {
     "id": "tongwei-tnc2-48hd-470",
     "name": "TW Solar TNC 2.0 470 W",
     "checkedAt": "2026-10-10",

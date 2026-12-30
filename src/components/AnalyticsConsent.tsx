@@ -2,6 +2,8 @@
 
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { PUBLIC_SITE } from "@/lib/public-site";
+import { CONFIRMED_ENQUIRY_EVENT } from "./useConfirmedEnquiryAnalytics";
 
 const GA_MEASUREMENT_ID = "G-3PGGJ0JX4H";
 const CONSENT_STORAGE_KEY = "australian-energy-assessments-analytics-consent-v1";
@@ -17,7 +19,9 @@ const PRIVATE_PATH_PREFIXES = [
   "/council",
   "/customer-hub",
   "/direct-trade/dashboard",
+  "/direct-trade/messages",
   "/direct-trade/reset-password",
+  "/direct-trade/security",
   "/direct-trade/team",
   "/job-information",
   "/operations",
@@ -249,6 +253,24 @@ export function AnalyticsConsent() {
       trackPageView(pathname);
     }
     lastTrackedPath.current = pathname;
+
+    // Standalone previews don't mount this listener or need the site router.
+    const countEnquiry = () => {
+      if (pathname !== window.location.pathname || window.location.origin !== PUBLIC_SITE.apexUrl
+        || readAnalyticsPreference() !== "enabled" || window["ga-disable-G-3PGGJ0JX4H"] !== false
+        || !document.documentElement.hasAttribute(CONFIGURED_ATTRIBUTE)) return;
+      try {
+        window.gtag?.("event", "generate_lead", {
+          page_location: PUBLIC_SITE.apexUrl + pathname,
+          page_path: pathname,
+          page_referrer: "",
+        });
+      } catch {
+        // A broken tag must never turn a saved enquiry into a request to retry.
+      }
+    };
+    window.addEventListener(CONFIRMED_ENQUIRY_EVENT, countEnquiry);
+    return () => window.removeEventListener(CONFIRMED_ENQUIRY_EVENT, countEnquiry);
   }, [analyticsAllowed, pathname, preference]);
 
   return null;
@@ -284,7 +306,7 @@ export function AnalyticsPrivacyControl() {
         <p>
           {enabled
             ? "Cookieless public-page measurement is active in this browser."
-            : "Further cookieless page-view measurement is off in this browser."}
+            : "This browser is not counting page views or confirmed enquiries."}
         </p>
       </div>
       <button

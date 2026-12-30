@@ -7579,5 +7579,421 @@
         "revision": "Initial Australian guide 8 August 2024"
       }
     ]
+  },
+  {
+    "id": "tesla-powerwall-3p-au-13-5kwh",
+    "name": "Tesla Powerwall 3P 13.5 kWh",
+    "brand": "Tesla",
+    "checkedAt": "2026-12-30",
+    "addedOn": "2026-12-30",
+    "image": {
+      "src": "/products/batteries/tesla-powerwall-3-au-135-gateway.webp",
+      "alt": "Tesla Powerwall 3 range photograph. The 3P configuration and any additional units are not shown.",
+      "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3/Datasheet/en-au/Powerwall-3-Datasheet-AU-EN.pdf"
+    },
+    "pros": [
+      "Three-phase output supports up to 5 kW on each phase at the rated conditions.",
+      "The integrated solar inverter has four independently tracked inputs."
+    ],
+    "cons": [
+      "This configuration needs a three-phase supply.",
+      "The main battery weighs 138 kg before mounting hardware."
+    ],
+    "measurements": {
+      "efficiency": null,
+      "warranty": {
+        "value": 10,
+        "unit": "included-product-years",
+        "basisId": "main-product-parts",
+        "variant": "1988000-15kVA-13.5",
+        "basis": "Tesla covers hardware defects for ten years from initial installation. Extended disconnection or missing registration can reduce that term to four years. Capacity and usage conditions apply separately.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/General/Warranty/en-au/Powerwall-Warranty-AU-NZ-EN.pdf",
+        "checkedAt": "2026-12-30"
+      },
+      "capacity": {
+        "value": 13.5,
+        "unit": "usable-kwh",
+        "basisId": "battery-usable-storage",
+        "variant": "1988000-15kVA-13.5",
+        "basis": "Initial usable AC energy measured at 25°C and 5 kW charge and discharge power.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html",
+        "checkedAt": "2026-12-30"
+      }
+    },
+    "technicalSpecs": [
+      {
+        "label": "Australian model",
+        "value": "1988000-15kVA-13.5",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-4437D18F-8C6F-4782-B475-6AC3C9FF56B5.html"
+      },
+      {
+        "label": "Equipment",
+        "value": "One three-phase Powerwall 3P without expansion units.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-4437D18F-8C6F-4782-B475-6AC3C9FF56B5.html"
+      },
+      {
+        "label": "Usable storage",
+        "value": "13.5 kWh across 1 battery unit.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html"
+      },
+      {
+        "label": "Rated output",
+        "value": "15 kW total, up to 5 kW per phase at 25°C and 230/400 V. Network settings may lower output.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html"
+      },
+      {
+        "label": "Continuous charging",
+        "value": "5 kW maximum for this configuration.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html"
+      },
+      {
+        "label": "Solar input",
+        "value": "Up to 20.4 kWp with four independent trackers.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html"
+      },
+      {
+        "label": "Main unit",
+        "value": "1105 x 609 x 193 mm and 138 kg. Excludes expansion modules.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html"
+      }
+    ],
+    "freshness": {
+      "generation": "Powerwall 3P",
+      "released": null,
+      "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html",
+      "note": "The range photo shows a Powerwall 3. Check the three-phase 3P model code and module count on your quote."
+    },
+    "sources": [
+      {
+        "title": "Powerwall 3P specifications for Australia and New Zealand",
+        "url": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html",
+        "kind": "manufacturer_specification",
+        "revision": "Australian product information checked 30 December 2026"
+      },
+      {
+        "title": "Tesla expansion unit and model table",
+        "url": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-4437D18F-8C6F-4782-B475-6AC3C9FF56B5.html",
+        "kind": "manufacturer_specification",
+        "revision": "Australian product information checked 30 December 2026"
+      },
+      {
+        "title": "Tesla Australia and New Zealand limited warranty",
+        "url": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/General/Warranty/en-au/Powerwall-Warranty-AU-NZ-EN.pdf",
+        "kind": "manufacturer_warranty",
+        "revision": "Effective 3 September 2026"
+      }
+    ]
+  },
+  {
+    "id": "tesla-powerwall-3p-au-27kwh",
+    "name": "Tesla Powerwall 3P with 1 Expansion (27 kWh total)",
+    "brand": "Tesla",
+    "checkedAt": "2026-12-30",
+    "addedOn": "2026-12-30",
+    "image": {
+      "src": "/products/batteries/tesla-powerwall-3-au-135-gateway.webp",
+      "alt": "Tesla Powerwall 3 range photograph. The 3P configuration and any additional units are not shown.",
+      "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3/Datasheet/en-au/Powerwall-3-Datasheet-AU-EN.pdf"
+    },
+    "pros": [
+      "Three-phase output supports up to 5 kW on each phase at the rated conditions.",
+      "Expansion storage raises the published continuous charging limit from 5 to 8 kW."
+    ],
+    "cons": [
+      "Extra storage does not increase the inverter’s 15 kW output.",
+      "The expansion modules need extra space and structural support."
+    ],
+    "measurements": {
+      "efficiency": null,
+      "warranty": {
+        "value": 10,
+        "unit": "included-product-years",
+        "basisId": "main-product-parts",
+        "variant": "1988000-15kVA-27",
+        "basis": "Tesla covers hardware defects for ten years from initial installation. Extended disconnection or missing registration can reduce that term to four years. Capacity and usage conditions apply separately.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/General/Warranty/en-au/Powerwall-Warranty-AU-NZ-EN.pdf",
+        "checkedAt": "2026-12-30"
+      },
+      "capacity": {
+        "value": 27,
+        "unit": "usable-kwh",
+        "basisId": "battery-usable-storage",
+        "variant": "1988000-15kVA-27",
+        "basis": "One Powerwall 3P and 1 Expansion unit at 13.5 kWh each. The model table gives the combined configuration. Delivered energy depends on conditions.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-4437D18F-8C6F-4782-B475-6AC3C9FF56B5.html",
+        "checkedAt": "2026-12-30"
+      }
+    },
+    "technicalSpecs": [
+      {
+        "label": "Australian model",
+        "value": "1988000-15kVA-27",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-4437D18F-8C6F-4782-B475-6AC3C9FF56B5.html"
+      },
+      {
+        "label": "Equipment",
+        "value": "One three-phase Powerwall 3P with 1 Expansion unit.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-4437D18F-8C6F-4782-B475-6AC3C9FF56B5.html"
+      },
+      {
+        "label": "Usable storage",
+        "value": "27 kWh across 2 battery units.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-4437D18F-8C6F-4782-B475-6AC3C9FF56B5.html"
+      },
+      {
+        "label": "Rated output",
+        "value": "15 kW total, up to 5 kW per phase at 25°C and 230/400 V. Network settings may lower output.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html"
+      },
+      {
+        "label": "Continuous charging",
+        "value": "8 kW maximum for this configuration.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html"
+      },
+      {
+        "label": "Solar input",
+        "value": "Up to 20.4 kWp with four independent trackers.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html"
+      },
+      {
+        "label": "Main unit",
+        "value": "1105 x 609 x 193 mm and 138 kg. Excludes expansion modules.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html"
+      }
+    ],
+    "freshness": {
+      "generation": "Powerwall 3P",
+      "released": null,
+      "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html",
+      "note": "The range photo shows a Powerwall 3. Check the three-phase 3P model code and module count on your quote."
+    },
+    "sources": [
+      {
+        "title": "Powerwall 3P specifications for Australia and New Zealand",
+        "url": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html",
+        "kind": "manufacturer_specification",
+        "revision": "Australian product information checked 30 December 2026"
+      },
+      {
+        "title": "Tesla expansion unit and model table",
+        "url": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-4437D18F-8C6F-4782-B475-6AC3C9FF56B5.html",
+        "kind": "manufacturer_specification",
+        "revision": "Australian product information checked 30 December 2026"
+      },
+      {
+        "title": "Tesla Australia and New Zealand limited warranty",
+        "url": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/General/Warranty/en-au/Powerwall-Warranty-AU-NZ-EN.pdf",
+        "kind": "manufacturer_warranty",
+        "revision": "Effective 3 September 2026"
+      }
+    ]
+  },
+  {
+    "id": "tesla-powerwall-3p-au-40-5kwh",
+    "name": "Tesla Powerwall 3P with 2 Expansions (40.5 kWh total)",
+    "brand": "Tesla",
+    "checkedAt": "2026-12-30",
+    "addedOn": "2026-12-30",
+    "image": {
+      "src": "/products/batteries/tesla-powerwall-3-au-135-gateway.webp",
+      "alt": "Tesla Powerwall 3 range photograph. The 3P configuration and any additional units are not shown.",
+      "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3/Datasheet/en-au/Powerwall-3-Datasheet-AU-EN.pdf"
+    },
+    "pros": [
+      "Three-phase output supports up to 5 kW on each phase at the rated conditions.",
+      "Expansion storage raises the published continuous charging limit from 5 to 8 kW."
+    ],
+    "cons": [
+      "Extra storage does not increase the inverter’s 15 kW output.",
+      "The expansion modules need extra space and structural support."
+    ],
+    "measurements": {
+      "efficiency": null,
+      "warranty": {
+        "value": 10,
+        "unit": "included-product-years",
+        "basisId": "main-product-parts",
+        "variant": "1988000-15kVA-40.5",
+        "basis": "Tesla covers hardware defects for ten years from initial installation. Extended disconnection or missing registration can reduce that term to four years. Capacity and usage conditions apply separately.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/General/Warranty/en-au/Powerwall-Warranty-AU-NZ-EN.pdf",
+        "checkedAt": "2026-12-30"
+      },
+      "capacity": {
+        "value": 40.5,
+        "unit": "usable-kwh",
+        "basisId": "battery-usable-storage",
+        "variant": "1988000-15kVA-40.5",
+        "basis": "One Powerwall 3P and 2 Expansion units at 13.5 kWh each. The model table gives the combined configuration. Delivered energy depends on conditions.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-4437D18F-8C6F-4782-B475-6AC3C9FF56B5.html",
+        "checkedAt": "2026-12-30"
+      }
+    },
+    "technicalSpecs": [
+      {
+        "label": "Australian model",
+        "value": "1988000-15kVA-40.5",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-4437D18F-8C6F-4782-B475-6AC3C9FF56B5.html"
+      },
+      {
+        "label": "Equipment",
+        "value": "One three-phase Powerwall 3P with 2 Expansion units.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-4437D18F-8C6F-4782-B475-6AC3C9FF56B5.html"
+      },
+      {
+        "label": "Usable storage",
+        "value": "40.5 kWh across 3 battery units.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-4437D18F-8C6F-4782-B475-6AC3C9FF56B5.html"
+      },
+      {
+        "label": "Rated output",
+        "value": "15 kW total, up to 5 kW per phase at 25°C and 230/400 V. Network settings may lower output.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html"
+      },
+      {
+        "label": "Continuous charging",
+        "value": "8 kW maximum for this configuration.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html"
+      },
+      {
+        "label": "Solar input",
+        "value": "Up to 20.4 kWp with four independent trackers.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html"
+      },
+      {
+        "label": "Main unit",
+        "value": "1105 x 609 x 193 mm and 138 kg. Excludes expansion modules.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html"
+      }
+    ],
+    "freshness": {
+      "generation": "Powerwall 3P",
+      "released": null,
+      "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html",
+      "note": "The range photo shows a Powerwall 3. Check the three-phase 3P model code and module count on your quote."
+    },
+    "sources": [
+      {
+        "title": "Powerwall 3P specifications for Australia and New Zealand",
+        "url": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html",
+        "kind": "manufacturer_specification",
+        "revision": "Australian product information checked 30 December 2026"
+      },
+      {
+        "title": "Tesla expansion unit and model table",
+        "url": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-4437D18F-8C6F-4782-B475-6AC3C9FF56B5.html",
+        "kind": "manufacturer_specification",
+        "revision": "Australian product information checked 30 December 2026"
+      },
+      {
+        "title": "Tesla Australia and New Zealand limited warranty",
+        "url": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/General/Warranty/en-au/Powerwall-Warranty-AU-NZ-EN.pdf",
+        "kind": "manufacturer_warranty",
+        "revision": "Effective 3 September 2026"
+      }
+    ]
+  },
+  {
+    "id": "tesla-powerwall-3p-au-54kwh",
+    "name": "Tesla Powerwall 3P with 3 Expansions (54 kWh total)",
+    "brand": "Tesla",
+    "checkedAt": "2026-12-30",
+    "addedOn": "2026-12-30",
+    "image": {
+      "src": "/products/batteries/tesla-powerwall-3-au-135-gateway.webp",
+      "alt": "Tesla Powerwall 3 range photograph. The 3P configuration and any additional units are not shown.",
+      "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3/Datasheet/en-au/Powerwall-3-Datasheet-AU-EN.pdf"
+    },
+    "pros": [
+      "Three-phase output supports up to 5 kW on each phase at the rated conditions.",
+      "Expansion storage raises the published continuous charging limit from 5 to 8 kW."
+    ],
+    "cons": [
+      "Extra storage does not increase the inverter’s 15 kW output.",
+      "The expansion modules need extra space and structural support."
+    ],
+    "measurements": {
+      "efficiency": null,
+      "warranty": {
+        "value": 10,
+        "unit": "included-product-years",
+        "basisId": "main-product-parts",
+        "variant": "1988000-15kVA-54",
+        "basis": "Tesla covers hardware defects for ten years from initial installation. Extended disconnection or missing registration can reduce that term to four years. Capacity and usage conditions apply separately.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/General/Warranty/en-au/Powerwall-Warranty-AU-NZ-EN.pdf",
+        "checkedAt": "2026-12-30"
+      },
+      "capacity": {
+        "value": 54,
+        "unit": "usable-kwh",
+        "basisId": "battery-usable-storage",
+        "variant": "1988000-15kVA-54",
+        "basis": "One Powerwall 3P and 3 Expansion units at 13.5 kWh each. The model table gives the combined configuration. Delivered energy depends on conditions.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-4437D18F-8C6F-4782-B475-6AC3C9FF56B5.html",
+        "checkedAt": "2026-12-30"
+      }
+    },
+    "technicalSpecs": [
+      {
+        "label": "Australian model",
+        "value": "1988000-15kVA-54",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-4437D18F-8C6F-4782-B475-6AC3C9FF56B5.html"
+      },
+      {
+        "label": "Equipment",
+        "value": "One three-phase Powerwall 3P with 3 Expansion units.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-4437D18F-8C6F-4782-B475-6AC3C9FF56B5.html"
+      },
+      {
+        "label": "Usable storage",
+        "value": "54 kWh across 4 battery units.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-4437D18F-8C6F-4782-B475-6AC3C9FF56B5.html"
+      },
+      {
+        "label": "Rated output",
+        "value": "15 kW total, up to 5 kW per phase at 25°C and 230/400 V. Network settings may lower output.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html"
+      },
+      {
+        "label": "Continuous charging",
+        "value": "8 kW maximum for this configuration.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html"
+      },
+      {
+        "label": "Solar input",
+        "value": "Up to 20.4 kWp with four independent trackers.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html"
+      },
+      {
+        "label": "Main unit",
+        "value": "1105 x 609 x 193 mm and 138 kg. Excludes expansion modules.",
+        "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html"
+      }
+    ],
+    "freshness": {
+      "generation": "Powerwall 3P",
+      "released": null,
+      "sourceUrl": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html",
+      "note": "The range photo shows a Powerwall 3. Check the three-phase 3P model code and module count on your quote."
+    },
+    "sources": [
+      {
+        "title": "Powerwall 3P specifications for Australia and New Zealand",
+        "url": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-A6B90699-6DCC-462D-9DFF-93B0087C368C.html",
+        "kind": "manufacturer_specification",
+        "revision": "Australian product information checked 30 December 2026"
+      },
+      {
+        "title": "Tesla expansion unit and model table",
+        "url": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/3P/InstallManual/BackupGateway/2/en-aunz/GUID-4437D18F-8C6F-4782-B475-6AC3C9FF56B5.html",
+        "kind": "manufacturer_specification",
+        "revision": "Australian product information checked 30 December 2026"
+      },
+      {
+        "title": "Tesla Australia and New Zealand limited warranty",
+        "url": "https://energylibrary.tesla.com/docs/Public/EnergyStorage/Powerwall/General/Warranty/en-au/Powerwall-Warranty-AU-NZ-EN.pdf",
+        "kind": "manufacturer_warranty",
+        "revision": "Effective 3 September 2026"
+      }
+    ]
   }
 ]

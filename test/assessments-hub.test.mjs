@@ -117,7 +117,7 @@ test("the hub explains the 2026 brand transition and provides a booking path", (
 test("assessment cards align on desktop and stack on mobile", () => {
   assert.match(styles, /\.assessment-card-grid \{[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
   assert.match(styles, /\.assessment-card \{[^}]*display: grid;[^}]*grid-row: span 5;[^}]*grid-template-rows: subgrid/);
-  assert.match(styles, /@media \(max-width: 1080px\)[\s\S]*\.assessment-card \{ display: flex; grid-row: auto; min-height: 0; \}/);
+  assert.match(styles, /@media \(max-width: 1080px\)[\s\S]*\.assessment-card \{ display: flex; flex-direction: column; grid-row: auto; min-height: 0; overflow-wrap: anywhere; \}/);
   assert.match(styles, /\.assessment-home-grid[^\n]*\.assessment-card-grid[^\n]*\.assessment-process[^\n]*\.assessment-two-column/);
 });
 

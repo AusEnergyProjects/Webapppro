@@ -13,6 +13,7 @@ import {
   useState,
 } from "react";
 import Image from "next/image";
+import { useConfirmedEnquiryAnalytics } from "./useConfirmedEnquiryAnalytics";
 import { usePathname, useRouter } from "next/navigation";
 import type { SurgeConversationState } from "@/lib/energy-assistant-conversation";
 import {
@@ -1006,6 +1007,7 @@ export function EnergyAssistantWidget({
   const [leadQuestionPage, setLeadQuestionPage] = useState(0);
   const [lead, setLead] = useState<LeadDraft>(EMPTY_LEAD);
   const [leadBusy, setLeadBusy] = useState(false);
+  const trackConfirmedEnquiry = useConfirmedEnquiryAnalytics();
   const [leadError, setLeadError] = useState("");
   const [leadStatus, setLeadStatus] = useState("");
   const [leadPublicPlanSubmissionId, setLeadPublicPlanSubmissionId] = useState("");
@@ -1832,6 +1834,7 @@ export function EnergyAssistantWidget({
       if (!response.ok || record?.ok !== true) {
         throw new Error(parseApiError(payload, "Australian Energy Assessments could not receive your request."));
       }
+      trackConfirmedEnquiry(record);
       setLeadStatus(
         "Your matched-trade enquiry was sent. Your private home plan is being prepared for your email; trades receive only the structured details you chose to share.",
       );

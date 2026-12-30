@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useConfirmedEnquiryAnalytics } from "./useConfirmedEnquiryAnalytics";
 import { EnquiryRepliesNextStep, type EnquiryEmailDeliveryStatus } from "./EnquiryRepliesNextStep";
 import { EnquiryTimingFields, DEFAULT_ENQUIRY_TIMING, type EnquiryTiming } from "./EnquiryTimingFields";
 import {
@@ -362,6 +363,7 @@ export function PublicPlanEnquiryForm({
   const [status, setStatus] = useState<SubmissionStatus>({ kind: "idle", message: "" });
   const startedAt = useRef(0);
   const submissionId = useRef("");
+  const trackConfirmedEnquiry = useConfirmedEnquiryAnalytics();
   const quoteUploadKey = useRef("");
   const uploadedQuotePhotoIds = useRef(new Set<string>());
   const acceptedLeadReference = useRef("");
@@ -1071,6 +1073,7 @@ export function PublicPlanEnquiryForm({
       }
       const reference = result.reference || "";
       acceptedLeadReference.current = reference;
+      trackConfirmedEnquiry(result);
       setEnquiryEmailStatus(result.planEmailStatus ?? (result.planEmailSent ? "sent" : "not_queued"));
       setCustomerReplyLinkExpected(result.customerReplyLinkExpected === true);
       setSharedQuotePackPrepared(preparedQuoteAnswers.length > 0 || quotePhotos.length > 0);

@@ -91,6 +91,11 @@ test("native usage prioritises meter evidence and keeps the dated bill fallback 
 
 test("native meter help provides plain-language steps and official distributor links", () => {
   assert.match(component, /Your NMI and meter data are different/);
+  assert.doesNotMatch(component, /href="#meter-data-help"/);
+  for (const step of [1, 2]) {
+    const content = component.split(`{activeStep === ${step} && <>`)[1].split("</StepCard>")[0];
+    assert.match(content, /\{meterHelp\}/);
+  }
   assert.match(component, /Step-by-step: find your NMI and download meter data/);
   assert.match(component, /Object\.entries\(DISTRIBUTOR_INFO\)/);
   assert.match(component, /Open official meter-data page/);

@@ -9,8 +9,8 @@ import styles from "./page.module.css";
 
 const path = "/book-an-assessment";
 const canonical = `${PUBLIC_SITE.apexUrl}${path}`;
-const title = "Book a 5-Minute Call | Australian Energy Assessments";
-const description = "Choose a time for a five-minute call to confirm your property, energy assessment or rental safety needs and next step with Australian Energy Assessments.";
+const title = "Book a Free 5-Minute Call About Energy Assessments";
+const description = "Book a free five-minute call about home energy assessments or rental safety checks. Confirm the service and price before arranging a visit.";
 const image = `${PUBLIC_SITE.apexUrl}/aea-home-energy-plan-og-v2.png`;
 
 export const metadata: Metadata = {

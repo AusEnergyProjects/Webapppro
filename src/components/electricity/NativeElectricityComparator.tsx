@@ -885,6 +885,29 @@ export function NativeElectricityComparator({ preview = false }: { preview?: boo
     queueMicrotask(() => auditReturnRef.current?.focus());
   }
 
+  const meterHelp = (
+    <details className="native-meter-help" id="meter-data-help">
+      <summary>Step-by-step: find your NMI and download meter data</summary>
+      <div>
+        <div className="native-meter-clarifier"><b>Your NMI and meter data are different.</b><span>The NMI is the connection number printed on your bill. The NEM12 CSV is the detailed usage file you download from your electricity distributor, sometimes called your network.</span></div>
+        <ol className="native-meter-steps">
+          <li><b>Open a recent electricity bill.</b><span>Find the 10 or 11 character NMI, usually on the first or second page near your supply address.</span></li>
+          <li><b>Identify your distributor.</b><span>Enter the NMI above, check the network name on your bill, or choose it below.</span></li>
+          <li><b>Request interval data.</b><span>Use the matching official link and ask for up to 12 months in NEM12 CSV format.</span></li>
+          <li><b>Upload the downloaded CSV here.</b><span>You do not need to open or edit it first.</span></li>
+        </ol>
+        <div className="native-guide-selector">
+          <Field label="Enter your NMI to identify the distributor" hint="Use the 10 character NMI, or the 11 character version on your bill."><input type="text" value={nmi} maxLength={11} autoComplete="off" onChange={(event) => { setNmi(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 11)); setDistributor(""); setMeterGuideDistributor(""); }} placeholder="e.g. 6407123456" /></Field>
+          <Field label="Choose your electricity distributor" hint={nmiDistributor ? "Preselected from the NMI allocation range. You can correct it using your bill." : "Check the network or faults number printed on your bill if no match appears."}><select value={guidanceDistributor} onChange={(event) => { setMeterGuideDistributor(event.target.value); setDistributor(event.target.value); }}><option value="">Choose distributor</option>{Object.keys(DISTRIBUTOR_INFO).map((name) => <option key={name}>{name}</option>)}</select></Field>
+        </div>
+        {distributorInfo && <div className="native-distributor-card"><b>{guidanceDistributor}</b><span>{distributorInfo.state} | AEMO region {distributorInfo.region}</span><p>{distributorInfo.meterDataInstructions}</p><div className="native-guidance-links">{distributorInfo.meterDataUrl && <a href={distributorInfo.meterDataUrl} target="_blank" rel="noreferrer">Open official meter-data page</a>}<a href={distributorInfo.website} target="_blank" rel="noreferrer">Open distributor website</a></div></div>}
+        <h3 className="native-network-links-title">Official links for every supported distributor</h3>
+        <div className="native-network-links">{Object.entries(DISTRIBUTOR_INFO).map(([name, info]) => <a href={info.meterDataUrl || info.website} target="_blank" rel="noreferrer" key={name}><b>{name}</b><span>{info.state} | {info.meterDataUrl ? "Meter-data help" : "Distributor help"}</span></a>)}</div>
+        <p className="native-privacy-note">The downloaded file is read locally. Its NMI and intervals are never uploaded by this comparer.</p>
+      </div>
+    </details>
+  );
+
   return <>
     {preview && <div className="native-preview"><b>Internal regression route</b><span>The live electricity comparer is available at <Link href="/compare">/compare</Link>.</span></div>}
     <ComparisonJourney title="Your electricity comparison" current={journeyStep} steps={ELECTRICITY_JOURNEY_STEPS} />
@@ -907,7 +930,7 @@ export function NativeElectricityComparator({ preview = false }: { preview?: boo
           <Field label="Customer type"><select value={customerType} onChange={(event) => setCustomerType(event.target.value as ElectricityCustomerType)}><option value="RESIDENTIAL">Residential</option><option value="BUSINESS">Small business</option></select></Field>
           {distributors.length > 1 && <Field label="Network distributor" hint={nmiDistributor ? "Preselected from the NMI allocation range. Check the network name on your bill if it looks wrong." : "Required because this postcode crosses network boundaries."}><select value={distributor || nmiDistributor || ""} onChange={(event) => setDistributor(event.target.value)}><option value="">Choose distributor</option>{distributors.map((name) => <option key={name}>{name}</option>)}</select></Field>}
         </div>
-        <p className="native-nmi-help">Have your NMI but still need the usage file? <a href="#meter-data-help">Follow the meter-data guide below</a>.</p>
+        {meterHelp}
         {nmi && <div className={nmiDistributor ? "native-location-evidence ok" : "native-location-evidence"} aria-live="polite">{cleanNmi(nmi).length === 11 && !hasValidNmiCheckDigit(nmi) ? <>The last digit does not match this NMI. Check the number printed on your bill.</> : nmiDistributor ? <><b>Likely electricity distributor: {nmiDistributor}.</b> This is based on the allocation range for NMI {maskNmi(nmi)}. Check the network name on your bill if this looks wrong. The full NMI stays in this browser.</> : cleanNmi(nmi).length >= 10 ? <>We could not match this NMI to a supported household electricity distributor. Check the network name on your bill or choose it manually.</> : <>Enter all 10 characters, or the 11 character version printed on your bill, to identify the likely distributor.</>}</div>}
       </StepCard>
       <ComparisonStepActions step={1} total={4} onContinue={continueFromProperty} />
@@ -926,26 +949,7 @@ export function NativeElectricityComparator({ preview = false }: { preview?: boo
           <label className="btn ghost" htmlFor="native-nem12-file">Choose meter-data file</label>
           <input id="native-nem12-file" type="file" accept=".csv,.txt,text/csv,text/plain" aria-label="Choose NEM12 file" onChange={(event) => void readMeterFile(event.target.files?.[0])} />
         </div>
-        <details className="native-meter-help" id="meter-data-help">
-          <summary>Step-by-step: find your NMI and download meter data</summary>
-          <div>
-            <div className="native-meter-clarifier"><b>Your NMI and meter data are different.</b><span>The NMI is the connection number printed on your bill. The NEM12 CSV is the detailed usage file you download from your electricity distributor, sometimes called your network.</span></div>
-            <ol className="native-meter-steps">
-              <li><b>Open a recent electricity bill.</b><span>Find the 10 or 11 character NMI, usually on the first or second page near your supply address.</span></li>
-              <li><b>Identify your distributor.</b><span>Enter the NMI above, check the network name on your bill, or choose it below.</span></li>
-              <li><b>Request interval data.</b><span>Use the matching official link and ask for up to 12 months in NEM12 CSV format.</span></li>
-              <li><b>Upload the downloaded CSV here.</b><span>You do not need to open or edit it first.</span></li>
-            </ol>
-            <div className="native-guide-selector">
-              <Field label="Enter your NMI to identify the distributor" hint="Use the 10 character NMI, or the 11 character version on your bill."><input type="text" value={nmi} maxLength={11} autoComplete="off" onChange={(event) => { setNmi(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 11)); setDistributor(""); setMeterGuideDistributor(""); }} placeholder="e.g. 6407123456" /></Field>
-              <Field label="Choose your electricity distributor" hint={nmiDistributor ? "Preselected from the NMI allocation range. You can correct it using your bill." : "Check the network or faults number printed on your bill if no match appears."}><select value={guidanceDistributor} onChange={(event) => { setMeterGuideDistributor(event.target.value); setDistributor(event.target.value); }}><option value="">Choose distributor</option>{Object.keys(DISTRIBUTOR_INFO).map((name) => <option key={name}>{name}</option>)}</select></Field>
-            </div>
-            {distributorInfo && <div className="native-distributor-card"><b>{guidanceDistributor}</b><span>{distributorInfo.state} | AEMO region {distributorInfo.region}</span><p>{distributorInfo.meterDataInstructions}</p><div className="native-guidance-links">{distributorInfo.meterDataUrl && <a href={distributorInfo.meterDataUrl} target="_blank" rel="noreferrer">Open official meter-data page</a>}<a href={distributorInfo.website} target="_blank" rel="noreferrer">Open distributor website</a></div></div>}
-            <h3 className="native-network-links-title">Official links for every supported distributor</h3>
-            <div className="native-network-links">{Object.entries(DISTRIBUTOR_INFO).map(([name, info]) => <a href={info.meterDataUrl || info.website} target="_blank" rel="noreferrer" key={name}><b>{name}</b><span>{info.state} | {info.meterDataUrl ? "Meter-data help" : "Distributor help"}</span></a>)}</div>
-            <p className="native-privacy-note">The downloaded file is read locally. Its NMI and intervals are never uploaded by this comparer.</p>
-          </div>
-        </details>
+        {meterHelp}
         {meterStatus && <p className={meter && meterAllocation?.ok ? "native-meter-status ok" : "native-meter-status"}>{meterStatus}</p>}
         {meter && <>
           <div className="native-meter-actions"><button type="button" className="btn ghost" onClick={openAnnualOverride}>Adjust annual total</button><button type="button" className="btn ghost" onClick={removeMeterData}>Remove meter data</button></div>

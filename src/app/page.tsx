@@ -5,8 +5,8 @@ import { buildApexMetadata, PUBLIC_SITE } from "@/lib/public-site";
 
 export const metadata: Metadata = buildApexMetadata({
   path: "/",
-  title: "Home Energy Assessments Australia | Australian Energy Assessments",
-  description: "Independent home energy assessments for new and existing homes, with Australia-wide NatHERS plan assessments and on-site Home Energy Ratings mainly in NSW and Victoria.",
+  title: "Home Energy Assessments Australia | NatHERS & Audits",
+  description: "Compare home energy audits, NatHERS assessments and rental safety checks. See prices and book a free five-minute call with Australian Energy Assessments.",
 });
 
 const homepageSchema = {
@@ -16,10 +16,10 @@ const homepageSchema = {
       "@type": "WebPage",
       "@id": `${PUBLIC_SITE.apexUrl}/#webpage`,
       url: `${PUBLIC_SITE.apexUrl}/`,
-      name: "Australian Energy Assessments | Home Energy Assessments and NatHERS",
+      name: "Home Energy Assessments Australia | NatHERS & Audits",
       description: metadata.description,
       inLanguage: "en-AU",
-      dateModified: "2026-10-15",
+      dateModified: "2026-12-30",
       isPartOf: { "@id": PUBLIC_SITE.apexWebsiteId },
       about: { "@id": PUBLIC_SITE.organizationId },
       mainEntity: { "@id": `${PUBLIC_SITE.apexUrl}/#home-energy-assessment-service` },

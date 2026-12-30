@@ -54,9 +54,10 @@ const HotWaterFacts = memo(function HotWaterFacts({ product }: { product: Produc
   const facts = product.hotWaterFacts;
   return <div className="product-comparison-hot-water" data-hot-water-facts><p>{facts.conditions}{facts.recoverySourceUrl && <> <a href={facts.recoverySourceUrl} target="_blank" rel="noopener noreferrer">Recovery source ↗</a></>}</p></div>;
 });
-export function ProductComparisonBrowser({ category, products, methods }: { category: string; products: ProductComparisonCard[]; methods: ProductRatingExplanation[] }) {
+export function ProductComparisonBrowser({ category, products, methods, additions }: { category: string; products: ProductComparisonCard[]; methods: ProductRatingExplanation[]; additions?: { ids: string[]; month: string } }) {
   const ready = useSyncExternalStore(subscribeToClient, clientReadySnapshot, serverReadySnapshot);
   const [query, setQuery] = useState("");
+  const [onlyAdditions, setOnlyAdditions] = useState(false);
   const [sort, setSort] = useState<ProductComparisonSort>({ criterion: "name", direction: "ascending" });
   const [selection, setSelection] = useState<string[]>([]);
   const [information, setInformation] = useState<ProductComparisonItem | null>(null);
@@ -70,7 +71,10 @@ export function ProductComparisonBrowser({ category, products, methods }: { cate
   const rebateCategory = category === "hot-water" || category === "air-conditioning" || category === "multi-split" ? category : undefined;
   const rebates = useProductRebateCheck(rebateCategory);
   const hasHotWater = useMemo(() => products.some(product => product.hotWaterFacts), [products]);
-  const visible = useMemo(() => sortProductComparisons(products, query, sort), [products, query, sort]);
+  const visible = useMemo(() => {
+    const candidates = onlyAdditions && additions ? products.filter(product => additions.ids.includes(product.id)) : products;
+    return sortProductComparisons(candidates, query, sort);
+  }, [products, query, sort, onlyAdditions, additions]);
   const activeSortMethod = methods.find(method => method.id === sort.criterion) ?? null;
   const sortLabel = productComparisonSortLabel(activeSortMethod, sort.direction);
   const comparisonRows = 7 + methods.length + (hasHotWater ? 1 : 0) + (rebateCategory ? 1 : 0);
@@ -117,6 +121,10 @@ export function ProductComparisonBrowser({ category, products, methods }: { cate
       <label>Search products<input type="search" value={query} placeholder="Brand or model" disabled={!ready} onChange={e => setQuery(e.target.value)} /></label>
       <div className="product-comparison-toolbar-help"><p>Pick two or three to compare side by side.</p><button type="button" disabled={!ready} onClick={() => methodDialog.current?.showModal()}>How the bars work</button></div>
     </div>
+    {additions && additions.ids.length > 0 && <label className="product-comparison-added">
+      <input type="checkbox" disabled={!ready} checked={onlyAdditions} onChange={event => setOnlyAdditions(event.target.checked)} />
+      Show only additions to this list in {additions.month} ({additions.ids.length})
+    </label>}
     <div className="product-comparison-sort" role="group" aria-label="Sort products">
       <span>Sort by</span>
       <div className="product-comparison-sort-options">
@@ -135,7 +143,7 @@ export function ProductComparisonBrowser({ category, products, methods }: { cate
         </div>
       </article>;
     })}</div>
-    {visible.length === 0 && <div className="product-comparison-empty"><h2>No matching products</h2><button type="button" onClick={() => setQuery("")}>Show all products</button></div>}
+    {visible.length === 0 && <div className="product-comparison-empty"><h2>No matching products</h2><button type="button" onClick={() => { setQuery(""); setOnlyAdditions(false); }}>Show all products</button></div>}
     <p className="product-comparison-note">Confirm the exact model, installation and warranty with your installer.</p>
     {selection.length > 0 && <aside className="product-comparison-tray" aria-label="Selected products">
       <div className="product-comparison-picks">{selected.map(product => <button key={product.id} type="button" onClick={() => toggleSelection(product.id)} aria-label={`Remove ${product.name} from comparison`}><ProductPhoto product={product} /><span>{product.name}</span><b aria-hidden="true">×</b></button>)}</div>
