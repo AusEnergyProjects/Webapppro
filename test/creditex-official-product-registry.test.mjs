@@ -2891,6 +2891,36 @@ test("GEMS carries missing dates across superseded snapshots using keyed history
   }
 });
 
+test("GEMS rejects a publisher outage page and refreshes only after the feed returns", async t => {
+  const { database, d1, artifactStore } = fixture();
+  t.after(() => database.close());
+  const acceptedAt = new Date("2026-12-23T00:00:00Z");
+  const accepted = await syncOfficialProductRegistry(d1, gemsDefinition, {
+    artifactStore, fetchImpl: fetchFixture(), now: acceptedAt,
+  });
+  const now = new Date("2026-12-30T00:00:00Z");
+  const refresh = fetchImpl => syncOfficialProductRegistry(d1, gemsDefinition, {
+    artifactStore, automaticGemsStep: true, fetchImpl, now,
+  });
+  await assert.rejects(refresh(async () => new Response("<html>Maintenance</html>", {
+    status: 503, headers: { "content-type": "text/html" },
+  })), expectedError("OFFICIAL_PRODUCT_SOURCE_UNAVAILABLE"));
+  const status = await loadOfficialProductRegistryStatus(d1, "gems-products", { now });
+  assert.equal(status.lastAttempt.status, "failed");
+  assert.match(status.lastAttempt.message, /HTTP 503/);
+  assert.doesNotMatch(status.lastAttempt.message, /Maintenance/);
+  assert.equal(status.status, "stale");
+  assert.equal(status.lastCheckedAt, acceptedAt.toISOString());
+  assert.equal(status.snapshotId, accepted.snapshotId);
+  assert.equal(status.sourceSha256, accepted.sourceSha256);
+  await refresh(fetchFixture());
+  const recovered = await loadOfficialProductRegistryStatus(d1, "gems-products", { now });
+  assert.equal(recovered.status, "current");
+  assert.equal(recovered.lastAttempt.status, "unchanged");
+  assert.equal(recovered.lastCheckedAt, now.toISOString());
+  assert.equal(recovered.snapshotId, accepted.snapshotId);
+});
+
 test("an interrupted GEMS write preserves the accepted snapshot and reports a safe failure stage", async t => {
   let writes = 0;
   const { database, d1, artifactStore } = fixture({

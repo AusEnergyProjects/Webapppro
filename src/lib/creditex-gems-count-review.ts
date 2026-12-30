@@ -9,6 +9,17 @@ function object(value: unknown): value is Record<string, unknown> {
 
 type Decrease = { sourceKey: string; previousRecordCount: number; acceptedRecordCount: number };
 
+const OUTAGE_NOTICE = "The government appliance list was unavailable at the last check. We will retry automatically. Check eligibility before relying on an older listing.";
+
+// Compliance receives the audited diagnostic. Other roles receive only the fixed notice.
+export function gemsPublisherNotice(registry: unknown) {
+  if (!object(registry) || registry.registryCode !== "gems-products") return null;
+  const attempt = registry.lastAttempt;
+  if (!object(attempt) || attempt.status !== "failed" || typeof attempt.message !== "string") return null;
+  return attempt.message === OUTAGE_NOTICE || /^Official source gems-[a-z0-9-]+ returned HTTP 503\.$/.test(attempt.message)
+    ? OUTAGE_NOTICE : null;
+}
+
 function reportedDecreases(message: string): Decrease[] {
   // Failed syncs persist this bounded diagnostic. A partial or changed format
   // must never produce a partial approval request.
@@ -37,7 +48,7 @@ export function gemsCountReview(registries: unknown) {
     || !Number.isSafeInteger(registry.recordCount) || registry.recordCount < 0) return null;
   const attempt = object(registry.lastAttempt) ? registry.lastAttempt : null;
   const failed = attempt?.status === "failed";
-  const message = failed && typeof attempt.message === "string" ? attempt.message : "";
+  const message = gemsPublisherNotice(registry) ?? (failed && typeof attempt.message === "string" ? attempt.message : "");
   const attemptAt = typeof attempt?.checkedAt === "string" && Number.isFinite(Date.parse(attempt.checkedAt))
     ? attempt.checkedAt : null;
   const sources = attemptAt && registry.recordCount > 0 ? reportedDecreases(message) : [];

@@ -41,12 +41,12 @@ test("the public privacy route covers the operational data boundary", () => {
   assert.match(privacy, /Wattzun AI does not use a visitor fingerprint/);
   assert.match(privacy, /Basic website analytics/);
   assert.match(privacy, /uses Google Analytics on public information pages to count visits/);
-  assert.match(privacy, /Analytics storage is always denied/);
+  assert.match(privacy, /Google Analytics stays off until you choose Allow/);
   assert.match(privacy, /does not create Google Analytics cookies/);
   assert.match(privacy, /sends a manual page view when a public page path changes and turns off the tag's automatic initial page view/);
   assert.match(privacy, /Google signals, advertising storage and advertising personalisation are turned off/);
   assert.match(privacy, /outside Australia, including in the United States/);
-  assert.match(privacy, /You can stop or restart this cookieless measurement below/);
+  assert.match(privacy, /Turning analytics off stops future measurement and clears the analytics cookies/);
   assert.match(privacy, /<AnalyticsPrivacyControl \/>/);
   assert.match(privacy, /Measurement stays disabled on protected account, operations, job-link and report-link pages/);
   assert.doesNotMatch(privacy, /No customer question or conversation content is sent to a paid external AI service/);
@@ -67,7 +67,7 @@ test("the public privacy route covers the operational data boundary", () => {
   assert.match(privacy, /Open trade workspace/);
 });
 
-test("basic website analytics is cookieless, bounded and can be disabled without a popup", () => {
+test("optional analytics stays off until an explicit cookie choice and continues to exclude advertising", () => {
   assert.match(layout, /<AnalyticsConsent \/>/);
   assert.match(analyticsConsent, /G-3PGGJ0JX4H/);
   assert.match(analyticsConsent, /australian-energy-assessments-analytics-consent-v1/);
@@ -77,7 +77,7 @@ test("basic website analytics is cookieless, bounded and can be disabled without
   assert.match(lazyAssistant, /print\|pdf\|reset-password/);
   assert.match(analyticsConsent, /pathname\.includes\("\/print\/"\)/);
   assert.match(analyticsConsent, /pathname\.includes\("\/pdf\/"\)/);
-  assert.match(analyticsConsent, /readStoredChoice\(\) === CONSENT_DENIED/);
+  assert.match(analyticsConsent, /choice === CONSENT_DENIED/);
   assert.match(analyticsConsent, /preference !== "enabled" \|\| !analyticsAllowed/);
   assert.match(analyticsConsent, /document\.createElement\("script"\)/);
   assert.match(analyticsConsent, /googletagmanager\.com\/gtag\/js\?id=/);
@@ -87,19 +87,21 @@ test("basic website analytics is cookieless, bounded and can be disabled without
   assert.match(analyticsConsent, /ad_storage: "denied"/);
   assert.match(analyticsConsent, /ad_user_data: "denied"/);
   assert.match(analyticsConsent, /analytics_storage: "denied"/);
-  assert.doesNotMatch(analyticsConsent, /analytics_storage: "granted"/);
+  assert.equal(analyticsConsent.match(/analytics_storage: "granted"/g)?.length, 1);
+  assert.match(analyticsConsent, /readAnalyticsPreference\(\) !== "enabled"/);
+  assert.match(analyticsConsent, /PUBLIC_PATHS\.has\(pathname\)/);
   assert.match(analyticsConsent, /allow_ad_personalization_signals: false/);
   assert.match(analyticsConsent, /allow_google_signals: false/);
   assert.match(analyticsConsent, /send_page_view: false/);
   assert.match(analyticsConsent, /trackPageView\(pathname\)/);
   assert.doesNotMatch(analyticsConsent, /send_page_view: true/);
-  assert.match(analyticsConsent, /clearGoogleAnalyticsCookies\(\);\s*window\["ga-disable-G-3PGGJ0JX4H"\] = false/);
+  assert.match(analyticsConsent, /function disableGoogleAnalytics\(\)[\s\S]*?window\["ga-disable-G-3PGGJ0JX4H"\] = true;[\s\S]*?clearGoogleAnalyticsCookies\(\);/);
   assert.match(analyticsConsent, /navigator\.globalPrivacyControl === true/);
   assert.match(analyticsConsent, /navigator\.doNotTrack === "1"/);
   assert.match(analyticsConsent, /PREFERENCE_CHANGE_EVENT/);
   assert.match(analyticsConsent, /new CustomEvent\(PREFERENCE_CHANGE_EVENT, \{ detail: choice \}\)/);
-  assert.match(analyticsConsent, /Turn off basic analytics/);
-  assert.match(analyticsConsent, /Allow basic analytics/);
+  assert.match(analyticsConsent, /Turn off analytics cookies/);
+  assert.match(analyticsConsent, /Allow analytics cookies/);
   assert.doesNotMatch(analyticsConsent, /Help us improve this website/);
   assert.doesNotMatch(analyticsConsent, /position: "fixed"/);
   assert.doesNotMatch(layout, /googletagmanager|G-3PGGJ0JX4H/);

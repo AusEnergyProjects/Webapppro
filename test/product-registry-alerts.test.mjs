@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { build } from "esbuild";
+import { projectCreditexCalculatorReadResponse } from "../src/lib/creditex-calculator-route-response.ts";
 import { CREDITEX_CALCULATOR_REQUIRED_PRODUCT_REGISTRY_CODES, CREDITEX_PRODUCT_REGISTRY_REFRESH_DESIGNS } from "../src/lib/creditex-official-product-registry.ts";
 
 const { outputFiles } = await build({
@@ -30,6 +31,29 @@ test("a failed update appears even if the last published snapshot can still serv
   gems.status = "stale";
   gems.lastAttempt.status = "success";
   assert.equal(productRegistryAlerts(body)[0].reason, "update overdue");
+});
+
+test("a GEMS 503 explains automatic recovery without leaking an internal diagnostic", () => {
+  const body = healthy();
+  const gems = body.registries.find(row => row.registryCode === "gems-products");
+  gems.lastAttempt = { status: "failed", message: "Official source gems-air-conditioners returned HTTP 503." };
+  for (const access of ["compliance", "installer", "public_quote"]) {
+    const payload = projectCreditexCalculatorReadResponse(access, body);
+    const [issue] = productRegistryAlerts(payload);
+    assert.equal(issue.outage, true);
+    assert.match(issue.reason, /government appliance list was unavailable/);
+    assert.match(issue.reason, /retry automatically/);
+    assert.doesNotMatch(issue.reason, /503|gems-air-conditioners/);
+    if (access !== "compliance") assert.doesNotMatch(JSON.stringify(payload), /503|gems-air-conditioners/);
+  }
+  gems.lastAttempt.message += " private diagnostic";
+  const installer = projectCreditexCalculatorReadResponse("installer", body);
+  assert.doesNotMatch(JSON.stringify(installer), /private diagnostic|503|gems-air-conditioners/);
+  assert.equal(productRegistryAlerts(installer)[0].reason, "update failed");
+  gems.lastAttempt.message = "Official source gems-air-conditioners returned HTTP 500.";
+  assert.equal(productRegistryAlerts(body)[0].reason, "update failed");
+  gems.lastAttempt.status = "unchanged";
+  assert.deepEqual(productRegistryAlerts(body), []);
 });
 
 test("a confirmed GEMS review hold has an actionable reason for both dashboard projections", () => {

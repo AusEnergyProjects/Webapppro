@@ -66,7 +66,7 @@ export default function DirectTradeStandardsPage() {
   return (
     <main className="wrap direct-trade-standards-page">
       <TLinkHeader active="standards" />
-      <header className="guide-hero">
+      <header className="guide-hero" id="site-content" tabIndex={-1}>
         <span>TLink marketplace standards</span>
         <h1>The rules behind a trustworthy connection</h1>
         <p>

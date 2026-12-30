@@ -2,7 +2,7 @@ export const CREDITEX_WA_PRODUCT_SOURCE_CONTRACT =
   "creditex-wa-product-sources/v1" as const;
 
 export const CREDITEX_WA_PRODUCT_SOURCES_VERIFIED_AT = "2026-08-08" as const;
-const SYNERGY_SSL_VERIFIED_AT = "2026-12-18" as const;
+const SYNERGY_SSL_VERIFIED_AT = "2026-12-30" as const;
 
 export type WaSupportedSolutionSource = Readonly<{
   registryCode: "wa-synergy-supported-solutions";
@@ -54,7 +54,9 @@ export const WA_SYNERGY_SUPPORTED_SOLUTIONS_SOURCE:
     format: "html_table",
     minimumRecords: 1_800,
     maximumRecords: 5_000,
-    maxBytes: 2_500_000,
+    // The 23 December HTML used 3,800,532 bytes for 3,497 rows.
+    // Allow 1,200 bytes per row up to the existing 5,000-row ceiling.
+    maxBytes: 6_000_000,
     expectedContentTypes: ["text/html"],
     expectedHeaderRows: [
       ["HARDWARE", "TECHNOLOGY PROVIDER CSIP-AUS CLIENT"],
@@ -68,8 +70,8 @@ export const WA_SYNERGY_SUPPORTED_SOLUTIONS_SOURCE:
       ],
       ["Provisional", "Full Listing", "Provisional", "Full Listing"],
     ],
-    reviewedSnapshotDate: "2026-12-10",
-    verifiedRecordCount: 3_467,
+    reviewedSnapshotDate: "2026-12-23",
+    verifiedRecordCount: 3_497,
     verifiedAt: SYNERGY_SSL_VERIFIED_AT,
     stableKeyFields: ["Brand", "Inverter OEM", "Series", "Model"],
     licence: {

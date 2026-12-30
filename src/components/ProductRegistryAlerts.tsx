@@ -6,7 +6,7 @@ import {
   CREDITEX_PRODUCT_REGISTRY_REFRESH_DESIGNS,
   type CreditexCalculatorProductRegistryCode,
 } from "@/lib/creditex-official-product-registry";
-import { gemsCountReview } from "@/lib/creditex-gems-count-review";
+import { gemsCountReview, gemsPublisherNotice } from "@/lib/creditex-gems-count-review";
 import styles from "./ProductRegistryAlerts.module.css";
 
 const names: Record<CreditexCalculatorProductRegistryCode, string> = {
@@ -44,11 +44,15 @@ export function productRegistryAlerts(payload: unknown) {
       : "";
     if (object(row) && row.status === "current" && lastCheck && (attempt === "success" || attempt === "unchanged")
       && readiness?.calculatorReady === true && (mode === "governed_manual" || readiness.refreshReady === true)) return [];
-    const reason = code === "gems-products" && object(row)
-      && (row.countReviewRequired === true || gemsCountReview([row])?.sources.length)
-      ? "Fewer products in the new list. Administrator review required."
-      : attempt === "failed" ? "update failed" : object(row) && row.status === "stale" ? "update overdue" : "check required";
-    return [{ code, name: names[code], reason, lastCheck }];
+    const outage = gemsPublisherNotice(row);
+    let reason = attempt === "failed" ? "update failed" : object(row) && row.status === "stale" ? "update overdue" : "check required";
+    if (outage) {
+      reason = outage;
+    } else if (code === "gems-products" && object(row)
+      && (row.countReviewRequired === true || gemsCountReview([row])?.sources.length)) {
+      reason = "Fewer products in the new list. Administrator review required.";
+    }
+    return [{ code, name: names[code], reason, lastCheck, outage: Boolean(outage) }];
   });
 }
 
@@ -76,6 +80,7 @@ export function ProductRegistryAlerts({ gemsReview }: { gemsReview?: ReactNode }
   }, [refresh]);
 
   if (!failed && !issues?.length) return null;
+  const gemsIssue = issues?.find(issue => issue.code === "gems-products");
   return <aside className={styles.alert} aria-label="Product updates">
     <div className={styles.head}>
       <strong role="status">{failed ? "Could not check product updates" : "Product updates need attention"}</strong>
@@ -85,7 +90,7 @@ export function ProductRegistryAlerts({ gemsReview }: { gemsReview?: ReactNode }
       <strong>{issue.name}</strong><span>{issue.reason}</span>
       {issue.lastCheck && <time>Last successful check {issue.lastCheck} (Sydney)</time>}
     </div>)}
-    {!failed && issues?.some(issue => issue.code === "gems-products") && (gemsReview ||
-      <p>Creditex admins can review appliance counts in Calculator. Check the official register before relying on an older listing.</p>)}
+    {!failed && gemsIssue && (gemsReview || (!gemsIssue.outage &&
+      <p>Creditex admins can review appliance counts in Calculator. Check the official register before relying on an older listing.</p>))}
   </aside>;
 }

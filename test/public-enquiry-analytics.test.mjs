@@ -16,7 +16,7 @@ function form(pathname = "/plan") {
   const events = [];
   const window = Object.assign(new EventTarget(), {
     location: { origin, pathname, search: "?email=private@example.com", hash: "#customer-id" },
-    localStorage: { getItem: () => null },
+    localStorage: { getItem: () => "analytics-cookies-v2" },
     requestAnimationFrame: () => 1,
     gtag: (...args) => events.push(args),
   });
@@ -28,6 +28,7 @@ function form(pathname = "/plan") {
   const dependencies = {
     react: { useRef: current => ({ current }), useState: () => ["enabled"], useEffect: callback => callback() },
     "react/jsx-runtime": {},
+    "@/app/sitemap": { default: () => [{ url: origin + "/plan" }, { url: origin + "/" }] },
     "@/lib/public-site": { PUBLIC_SITE: { apexUrl: origin } },
   };
   function load(compiled) {
@@ -80,6 +81,8 @@ test("protected pages, opt-outs and navigation while sending suppress the event"
     f => { f.window.location.origin = "https://partner.example.com"; },
     f => { f.window.location.pathname = "/account"; },
     f => { f.window.localStorage.getItem = () => "denied"; },
+    f => { f.window.localStorage.getItem = () => "granted"; },
+    f => { f.window.localStorage.getItem = () => null; },
     f => { f.navigator.globalPrivacyControl = true; },
     f => { f.navigator.doNotTrack = "1"; },
     f => { f.window["ga-disable-G-3PGGJ0JX4H"] = true; },

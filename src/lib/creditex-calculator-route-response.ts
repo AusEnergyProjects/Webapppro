@@ -1,4 +1,4 @@
-import { gemsCountReview } from "./creditex-gems-count-review.ts";
+import { gemsCountReview, gemsPublisherNotice } from "./creditex-gems-count-review.ts";
 
 export type CreditexCalculatorReadAccessType =
   | "compliance"
@@ -85,14 +85,14 @@ export function describeCreditexCalculatorRouteError(
   return null;
 }
 
-function projectedLastAttempt(value: unknown) {
-  const attempt = record(value);
+function projectedLastAttempt(registry: JsonRecord) {
+  const attempt = record(registry.lastAttempt);
   if (!attempt) return null;
   return {
     status: attempt.status,
     checkedAt: attempt.checkedAt,
     message: attempt.status === "failed"
-      ? "The last controlled registry refresh did not complete."
+      ? gemsPublisherNotice(registry) ?? "The last controlled registry refresh did not complete."
       : "",
   };
 }
@@ -116,7 +116,7 @@ function projectedRegistryStatus(value: unknown) {
     status: status.status,
     freshnessWindowHours: status.freshnessWindowHours,
     lastCheckedAt: status.lastCheckedAt,
-    lastAttempt: projectedLastAttempt(status.lastAttempt),
+    lastAttempt: projectedLastAttempt(status),
   };
   if (status.registryCode === "gems-products" && gemsCountReview([status])?.sources.length) {
     projected.countReviewRequired = true;

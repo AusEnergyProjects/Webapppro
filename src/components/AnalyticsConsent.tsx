@@ -2,12 +2,15 @@
 
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import sitemap from "@/app/sitemap";
 import { PUBLIC_SITE } from "@/lib/public-site";
 import { CONFIRMED_ENQUIRY_EVENT } from "./useConfirmedEnquiryAnalytics";
 
 const GA_MEASUREMENT_ID = "G-3PGGJ0JX4H";
 const CONSENT_STORAGE_KEY = "australian-energy-assessments-analytics-consent-v1";
-const CONSENT_GRANTED = "granted";
+// A previous "granted" value covered only cookieless counts.
+const CONSENT_GRANTED = "analytics-cookies-v2";
+const PUBLIC_PATHS = new Set(sitemap().map(({ url }) => new URL(url).pathname));
 const CONSENT_DENIED = "denied";
 const PREFERENCE_CHANGE_EVENT = "australian-energy-assessments:analytics-preference";
 const ANALYTICS_SCRIPT_ID = "australian-energy-assessments-google-analytics";
@@ -31,7 +34,7 @@ const PRIVATE_PATH_PREFIXES = [
 ];
 
 type StoredAnalyticsChoice = typeof CONSENT_GRANTED | typeof CONSENT_DENIED;
-type AnalyticsPreference = "enabled" | "disabled" | "browser-disabled";
+type AnalyticsPreference = "unavailable" | "pending" | "enabled" | "disabled" | "browser-disabled";
 
 const privacyControlStyle: CSSProperties = {
   borderTop: "1px solid var(--color-aea-line)",
@@ -75,16 +78,17 @@ function browserRequestsNoTracking() {
     || window.doNotTrack === "1";
 }
 
-function readAnalyticsPreference(): AnalyticsPreference {
+function readAnalyticsPreference(choice = readStoredChoice()): AnalyticsPreference {
   if (browserRequestsNoTracking()) return "browser-disabled";
-  return readStoredChoice() === CONSENT_DENIED ? "disabled" : "enabled";
+  if (choice === CONSENT_DENIED) return "disabled";
+  return choice === CONSENT_GRANTED ? "enabled" : "pending";
 }
 
 function storeChoice(choice: StoredAnalyticsChoice) {
   try {
     window.localStorage.setItem(CONSENT_STORAGE_KEY, choice);
   } catch {
-    // Some strict privacy modes block browser storage. The choice still applies to this page.
+    // Honouring a refusal is always possible. Without a saved opt-in, keep analytics off.
   }
   window.dispatchEvent(new CustomEvent(PREFERENCE_CHANGE_EVENT, { detail: choice }));
 }
@@ -98,7 +102,8 @@ function analyticsAllowedOnPath(pathname: string) {
 
 function pageDetails(pathname: string) {
   return {
-    page_location: window.location.origin + pathname,
+    page_location: PUBLIC_SITE.apexUrl + pathname,
+    page_referrer: "",
     page_path: pathname,
     page_title: document.title,
   };
@@ -145,17 +150,16 @@ function clearGoogleAnalyticsCookies() {
   }
 }
 
-function enableCookielessGoogleAnalytics(pathname: string) {
+function enableGoogleAnalytics(pathname: string) {
   const wasConfigured = document.documentElement.hasAttribute(CONFIGURED_ATTRIBUTE);
 
-  clearGoogleAnalyticsCookies();
   window["ga-disable-G-3PGGJ0JX4H"] = false;
   ensureGoogleConsentDefaults();
   window.gtag?.("consent", "update", {
     ad_personalization: "denied",
     ad_storage: "denied",
     ad_user_data: "denied",
-    analytics_storage: "denied",
+    analytics_storage: "granted",
   });
 
   if (!wasConfigured) {
@@ -166,14 +170,18 @@ function enableCookielessGoogleAnalytics(pathname: string) {
       allow_google_signals: false,
       anonymize_ip: true,
       send_page_view: false,
+      cookie_domain: "none",
+      cookie_expires: 60 * 60 * 24 * 90,
+      cookie_update: false,
     });
-    document.documentElement.setAttribute(CONFIGURED_ATTRIBUTE, "cookieless");
+    document.documentElement.setAttribute(CONFIGURED_ATTRIBUTE, "enabled");
   }
 
   if (!document.getElementById(ANALYTICS_SCRIPT_ID)) {
     const script = document.createElement("script");
     script.id = ANALYTICS_SCRIPT_ID;
     script.async = true;
+    script.referrerPolicy = "no-referrer";
     script.src = `https://www.googletagmanager.com/gtag/js?id=${GA_MEASUREMENT_ID}`;
     script.addEventListener("error", () => {
       script.remove();
@@ -185,13 +193,14 @@ function enableCookielessGoogleAnalytics(pathname: string) {
 
 function disableGoogleAnalytics() {
   window["ga-disable-G-3PGGJ0JX4H"] = true;
-  ensureGoogleConsentDefaults();
-  window.gtag?.("consent", "update", {
-    ad_personalization: "denied",
-    ad_storage: "denied",
-    ad_user_data: "denied",
-    analytics_storage: "denied",
-  });
+  if (document.documentElement.hasAttribute(CONFIGURED_ATTRIBUTE)) {
+    window.gtag?.("consent", "update", {
+      ad_personalization: "denied",
+      ad_storage: "denied",
+      ad_user_data: "denied",
+      analytics_storage: "denied",
+    });
+  }
   document.documentElement.removeAttribute(CONFIGURED_ATTRIBUTE);
   clearGoogleAnalyticsCookies();
 }
@@ -206,15 +215,9 @@ function useAnalyticsPreference() {
   useEffect(() => {
     const syncPreference = () => setPreference(readAnalyticsPreference());
     const syncCurrentTabPreference = (event: Event) => {
-      if (browserRequestsNoTracking()) {
-        setPreference("browser-disabled");
-        return;
-      }
-
-      const choice = event instanceof CustomEvent && typeof event.detail === "string"
-        ? parseStoredChoice(event.detail)
-        : null;
-      setPreference(choice === CONSENT_DENIED ? "disabled" : "enabled");
+      const choice = event instanceof CustomEvent ? parseStoredChoice(event.detail) : null;
+      setPreference(choice === CONSENT_GRANTED && readStoredChoice() !== CONSENT_GRANTED
+        ? "unavailable" : readAnalyticsPreference(choice));
     };
     const frame = window.requestAnimationFrame(syncPreference);
     const syncStoredPreference = (event: StorageEvent) => {
@@ -235,20 +238,21 @@ function useAnalyticsPreference() {
 
 export function AnalyticsConsent() {
   const pathname = usePathname() || "/";
-  const analyticsAllowed = analyticsAllowedOnPath(pathname);
+  const analyticsAllowed = PUBLIC_PATHS.has(pathname) && analyticsAllowedOnPath(pathname);
   const preference = useAnalyticsPreference();
   const lastTrackedPath = useRef<string | null>(null);
 
   useEffect(() => {
     if (preference === undefined) return;
 
-    if (preference !== "enabled" || !analyticsAllowed) {
+    if (preference !== "enabled" || !analyticsAllowed || window.location.origin !== PUBLIC_SITE.apexUrl
+      || pathname !== window.location.pathname || readAnalyticsPreference() !== "enabled") {
       disableGoogleAnalytics();
       lastTrackedPath.current = null;
       return;
     }
 
-    enableCookielessGoogleAnalytics(pathname);
+    enableGoogleAnalytics(pathname);
     if (lastTrackedPath.current !== pathname) {
       trackPageView(pathname);
     }
@@ -273,8 +277,28 @@ export function AnalyticsConsent() {
     return () => window.removeEventListener(CONFIRMED_ENQUIRY_EVENT, countEnquiry);
   }, [analyticsAllowed, pathname, preference]);
 
-  return null;
+  if (!analyticsAllowed || preference !== "pending" || pathname === "/privacy") return null;
+  return (
+    <aside aria-label="Optional analytics" className="aea-analytics-choice">
+      <strong>Allow Google Analytics cookies?</strong>
+      <p style={{ margin: "4px 0 10px", fontSize: "0.875rem", lineHeight: 1.4 }}>
+        Help us count page visits and enquiries. You can change your choice in <a style={{ textDecoration: "underline", color: "inherit" }} href="/privacy#analytics">Privacy</a>.
+      </p>
+      <CookieChoices />
+    </aside>
+  );
 }
+
+function CookieChoices() {
+  return (
+    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+      <button className="btn" type="button" style={choiceStyle} onClick={() => storeChoice(CONSENT_GRANTED)}>Allow</button>
+      <button className="btn" type="button" style={choiceStyle} onClick={() => storeChoice(CONSENT_DENIED)}>Decline</button>
+    </div>
+  );
+}
+
+const choiceStyle: CSSProperties = { flex: "1 1 80px", padding: "8px", minHeight: "44px" };
 
 export function AnalyticsPrivacyControl() {
   const preference = useAnalyticsPreference();
@@ -287,36 +311,35 @@ export function AnalyticsPrivacyControl() {
     );
   }
 
+  if (preference === "unavailable") return <p>This browser could not save your choice. Analytics is off.</p>;
+
   if (preference === "browser-disabled") {
     return (
       <div className="analytics-privacy-control" style={privacyControlStyle} aria-live="polite">
         <div>
-          <strong>Basic analytics is off</strong>
+          <strong>Google Analytics cookies are off</strong>
           <p>This browser has asked websites not to track it, so we respect that setting automatically.</p>
         </div>
       </div>
     );
   }
 
-  const enabled = preference === "enabled";
   return (
     <div className="analytics-privacy-control" style={privacyControlStyle} aria-live="polite">
-      <div>
-        <strong>Basic analytics is {enabled ? "on" : "off"}</strong>
-        <p>
-          {enabled
-            ? "Cookieless public-page measurement is active in this browser."
-            : "This browser is not counting page views or confirmed enquiries."}
-        </p>
-      </div>
-      <button
-        className={`btn${enabled ? " ghost" : ""}`}
-        type="button"
-        style={{ justifySelf: "start", minHeight: "44px" }}
-        onClick={() => storeChoice(enabled ? CONSENT_DENIED : CONSENT_GRANTED)}
-      >
-        {enabled ? "Turn off basic analytics" : "Allow basic analytics"}
-      </button>
+      {preference === "pending" ? (
+        <>
+          <strong>Allow Google Analytics cookies?</strong>
+          <CookieChoices />
+        </>
+      ) : (
+        <>
+          <strong>Google Analytics cookies are {preference === "enabled" ? "on" : "off"}</strong>
+          <button className="btn" type="button" style={{ justifySelf: "start", minHeight: "44px" }}
+            onClick={() => storeChoice(preference === "enabled" ? CONSENT_DENIED : CONSENT_GRANTED)}>
+            {preference === "enabled" ? "Turn off analytics cookies" : "Allow analytics cookies"}
+          </button>
+        </>
+      )}
     </div>
   );
 }

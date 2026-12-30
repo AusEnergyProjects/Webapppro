@@ -87,6 +87,8 @@ const fixtures = {
     }
   `,
 };
+const draftRead = '/api/trade-quotes?workOrderId=job-john';
+const approvalRead = '/api/trade-quotes?approval=manage&workOrderId=job-john';
 const bundle = await build({
   stdin: { resolveDir: root, loader: 'tsx', contents: `
     import React,{useMemo,useState} from 'react';
@@ -114,7 +116,7 @@ const bundle = await build({
     window.wattzunFixtureGreetingPcm=[];
     window.fetch=async (url,options={})=>{
       const body=options.body instanceof FormData?JSON.parse(options.body.get('request')):options.body?JSON.parse(options.body):null;
-      const quoteRead=url.startsWith('/api/trade-quotes?workOrderId=')?structuredClone(window.wattzunFixtureQuoteServer):null;
+      const quoteRead=url==='${draftRead}'?structuredClone(window.wattzunFixtureQuoteServer):null;
       window.wattzunFixtureRequests.push({url,headers:options.headers,body,scope:new Headers(options.headers).get('X-TLink-Business')});
       window.wattzunFixtureSignals.push({url,signal:options.signal});
       if(window.wattzunFixtureDelayedEndpoint===url)await new Promise(resolve=>{window.wattzunFixtureResolveDelayed=()=>{window.wattzunFixtureDelayedEndpoint=null;resolve();};});
@@ -130,7 +132,8 @@ const bundle = await build({
         if(body.stage==='execute'&&window.wattzunFixtureQuoteSaved)window.wattzunFixtureQuoteServer=window.wattzunFixtureQuoteSaved;
         return Response.json({ok:true,result:body.stage==='prepare'?window.wattzunFixturePreparedWorkflow:window.wattzunFixtureExecutedWorkflow});
       }
-      if(url.startsWith('/api/trade-quotes?workOrderId='))return Response.json(quoteRead);
+      if(url==='${draftRead}')return Response.json(quoteRead);
+      if(url==='${approvalRead}'&&options.method==='GET')return Response.json({ok:true,worker:null,current:null});
       if(url==='/api/trade-quotes'&&body?.action==='save_draft')return Response.json({...window.wattzunFixtureQuoteServer,draftVersionId:'version-john'});
       if(url.startsWith('/api/trade-job-quote-photos?'))return Response.json({ok:false},{status:404});
       if(url==='/api/wattzun/workflows/speech'&&options.method==='POST'){
@@ -980,6 +983,15 @@ test('a short signing handoff opens the native question and continues only after
   } finally {await browser.close();}
 });
 
+// Both reads use the same route. Each loaded revision and send review checks
+// delegation separately, without reloading the draft or changing its recipient.
+async function assertQuoteReads(page, expected, message) {
+  await page.waitForFunction(count=>window.wattzunFixtureRequests.filter(item=>item.url.startsWith('/api/trade-quotes?')).length>=count,expected.length);
+  const reads = await page.evaluate(()=>window.wattzunFixtureRequests.filter(item=>item.url.startsWith('/api/trade-quotes?')));
+  assert.deepEqual(reads.map(item=>item.url),expected,message);
+  assert.ok(reads.every(item=>item.scope==='synthetic-business'));
+}
+
 function quoteEditorResult(descriptions) {
   const items=descriptions.map((description,index)=>({id:'line-'+index,lineType:'product',description,quantityMilli:1000,unitPriceCents:100,taxCode:'none',sectionHeading:'Included work',priceBookItemId:'',jobPacketId:'',jobPacketLineId:'',totalCents:100}));
   return {ok:true,authorisedEmails:[],priceBookItems:[],jobPackets:[],access:{canManageQuotes:true,canSendQuotes:true,canManageCustomers:true,canApplyDiscounts:true},
@@ -1014,8 +1026,7 @@ test('saved Wattzun quotes refresh the mounted canonical editor and same-URL rec
       await page.getByLabel('Line 3 description',{exact:true}).waitFor();
       assert.equal(await page.getByLabel('Line 3 description',{exact:true}).inputValue(),'Wattzun supplied line');
       assert.equal(new URL(page.url()).pathname,'/direct-trade/team');
-      const reads=await page.evaluate(()=>window.wattzunFixtureRequests.filter(item=>item.url.startsWith('/api/trade-quotes?')));
-      assert.equal(reads.length,2,'Opening the same receipt uses the refreshed editor without another roundtrip');assert.ok(reads.every(item=>item.scope==='synthetic-business'));
+      await assertQuoteReads(page,[draftRead,approvalRead,draftRead,approvalRead],'Opening the same receipt uses the refreshed editor without another roundtrip');
       assert.deepEqual(await page.evaluate(()=>window.wattzunFixtureCounters),{started:1,hungUp:0,disposed:0});
       assert.deepEqual(errors,[]);await page.close();
     });
@@ -1030,11 +1041,11 @@ test('canonical quote refresh ignores other actors businesses and jobs and retai
     await page.getByLabel('Line 1 description',{exact:true}).fill('My unsaved manual scope');
     await page.evaluate(result=>{window.wattzunFixtureQuoteServer=result;for(const detail of [{actorUid:'other',ownerUid:'synthetic-business',workOrderId:'job-john'},{actorUid:'synthetic-user',ownerUid:'other',workOrderId:'job-john'},{actorUid:'synthetic-user',ownerUid:'synthetic-business',workOrderId:'other-job'}])window.wattzunFixtureNotifyQuote(detail);},quoteEditorResult(['Existing line','Saved addition']));
     assert.equal(await page.getByRole('button',{name:'Load saved quote',exact:true}).count(),0);
-    assert.equal(await page.evaluate(()=>window.wattzunFixtureRequests.filter(item=>item.url.startsWith('/api/trade-quotes?')).length),1);
+    await assertQuoteReads(page,[draftRead,approvalRead],'An unrelated save must not reload this job');
     await page.evaluate(()=>window.wattzunFixtureNotifyQuote({actorUid:'synthetic-user',ownerUid:'synthetic-business',workOrderId:'job-john'}));
     await page.getByRole('button',{name:'Load saved quote',exact:true}).waitFor();
     assert.equal(await page.getByLabel('Line 1 description',{exact:true}).inputValue(),'My unsaved manual scope');
-    assert.equal(await page.evaluate(()=>window.wattzunFixtureRequests.filter(item=>item.url.startsWith('/api/trade-quotes?')).length),1);
+    await assertQuoteReads(page,[draftRead,approvalRead],'Local edits prevent automatic replacement');
     await page.getByRole('button',{name:'Load saved quote',exact:true}).click();await page.getByLabel('Line 2 description',{exact:true}).waitFor();
     assert.equal(await page.getByLabel('Line 1 description',{exact:true}).inputValue(),'Existing line');assert.equal(await page.getByLabel('Line 2 description',{exact:true}).inputValue(),'Saved addition');
     assert.equal(await page.getByRole('button',{name:'Load saved quote',exact:true}).count(),0);assert.deepEqual(errors,[]);await page.close();
@@ -1050,7 +1061,7 @@ test('a newer quote save during canonical refresh cannot be lost behind an older
     await page.waitForFunction(()=>Boolean(window.wattzunFixtureResolveDelayed));
     await page.evaluate(result=>{window.wattzunFixtureQuoteServer=result;window.wattzunFixtureNotifyQuote({actorUid:'synthetic-user',ownerUid:'synthetic-business',workOrderId:'job-john'});window.wattzunFixtureResolveDelayed();},quoteEditorResult(['Existing line','First addition','Second addition']));
     await page.getByLabel('Line 3 description',{exact:true}).waitFor();assert.equal(await page.getByLabel('Line 3 description',{exact:true}).inputValue(),'Second addition');
-    assert.equal(await page.evaluate(()=>window.wattzunFixtureRequests.filter(item=>item.url.startsWith('/api/trade-quotes?')).length),3);
+    await assertQuoteReads(page,[draftRead,approvalRead,draftRead,draftRead,approvalRead],'Only the latest refresh is applied and checked for delegation');
     assert.equal(await page.getByRole('button',{name:'Load saved quote',exact:true}).count(),0);assert.deepEqual(errors,[]);await page.close();
   }finally{await browser.close();}
 });
@@ -1064,14 +1075,14 @@ test('quote refresh callback changes keep its request alive and availability can
     await page.waitForFunction(()=>Boolean(window.wattzunFixtureResolveDelayed));
     await page.evaluate(()=>window.wattzunFixtureQuoteProps({readOnly:true,tokenRevision:1}));
     await page.waitForFunction(()=>document.querySelector('.trade-quote-panel fieldset')?.disabled);
-    assert.equal(await page.evaluate(()=>window.wattzunFixtureSignals.filter(item=>item.url.startsWith('/api/trade-quotes?')).at(-1).signal.aborted),false);
+    assert.equal(await page.evaluate(url=>window.wattzunFixtureSignals.filter(item=>item.url===url).at(-1).signal.aborted,draftRead),false);
     await page.evaluate(()=>window.wattzunFixtureResolveDelayed());await page.getByLabel('Line 2 description',{exact:true}).waitFor();
     await page.evaluate(()=>window.wattzunFixtureQuoteProps({readOnly:false,tokenRevision:1}));
     await page.waitForFunction(()=>!document.querySelector('.trade-quote-panel fieldset')?.disabled);
     await page.evaluate(result=>{window.wattzunFixtureQuoteServer=result;window.wattzunFixtureResolveDelayed=null;window.wattzunFixtureDelayedEndpoint='/api/trade-quotes?workOrderId=job-john';window.wattzunFixtureNotifyQuote({actorUid:'synthetic-user',ownerUid:'synthetic-business',workOrderId:'job-john'});},quoteEditorResult(['Existing line','Saved addition','Newest addition']));
     await page.waitForFunction(()=>Boolean(window.wattzunFixtureResolveDelayed));
     await page.evaluate(()=>window.wattzunFixtureQuoteProps({available:false,tokenRevision:1}));await page.getByText('Direct quote unavailable',{exact:true}).waitFor();
-    assert.equal(await page.evaluate(()=>window.wattzunFixtureSignals.filter(item=>item.url.startsWith('/api/trade-quotes?')).at(-1).signal.aborted),true);
+    assert.equal(await page.evaluate(url=>window.wattzunFixtureSignals.filter(item=>item.url===url).at(-1).signal.aborted,draftRead),true);
     await page.evaluate(()=>{window.wattzunFixtureQuoteProps({available:true,tokenRevision:1});window.wattzunFixtureResolveDelayed();});
     await page.getByRole('button',{name:'Load saved quote',exact:true}).waitFor();
     assert.equal(await page.getByRole('button',{name:'Load saved quote',exact:true}).isEnabled(),true);
@@ -1094,7 +1105,7 @@ test('an open quote send review retains its reviewed lines and consent until the
     await page.evaluate(result=>{window.wattzunFixtureQuoteServer=result;window.wattzunFixtureNotifyQuote({actorUid:'synthetic-user',ownerUid:'synthetic-business',workOrderId:'job-john'});},after);
     assert.equal(await review.isVisible(),true);assert.equal(await review.getByRole('checkbox').isChecked(),true);
     assert.equal(await page.getByLabel('Line 2 description',{exact:true}).count(),0);
-    assert.equal(await page.evaluate(()=>window.wattzunFixtureRequests.filter(item=>item.url.startsWith('/api/trade-quotes?')).length),1,'Open reviewed preview blocks automatic draft replacement');
+    await assertQuoteReads(page,[draftRead,approvalRead,approvalRead],'Open reviewed preview blocks automatic draft replacement');
     await review.getByRole('button',{name:'Back to editing',exact:true}).click();await page.getByRole('button',{name:'Load saved quote',exact:true}).click();
     await page.getByLabel('Line 2 description',{exact:true}).waitFor();assert.equal(await review.count(),0);
     await page.getByRole('button',{name:'Preview and send',exact:true}).click();await review.waitFor();

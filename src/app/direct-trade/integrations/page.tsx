@@ -2,28 +2,33 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { SiteFooter } from "@/components/ComparatorChrome";
 import { TLinkHeader } from "@/components/TLinkChrome";
+import { PUBLIC_SITE } from "@/lib/public-site";
+
+const title = "TLink business integrations";
+const description =
+  "Understand TLink's optional calendar, accounting and business email connections, provider availability and separate SMS charges.";
+const images = [{ url: `${PUBLIC_SITE.apexUrl}/tlink-icon-512.png`, width: 512, height: 512, alt: "TLink" }];
 
 export const metadata: Metadata = {
-  title: "TLink business integrations",
+  title,
   applicationName: "TLink",
-  description:
-    "Understand TLink's optional calendar, accounting and business email connections, provider availability and separate SMS charges.",
+  description,
   alternates: {
     canonical: "/direct-trade/integrations",
   },
   openGraph: {
-    title: "TLink business integrations",
-    description:
-      "Connect available business calendars, accounting accounts and a business sending address through secure provider sign-in.",
+    title,
+    description,
+    images,
     siteName: "TLink",
     type: "website",
     url: "/direct-trade/integrations",
   },
   twitter: {
     card: "summary",
-    title: "TLink business integrations",
-    description:
-      "Connect available business calendars, accounting accounts and a business sending address through secure provider sign-in.",
+    title,
+    description,
+    images,
   },
 };
 
@@ -58,7 +63,7 @@ export default function DirectTradeIntegrationsPage() {
   return (
     <main className="wrap trade-information-page">
       <TLinkHeader active="dashboard" />
-      <header className="trade-information-hero">
+      <header className="trade-information-hero" id="site-content" tabIndex={-1}>
         <div>
           <span>TLink connected services</span>
           <h1>Connect your business tools to TLink</h1>

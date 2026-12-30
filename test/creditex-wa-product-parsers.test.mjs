@@ -46,7 +46,7 @@ function tableRow({
   </tr>`;
 }
 
-function htmlFixture(rows = [tableRow()], snapshot = "10th December 2026") {
+function htmlFixture(rows = [tableRow()], snapshot = "23rd December 2026") {
   return encoder.encode(`<!doctype html><html><body>
     <p><strong>Last Updated Date:</strong>&nbsp;${snapshot}</p>
     <table id="inverterTable">
@@ -80,7 +80,7 @@ test("Synergy HTML parsing maps supported hardware and activation readiness", ()
   assert.equal(records[0].manufacturer, "ALPHA ESS CO LTD");
   assert.equal(records[0].series, "SMILE");
   assert.equal(records[0].model, "SMILE-T10-HV-INV (AS4777-2 2020)");
-  assert.equal(records[0].effectiveSnapshotDate, "2026-12-10");
+  assert.equal(records[0].effectiveSnapshotDate, "2026-12-23");
   assert.equal(records[0].derGeneratorFullListing, "Inverter Inbuilt");
   assert.equal(records[0].derStorageFullListing, "Inverter Inbuilt");
   assert.equal(records[0].derStorageSupported, true);
@@ -134,7 +134,7 @@ test("snapshot and row-count regressions fail closed", () => {
   assert.throws(
     () => parseWaSupportedSolutionsSource(
       source,
-      htmlFixture([tableRow()], "9th December 2026"),
+      htmlFixture([tableRow()], "22nd December 2026"),
       "text/html",
     ),
     expectedSourceError("WA_PRODUCT_SOURCE_SNAPSHOT_REGRESSION"),
@@ -170,6 +170,17 @@ test("duplicate hardware, wrong media and oversized HTML are rejected", () => {
       htmlFixture(),
       "text/html",
     ),
+    expectedSourceError("WA_PRODUCT_SOURCE_TOO_LARGE"),
+  );
+});
+
+test("Synergy accepts the reviewed December page size and rejects excess bytes before decoding", () => {
+  const source = fixtureSource();
+  const bytes = new Uint8Array(3_800_532).fill(0x20);
+  bytes.set(htmlFixture());
+  assert.equal(parseWaSupportedSolutionsSource(source, bytes, "text/html").length, 1);
+  assert.throws(
+    () => parseWaSupportedSolutionsSource(source, new Uint8Array(6_000_001), "text/html"),
     expectedSourceError("WA_PRODUCT_SOURCE_TOO_LARGE"),
   );
 });
