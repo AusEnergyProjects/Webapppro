@@ -3,8 +3,8 @@ import '@/lib/shift-location';
 import '@/lib/notifications';
 
 import { Stack } from 'expo-router';
-import { lazy, Suspense } from 'react';
-import { ActivityIndicator, Platform } from 'react-native';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { ActivityIndicator, AppState, Platform, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 
 import { DashboardAppUpdate } from '@/components/dashboard-app-update';
@@ -71,5 +71,17 @@ function WorkspaceApp() {
 }
 
 export default function RootLayout() {
-  return <NativeWorkspaceProvider><WorkspaceApp /></NativeWorkspaceProvider>;
+  // Conceal customer details while the phone is inactive without tearing
+  // down the job form, rental drafts or a call already in progress.
+  const [hidden, setHidden] = useState(() => AppState.currentState === 'background' || AppState.currentState === 'inactive');
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => setHidden(state !== 'active'));
+    return () => subscription.remove();
+  }, []);
+  return <View style={{ flex: 1, backgroundColor: colours.forest }}>
+    <View style={{ flex: 1, opacity: hidden ? 0 : 1 }} pointerEvents={hidden ? 'none' : 'auto'}
+      accessibilityElementsHidden={hidden} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}>
+      <NativeWorkspaceProvider><WorkspaceApp /></NativeWorkspaceProvider>
+    </View>
+  </View>;
 }

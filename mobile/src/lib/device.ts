@@ -128,6 +128,15 @@ export function forgetPushToken() {
   return SecureStore.deleteItemAsync(PUSH_TOKEN_KEY);
 }
 
+export async function revokeDeviceNotifications() {
+  await Promise.all([
+    disableNativeCalls(),
+    Notifications.dismissAllNotificationsAsync(),
+    Notifications.clearLastNotificationResponseAsync(),
+    Notifications.unregisterForNotificationsAsync(),
+  ]);
+}
+
 export async function getRememberedPushToken() { return await SecureStore.getItemAsync(PUSH_TOKEN_KEY) || ''; }
 
 export async function deviceRegistration(options: { pushToken?: string; refreshNativeCalls?: boolean } = {}) {

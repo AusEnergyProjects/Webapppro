@@ -1,13 +1,16 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import * as Application from 'expo-application';
 import { Redirect } from 'expo-router';
+import type { MultiFactorResolver } from 'firebase/auth';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Keyboard, Linking, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { FieldButton } from '@/components/field-button';
+import { AuthenticatorChallenge } from '@/components/authenticator-challenge';
 import { Screen } from '@/components/screen';
 import { ScheduleWeek } from '@/components/schedule-week';
-import { emailSignIn, resetPassword } from '@/lib/auth';
+import { resetPassword } from '@/lib/auth';
+import { beginEmailSignIn, emailSignInError } from '@/lib/authenticator-sign-in';
 import { API_BASE_URL, APP_VERSION, MOBILE_PLATFORM } from '@/lib/config';
 import { colours, radius, spacing } from '@/lib/theme';
 import { checkForAppUpdate, restartIntoUpdate } from '@/lib/updates';
@@ -126,6 +129,7 @@ export default function SignInScreen() {
   const [displayName, setDisplayName] = useState('');
   const [pin, setPin] = useState('');
   const [officeMode, setOfficeMode] = useState(false);
+  const [challenge, setChallenge] = useState<MultiFactorResolver | null>(null);
   const secretInput = useRef<TextInput>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -183,8 +187,8 @@ export default function SignInScreen() {
 
   async function signIn() {
     setBusy(true); setMessage('');
-    try { await emailSignIn(email, password); }
-    catch (error) { setMessage(readableAuthError(error)); }
+    try { setChallenge(await beginEmailSignIn(email, password)); setPassword(''); }
+    catch (error) { setMessage(emailSignInError(error)); }
     finally { setBusy(false); }
   }
 
@@ -211,6 +215,10 @@ export default function SignInScreen() {
           <Text accessibilityRole="header" style={styles.signInTitle}>Sign in to TLink</Text>
           <StartupSettings />
         </View>
+        {access.code === 'DEVICE_REVOKED' && <Text accessibilityLiveRegion="polite" style={styles.message}>{access.message}</Text>}
+        {challenge ? <View style={[styles.card, styles.signInCard]}>
+          <AuthenticatorChallenge resolver={challenge} busy={busy} setBusy={setBusy} close={() => setChallenge(null)} />
+        </View> : <>
         <View style={styles.methods}>
           {['Field PIN', 'Business email'].map((name, i) => {
             const selected = officeMode === (i === 1);
@@ -246,6 +254,7 @@ export default function SignInScreen() {
         </View>
         {!officeMode && <Text style={styles.privacy}>Your PIN works once on this phone. Only jobs assigned to your TLink access are downloaded.</Text>}
         <FieldButton variant="secondary" disabled={busy} onPress={() => void workspace.choose('creditex').catch(() => setMessage('The workspace could not be changed. Try again.'))}>Creditex team sign-in</FieldButton>
+        </>}
       </Screen>
     </View>
   );

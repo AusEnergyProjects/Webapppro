@@ -338,7 +338,7 @@ test('interrupted legacy owner write can resume without duplicating or deleting 
   } finally { h.db.close(); }
 });
 
-function purgeHarness(deleteFailure, iosFiles) {
+function purgeHarness(deleteFailure, iosFiles, owner = 'business-a') {
   const source = ts.createSourceFile('database.ts', read('../src/lib/database.ts'), ts.ScriptTarget.Latest, true);
   const body = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'purgeLocalData').getText(source);
   const events = [];
@@ -355,16 +355,27 @@ function purgeHarness(deleteFailure, iosFiles) {
     DATABASE_NAME: 'aea-field.db', DATABASE_KEY_NAME: 'key', DATABASE_OWNER_KEY: 'owner',
     SQLite: { defaultDatabaseDirectory: '/Documents/SQLite',
       deleteDatabaseAsync: async name => { events.push(name); if (deleteFailure) throw deleteFailure; } },
-    SecureStore: { deleteItemAsync: async name => events.push(name) },
+    SecureStore: { getItemAsync: async () => owner, deleteItemAsync: async name => events.push(name) },
     purgeRentalLocalPhotos: () => {}, purgeEncryptedFiles: () => events.push('files'),
     purgeFieldWorkPackReferenceDocuments: () => {}, purgeEncryptionKey: async () => events.push('evidence key'),
   };
   const api = {};
   new Function('exports', ...Object.keys(deps),
-    `let databasePromise = null, purgePromise = null, localOwnerEpoch = 0;
+    `let databasePromise = null, purgePromise = null, localOwnerEpoch = 0, preparingOwner = null;
      const localOwnerListeners = new Set(); ${compile(body)}`)(api, ...Object.values(deps));
   return { events, purge: api.purgeLocalData };
 }
+
+test('a revoked business can only purge its own prepared offline data on Android and iOS', async () => {
+  for (const files of [undefined, ['aea-field.db']]) {
+    const h = purgeHarness(undefined, files);
+    await h.purge('business-b');
+    await h.purge('');
+    assert.deepEqual(h.events, []);
+    await h.purge('business-a');
+    assert.deepEqual(h.events, ['aea-field.db', 'key', 'owner', 'files', 'evidence key']);
+  }
+});
 
 test('first login with no SQLite file completes cleanup before claiming the new owner', async () => {
   const h = purgeHarness(Object.assign(new Error('missing database'), { code: 'ERR_DATABASE_NOT_FOUND' }));

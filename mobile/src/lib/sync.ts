@@ -1,20 +1,23 @@
 import type { User } from 'firebase/auth';
+import { DeviceEventEmitter } from 'react-native';
 import { ApiError, apiRequest } from '@/lib/api';
 import { firebaseAuth, firebaseSignOut } from '@/lib/auth';
-import { clearFieldSession, getFieldPrincipal } from '@/lib/field-session';
-import { clearBusinessSession, getBusinessSession } from '@/lib/business-session';
+import { clearFieldSession, getFieldPrincipal, type FieldPrincipal } from '@/lib/field-session';
+import { clearBusinessSession, getBusinessSession, type BusinessChoice } from '@/lib/business-session';
 import { APP_VERSION, MOBILE_PLATFORM } from '@/lib/config';
 import {
   applyChanges,
   getSetting,
   prepareLocalDataOwner,
+  purgeLocalData,
   purgeExpiredAddresses,
   queueCounts,
   queuedActions,
   resolveAction,
   setSetting,
 } from '@/lib/database';
-import { forgetPushToken, getDeviceId } from '@/lib/device';
+import { forgetPushToken, getDeviceId, revokeDeviceNotifications } from '@/lib/device';
+import { stopShiftOutside } from '@/lib/shift-location';
 import { persistDeviceRegistration } from '@/lib/device-registration';
 import type { FieldAccessMode, FieldJobState, WorkPackAnswerConflictState, OfflineAction, SyncResponse } from '@/lib/types';
 import { processUploadQueue } from '@/lib/uploads';
@@ -95,8 +98,25 @@ export async function verifyFieldAccess(expectedBusinessKey?: string, restoringU
   return readFieldAccess(response, opening);
 }
 
-export async function verifyFieldAccessModes() {
-  return (await verifyFieldAccess()).modes;
+export function matchesFieldAccess(principal: FieldPrincipal, choice: BusinessChoice | undefined,
+  verified: Pick<FieldAccessResponse, 'memberId' | 'ownerUid' | 'isOwner'> & { modes: FieldAccessMode[] }) {
+  if (principal.authMode === 'firebase' && choice?.manualOnly) {
+    return verified.modes.length === 1 && verified.modes[0] === 'creditex_manual' && !verified.ownerUid;
+  }
+  const owner = principal.authMode === 'firebase' && choice?.role === 'owner';
+  // The owner can acquire their first team record during verification. A
+  // worker's member ID is part of the encrypted cache identity.
+  return verified.modes.includes('trade_team') && verified.ownerUid === principal.ownerId
+    && Boolean(verified.memberId) && (owner || verified.memberId === principal.memberId)
+    && verified.isOwner === owner;
+}
+
+export async function verifyFieldAccessModes(principal?: FieldPrincipal, business?: BusinessChoice) {
+  const verified = await verifyFieldAccess(principal?.localOwnerKey);
+  if (principal && !matchesFieldAccess(principal, business, verified)) {
+    throw new ApiError('Your team access changed. Open TLink to check your account.', 403, 'TEAM_ACCESS_RECORD_REQUIRED');
+  }
+  return verified.modes;
 }
 
 export async function resolveFieldAccessModes() {
@@ -197,8 +217,7 @@ async function fetchChanges(mode: FieldAccessMode, returning?: { registrationOwn
       // The server checks the device on both requests. Never apply a response,
       // remove a job or advance the cursor until both checks have succeeded.
       const [registered, changes] = await Promise.allSettled([registerDevice(mode, returning.registrationOwner), download()]);
-      if (changes.status === 'rejected' && changes.reason instanceof ApiError
-          && ['DEVICE_REVOKED', 'DEVICE_REAUTHORISATION_REQUIRED'].includes(changes.reason.code)) throw changes.reason;
+      if (changes.status === 'rejected' && isDeviceRevocation(changes.reason)) throw changes.reason;
       if (registered.status === 'rejected') throw registered.reason;
       if (changes.status === 'rejected') {
         // An old cursor can survive a new device ID. Only the explicit
@@ -226,11 +245,29 @@ async function fetchChanges(mode: FieldAccessMode, returning?: { registrationOwn
   return safetyChecks;
 }
 
-async function revokedSignOut() {
-  await forgetPushToken();
-  await clearFieldSession();
-  await clearBusinessSession();
-  await firebaseSignOut();
+export function isDeviceRevocation(error: unknown) {
+  return error instanceof ApiError && error.status === 403
+    && (error.code === 'DEVICE_REVOKED' || error.code === 'DEVICE_REAUTHORISATION_REQUIRED');
+}
+
+// Called only after an explicit device denial, including a headless background
+// sync. A late denial cannot retire a replacement business or another user.
+export async function revokedSignOut(ownerKey: string) {
+  const uid = firebaseAuth.currentUser?.uid;
+  const field = await getFieldPrincipal();
+  const business = !field && uid ? await getBusinessSession(uid, true) : null;
+  if ((field || business?.principal)?.localOwnerKey !== ownerKey || firebaseAuth.currentUser?.uid !== uid) return;
+  const retirement = (async () => {
+    const work = await Promise.allSettled([
+      stopShiftOutside(), revokeDeviceNotifications(), forgetPushToken(), purgeLocalData(ownerKey),
+    ]);
+    // A filesystem or location-service failure must never leave a revoked login usable.
+    const identity = await Promise.allSettled([clearFieldSession(), clearBusinessSession()]);
+    const [signOut] = await Promise.allSettled([firebaseSignOut()]);
+    return [...work, ...identity, signOut].every(item => item.status === 'fulfilled');
+  })();
+  DeviceEventEmitter.emit('tlink:device-revoked', { ownerKey, retirement });
+  return retirement;
 }
 
 async function performSync(verifiedModes?: FieldAccessMode[]): Promise<SyncOutcome> {
@@ -240,9 +277,9 @@ async function performSync(verifiedModes?: FieldAccessMode[]): Promise<SyncOutco
   const business = currentUser ? await getBusinessSession(currentUser.uid) : null;
   const principal = fieldPrincipal || business?.principal;
   if (!principal) throw new ApiError('Choose a business before syncing.', 409, 'BUSINESS_SELECTION_REQUIRED');
-  await prepareLocalDataOwner(principal.localOwnerKey);
   try {
-    const modes = verifiedModes?.length ? [...new Set(verifiedModes)] : await verifyFieldAccessModes();
+    const modes = verifiedModes?.length ? [...new Set(verifiedModes)] : await verifyFieldAccessModes(principal, business?.business);
+    await prepareLocalDataOwner(principal.localOwnerKey);
     await setSetting('field_access_mode', modes[0]);
     await purgeExpiredAddresses();
     let safetyPreview: SyncOutcome['safetyPreview'];
@@ -279,9 +316,9 @@ async function performSync(verifiedModes?: FieldAccessMode[]): Promise<SyncOutco
           : 'All field work is safely synced.',
     };
   } catch (error) {
-    if (error instanceof ApiError && ['DEVICE_REVOKED', 'DEVICE_REAUTHORISATION_REQUIRED'].includes(error.code)) {
-      await revokedSignOut();
-      throw new ApiError('This device was signed out remotely. Its local work has been removed.', 403, 'DEVICE_REVOKED');
+    if (isDeviceRevocation(error)) {
+      await revokedSignOut(principal.localOwnerKey);
+      throw new ApiError('This phone was signed out remotely. Sign in again to check access.', 403, 'DEVICE_REVOKED');
     }
     if (error instanceof ApiError && error.status === 426) {
       const counts = await queueCounts();

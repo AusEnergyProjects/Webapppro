@@ -18,16 +18,32 @@ function load(path, dependencies) {
 }
 
 test('only an approved, selected workspace opens directly on the tab stack', () => {
+  let hidden, changeState;
   const session = { user: { localOwnerKey: 'sample' }, access: { status: 'approved' }, loading: false, choosingBusiness: false };
   const { default: Root } = load('app/_layout.tsx', {
-    'react/jsx-runtime': jsx, react: { lazy: () => 'Creditex' }, 'react-native': { Platform: { OS: 'android' } },
+    'react/jsx-runtime': jsx, react: { lazy: () => 'Creditex',
+      useState: initial => [hidden ?? initial(), value => { hidden = value; }], useEffect: effect => effect() },
+    'react-native': { View: 'View', Platform: { OS: 'android' },
+      AppState: { currentState: 'active', addEventListener: (_, listener) => { changeState = listener; return { remove() {} }; } } },
     'expo-router': { Stack: { Screen: 'Screen', Protected: 'Protected' } }, 'expo-status-bar': {},
     '@/lib/background': {}, '@/lib/shift-location': {}, '@/lib/notifications': {}, '@/lib/theme': { colours: {} },
     '@/components/dashboard-app-update': {}, '@/components/business-banner': {}, '@/components/notification-navigation': {},
     '@/providers/app-provider': { useApp: () => session }, '@/providers/native-team-call-provider': {},
     '@/components/work-time-tracking': {}, '@/providers/native-workspace-provider': { useNativeWorkspace: () => ({ workspace: 'trade' }) },
   });
-  const workspace = Root().props.children.type();
+  const surface = () => Root().props.children.props;
+  const workspace = surface().children.props.children.type();
+  assert.equal(surface().style.opacity, 1);
+  for (const state of ['inactive', 'background']) {
+    changeState(state);
+    assert.equal(surface().style.opacity, 0);
+    assert.equal(surface().pointerEvents, 'none');
+    assert.equal(surface().accessibilityElementsHidden, true);
+    assert.equal(surface().importantForAccessibility, 'no-hide-descendants');
+  }
+  changeState('active');
+  assert.equal(surface().style.opacity, 1);
+  assert.equal(surface().pointerEvents, 'auto');
   const navigation = workspace.props.children.props.children.props.children.type;
   const routes = () => navigation().props.children.at(-1).props.children
     .filter(group => group.props.guard).flatMap(group => [group.props.children].flat()).map(route => route.props.name);
@@ -61,7 +77,7 @@ test('a PIN user is warned about losing local work and needing another PIN, canc
   assert.equal(signedOut, 1);
 });
 
-test('the two sign-in choices precede the fields, clear secrets when switching and do not share form state', () => {
+test('the two sign-in choices precede the fields, clear secrets when switching and do not share form state', async () => {
   let i = 0;
   const state = [];
   const session = { loading: false, user: null, sync: { online: true }, access: { status: 'signed_out' },
@@ -76,6 +92,8 @@ test('the two sign-in choices precede the fields, clear secrets when switching a
       View: 'View', Text: 'Text', TextInput: 'Input', Pressable: 'Pressable', Image: 'Image' },
     'expo-application': {}, 'expo-router': { Redirect: 'Redirect' }, '@expo/vector-icons/MaterialCommunityIcons': {},
     '@/components/schedule-week': { ScheduleWeek: 'Calendar' },
+    '@/components/authenticator-challenge': { AuthenticatorChallenge: 'Challenge' },
+    '@/lib/authenticator-sign-in': { beginEmailSignIn: async () => ({ hints: [{ factorId: 'totp', uid: 'factor' }] }) },
     '@/components/screen': { Screen: 'Screen' }, '@/components/field-button': { FieldButton: 'Button' },
     '@/lib/auth': {}, '@/lib/config': {}, '@/lib/updates': {}, '@/lib/confirm-sign-out': {},
     '@/lib/theme': { colours: {}, spacing: {}, radius: {} }, '../../assets/images/icon.png': {},
@@ -103,6 +121,17 @@ test('the two sign-in choices precede the fields, clear secrets when switching a
   tabs()[0].props.onPress();
   assert.deepEqual(inputs().map(input => input.value), ['Sam', '']);
   tabs()[1].props.onPress();
+  assert.equal(inputs()[1].value, '');
+  inputs()[0].onChangeText('someone@example.test');
+  inputs()[1].onChangeText('temporary');
+  render().find(node => node.type === 'Button' && node.props.children === 'Sign in').props.onPress();
+  await new Promise(resolve => setImmediate(resolve));
+  const challenge = render().find(node => node.type === 'Challenge');
+  assert.equal(challenge.props.resolver.hints[0].uid, 'factor');
+  assert.deepEqual(tabs(), []);
+  assert.deepEqual(inputs(), []);
+  assert.equal(render().some(node => node.type === 'Redirect'), false);
+  challenge.props.close();
   assert.equal(inputs()[1].value, '');
   session.loading = true;
   const opening = render()[0];

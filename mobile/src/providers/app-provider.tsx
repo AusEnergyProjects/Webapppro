@@ -45,7 +45,7 @@ import {
   updateFieldPrincipalDisplayName,
   type FieldPrincipal,
 } from '@/lib/field-session';
-import { isSyncInProgress, localSyncOutcome, readFieldAccess, resolveFieldAccessModes, runSync, verifyFieldAccess, waitForActiveSync, type FieldAccessResponse, type OpeningJob, type SyncOutcome } from '@/lib/sync';
+import { isDeviceRevocation, isSyncInProgress, localSyncOutcome, matchesFieldAccess, readFieldAccess, resolveFieldAccessModes, revokedSignOut, runSync, verifyFieldAccess, waitForActiveSync, type FieldAccessResponse, type OpeningJob, type SyncOutcome } from '@/lib/sync';
 import type { FieldAccessMode, FieldJob, OfflineAction } from '@/lib/types';
 
 type UploadInput = {
@@ -170,41 +170,68 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setSync((value) => ({ ...value, ...local }));
   }, []);
 
-  const handleAccessError = useCallback(async (error: unknown) => {
+  // A background sync can revoke a PIN session without any Firebase change.
+  // Remove protected routes immediately, before native storage is retired.
+  useEffect(() => {
+    const revoked = DeviceEventEmitter.addListener('tlink:device-revoked', ({ ownerKey, retirement }: { ownerKey: string; retirement: Promise<boolean> }) => {
+      if (user && user.localOwnerKey !== ownerKey) return;
+      switching.current = true;
+      const generation = ++authGeneration.current;
+      DeviceEventEmitter.emit('tlink:call-identity-invalidated');
+      setAccess(signedOutAccess);
+      setUser(null);
+      setChoosingBusiness(false);
+      setBusinesses([]);
+      setJobs([]);
+      setSync(emptySync);
+      setLoading(true);
+      void unregisterBackgroundSync().catch(() => undefined);
+      void retirement.then(complete => {
+        if (generation !== authGeneration.current) return;
+        setLoading(false);
+        setAccess({ ...signedOutAccess, code: 'DEVICE_REVOKED', message: complete
+          ? 'This phone was signed out remotely. Ask your manager to restore access before signing in again.'
+          : 'Access was removed. Local sign-out could not finish. Reopen TLink and contact support.' });
+      });
+    });
+    return () => revoked.remove();
+  }, [user]);
+
+  const handleAccessError = useCallback(async (error: unknown, ownerKey?: string) => {
     if (!shouldRevalidateFieldAccess(error)) return false;
+    const generation = authGeneration.current;
+    const retire = async (key: string) => {
+      setAccess(checkingAccess);
+      setJobs([]);
+      setSync(emptySync);
+      await waitForActiveSync().catch(() => undefined);
+      if (generation === authGeneration.current && !switching.current) await revokedSignOut(key);
+      return true;
+    };
+    if (ownerKey && isDeviceRevocation(error)) return retire(ownerKey);
     let confirmedLoss: ApiError;
     try {
       await apiRequest('/api/field/access');
       return false;
     } catch (accessError) {
+      if (generation !== authGeneration.current || switching.current) return true;
+      if (ownerKey && isDeviceRevocation(accessError)) return retire(ownerKey);
       if (!isConfirmedFieldAccessLoss(accessError)) return false;
       confirmedLoss = accessError;
     }
     switching.current = true;
     authGeneration.current++;
-    await stopShiftOutside();
-    await stopNotificationRegistration();
-    await purgeLocalData();
+    const nextAccess = accessStateForServerError(confirmedLoss.status, confirmedLoss.code, confirmedLoss.message);
+    setAccess(nextAccess);
+    setJobs([]);
+    setSync({ ...emptySync, message: nextAccess.message });
+    await Promise.allSettled([stopShiftOutside(), unregisterBackgroundSync(), waitForActiveSync(), stopNotificationRegistration()]);
+    const local = await getLocalDataOwner().catch(() => null);
+    if (ownerKey && local?.key === ownerKey) await purgeLocalData();
     await forgetPushToken().catch(() => undefined);
     await clearFieldSession();
     await clearBusinessSession();
     await firebaseSignOut().catch(() => undefined);
-    const nextAccess = accessStateForServerError(
-      confirmedLoss.status,
-      confirmedLoss.code,
-      confirmedLoss.message,
-    );
-    setAccess(nextAccess);
-    setJobs([]);
-    setSync((value) => ({
-      ...value,
-      running: false,
-      queuedActions: 0,
-      queuedUploads: 0,
-      conflicts: 0,
-      updateRequired: '',
-      message: nextAccess.message,
-    }));
     return true;
   }, [stopNotificationRegistration]);
 
@@ -254,6 +281,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (checked?.status === 'rejected') throw checked.reason;
       const verified = checked?.value ?? await verifyFieldAccess(principal.localOwnerKey, undefined, opening);
       if (generation !== authGeneration.current || switching.current) return;
+      if (!matchesFieldAccess(principal, business?.business, verified)) {
+        // A valid response for another team must never open this worker's saved jobs.
+        authGeneration.current++;
+        setJobs([]);
+        setSync(emptySync);
+        setAccess(accessStateForServerError(403, 'TEAM_ACCESS_RECORD_REQUIRED',
+          'Your team access changed. Sign in again or ask your manager to check your account.'));
+        return;
+      }
       if (fieldPrincipal && verified.displayName && verified.displayName !== principal.displayName) {
         const updatedPrincipal = await updateFieldPrincipalDisplayName(verified.displayName, localOwnerKey,
           () => generation === authGeneration.current && !switching.current);
@@ -262,9 +298,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       if (!fieldPrincipal && currentUser && business) {
         if (firebaseAuth.currentUser?.uid !== currentUser.uid) return;
-        if (!business.business.manualOnly && verified.ownerUid !== principal.ownerId) {
-          throw new ApiError('Business access changed. Choose your business again.', 403, 'BUSINESS_ACCESS_REQUIRED');
-        }
         const updated = verifiedBusinessPrincipal(principal, verified);
         if (updated.memberId !== principal.memberId || updated.displayName !== principal.displayName
             || updated.businessName !== principal.businessName
@@ -293,19 +326,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setSync((value) => ({ ...value, ...result, opening: undefined, running: false, online: true }));
     } catch (error) {
       if (generation !== authGeneration.current || switching.current) return;
+      if (!storageReady && error instanceof ApiError && [401, 403].includes(error.status)) {
+        // The access request itself was refused. Hide the previous session
+        // even if a subsequent confirmation is interrupted by poor reception.
+        authGeneration.current++;
+        setJobs([]);
+        setSync(emptySync);
+        setAccess(accessStateForServerError(error.status, error.code, error.message));
+      }
       if (error instanceof ApiError && error.code.startsWith('BUSINESS_')) {
         switching.current = true;
-        await stopShiftOutside();
-        await stopNotificationRegistration();
-        pauseBusinessSession(true);
-        await unregisterBackgroundSync().catch(() => undefined);
         setAccess(checkingAccess);
         setChoosingBusiness(true);
         setBusinessError(error.message);
         setJobs([]);
+        setSync(emptySync);
+        pauseBusinessSession(true);
+        await Promise.allSettled([stopShiftOutside(), stopNotificationRegistration(), unregisterBackgroundSync()]);
         return;
       }
-      if (await handleAccessError(error)) return;
+      if (await handleAccessError(error, localOwnerKey)) return;
       const message = error instanceof Error ? error.message : 'Sync paused. Saved work remains on this device.';
       // Reading counts would create a database while the next sign-in is trying to purge it.
       const counts = storageReady ? await queueCounts().catch(() => null) : null;
@@ -458,6 +498,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
     } catch (error) {
       if (!current()) return;
+      if (previousKey && isDeviceRevocation(error)) {
+        await revokedSignOut(previousKey);
+        return;
+      }
       setChoosingBusiness(true);
       setBusinessError(error instanceof Error ? error.message : 'Reconnect to choose your business.');
     } finally { if (current()) setLoading(false); }
@@ -612,7 +656,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } catch (error) {
       notificationRegistrations.current.delete(registration);
       if (generation !== authGeneration.current || switching.current) return;
-      if (await handleAccessError(error)) return;
+      if (await handleAccessError(error, expectedBusinessKey)) return;
       setSync(value => ({ ...value, message: 'Notification registration failed. Open Account and retry notifications when connected.' }));
     } finally { notificationRegistrations.current.delete(registration); }
   }, [access.status, handleAccessError, signedIn, user?.localOwnerKey]);
@@ -807,12 +851,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     await Notifications.unregisterForNotificationsAsync()
       .catch(() => undefined);
+    await Promise.allSettled([Notifications.dismissAllNotificationsAsync(), Notifications.clearLastNotificationResponseAsync()]);
     await purgeLocalData();
     await forgetPushToken();
     await clearFieldSession();
     await clearBusinessSession();
     await firebaseSignOut();
     setUser(null);
+    setJobs([]);
+    setBusinesses([]);
+    setSync(emptySync);
     setAccess(signedOutAccess);
   }, [stopNotificationRegistration]);
 

@@ -44,13 +44,13 @@ test('revoked membership and MFA requirements remain errors instead of cached ac
 test('TOTP challenge only accepts one of this resolver’s enrolled authenticators and refreshes verified identity', async () => {
   class FirebaseError extends Error { constructor(code) { super(code); this.code = code; } }
   const calls = [], resolver = { hints: [{ uid: 'own-factor', factorId: 'totp' }, { uid: 'phone-factor', factorId: 'phone' }], resolveSignIn: async assertion => { calls.push(assertion); return { user: { getIdToken: async force => calls.push(force) } }; } };
-  const h = module('../src/lib/creditex-auth.ts', {
+  const h = module('../src/lib/authenticator-sign-in.ts', {
     'firebase/app': { FirebaseError }, 'firebase/auth': { getMultiFactorResolver: () => resolver, TotpMultiFactorGenerator: { FACTOR_ID: 'totp', assertionForSignIn: (uid, code) => ({ uid, code }) } },
     '@/lib/auth': { firebaseAuth: {}, emailSignIn: async () => { throw new FirebaseError('auth/multi-factor-auth-required'); } },
   });
-  assert.equal(await h.creditexEmailSignIn('staff@example.test', 'synthetic'), resolver);
-  for (const [uid, code] of [['someone-else', '123456'], ['phone-factor', '123456'], ['own-factor', '12']]) await assert.rejects(h.verifyCreditexAuthenticator(resolver, uid, code));
-  assert.equal(calls.length, 0); await h.verifyCreditexAuthenticator(resolver, 'own-factor', '123456');
+  assert.equal(await h.beginEmailSignIn('staff@example.test', 'synthetic'), resolver);
+  for (const [uid, code] of [['someone-else', '123456'], ['phone-factor', '123456'], ['own-factor', '12']]) await assert.rejects(h.verifyAuthenticator(resolver, uid, code));
+  assert.equal(calls.length, 0); await h.verifyAuthenticator(resolver, 'own-factor', '123456');
   assert.deepEqual(calls, [{ uid: 'own-factor', code: '123456' }, true]);
 });
 

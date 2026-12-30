@@ -1540,7 +1540,14 @@ function purgeRentalLocalPhotos() {
   }
 }
 
-export async function purgeLocalData() {
+export async function purgeLocalData(expectedOwnerKey?: string) {
+  // A revoked login may still be waiting to prepare its own storage. Never
+  // erase queued work belonging to the previous business on this phone.
+  if (expectedOwnerKey !== undefined) {
+    const epoch = localOwnerEpoch;
+    if (!expectedOwnerKey || await SecureStore.getItemAsync(DATABASE_OWNER_KEY) !== expectedOwnerKey
+      || epoch !== localOwnerEpoch || (preparingOwner && preparingOwner.key !== expectedOwnerKey)) return;
+  }
   if (purgePromise) return purgePromise;
   localOwnerEpoch += 1;
   for (const listener of localOwnerListeners) listener();

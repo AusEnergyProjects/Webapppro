@@ -34,6 +34,8 @@ function harness(overrides = {}) {
     APP_VERSION: '1.0.2', MOBILE_PLATFORM: 'ios', firebaseAuth: { currentUser: identity },
     checkingAccess: { status: 'checking' }, approvedAccess: { status: 'approved' }, signedOutAccess: { status: 'signed_out' }, emptySync: {},
     ApiError: class extends Error {}, readFieldAccess: syncLibrary.readFieldAccess,
+    isDeviceRevocation: syncLibrary.isDeviceRevocation, matchesFieldAccess: syncLibrary.matchesFieldAccess,
+    accessStateForServerError: (_status, code) => ({ status: 'denied', code }),
     DeviceEventEmitter: { emit: event => { assert.equal(event, 'tlink:call-identity-invalidated'); state.invalidations++; } },
     networkVerificationRequired: { status: 'network_verification_required' },
     deviceRegistration: async options => { state.registrations.push(options); return { pushToken: 'message-token', voipPushToken: 'call-token', nativeCallCapable: true }; },
@@ -83,15 +85,45 @@ function harness(overrides = {}) {
   const names = ['stopNotificationRegistration', 'registerNotificationDevice', 'signOut', 'openBusinessChooser', 'activateBusiness'];
   const bodies = names.map(name => { assert.ok(callbacks.has(name), name); return `const ${name} = ${callbacks.get(name)};`; }).join('\n');
   const auth = effects.find(code => code.includes('onAuthStateChanged'));
+  const revocation = effects.find(code => code.includes('tlink:device-revoked'));
   const tokens = effects.find(code => code.includes('Notifications.addPushTokenListener'));
   const permission = effects.find(code => code.includes('requestNotificationPermissionOnce'));
   assert.ok(auth && tokens && permission);
   const api = new Function(...Object.keys(dependencies), compile(`${bodies}
-    return { ${names.join(',')}, authEffect: ${auth}, tokenEffect: ${tokens}, permissionEffect: ${permission} };`))(...Object.values(dependencies));
+    return { ${names.join(',')}, revocationEffect: ${revocation}, authEffect: ${auth}, tokenEffect: ${tokens}, permissionEffect: ${permission} };`))(...Object.values(dependencies));
   api.discover = new Function(...Object.keys(dependencies), 'activateBusiness', compile(`return ${callbacks.get('loadBusinesses')};`))(
     ...Object.values(dependencies), api.activateBusiness);
   return { state, ...refs, api, dependencies };
 }
+
+test('a headless device revocation closes only the active workspace before local teardown finishes', async () => {
+  const work = deferred(), records = [], loading = [];
+  let listener;
+  const h = harness({
+    DeviceEventEmitter: {
+      addListener: (event, callback) => { assert.equal(event, 'tlink:device-revoked'); listener = callback; return { remove() {} }; },
+      emit: event => assert.equal(event, 'tlink:call-identity-invalidated'),
+    },
+    setLoading: value => loading.push(value),
+    setJobs: value => records.push(value),
+  });
+  const cleanup = h.api.revocationEffect();
+  listener({ ownerKey: 'different', retirement: work.promise });
+  assert.equal(h.authGeneration.current, 1);
+  assert.deepEqual(records, []);
+  listener({ ownerKey: principal.localOwnerKey, retirement: work.promise });
+  assert.equal(h.authGeneration.current, 2);
+  assert.equal(h.state.access.status, 'signed_out');
+  assert.equal(h.state.user, null);
+  assert.deepEqual(h.state.businesses, []);
+  assert.deepEqual(records, [[]]);
+  assert.deepEqual(loading, [true]);
+  work.resolve(false);
+  await settle();
+  assert.match(h.state.access.message, /could not finish/);
+  assert.deepEqual(loading, [true, false]);
+  cleanup();
+});
 
 test('sign-out and business switching retire the shift before identity or device changes', async () => {
   for (const action of ['signOut', 'openBusinessChooser']) {
@@ -325,7 +357,7 @@ test('a combined restore denial cannot become approval through discovery, MFA or
 });
 
 test('the one-time launch check cannot replace storage approval, suppress denial or authorise a future sync', async () => {
-  const verified = { ownerUid: business.ownerUid, memberId: business.memberId, modes: ['trade_team'] };
+  const verified = { ownerUid: business.ownerUid, memberId: business.memberId, isOwner: false, modes: ['trade_team'] };
   const events = [];
   const h = harness({
     networkAvailable: async () => true,
@@ -354,7 +386,7 @@ test('opening cards wait for the active member and storage, then retire when the
     const owner = field ? { ...principal, localOwnerKey: 'field:business-a:member-a', authMode: 'field_pin' } : principal;
     const preview = [{ id: 'j1', title: 'Heat pump' }];
     const verify = { modes: scenario === 'manual only' ? ['creditex_manual'] : ['trade_team'],
-      memberId: scenario === 'other member' ? 'new' : owner.memberId, ownerUid: owner.ownerId, openingJobs: preview };
+      memberId: scenario === 'other member' ? 'new' : owner.memberId, ownerUid: owner.ownerId, isOwner: false, openingJobs: preview };
     const prepared = deferred(), download = deferred(), records = [];
     const h = harness({
       networkAvailable: async () => true, getFieldPrincipal: async () => field ? owner : null,
@@ -376,6 +408,7 @@ test('opening cards wait for the active member and storage, then retire when the
       assert.deepEqual(h.state.sync.opening, { ownerKey: owner.localOwnerKey, jobs: preview });
       assert.equal(h.state.access.status, 'approved');
     } else assert.equal(h.state.sync.opening, undefined);
+    if (['other member', 'manual only'].includes(scenario)) assert.equal(h.state.access.status, 'denied');
     assert.deepEqual(records, []);
     if (scenario === 'failure') download.reject(new Error('Offline'));
     else download.resolve({ queuedActions: 0, queuedUploads: 0 });
@@ -383,6 +416,20 @@ test('opening cards wait for the active member and storage, then retire when the
     assert.equal(h.state.sync.opening, undefined);
     if (scenario === 'field' || scenario === 'office') assert.deepEqual(records, [{ id: 'j1', tasks: [] }]);
   }
+});
+
+test('access verification keeps member and owner authority separate, including compliance-only accounts', () => {
+  const member = { ownerUid: principal.ownerId, memberId: principal.memberId, isOwner: false, modes: ['trade_team'] };
+  const manual = { modes: ['creditex_manual'] };
+  const matches = syncLibrary.matchesFieldAccess;
+  assert.equal(matches(principal, business, member), true);
+  for (const mismatch of [{ ownerUid: 'different' }, { isOwner: true }, { memberId: '' }, { memberId: 'another' }]) {
+    assert.equal(matches(principal, business, { ...member, ...mismatch }), false);
+  }
+  assert.equal(matches(principal, { ...business, role: 'owner' }, { ...member, isOwner: true, memberId: 'first-record' }), true);
+  assert.equal(matches(principal, { ...business, manualOnly: true }, manual), true);
+  assert.equal(matches(principal, { ...business, manualOnly: true }, member), false);
+  assert.equal(matches({ ...principal, authMode: 'field_pin' }, undefined, manual), false);
 });
 
 test('failed discovery cannot offer a retry before sync stops or activate a fallback business', async () => {
@@ -549,7 +596,7 @@ test('a failed first owner preparation cannot open SQLite from the sync error ha
   let reads = 0;
   const h = harness({
     networkAvailable: async () => true,
-    verifyFieldAccess: async () => ({ ownerUid: principal.ownerId, modes: ['trade_team'] }),
+    verifyFieldAccess: async () => ({ ownerUid: principal.ownerId, memberId: principal.memberId, isOwner: false, modes: ['trade_team'] }),
     prepareLocalDataOwner: async () => { throw new Error('secure storage locked'); },
     queueCounts: async () => { reads++; return { actions: 0, uploads: 0, conflicts: 0 }; },
   });
@@ -566,7 +613,7 @@ test('work saved after a running sync took its snapshot is sent by a fresh autho
       isSyncInProgress: () => true, waitForActiveSync: () => inFlight.promise,
       queueCounts: async () => ({ actions: scenario === 'late write' ? 1 : 0, uploads: 0, conflicts: 0 }),
       networkAvailable: async () => true,
-      verifyFieldAccess: async () => { events.push('verify'); return { ownerUid: principal.ownerId, modes: ['trade_team'] }; },
+      verifyFieldAccess: async () => { events.push('verify'); return { ownerUid: principal.ownerId, memberId: principal.memberId, isOwner: false, modes: ['trade_team'] }; },
       saveBusinessSession: async () => events.push('unexpected rewrite'),
       runSync: async () => { events.push('sync'); return {}; }, listJobs: async () => [],
     });

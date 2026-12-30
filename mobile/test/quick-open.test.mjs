@@ -27,8 +27,10 @@ const page = { changes: [{ entityId: 'removed', operation: 'delete' }], hasMore:
 
 function fixture({ cursor = 'v1:20', mode = 'trade_team', pending = empty, openingRows,
   register = async () => {}, download = async () => page } = {}) {
-  const events = [], writes = [], requests = [];
+  const events = [], writes = [], requests = [], retirement = [];
   const api = load(sync, {
+    'react-native': { DeviceEventEmitter: { emit: (name, event) => { retirement.push([name, event.ownerKey]); } } },
+    '@/lib/shift-location': { stopShiftOutside: async () => retirement.push('location') },
     '@/lib/auth': { firebaseAuth: { currentUser: { uid: 'user' } }, firebaseSignOut: async () => events.push('signed-out') },
     '@/lib/field-session': { getFieldPrincipal: async () => null, clearFieldSession: async () => {} },
     '@/lib/business-session': { getBusinessSession: async () => ({ principal: { localOwnerKey: 'owner' } }), clearBusinessSession: async () => {} },
@@ -50,19 +52,21 @@ function fixture({ cursor = 'v1:20', mode = 'trade_team', pending = empty, openi
       return download(requests.length);
     } },
     '@/lib/database': {
+      purgeLocalData: async owner => retirement.push(['cache', owner]),
       prepareLocalDataOwner: async () => {}, purgeExpiredAddresses: async () => {},
       getSetting: async key => key === 'sync_cursor_' + mode ? cursor : '',
       setSetting: async key => { if (key === 'sync_cursor_' + mode) events.push('cursor'); },
       queueCounts: async () => pending, queuedActions: async () => { events.push('actions'); return []; },
       applyChanges: async () => events.push('apply'),
     },
-    '@/lib/device': { getDeviceId: async () => 'phone', forgetPushToken: async () => {} },
+    '@/lib/device': { getDeviceId: async () => 'phone', forgetPushToken: async () => {},
+      revokeDeviceNotifications: async () => retirement.push('notifications') },
     '@/lib/device-registration': { persistDeviceRegistration: async post => post({ deviceId: 'phone', pushToken: 'sample' }) },
     '@/lib/uploads': { processUploadQueue: async () => events.push('upload') },
     '@/lib/rental-save-queue': { purgeDeletedRentalJob: async () => events.push('purge'), processRentalSaveQueue: async () => events.push('rental') },
     '@/lib/activity-form-completion': { processActivityFormCompletionQueue: async () => events.push('forms') },
   });
-  return { events, writes, requests, verify: api.verifyFieldAccess, run: () => api.runSync([mode]) };
+  return { events, writes, requests, retirement, verify: api.verifyFieldAccess, run: () => api.runSync([mode]), revoke: api.revokedSignOut };
 }
 
 test('the opening schedule requests only the new read-only view and keeps minimal fields in memory', async () => {
@@ -133,6 +137,19 @@ test('revocation on either channel retires authentication without applying local
     const h = fixture({ [side]: async () => { throw failure('DEVICE_REVOKED'); } });
     await assert.rejects(h.run(), { code: 'DEVICE_REVOKED' });
     assert.deepEqual(h.events, ['register', 'get', 'signed-out']);
+    assert.deepEqual(h.retirement, ['location', 'notifications', ['cache', 'owner'], ['tlink:device-revoked', 'owner']]);
+  }
+});
+
+test('remote sign-out is limited to the current owner and requires an explicit device refusal', async () => {
+  const stale = fixture();
+  await stale.revoke('another-business');
+  assert.deepEqual(stale.events, []);
+  assert.deepEqual(stale.retirement, []);
+  for (const error of [new ApiError('offline', 503, 'DEVICE_REVOKED'), failure('JOB_NOT_ASSIGNED'), failure('MFA_REQUIRED')]) {
+    const h = fixture({ download: async () => { throw error; } });
+    await assert.rejects(h.run(), error);
+    assert.deepEqual(h.retirement, []);
   }
 });
 
