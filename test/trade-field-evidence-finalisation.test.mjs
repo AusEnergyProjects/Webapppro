@@ -238,6 +238,11 @@ function evidenceDatabase() {
       updated_at text NOT NULL
     );
 
+    CREATE TABLE trade_field_sessions (
+      owner_uid text NOT NULL, team_member_id text NOT NULL, device_id text NOT NULL,
+      status text NOT NULL, revoked_at text NOT NULL, updated_at text NOT NULL
+    );
+
     CREATE TABLE trade_mobile_devices (
       id text PRIMARY KEY NOT NULL,
       owner_uid text NOT NULL,
@@ -1634,6 +1639,7 @@ test("device revoke and completion races cannot remove completed evidence bytes"
     const { route: mediaRoute } = routeHarness(database, storage);
     const { route: devicesRoute } = deviceRouteHarness(database, storage);
     const objectKey = seedUpload(database, storage, { id: "revoke-wins" });
+    database.exec("INSERT INTO trade_field_sessions VALUES ('installer-owner','member-1','device-001','active','','')");
     const pause = storage.pauseNextGet(objectKey);
     const completing = post(mediaRoute, {
       action: "complete",
@@ -1645,6 +1651,7 @@ test("device revoke and completion races cannot remove completed evidence bytes"
     await pause.arrived;
     const revoked = await patchDevice(devicesRoute);
     assert.equal(revoked.status, 200, JSON.stringify(await revoked.clone().json()));
+    assert.equal(database.prepare("SELECT status FROM trade_field_sessions").get().status, "revoked");
     pause.release();
     const completion = await completing;
     assert.notEqual(completion.status, 201);
