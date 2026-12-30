@@ -43,6 +43,7 @@ function loadServer(database) {
   const moduleRecord = { exports: {} };
   const mocks = {
     "./trade-crews-server": { applyTradeCrewAccess: async access => access },
+    "./trade-mfa-server": { MYOB_MFA_REQUIRED_SQL: "SELECT 1 AS required WHERE ? = ?" },
     "../../db": { getD1: () => d1(database) },
     "./trade-access-server": { tradeAccountProjection: async () => null },
     "./trade-field-access-policy.mjs": {

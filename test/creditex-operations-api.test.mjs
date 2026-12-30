@@ -298,9 +298,10 @@ test("compliance-sensitive installer and public mutation boundaries initialise s
   // active worker. Membership and approval are read together for that owner.
   assert.match(tradeTeam, /requireInstallerTeamAccess[\s\S]+await selectTradeBusiness\(request, identity\)[\s\S]+return requireSelectedTeamAccess\(identity, selected, verifiedOwner\)/);
   assert.match(tradeTeam, /async function requireSelectedTeamAccess[\s\S]+await Promise\.all\(\[\s*db\.prepare[\s\S]+m\.status = 'active'[\s\S]+\.bind\(identity\.uid, selected\.ownerUid, selected\.memberId\)/);
-  // Returning staff must also finish both schema checks before discovery.
+  // Returning owners and staff must finish both schema checks before discovery.
   assert.match(tradeBusinessContext, /function ensureBusinessRestoreGuards[\s\S]+await Promise\.all\(\[ensureCreditexSchemaGuards\(db\), ensureTlinkSchemaGuards\(db\)\]\)/);
-  assert.match(tradeBusinessContext, /function readTradeBusinessContext[\s\S]+if \(membership\) \{\s*await ensureBusinessRestoreGuards\(db\);[\s\S]+await db\.batch<Record<string, unknown>>\(\[db\.prepare\(choices\)\.bind\(\.\.\.values\), membership\]\)/);
+  assert.match(tradeTeam, /function restoreInstallerBusiness[\s\S]+await readTradeBusinessContext\(identity, \{ membership \}, request\)/);
+  assert.match(tradeBusinessContext, /function readTradeBusinessContext[\s\S]+if \(restore\) \{\s*await ensureBusinessRestoreGuards\(db\);[\s\S]+const membership = restore\?\.membership;[\s\S]+await db\.batch<Record<string, unknown>>\(\[db\.prepare\(choices\)\.bind\(\.\.\.values\), membership\]\)/);
   assert.match(
     tradeBusinessContext,
     /selectTradeBusiness[\s\S]+await readTradeBusinessContext\(identity, undefined, request\)[\s\S]+excludedDevice \|\| businesses\.length > 1/,
