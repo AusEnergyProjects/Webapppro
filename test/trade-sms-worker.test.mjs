@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
+import * as counters from "../src/lib/lead-rate-limit.mjs";
 
 const source = fs.readFileSync(new URL("../worker/index.ts", import.meta.url), "utf8");
 const parsed = ts.createSourceFile("worker/index.ts", source, ts.ScriptTarget.Latest, true);
@@ -36,11 +37,13 @@ function fixture(overrides = {}) {
     dependencies.set(statement.moduleSpecifier.text, dependency);
   }
   dependencies.get("../db").getD1 = () => database;
+  dependencies.set("../src/lib/lead-rate-limit.mjs", counters);
   dependencies.get("../src/lib/gnaf-directory-server").getGnafDirectory = async () => null;
   dependencies.get("../src/lib/service-reminder-delivery").serviceReminderProviderConfiguration = () => ({ email: { configured: false } });
   dependencies.get("../src/lib/creditex-product-registry-maintenance").creditexAutomaticProductRegistryMaintenanceTargets = () => [];
   const record = { exports: {} };
   vm.runInNewContext(compiled, {
+    process: { env: { NODE_ENV: "development" } },
     exports: record.exports,
     module: record,
     require(name) { assert.ok(dependencies.has(name), `Unexpected worker dependency: ${name}`); return dependencies.get(name); },

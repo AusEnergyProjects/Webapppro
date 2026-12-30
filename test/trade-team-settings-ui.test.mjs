@@ -509,7 +509,9 @@ const helpers = runInNewContext(ts.transpileModule(accessFunctions, { compilerOp
   "; ({ orderedFiles, matchingPreset, permittedPreset, lockedPermissions, findPermissions, enforcePermissionDependencies, permissionChanges, fieldPermissions, officePermissions, fullPermissions, crewAllows, crewAllowsRole })");
 const memberTools = settingsComponent.body.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "memberTools").getText(settingsAst);
 const changeAccess = settingsComponent.body.statements.find(node => ts.isVariableStatement(node) && node.getText(settingsAst).startsWith("const canChangeAccess =")).getText(settingsAst);
-const settingsRenderScript = ts.transpileModule(`function renderFixture() { ${changeAccess} ${memberTools} return (${settingsRender}); }`, {
+const managementReviews = settingsComponent.body.statements.find(node => ts.isVariableStatement(node)
+  && node.declarationList.declarations.some(declaration => declaration.name.getText(settingsAst) === "managementReviews")).getText(settingsAst);
+const settingsRenderScript = ts.transpileModule(`function renderFixture() { ${changeAccess} ${memberTools} ${managementReviews} return (${settingsRender}); }`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
 }).outputText;
 function renderTeam(overrides = {}) {
@@ -830,6 +832,19 @@ test("team onboarding offers optional crews and a permitted schedule handoff wit
   const restricted = renderTeam({ isOwner: false, canOpenSchedule: false });
   assert.equal(elements(restricted).some(node => node.type === "button" && ["Manage crews", "Open schedule"].includes(textContent(node))), false);
   assert.match(settings, /onOpenSchedule && \(isOwner \|\| actorPermissions\.canAssignJobs \|\| actorPermissions\.canRescheduleJobs\)/);
+});
+
+test("only the owner can open the recent manager access review from the team list", () => {
+  const member = { ...archiveMember, recentManagementAccess: "2026-12-30T01:00:00Z" };
+  const opened = [];
+  const render = isOwner => renderTeam({ visibleMembers: [member], isOwner,
+    openEdit: (selected, tab) => opened.push([selected.id, tab]) });
+  const review = tree => elements(tree).find(node => node.type === "details" && textContent(node).includes("Review recent manager access"));
+  assert.equal(review(render(false)), undefined);
+  const panel = review(render(true));
+  assert.ok(panel);
+  elements(panel).find(node => node.type === "button").props.onClick();
+  assert.deepEqual(opened, [[member.id, "permissions"]]);
 });
 
 test("desktop and mobile next steps open the same person without automatically issuing a new invitation", () => {
