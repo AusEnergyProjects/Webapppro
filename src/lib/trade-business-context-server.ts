@@ -29,8 +29,8 @@ export function requestedTradeBusiness(request: Request): string | null {
   return selected;
 }
 
-export async function listTradeBusinesses(identity: FirebaseIdentity): Promise<TradeBusinessChoice[]> {
-  return (await readTradeBusinessContext(identity)).businesses;
+export async function listTradeBusinesses(identity: FirebaseIdentity, request?: Request): Promise<TradeBusinessChoice[]> {
+  return (await readTradeBusinessContext(identity, undefined, request)).businesses;
 }
 
 // Creditex and TLink install disjoint sets of database guards. Both checks
@@ -41,7 +41,7 @@ export async function ensureBusinessRestoreGuards(db: D1Database) {
 
 // The optional membership query runs in the same snapshot as discovery. Never
 // attach its internal columns to the list of choices returned to the phone.
-export async function readTradeBusinessContext(identity: FirebaseIdentity, membership?: D1PreparedStatement) {
+export async function readTradeBusinessContext(identity: FirebaseIdentity, membership?: D1PreparedStatement, request?: Request) {
   if (!identity.emailVerified) throw new TradeBusinessContextError("EMAIL_VERIFICATION_REQUIRED", 403,
     "Confirm your email address before opening your businesses.");
   const db = getD1();
@@ -51,7 +51,7 @@ export async function readTradeBusinessContext(identity: FirebaseIdentity, membe
     await ensureCreditexSchemaGuards(db);
     await ensureTlinkSchemaGuards(db);
   }
-  const choices = `
+  const memberships = `
     SELECT owner.firebase_uid AS ownerUid, owner.business_name AS businessName, 'owner' AS role,
       COALESCE((SELECT own_member.id FROM trade_team_members own_member
         WHERE own_member.owner_uid = owner.firebase_uid AND own_member.member_uid = owner.firebase_uid
@@ -66,13 +66,29 @@ export async function readTradeBusinessContext(identity: FirebaseIdentity, membe
     WHERE member.member_uid = ? AND member.status = 'active' AND member.owner_uid <> ?
       AND owner.partner_type = 'installer' AND ${verifiedTradeAccountPredicate("owner")}
   `;
+  // Use the same membership snapshot for both native sign-in paths. Registration
+  // follows first sign-in, so a new phone has no device row yet.
+  const device = request?.headers.get("x-aea-device-id")?.trim();
+  const choices = device ? `SELECT b.*, d.status AS deviceStatus
+    FROM (${memberships}) b LEFT JOIN trade_mobile_devices d
+    ON d.owner_uid=b.ownerUid AND d.actor_uid=? AND d.device_id=?` : memberships;
   const values = [identity.uid, identity.uid, identity.uid];
+  if (device) values.push(identity.uid, device);
   const [list, members] = membership
     ? await db.batch<Record<string, unknown>>([db.prepare(choices).bind(...values), membership])
     : [await db.prepare(choices).bind(...values).all<Record<string, unknown>>()];
   if (!list || !Array.isArray(list.results) || list.success === false
     || (membership && (!members?.success || !Array.isArray(members.results)))) throw new Error("TRADE_ACCESS_UNAVAILABLE");
-  const businesses = list.results.map((row): TradeBusinessChoice => {
+  const available = list.results.filter(row => !device || row.deviceStatus === null || row.deviceStatus === "active");
+  const excludedDevice = available.length !== list.results.length;
+  if (request && excludedDevice) {
+    const selected = requestedTradeBusiness(request);
+    if (!available.length || list.results.some(row => row.ownerUid === selected && !available.includes(row))) {
+      throw new TradeBusinessContextError("DEVICE_REVOKED", 403,
+        "This phone has been signed out of this business. Ask your manager to authorise it again.");
+    }
+  }
+  const businesses = available.map((row): TradeBusinessChoice => {
     const { ownerUid, businessName, role, memberId, displayName, managerName } = row;
     if (typeof ownerUid !== "string" || typeof businessName !== "string" || typeof memberId !== "string"
       || typeof displayName !== "string" || (role !== "owner" && role !== "member")) throw new Error("TRADE_ACCESS_UNAVAILABLE");
@@ -88,19 +104,20 @@ export async function readTradeBusinessContext(identity: FirebaseIdentity, membe
   }
   businesses.sort((left, right) => Number(right.role === "owner") - Number(left.role === "owner")
     || left.businessName.localeCompare(right.businessName) || left.ownerUid.localeCompare(right.ownerUid));
-  return { businesses, members: members?.results };
+  return { businesses, members: members?.results, excludedDevice };
 }
 
 export async function selectTradeBusiness(request: Request, identity: FirebaseIdentity): Promise<TradeBusinessChoice> {
   const requested = requestedTradeBusiness(request);
-  const businesses = await listTradeBusinesses(identity);
+  const { businesses, excludedDevice } = await readTradeBusinessContext(identity, undefined, request);
   if (requested !== null) {
     const selected = businesses.find(business => business.ownerUid === requested);
     if (!selected) throw new TradeBusinessContextError("BUSINESS_ACCESS_REQUIRED", 403,
       "You no longer have access to this business. Choose another business.");
     return selected;
   }
-  if (businesses.length > 1) throw new TradeBusinessContextError("BUSINESS_SELECTION_REQUIRED", 409,
+  // Never silently switch an unscoped request to another business after revocation.
+  if (excludedDevice || businesses.length > 1) throw new TradeBusinessContextError("BUSINESS_SELECTION_REQUIRED", 409,
     "Choose which business you want to open.");
   if (!businesses.length) throw new TradeBusinessContextError("TEAM_ACCESS_RECORD_REQUIRED", 403,
     "No active business access was found for this login.");

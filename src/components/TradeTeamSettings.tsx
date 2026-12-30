@@ -87,6 +87,7 @@ export type TradeTeamMember = {
   serviceStates?: string[];
   assignedServiceStates?: string[] | null;
   lastActiveAt?: string;
+  recentManagementAccess?: string;
   updatedAt: string;
   permissions: TradeTeamPermissions;
   accessRole?: AccessRole;
@@ -977,6 +978,7 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
   const trainingById = new Map(onboardingTraining.map(item => [item.memberId, item]));
   const memberOnboarding = (member: TradeTeamMember) => teamOnboardingStep(member, onboardingLoading || onboardingError ? undefined : trainingById.get(member.id));
   const trainingReviews = onboardingLoading || onboardingError ? [] : visibleMembers.filter(member => memberOnboarding(member).kind === "training");
+  const managementReviews = isOwner ? visibleMembers.filter(member => member.recentManagementAccess) : [];
   const canOpenSchedule = Boolean(onOpenSchedule && (isOwner || actorPermissions.canAssignJobs || actorPermissions.canRescheduleJobs));
   const openOnboarding = (member: TradeTeamMember) => openEdit(member, memberOnboarding(member).target);
   const joinedOnPage = visibleMembers.filter(member => member.status === "active" && (member.hasLogin || member.lastActiveAt)).length;
@@ -1026,6 +1028,11 @@ export function TradeTeamSettings({ user, navigationTarget, onOpenOwnTraining, o
         <div><strong>Team setup</strong><p>{joinedOnPage} joined on this page{!onboardingLoading && !onboardingError ? ` | ${onboardingCurrentOnPage} with current training or office setup` : ""}.</p></div>
         <button type="button" className={styles.secondary} disabled={onboardingLoading || Boolean(busy)} onClick={() => setTrainingRevision(value => value + 1)}>{onboardingLoading ? "Checking training..." : "Refresh setup"}</button>
       </header>
+      {managementReviews.length > 0 && <details className={styles.review}>
+        <summary>Review recent manager access ({managementReviews.length} on this page)</summary>
+        <p className={styles.hint}>Manager access or sign-in details changed in the last seven days. Check the permissions if you did not expect this.</p>
+        <div className={styles.actions}>{managementReviews.map(member => <button key={member.id} type="button" className={styles.secondary} disabled={Boolean(busy)} onClick={() => openEdit(member, "permissions")}>{memberLabel(member)} · {member.recentManagementAccess && new Date(member.recentManagementAccess).toLocaleString("en-AU")}</button>)}</div>
+      </details>}
       {trainingReviews.length > 0 && <details className={styles.review}>
         <summary>Check training ({trainingReviews.length} on this page)</summary>
         <div className={styles.actions}>{trainingReviews.map(member => <button key={member.id} type="button" className={styles.secondary} disabled={Boolean(busy)} onClick={() => openOnboarding(member)}>{memberLabel(member)} · {memberOnboarding(member).label}</button>)}</div>

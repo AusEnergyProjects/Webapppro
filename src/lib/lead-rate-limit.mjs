@@ -122,7 +122,9 @@ export function createSharedLeadRateLimiter({
             if (sharedChecks % 100 === 0) {
               await database.prepare(
                 "DELETE FROM lead_rate_limits WHERE updated_at < ?",
-              ).bind(currentTime - (windowMs * 2)).run().catch(() => undefined);
+              // Short address-lookup windows share this table with hour-long
+              // security and sign-in counters. Never expire their active rows.
+              ).bind(currentTime - (Math.max(LEAD_RATE_WINDOW_MS, windowMs) * 2)).run().catch(() => undefined);
             }
             return { allowed: true };
           }

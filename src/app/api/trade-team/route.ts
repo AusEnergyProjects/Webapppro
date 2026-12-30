@@ -6,6 +6,7 @@ import { getD1 } from "../../../../db";
 import { assertCertificateJobEligibility, certificateJobEligibilityGuards } from "@/lib/trade-certificate-eligibility";
 import { mfaErrorResponse, adminJson, cleanAdminText, sameOrigin } from "@/lib/admin-server";
 import { requireFirebaseIdentity } from "@/lib/firebase-server";
+import { ACCESS_CHANGE_WINDOW_MINUTES, recentAccessSignIn } from "@/lib/privileged-sign-in";
 import { acceptTradeTeamInvitation, TradeTeamInvitationError, tradeTeamInviteTokenHash as tokenHash } from "@/lib/trade-team-invitation-server";
 import { sendTradeTeamInvitationEmail } from "@/lib/trade-team-invitation-email";
 import { assignedJob, canAssignJob, canManageTeam, requireInstallerTeamAccess, type TeamAccess } from "@/lib/trade-team-server";
@@ -250,6 +251,17 @@ function assertPermissionGrant(access: TeamAccess, permissions: MemberPermission
   }
 }
 
+// Check effective grants, not a preset name or the raw form. A reactivation or
+// replacement sign-in can restore all existing grants without changing a switch.
+function checkManagementGrant(access: TeamAccess, after: MemberPermissions, before?: MemberPermissions) {
+  const grantsManagement = (after.canManageTeam && !before?.canManageTeam)
+    || (after.canEditTeamPermissions && !before?.canEditTeamPermissions);
+  if (!grantsManagement) return false;
+  if (access.fieldSessionId) throw new Error("BUSINESS_SIGN_IN_REQUIRED");
+  if (!recentAccessSignIn(access.identity)) throw new Error("RECENT_AUTH_REQUIRED");
+  return true;
+}
+
 function memberMutationActorGuard(access: TeamAccess, before: MemberPermissions, after: MemberPermissions,
   permissionsChanged: boolean, signInTarget?: Record<string, unknown>) {
   if (access.isOwner) return { sql: "", bindings: [] as unknown[] };
@@ -437,6 +449,10 @@ function errorResponse(error: unknown, assignment = false) {
   const code = error instanceof Error ? error.message : "";
   if (code.includes("CREW_SCOPE_REQUIRED")) return adminJson({ ok: false, error: "Crew members have assigned-work access. Remove the person from their crew before granting whole-business or financial access." }, 400);
   if (code === "AUTH_REQUIRED") return adminJson({ ok: false, error: "Sign in to continue." }, 401);
+  if (code === "BUSINESS_SIGN_IN_REQUIRED") return adminJson({ ok: false, code,
+    error: "No changes saved. To give manager access, sign in with your business email or ask the owner to do this." }, 403);
+  if (code === "RECENT_AUTH_REQUIRED") return adminJson({ ok: false, code,
+    error: `No changes saved. To give manager access, sign in again with your business email and retry within ${ACCESS_CHANGE_WINDOW_MINUTES} minutes.` }, 403);
   if (code === "TEAM_ACCESS_RECORD_REQUIRED") return adminJson({ ok: false, error: "No active team access was found for this account." }, 404);
   if (code === "TEAM_ACCESS_REQUIRED") return adminJson({ ok: false, error: "Team access requires an administrator grant on the installer account." }, 403);
   if (code === "ACCOUNT_INACTIVE") return adminJson({ ok: false, error: "This installer account is not active." }, 403);
@@ -587,6 +603,13 @@ async function teamPayload(access: TeamAccess, options: RosterOptions = {}) {
         WHERE membership.owner_uid = trade_team_members.owner_uid AND membership.member_id = trade_team_members.id
           AND trade_team_members.member_uid <> trade_team_members.owner_uid LIMIT 1) crew_position,
       ${SAVED_ACCESS_ROLE},
+      ${access.isOwner ? `CASE WHEN status = 'active' AND member_uid <> owner_uid AND can_manage_team = 1 THEN
+        (SELECT event.created_at FROM trade_team_member_events event
+          WHERE event.owner_uid = trade_team_members.owner_uid AND event.team_member_id = trade_team_members.id
+            AND event.entity_type = 'member' AND event.created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-7 days')
+            AND (json_extract(event.metadata, '$.managementGrant') = 1 OR event.event_type = 'member.restored')
+          ORDER BY event.created_at DESC LIMIT 1)
+        END recent_management_access,` : ""}
       CASE WHEN status = 'active' THEN ${tradeTeamPresenceStatusSql("trade_team_members.id", "trade_team_members.owner_uid")} ELSE NULL END presence,
       (SELECT COUNT(*) FROM trade_team_member_files file WHERE ${memberFiles}) file_count,
       CASE WHEN status = 'active' THEN (SELECT MIN(file.expires_at) FROM trade_team_member_files file WHERE ${datedFiles}) END first_document_expiry,
@@ -643,6 +666,7 @@ async function teamPayload(access: TeamAccess, options: RosterOptions = {}) {
         canSearchCustomers: access.canSearchCustomers } },
     members: memberRows.results.map((row) => ({ id: row.id, email: row.email, displayName: row.display_name,
       crewPosition: row.crew_position || undefined,
+      recentManagementAccess: access.isOwner && row.recent_management_access ? String(row.recent_management_access) : undefined,
       accessRole: row.saved_access_role && (access.isOwner || access.canEditTeamPermissions) ? JSON.parse(String(row.saved_access_role)) : undefined,
       firstName: row.first_name, lastName: row.last_name, phone: row.phone, fieldUsername: row.field_username,
       scheduleColour: row.schedule_colour,
@@ -789,6 +813,8 @@ export async function POST(request: Request) {
     const requestedPermissions = permissionInput(body);
     let permissions = memberPermissions(requestedPermissions);
     if (hasPermissionMutation(body)) assertPermissionGrant(access, permissions);
+    const newMember = action === "add_member" || (action === "invite_member" && !memberId);
+    const managementGrant = newMember && checkManagementGrant(access, permissions);
     const accessRole = await selectedRole(access, body);
     let capabilities = memberCapabilities(body.capabilities);
     let serviceStates = await memberServiceStates(db, access.ownerUid, body.serviceStates);
@@ -825,7 +851,7 @@ export async function POST(request: Request) {
           .bind(memberId, access.ownerUid, email, displayName, firstName, lastName, phone, appUsername.username, appUsername.normalized, scheduleColour, JSON.stringify(capabilities), "field",
             ...permissionBindings(permissions), now, now, serviceStates, ...createGuard.bindings),
         conditionalMemberAuditStatement(db, access, memberId, "member.created", {
-          hasLoginEmail: Boolean(email), permissions, accessRole, serviceStates: serviceStates === null ? null : JSON.parse(serviceStates),
+          hasLoginEmail: Boolean(email), permissions, accessRole, managementGrant, serviceStates: serviceStates === null ? null : JSON.parse(serviceStates),
         }, now),
         ...(email ? inviteReplacementStatements(db, access, memberId, inviteId,
           inviteTokenHash, inviteExpiresAt, now) : []),
@@ -834,7 +860,7 @@ export async function POST(request: Request) {
       if (email && !created[3]?.meta.changes) throw new Error("MEMBER_CONFLICT");
       if (!email) return adminJson({ ok: true, createdMemberId: memberId, ...(await teamPayload(access)) }, 201);
     } else if (action === "reissue_invite") {
-      const existing = await db.prepare(`SELECT id, member_uid, email, display_name, first_name, last_name, phone, field_username, field_username_normalized, schedule_colour, capabilities,
+      const existing = await db.prepare(`SELECT id, owner_uid, member_uid, email, display_name, first_name, last_name, phone, field_username, field_username_normalized, schedule_colour, capabilities,
           status, updated_at, can_create_jobs, can_manage_jobs, can_assign_jobs, job_scope,
           can_view_customers, can_manage_customers, can_view_quotes, can_manage_quotes, can_send_quotes, can_send_sms, can_receive_customer_qa_notifications,
           can_view_invoices, can_manage_invoices, can_view_price_book, can_manage_price_book, can_apply_discounts,
@@ -858,13 +884,14 @@ export async function POST(request: Request) {
       scheduleColour = String(existing.schedule_colour || "emerald");
       capabilities = parsedList(existing.capabilities);
       permissions = memberPermissions({}, existing);
-      const actorGuard = memberMutationActorGuard(access, permissions, permissions, false);
+      const renewedManagement = checkManagementGrant(access, permissions);
+      const actorGuard = memberMutationActorGuard(access, permissions, permissions, false, renewedManagement ? existing : undefined);
       const reissued = await db.batch([
         db.prepare(`UPDATE trade_team_members SET invited_at = ?, updated_at = ?
           WHERE id = ? AND owner_uid = ? AND member_uid = '' AND status = 'active'
             AND updated_at = ?${actorGuard.sql}`)
           .bind(now, now, memberId, access.ownerUid, existing.updated_at, ...actorGuard.bindings),
-        conditionalMemberAuditStatement(db, access, memberId, "member.invitation_reissued", {}, now),
+        conditionalMemberAuditStatement(db, access, memberId, "member.invitation_reissued", { managementGrant: renewedManagement }, now),
         ...inviteReplacementStatements(db, access, memberId, inviteId, inviteTokenHash, inviteExpiresAt, now),
       ]);
       if (!reissued[0]?.meta.changes || !reissued[3]?.meta.changes) throw new Error("MEMBER_CONFLICT");
@@ -903,6 +930,7 @@ export async function POST(request: Request) {
           .bind(access.ownerUid, appUsername.normalized, memberId).first();
         if (duplicateUsername) return adminJson({ ok: false, error: "That TLink username is already used by someone in this team." }, 409);
         const actorGuard = memberMutationActorGuard(access, beforePermissions, permissions, permissionsChanged, current);
+        const invitedManager = checkManagementGrant(access, permissions);
         const invited = await db.batch([
           db.prepare(`UPDATE trade_team_members SET email = ?, display_name = ?, first_name = ?, last_name = ?,
             phone = ?, field_username = ?, field_username_normalized = ?, schedule_colour = ?, capabilities = ?, service_states = ?, can_create_jobs = ?, can_manage_jobs = ?, can_assign_jobs = ?, job_scope = ?, can_view_customers = ?,
@@ -913,7 +941,7 @@ export async function POST(request: Request) {
             WHERE id = ? AND owner_uid = ? AND updated_at = ?${actorGuard.sql}`).bind(email, displayName, firstName, lastName, phone, appUsername.username, appUsername.normalized, scheduleColour,
               JSON.stringify(capabilities), serviceStates, ...permissionBindings(permissions),
               now, now, memberId, access.ownerUid, current.updated_at, ...actorGuard.bindings),
-          conditionalMemberAuditStatement(db, access, memberId, "member.invitation_updated", { permissions, accessRole, serviceStates: serviceStates === null ? null : JSON.parse(serviceStates) }, now),
+          conditionalMemberAuditStatement(db, access, memberId, "member.invitation_updated", { permissions, accessRole, managementGrant: invitedManager, serviceStates: serviceStates === null ? null : JSON.parse(serviceStates) }, now),
           ...inviteReplacementStatements(db, access, memberId, inviteId, inviteTokenHash, inviteExpiresAt, now),
         ]);
         if (!invited[0]?.meta.changes || !invited[3]?.meta.changes) throw new Error("MEMBER_CONFLICT");
@@ -944,7 +972,7 @@ export async function POST(request: Request) {
           .bind(memberId, access.ownerUid, email, displayName, firstName, lastName, phone, appUsername.username, appUsername.normalized, scheduleColour,
             JSON.stringify(capabilities), "field",
             ...permissionBindings(permissions), now, now, now, serviceStates, ...createGuard.bindings),
-        conditionalMemberAuditStatement(db, access, memberId, "member.invited", { permissions, accessRole, serviceStates: serviceStates === null ? null : JSON.parse(serviceStates) }, now),
+        conditionalMemberAuditStatement(db, access, memberId, "member.invited", { permissions, accessRole, managementGrant, serviceStates: serviceStates === null ? null : JSON.parse(serviceStates) }, now),
         ...inviteReplacementStatements(db, access, memberId, inviteId, inviteTokenHash, inviteExpiresAt, now),
       ]);
       if (!invited[0]?.meta.changes) throw new Error("PERMISSION_ESCALATION");
@@ -959,7 +987,7 @@ export async function POST(request: Request) {
       VALUES (?, ?, ?, ?, 'member', ?, 'member.invitation_email', ?, ?)`)
       .bind(crypto.randomUUID(), access.ownerUid, memberId, access.actorUid, memberId,
         JSON.stringify({ inviteId, status: delivery.status }), now).run();
-    return adminJson({ ok: true, createdMemberId: action === "add_member" || (action === "invite_member" && !cleanAdminText(body.memberId, 180)) ? memberId : undefined,
+    return adminJson({ ok: true, createdMemberId: newMember ? memberId : undefined,
       delivery,
       invite: { memberId, email, displayName, firstName, lastName, phone,
       permissions, inviteUrl: inviteUrl.toString(), expiresInDays: 7 },
@@ -1011,6 +1039,7 @@ export async function PATCH(request: Request) {
       }
       if (archiving || restoring) {
         const permissions = memberPermissions({}, current);
+        if (restoring) checkManagementGrant(access, permissions);
         const actorGuard = memberMutationActorGuard(access, permissions, permissions, false);
         const results = await db.batch([
           db.prepare(`UPDATE trade_team_members SET status = ?, updated_at = ?
@@ -1068,6 +1097,8 @@ export async function PATCH(request: Request) {
       const serviceStates = await memberServiceStates(db, access.ownerUid, body.serviceStates, current.service_states, current.member_uid === access.ownerUid);
       const signInChanged = usernameChanged || email !== String(current.email || "");
       const actorGuard = memberMutationActorGuard(access, beforePermissions, permissions, permissionsChanged, signInChanged ? current : undefined);
+      const managementGrant = current.member_uid !== access.ownerUid && checkManagementGrant(access, permissions,
+        signInChanged || (lifecycleChanged && status === "active") ? undefined : beforePermissions);
       const newGrants = BOOLEAN_PERMISSION_KEYS.some(key => permissions[key] && !beforePermissions[key])
         || (permissions.jobScope === "team" && beforePermissions.jobScope !== "team")
         || (permissions.scheduleScope === "team" && beforePermissions.scheduleScope !== "team");
@@ -1085,7 +1116,7 @@ export async function PATCH(request: Request) {
             ...permissionBindings(permissions), now, memberId, access.ownerUid, current.updated_at, ...actorGuard.bindings),
         conditionalMemberAuditStatement(db, access, memberId, "member.updated", {
           status, capabilities, serviceStates: serviceStates === null ? null : JSON.parse(serviceStates), permissionsBefore: beforePermissions, permissionsAfter: permissions,
-          permissionsChanged, fieldUsernameChanged: usernameChanged, accessRole: await selectedRole(access, body, current.saved_access_role),
+          permissionsChanged, managementGrant, fieldUsernameChanged: usernameChanged, accessRole: await selectedRole(access, body, current.saved_access_role),
         }, now),
         ...(email !== String(current.email || "") ? [
           db.prepare(`DELETE FROM trade_team_invites

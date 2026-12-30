@@ -15,11 +15,16 @@ function fixture(){
  const database=new DatabaseSync(':memory:');
  database.exec(read('../drizzle/0027_handy_the_anarchist.sql').split('CREATE TABLE `trade_mobile_push_outbox`')[0]);
  database.exec("ALTER TABLE trade_mobile_devices ADD COLUMN voip_push_token TEXT NOT NULL DEFAULT ''; ALTER TABLE trade_mobile_devices ADD COLUMN native_call_capable INTEGER NOT NULL DEFAULT 0; CREATE TABLE trade_mobile_push_outbox(owner_uid TEXT,status TEXT); CREATE TABLE trade_team_members(id TEXT,owner_uid TEXT,display_name TEXT,email TEXT,status TEXT);");
+ database.exec("ALTER TABLE trade_team_members ADD COLUMN member_uid TEXT; ALTER TABLE trade_team_members ADD COLUMN can_manage_team INTEGER; CREATE TABLE trade_field_sessions(owner_uid TEXT,team_member_id TEXT,device_id TEXT,status TEXT,revoked_at TEXT,updated_at TEXT);");
  const state={beforeRun:()=>{},onLog:()=>{},accessError:null,originAccepted:true};
  const logs=[];
  const statement=(sql,values=[])=>({bind:(...values)=>statement(sql,values),first:async()=>database.prepare(sql).get(...values)||null,all:async()=>({results:database.prepare(sql).all(...values)}),run:async()=>{state.beforeRun(sql);return {meta:{changes:Number(database.prepare(sql).run(...values).changes)}};}});
  const dependencies={
-  '../../../../../db':{getD1:()=>({prepare:statement})},'@/lib/trade-push':push,'@/lib/trade-mobile-device-list-policy.mjs':policy,
+  '../../../../../db':{getD1:()=>({prepare:statement,async batch(items){
+   database.exec('BEGIN');
+   try{const results=[];for(const item of items) results.push(await item.run());database.exec('COMMIT');return results;}
+   catch(error){database.exec('ROLLBACK');throw error;}
+  }})},'@/lib/trade-push':push,'@/lib/trade-mobile-device-list-policy.mjs':policy,
   '@/lib/trade-native-call-diagnostics':diagnostics,
   '@/lib/admin-server':{mfaErrorResponse:()=>null,adminJson:(body,status=200)=>Response.json(body,{status}),cleanAdminText:(value,length)=>typeof value==='string'?value.trim().slice(0,length):'',sameOrigin:()=>state.originAccepted},
   '@/lib/trade-team-server':{canManageTeam:()=>false,requireInstallerTeamAccess:async()=>{if(state.accessError)throw state.accessError;return {ownerUid:'owner',actorUid:'actor',memberId:'member',isOwner:false};}},
@@ -30,6 +35,32 @@ function fixture(){
  const request=(body=input,method='POST')=>new Request('https://tlink.test/api/trade-team/devices',{method,body:JSON.stringify(body)});
  return {database,state,logs,route:loadedModule.exports,request};
 }
+
+test('remote sign-out ends only the targeted business, member and phone sessions',async t=>{
+ const f=fixture(); t.after(()=>f.database.close());
+ assert.equal((await f.route.POST(f.request())).status,201);
+ const {id}=f.database.prepare('SELECT id FROM trade_mobile_devices').get();
+ for(const row of [['owner','member',input.deviceId],['owner','member',input.deviceId],
+  ['owner','member','phone-b'],['second','member',input.deviceId],['owner','other',input.deviceId]]) {
+  f.database.prepare("INSERT INTO trade_field_sessions VALUES(?,?,?,'active','','')").run(...row);
+ }
+ const result=await f.route.PATCH(f.request({action:'revoke_device',id},'PATCH'));
+ assert.equal(result.status,200);
+ assert.deepEqual(f.database.prepare('SELECT status FROM trade_field_sessions ORDER BY rowid').all().map(r=>r.status),
+  ['revoked','revoked','active','active','active']);
+ const device=f.database.prepare('SELECT * FROM trade_mobile_devices').get();
+ assert.equal(device.status,'revoked');assert.equal(device.push_token,'');assert.equal(device.voip_push_token,'');
+});
+
+test('device revocation and session retirement roll back together on a storage error',async t=>{
+ const f=fixture();t.after(()=>f.database.close());
+ assert.equal((await f.route.POST(f.request())).status,201);
+ const {id}=f.database.prepare('SELECT id FROM trade_mobile_devices').get();
+ f.state.beforeRun=sql=>{if(sql.startsWith('UPDATE trade_field_sessions'))throw new Error('storage error');};
+ const result=await f.route.PATCH(f.request({action:'revoke_device',id},'PATCH'));
+ assert.ok(result.status>=500);
+ assert.equal(f.database.prepare('SELECT status FROM trade_mobile_devices').get().status,'active');
+});
 
 test('trade device registration persists distinct Apple tokens and never returns their values',async()=>{
  const f=fixture();try{

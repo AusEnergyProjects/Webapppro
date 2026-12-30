@@ -4,6 +4,9 @@ import handler from "vinext/server/app-router-entry";
 import { getD1 } from "../db";
 import { getCustomerProjectEvidenceBucket } from "../src/lib/customer-project-evidence-bucket";
 import { dispatchAdminNotificationDeliveries } from "../src/lib/admin-notification-delivery";
+import { adminNotificationStatement } from "../src/lib/admin-notifications";
+import { createSharedLeadRateLimiter } from "../src/lib/lead-rate-limit.mjs";
+import { securityActivity, securityNotice } from "../src/lib/security-activity";
 import { processCreditexAuditCallRecordings } from "../src/lib/creditex-audit-call-server";
 import { syncCertificatePriceHistory } from "../src/lib/certificate-prices-server";
 import {
@@ -106,6 +109,11 @@ function secureResponse(response: Response, request: Request, environment?: unkn
     && (headers.get("content-type") || "").includes("text/html")
   ) {
     headers.set("Cache-Control", PRIVATE_HTML_CACHE_CONTROL);
+  }
+  if (pathname.startsWith("/api/") && (request.headers.has("authorization") || request.headers.has("cookie")
+    || headers.has("set-cookie") || response.status === 401 || response.status === 403)) {
+    headers.set("Cache-Control", PRIVATE_HTML_CACHE_CONTROL);
+    headers.set("CDN-Cache-Control", "no-store");
   }
   const assessmentPage = /^\/direct-trade\/(dashboard|team)\/?$/.test(pathname);
   const teamMediaPage = assessmentPage || /^\/direct-trade\/messages\/?$/.test(pathname);
@@ -324,6 +332,12 @@ async function requestCreditexProductRegistryContinuation(
   }
 }
 
+const counterOptions = { env: process.env, getDatabase: getD1, windowMs: 3_600_000 };
+const securityCounters = {
+  access: createSharedLeadRateLimiter({ ...counterOptions, limit: 12 }),
+  files: createSharedLeadRateLimiter({ ...counterOptions, limit: 40 }),
+};
+
 function queueBackgroundDispatches(
   response: Response,
   ctx: ExecutionContext,
@@ -331,6 +345,12 @@ function queueBackgroundDispatches(
   workerEnv: unknown,
 ) {
   const url = new URL(request.url);
+  const activity = securityActivity(url.pathname, request.method, response);
+  if (activity) {
+    ctx.waitUntil(securityNotice(activity, request, securityCounters).then(async notice => {
+      if (notice) await adminNotificationStatement(getD1(), notice).run();
+    }).catch(() => console.error("Security activity notice could not be recorded.")));
+  }
   const drainsNotificationBacklog = shouldDrainOpportunityNotificationBacklog({
     method: request.method,
     pathname: url.pathname,

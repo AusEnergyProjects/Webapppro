@@ -3,6 +3,7 @@ import { createHmac } from "node:crypto";
 import fs from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { securityActivity } from "../src/lib/security-activity.ts";
 import {
   handleTradeMapMaintenance,
   queueTradeMapMaintenance,
@@ -162,6 +163,7 @@ test("worker maintenance hook installs guards then drains one batch, with no dat
   const calls = [], pending = [], logs = [], db = {};
   const pass = response => response;
   const dependencies = {
+    securityActivity,
     shouldDrainOpportunityNotificationBacklog: () => false,
     shouldDrainPublicPlanDeliveryBacklog: () => false,
     shouldDrainPublicPlanQuotePhotoCleanup: () => false,

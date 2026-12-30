@@ -292,8 +292,11 @@ export async function redeemFieldSetupPin(input: {
   const deviceRowId = crypto.randomUUID();
   const results = await db.batch([
     db.prepare(`UPDATE trade_field_access_codes SET status = 'consumed', consumed_at = ?, updated_at = ?
-      WHERE id = ? AND owner_uid = ? AND team_member_id = ? AND status = 'active' AND expires_at > ?`)
-      .bind(nowIso, nowIso, matched.code_id, matched.owner_uid, matched.team_member_id, nowIso),
+      WHERE id = ? AND owner_uid = ? AND team_member_id = ? AND status = 'active' AND expires_at > ?
+        AND NOT EXISTS (SELECT 1 FROM trade_mobile_devices WHERE owner_uid=? AND device_id=?
+          AND (status <> 'active' OR actor_uid <> ? OR member_id <> ?))`)
+      .bind(nowIso, nowIso, matched.code_id, matched.owner_uid, matched.team_member_id, nowIso,
+        matched.owner_uid, input.deviceId, actorUid, matched.team_member_id),
     db.prepare(`INSERT INTO trade_field_sessions
       (id, owner_uid, team_member_id, token_hash, device_id, platform, app_version, device_name,
        status, expires_at, last_seen_at, revoked_at, created_at, updated_at)
@@ -340,15 +343,20 @@ export async function requireFieldSessionAccess(request: Request): Promise<TeamA
   const tokenHash = await sha256(token);
   const now = new Date().toISOString();
   const row = await getD1().prepare(`SELECT s.id session_id, s.owner_uid, s.team_member_id,
-      s.device_id, s.expires_at, ${MEMBER_ACCESS_COLUMNS}, account.firebase_uid, account.email AS account_email,
+      s.device_id, s.expires_at, s.status session_status, d.status device_status,
+      ${MEMBER_ACCESS_COLUMNS}, account.firebase_uid, account.email AS account_email,
       account.business_name, ${TRADE_APPROVAL_COLUMNS}
     FROM trade_field_sessions s
     JOIN trade_team_members m ON m.id = s.team_member_id AND m.owner_uid = s.owner_uid
     JOIN trade_accounts account ON account.firebase_uid = s.owner_uid
-    WHERE s.token_hash = ? AND s.device_id = ? AND s.status = 'active' AND s.expires_at > ?
+    JOIN trade_mobile_devices d ON d.owner_uid=s.owner_uid AND d.device_id=s.device_id
+      AND d.member_id=s.team_member_id AND d.actor_uid='field-member:' || s.team_member_id
+    WHERE s.token_hash = ? AND s.device_id = ? AND s.expires_at > ?
       AND m.status = 'active' AND account.account_status = 'active' AND account.partner_type = 'installer'
     LIMIT 1`).bind(tokenHash, deviceId, now).first<MemberAccessRow>();
   if (!row) throw new Error("AUTH_REQUIRED");
+  if (row.device_status !== "active") throw new Error("DEVICE_REVOKED");
+  if (row.session_status !== "active") throw new Error("AUTH_REQUIRED");
   requireApprovedInstaller(projectTradeAccount({ ...row, email: row.account_email }));
   const db = getD1();
   const [access, activity] = await Promise.all([

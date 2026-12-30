@@ -33,7 +33,7 @@ export async function GET(request: Request) {
     const started = performance.now();
     const identity = await requireFirebaseIdentity(request);
     const verified = performance.now();
-    const businesses = await listTradeBusinesses(identity);
+    const businesses = await listTradeBusinesses(identity, request);
     const response = adminJson({ ok: true, businesses, requiresSelection: businesses.length > 1 });
     response.headers.set("Server-Timing", `identity;dur=${Math.round(verified - started)}, businesses;dur=${Math.round(performance.now() - verified)}`);
     return response;

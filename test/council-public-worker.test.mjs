@@ -8,6 +8,8 @@ import * as branding from "../src/lib/council-public-branding.ts";
 import * as redirects from "../src/lib/public-redirects.mjs";
 import * as release from "../src/lib/release-identity.mjs";
 import * as pageCache from "../src/lib/public-page-cache.mjs";
+import * as securityActivity from "../src/lib/security-activity.ts";
+import * as rateLimit from "../src/lib/lead-rate-limit.mjs";
 
 const code = "1234567890abcdef1234567890abcdef";
 const host = "https://energy.portphillip.vic.gov.au";
@@ -45,6 +47,11 @@ function fixture(t, options = {}) {
   dependencies.set("../src/lib/public-redirects.mjs", redirects);
   dependencies.set("../src/lib/release-identity.mjs", release);
   dependencies.set("../src/lib/public-page-cache.mjs", pageCache);
+  dependencies.set("../src/lib/security-activity", securityActivity);
+  dependencies.set("../src/lib/lead-rate-limit.mjs", rateLimit);
+  dependencies.set("../src/lib/admin-notifications", { adminNotificationStatement: (_db, notice) => ({
+    run: () => calls.push({ name: "securityNotice", notice }),
+  }) });
   dependencies.set("../src/lib/council-monthly-report-pdf", { createCouncilMonthlyReportPdf: async bundle => { calls.push({ name: "createCouncilMonthlyReportPdf", args: [bundle] }); return new Uint8Array([1, 2, 3]); } });
   dependencies.get("../src/lib/council-monthly-report-server").hasDueCouncilMonthlyReports = async (...args) => { calls.push({ name: "hasDueCouncilMonthlyReports", args }); return options.reportsDue ?? false; };
   dependencies.get("../db").getD1 = () => { dbCalls++; if (options.dbFailure) throw new Error("Database unavailable"); return db; };
@@ -64,6 +71,7 @@ function fixture(t, options = {}) {
   } };
   const record = { exports: {} };
   vm.runInNewContext(compiled, { exports: record.exports, module: record, Request, Response, Headers, URL,
+    process: { env: { NODE_ENV: "development" } },
     require: name => { assert.ok(dependencies.has(name), name); loaded.push(name); return dependencies.get(name); },
     console: { error: (...args) => errors.push(args) },
     caches: { default: { match: async request => { cacheReads.push(request); return options.cached?.clone(); }, put: async (request, response) => { cacheWrites.push({ request, response }); } } },
@@ -120,6 +128,26 @@ test("database failures deny custom hosts while normal platform API requests ret
   assert.deepEqual(await response.json(), { cookie: "session=private", authorization: "Bearer private", reference: null });
   assert.equal(f.dbCalls(), 1);
   assert.equal(f.cacheReads.length, 0);
+});
+
+test("authenticated API responses and refusals cannot be cached, and a throttled login queues an internal notice",async t=>{
+  const f = fixture(t,{handler: request => new Response("private",{
+    status: request.method === "POST" ? 429 : 200, headers: { "Cache-Control":"public,max-age=300" },
+  })});
+  for(const method of ["GET","POST"]){
+    const result=await f.fetch(new Request("https://ausenergyassessments.com/api/field/session",{
+      method,headers:{authorization:"Bearer private",cookie:"private=test"},
+    }));
+    assert.equal(result.status,method==="POST"?429:200);
+    assert.match(result.headers.get("Cache-Control"),/private, no-store/);
+    assert.equal(result.headers.get("CDN-Cache-Control"),"no-store");
+  }
+  await Promise.all(f.pending);
+  const notices=f.calls.filter(c=>c.name==="securityNotice");
+  assert.equal(notices.length,1);
+  assert.equal(notices[0].notice.eventType,"security.activity.access");
+  assert.doesNotMatch(JSON.stringify(notices),/private|Bearer/);
+  assert.deepEqual(f.errors,[]);
 });
 
 test("unknown, revoked, cross-council and private paths fail closed before the application or cache", async t => {

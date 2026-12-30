@@ -52,6 +52,18 @@ function createAtomicDatabase() {
   };
 }
 
+test("one-minute counters retain active hourly counters during shared housekeeping", async () => {
+  const now = 1_800_000_000_000;
+  const database = createAtomicDatabase();
+  const thresholds = [];
+  const store = { prepare: sql => sql.includes("DELETE FROM lead_rate_limits")
+    ? { bind: threshold => ({ run: async () => thresholds.push(threshold) }) } : database.prepare(sql) };
+  const limiter = createSharedLeadRateLimiter({ now: () => now, windowMs: 60000,
+    env: { AEA_LEAD_RATE_LIMIT_SECRET: SECRET }, getDatabase: () => store });
+  for (let index=0;index<100;index++) assert.ok((await limiter.check(String(index))).allowed);
+  assert.deepEqual(thresholds,[now-2*LEAD_RATE_WINDOW_MS]);
+});
+
 test("memory limiter enforces the rolling window and reports retry timing", async () => {
   let time = 1_800_000_000_000;
   const limiter = createMemoryLeadRateLimiter({ now: () => time });

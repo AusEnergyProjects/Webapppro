@@ -1,5 +1,6 @@
 import * as crews from "../src/lib/trade-crews.ts";
 import * as delegation from "../src/lib/trade-team-delegation.ts";
+import * as recentSignIn from "../src/lib/privileged-sign-in.ts";
 import * as jobCollaboration from "../src/lib/trade-job-collaboration.ts";
 import * as teamPresence from "../src/lib/trade-team-presence.ts";
 import { mfaErrorResponse } from "./helpers/admin-response-fixture.mjs";
@@ -66,6 +67,7 @@ function loadRoute(database, aborted, currentAccess = managerAccess, { sent = []
   const mocks = {
     "@/lib/trade-crews": crews,
     "@/lib/trade-team-delegation": delegation,
+    "@/lib/privileged-sign-in": recentSignIn,
     "@/lib/trade-team-presence": teamPresence,
     "@/lib/trade-job-collaboration": jobCollaboration, "./trade-job-collaboration": jobCollaboration,
     "../../../../db": { getD1: () => databaseBinding },
@@ -350,6 +352,66 @@ async function post(route, body) {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
   }));
 }
+
+test("management grants require a recent business sign-in and only the owner sees the scoped alert", async t => {
+  const database = fixture(); t.after(() => database.close());
+  const now = Math.floor(Date.now() / 1000);
+  const owner = { ...managerAccess, actorUid: "owner-1", memberId: "owner-member", isOwner: true };
+  const stale = loadRoute(database, [], { ...owner, identity: { authTime: now - 3600 } });
+  const grant = { action: "update_member", memberId: "target-1", expectedUpdatedAt: "2026-08-12T00:00:00.000Z",
+    permissions: { canEditTeamPermissions: true }, authTime: now };
+  const denied = await patch(stale, grant);
+  assert.equal(denied.status, 403);
+  assert.equal((await denied.json()).code, "RECENT_AUTH_REQUIRED");
+  const pin = loadRoute(database, [], { ...managerAccess, canEditTeamPermissions: true, fieldSessionId: "session" });
+  const pinDenied = await patch(pin, grant);
+  assert.equal(pinDenied.status, 403);
+  assert.equal((await pinDenied.json()).code, "BUSINESS_SIGN_IN_REQUIRED");
+  assert.equal(database.prepare("SELECT count(*) n FROM trade_team_member_events").get().n, 0);
+  assert.equal(database.prepare("SELECT status FROM trade_field_access_codes").get().status, "active");
+
+  const fresh = loadRoute(database, [], { ...owner, identity: { authTime: now } });
+  const accepted = await patch(fresh, grant);
+  const saved = await accepted.json();
+  assert.equal(accepted.status, 200, saved.error);
+  const target = saved.members.find(member => member.id === "target-1");
+  assert.equal(target.permissions.canManageTeam, true);
+  assert.equal(target.recentManagementAccess, target.updatedAt);
+  const roster = async route => (await (await route.GET(new Request("https://test/api/trade-team"))).json()).members;
+  assert.ok((await roster(loadRoute(database, []))).every(member => !("recentManagementAccess" in member)));
+
+  database.exec("UPDATE trade_team_member_events SET created_at = '2020-01-01T00:00:00.000Z'");
+  assert.ok((await roster(fresh)).every(member => !("recentManagementAccess" in member)));
+  database.exec("UPDATE trade_team_member_events SET owner_uid='other-business', created_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')");
+  assert.ok((await roster(fresh)).every(member => !("recentManagementAccess" in member)));
+  const revoked = await patch(stale, { ...grant, permissions: { canManageTeam: false }, expectedUpdatedAt: target.updatedAt });
+  assert.equal(revoked.status, 200);
+  assert.equal(database.prepare("SELECT can_edit_team_permissions FROM trade_team_members WHERE id='target-1'").get().can_edit_team_permissions, 0);
+});
+
+test("ordinary team work continues while stale sessions cannot create, invite or reinstate managers", async t => {
+  const database = fixture(); t.after(() => database.close());
+  const sent = [];
+  const stale = loadRoute(database, [], { ...managerAccess, actorUid: "owner-1", memberId: "owner-member",
+    isOwner: true, identity: { authTime: 0 } }, { sent });
+  const expectedUpdatedAt = "2026-08-12T00:00:00.000Z";
+  const base = { displayName: "New person", email: "new@example.test", canManageTeam: true };
+  for (const action of ["add_member", "invite_member"]) {
+    const response = await post(stale, { ...base, action });
+    assert.equal(response.status, 403);
+    assert.equal((await response.json()).code, "RECENT_AUTH_REQUIRED");
+  }
+  database.exec("UPDATE trade_team_members SET member_uid='', can_manage_team=1 WHERE id='target-1'");
+  const reissued = await post(stale, { action: "reissue_invite", memberId: "target-1", expectedUpdatedAt });
+  assert.equal(reissued.status, 403);
+  assert.equal(sent.length, 0);
+  database.exec("UPDATE trade_team_members SET status='archived' WHERE id='target-1'");
+  const restored = await patch(stale, { action: "restore_member", memberId: "target-1", expectedUpdatedAt });
+  assert.equal(restored.status, 403);
+  assert.equal(database.prepare("SELECT count(*) n FROM trade_team_member_events").get().n, 0);
+  const added = await post(stale, { action: "add_member", displayName: "Field worker", permissions: { canViewFieldEvidence: true } });
+  assert.equal(added.status, 201, JSON.stringify(await added.json()));
+});
 
 test("roster shows the selected call status within its business and no online status for inactive people", async () => {
   const database = fixture();
@@ -885,7 +947,7 @@ for (const actor of ["owner", "manager"]) {
         const access = actor === "owner"
           ? { ...managerAccess, actorUid: "owner-1", memberId: "owner-member", isOwner: true }
           : managerAccess;
-        const route = loadRoute(database, aborted, access, { sent });
+        const route = loadRoute(database, aborted, { ...access, identity: { authTime: Math.floor(Date.now() / 1000) } }, { sent });
         const original = { ...database.prepare("SELECT * FROM trade_team_members WHERE id='target-1'").get() };
         const archive = await patch(route, { action: "archive_member", memberId: "target-1", expectedUpdatedAt: original.updated_at });
         assert.equal(archive.status, 200, JSON.stringify(await archive.json()));
@@ -1136,7 +1198,8 @@ test("custom roles stay inside the business and retain an individual quote add-o
 test("all 25 switches and both scopes persist independently, and removing a prerequisite clears its dependents", async t => {
   const database = fixture(); t.after(() => database.close());
   database.exec("UPDATE trade_team_members SET first_name='Different', job_scope='own',schedule_scope='own' WHERE id='target-1'");
-  const owner = loadRoute(database, [], { ...managerAccess, isOwner: true, actorUid: "owner-1", memberId: "owner-member" });
+  const owner = loadRoute(database, [], { ...managerAccess, isOwner: true, actorUid: "owner-1", memberId: "owner-member",
+    identity: { authTime: Math.floor(Date.now() / 1000) } });
   const manager = loadRoute(database, [], { ...managerAccess, canEditTeamPermissions: true, jobScope: "own", scheduleScope: "own" });
   database.exec("UPDATE trade_team_members SET can_edit_team_permissions=1, job_scope='own',schedule_scope='own' WHERE id='manager-1'");
   const row = () => database.prepare("SELECT * FROM trade_team_members WHERE id='target-1'").get();

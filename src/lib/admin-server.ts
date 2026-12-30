@@ -41,6 +41,8 @@ export function mfaErrorResponse(error: unknown) {
   if (supportError) return supportError;
   // Keep context-selection failures actionable in the existing shared access-response path.
   const code = error instanceof Error && "code" in error ? error.code : error instanceof Error ? error.message : "";
+  if (code === "DEVICE_REVOKED") return adminJson({ ok: false, code,
+    error: "This phone has been signed out of this business. Ask your manager to authorise it again." }, 403);
   if (code === "BUSINESS_SELECTION_REQUIRED") return adminJson({ ok: false, code,
     error: "Choose which business you want to open." }, 409);
   if (code === "BUSINESS_ACCESS_REQUIRED") return adminJson({ ok: false, code,
