@@ -4,6 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import { createHash } from "node:crypto";
+import * as fieldPolicy from "../src/lib/trade-field-access-policy.mjs";
 import ts from "typescript";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -57,7 +59,7 @@ function fixture(t, options = {}) {
           ? { success: true, results: database.prepare(statement.sql).all(...statement.values), meta: { changes: 0 } }
           : { success: true, results: [], meta: { changes: Number(database.prepare(statement.sql).run(...statement.values).changes) } });
         database.exec("COMMIT");
-        return results;
+        return options.batchResult ? options.batchResult(results) : results;
       } catch (error) { database.exec("ROLLBACK"); throw error; }
     },
   };
@@ -88,10 +90,7 @@ function fixture(t, options = {}) {
         if (options.mfaOwner === ownerUid && !actor?.secondFactor) throw Object.assign(new Error("MFA_REQUIRED"), { code: "MFA_REQUIRED" });
       } },
       "./trade-team-permission-policy.mjs": { canAssignWithinScope: () => false },
-      "./trade-field-session-server": {
-        isFieldSessionRequest: request => request.headers.get("Authorization")?.startsWith("TLinkField ") || false,
-        requireFieldSessionAccess: async () => ({ ownerUid: "business-a", actorUid: "field-person", memberId: "field-member" }),
-      },
+      "./trade-field-access-policy.mjs": fieldPolicy,
       "@/lib/admin-server": { adminJson: (body, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } }), mfaErrorResponse: () => null },
     };
     const require = specifier => {
@@ -264,11 +263,86 @@ test("membership and owner approval are revalidated on every request", async t =
   await assert.rejects(f.teams.requireInstallerTeamAccess(f.request("business-a")), { code: "BUSINESS_ACCESS_REQUIRED" });
 });
 
-test("field PIN sessions stay locked to their issued business", async t => {
-  const f = fixture(t);
-  assert.equal((await f.teams.requireInstallerTeamAccess(f.request(undefined, true))).ownerUid, "business-a");
-  assert.equal((await f.teams.requireInstallerTeamAccess(f.request("business-a", true))).ownerUid, "business-a");
-  await assert.rejects(f.teams.requireInstallerTeamAccess(f.request("business-b", true)), { code: "BUSINESS_ACCESS_REQUIRED" });
+function pinFixture(t, options = {}) {
+  const f = fixture(t, { ...options, realMfa: true });
+  f.owner("business-a"); f.member("worker", "business-a", "", { job_scope: "team", can_manage_team: 1 });
+  for (const [file, table] of [["0027_handy_the_anarchist.sql", "trade_mobile_devices"],
+    ["0161_trade_field_access_and_rental_scope.sql", "trade_field_sessions"]]) {
+    const migration = fs.readFileSync(path.join(root, "drizzle", file), "utf8");
+    f.database.exec(migration.split("--> statement-breakpoint").find(sql => sql.includes("CREATE TABLE `" + table + "`")));
+  }
+  f.database.exec(fs.readFileSync(path.join(root, "drizzle", "0162_trade_field_username.sql"), "utf8"));
+  f.database.exec(`CREATE TABLE trade_crm_integrations (firebase_uid TEXT, provider TEXT);
+    CREATE TABLE trade_crm_accounting_documents (firebase_uid TEXT, provider TEXT);
+    CREATE TABLE myob_security_events (id TEXT, actor_uid TEXT, owner_uid TEXT, action TEXT, resource_id TEXT, outcome TEXT);
+    INSERT INTO trade_crm_integrations VALUES ('business-b','myob');
+    INSERT INTO trade_mobile_devices (id,owner_uid,actor_uid,member_id,device_id,platform,app_version,registered_at,last_seen_at,updated_at)
+    VALUES ('device','business-a','field-member:worker','worker','phone-a','ios','1.3.8','now','now','now');`);
+  const token = "fixture-field-session-token-000000000000000001";
+  f.database.prepare(`INSERT INTO trade_field_sessions
+    (id,owner_uid,team_member_id,token_hash,device_id,platform,app_version,expires_at,last_seen_at,created_at,updated_at)
+    VALUES ('session','business-a','worker',?,'phone-a','ios','1.3.8',strftime('%Y-%m-%dT%H:%M:%fZ','now','+1 hour'),
+      datetime('now'),datetime('now'),datetime('now'))`).run(createHash("sha256").update(token).digest("hex"));
+  const access = business => {
+    const request = f.request(business, true);
+    request.headers.set("Authorization", "TLinkField " + token);
+    request.headers.set("x-aea-device-id", "phone-a");
+    return f.teams.requireInstallerTeamAccess(request);
+  };
+  return { ...f, access };
+}
+
+test("field PIN sessions stay locked to their issued business and check live MYOB policy with activity", async t => {
+  const f = pinFixture(t);
+  const access = await f.access();
+  assert.equal(access.ownerUid, "business-a");
+  assert.doesNotMatch(JSON.stringify(access), /requiresMfa|requires_mfa/);
+  assert.deepEqual(f.calls.d1.map(call => call.kind), ["first", "first", "batch"]);
+  assert.equal(f.calls.d1[2].sql.length, 3);
+  assert.match(f.calls.d1[2].sql[2], /trade_crm_integrations[\s\S]+trade_crm_accounting_documents/);
+  assert.equal((await f.access("business-a")).ownerUid, "business-a");
+  await assert.rejects(f.access("business-b"), { code: "BUSINESS_ACCESS_REQUIRED" });
+  f.database.exec("INSERT INTO trade_crm_accounting_documents VALUES ('business-a','myob')");
+  await assert.rejects(f.access("business-b"), { code: "BUSINESS_ACCESS_REQUIRED" });
+  assert.equal(f.database.prepare("SELECT COUNT(*) n FROM myob_security_events").get().n, 0);
+  await assert.rejects(f.access("business-a"), { code: "MFA_REQUIRED" });
+  assert.deepEqual(f.database.prepare("SELECT owner_uid,actor_uid,action,outcome FROM myob_security_events").all()
+    .map(row => ({ ...row })), [{ owner_uid: "business-a", actor_uid: "field-member:worker", action: "access.denied", outcome: "denied" }]);
+});
+
+test("field access rejects missing or ambiguous policy results and both activity races", async t => {
+  let corrupt;
+  const f = pinFixture(t, { batchResult: results => { corrupt(results); return results; } });
+  for (const rows of [undefined, [], [{}], [{ requires_mfa: "0" }], [{ requires_mfa: 2 }],
+    [{ requires_mfa: 0 }, { requires_mfa: 1 }]]) {
+    corrupt = batch => { batch[2].results = rows; };
+    await assert.rejects(f.access(), /TRADE_ACCESS_UNAVAILABLE/);
+  }
+  corrupt = batch => { batch.pop(); };
+  await assert.rejects(f.access(), /TRADE_ACCESS_UNAVAILABLE/);
+  corrupt = batch => { batch[2].success = false; };
+  await assert.rejects(f.access(), /TRADE_ACCESS_UNAVAILABLE/);
+  for (const index of [0, 1]) {
+    corrupt = batch => { batch[index].meta.changes = 0; };
+    await assert.rejects(f.access(), /AUTH_REQUIRED/);
+  }
+});
+
+test("field access retains live crew limits, device status and business approval", async t => {
+  const f = pinFixture(t);
+  assert.equal((await f.access()).canManageTeam, true);
+  f.database.exec(`INSERT INTO trade_crews(id,owner_uid,name,company_name,lead_member_id,created_at,updated_at)
+    VALUES ('crew','business-a','Sample','','worker','now','now');
+    INSERT INTO trade_crew_members VALUES ('business-a','crew','worker','now');`);
+  const scoped = await f.access();
+  assert.equal(scoped.jobScope, "own");
+  assert.equal(scoped.canManageTeam, false);
+  f.database.exec("UPDATE trade_accounts SET verification_status='pending'");
+  await assert.rejects(f.access(), /ABN_REVIEW_REQUIRED/);
+  f.database.exec("UPDATE trade_mobile_devices SET status='revoked'");
+  await assert.rejects(f.access(), /DEVICE_REVOKED/);
+  f.database.exec("UPDATE trade_mobile_devices SET status='active'; UPDATE trade_field_sessions SET status='revoked'");
+  await assert.rejects(f.access(), /AUTH_REQUIRED/);
 });
 
 test("businesses endpoint requires verified authentication and lists no private record data", async t => {
@@ -327,6 +401,48 @@ test("restore enforces and audits the selected employer's live MYOB policy even 
   f.identity.secondFactor = "totp";
   assert.equal((await restore()).ok, true);
   assert.equal(reads, 2);
+});
+
+test("a returning owner's schema guards overlap and finish before discovery and member repair", async t => {
+  const creditex = deferred(), tlink = deferred();
+  const f = fixture(t, { creditexGuard: () => creditex.promise, tlinkGuard: () => tlink.promise });
+  f.owner(f.identity.uid); f.member("owner-member", f.identity.uid);
+  const pending = f.teams.restoreInstallerBusiness(f.request(f.identity.uid), f.identity);
+  assert.deepEqual(f.calls.schema, ["creditex", "tlink"]);
+  assert.deepEqual(f.calls.d1, []);
+  tlink.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.calls.d1, []);
+  creditex.resolve();
+  const { access } = await pending;
+  assert.equal(access.isOwner, true);
+  assert.equal(access.memberId, "owner-member");
+  assert.equal(f.calls.d1[0].kind, "all");
+});
+
+test("a failed owner restore guard blocks discovery, member repair and opening jobs", async t => {
+  let reads = 0;
+  const f = fixture(t, { creditexGuard: async () => { throw new Error("Guard unavailable"); },
+    readOpeningJobs: async () => { reads++; return []; } });
+  f.owner(f.identity.uid);
+  const response = await f.route.GET(new Request("https://test.invalid/api/trade-businesses?restoreAccess=1",
+    { headers: f.request(f.identity.uid).headers }));
+  assert.equal(response.status, 503);
+  assert.deepEqual(f.calls.schema, ["creditex", "tlink"]);
+  assert.deepEqual(f.calls.d1, []);
+  assert.equal(reads, 0);
+});
+
+test("ordinary discovery with an owner selector keeps sequential schema checks", async t => {
+  const creditex = deferred();
+  const f = fixture(t, { creditexGuard: () => creditex.promise });
+  f.owner(f.identity.uid);
+  const pending = f.context.listTradeBusinesses(f.identity, f.request(f.identity.uid));
+  assert.deepEqual(f.calls.schema, ["creditex"]);
+  assert.deepEqual(f.calls.d1, []);
+  creditex.resolve();
+  assert.equal((await pending)[0].role, "owner");
+  assert.deepEqual(f.calls.schema, ["creditex", "tlink"]);
 });
 
 test("returning staff waits for both database guard groups before discovery, including on a cold start", async t => {

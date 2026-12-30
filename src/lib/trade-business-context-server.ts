@@ -39,13 +39,13 @@ export async function ensureBusinessRestoreGuards(db: D1Database) {
   await Promise.all([ensureCreditexSchemaGuards(db), ensureTlinkSchemaGuards(db)]);
 }
 
-// The optional membership query runs in the same snapshot as discovery. Never
-// attach its internal columns to the list of choices returned to the phone.
-export async function readTradeBusinessContext(identity: FirebaseIdentity, membership?: D1PreparedStatement, request?: Request) {
+// Owner restores need both guards, even without the staff membership query.
+// Keep staff permissions in the discovery snapshot and out of the public list of choices.
+export async function readTradeBusinessContext(identity: FirebaseIdentity, restore?: { membership?: D1PreparedStatement }, request?: Request) {
   if (!identity.emailVerified) throw new TradeBusinessContextError("EMAIL_VERIFICATION_REQUIRED", 403,
     "Confirm your email address before opening your businesses.");
   const db = getD1();
-  if (membership) {
+  if (restore) {
     await ensureBusinessRestoreGuards(db);
   } else {
     await ensureCreditexSchemaGuards(db);
@@ -74,6 +74,7 @@ export async function readTradeBusinessContext(identity: FirebaseIdentity, membe
     ON d.owner_uid=b.ownerUid AND d.actor_uid=? AND d.device_id=?` : memberships;
   const values = [identity.uid, identity.uid, identity.uid];
   if (device) values.push(identity.uid, device);
+  const membership = restore?.membership;
   const [list, members] = membership
     ? await db.batch<Record<string, unknown>>([db.prepare(choices).bind(...values), membership])
     : [await db.prepare(choices).bind(...values).all<Record<string, unknown>>()];

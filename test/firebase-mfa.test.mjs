@@ -99,13 +99,17 @@ test("team access applies the policy to the employer owner rather than the staff
     "./tlink-schema-guards": { ensureTlinkSchemaGuards: async () => {} },
     "./trade-team-permission-policy.mjs": {},
     "./trade-crews-server": { applyTradeCrewAccess: async access => access },
-    "./trade-field-session-server": { isFieldSessionRequest: (request) => request.headers.has("X-Field"), requireFieldSessionAccess: async () => ({ ownerUid: "myob-owner" }) },
-    "./trade-mfa-server": { requireTradeMyobSecondFactor: async (actor, ownerUid) => { guarded.push({ actor, ownerUid }); mfa.requireSecondFactor(actor); } },
+    "./trade-field-session-server": { isFieldSessionRequest: (request) => request.headers.has("X-Field"),
+      requireFieldSessionAccess: async () => ({ access: { ownerUid: "myob-owner", actorUid: "field-member:staff" }, requiresMfa: true }) },
+    "./trade-mfa-server": {
+      requireTradeMyobSecondFactor: async (actor, ownerUid) => { guarded.push({ actor, ownerUid }); mfa.requireSecondFactor(actor); },
+      enforceTradeMyobSecondFactor: async (actor, ownerUid, actorUid) => { guarded.push({ actor, ownerUid, actorUid }); mfa.requireSecondFactor(actor); },
+    },
   });
   await assert.rejects(server.requireInstallerTeamAccess(new Request("https://test.invalid")), { code: "MFA_REQUIRED" });
   assert.equal(guarded[0].ownerUid, "myob-owner"); assert.equal(guarded[0].actor, identity);
   identity.secondFactor = "totp";
   assert.equal((await server.requireInstallerTeamAccess(new Request("https://test.invalid"))).identity, identity);
   await assert.rejects(server.requireInstallerTeamAccess(new Request("https://test.invalid", { headers: { "X-Field": "yes" } })), { code: "MFA_REQUIRED" });
-  assert.equal(guarded.at(-1).actor, undefined);
+  assert.deepEqual(guarded.at(-1), { actor: undefined, ownerUid: "myob-owner", actorUid: "field-member:staff" });
 });

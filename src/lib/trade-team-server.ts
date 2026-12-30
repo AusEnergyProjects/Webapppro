@@ -125,11 +125,11 @@ export async function ensureOwnerTeamMember(ownerUid: string, email: string, dis
 export async function requireInstallerTeamAccess(request: Request): Promise<TeamAccess> {
   rejectAdminJobAccess(request);
   if (isFieldSessionRequest(request)) {
-    const access = await requireFieldSessionAccess(request);
+    const { access, requiresMfa } = await requireFieldSessionAccess(request);
     const requested = requestedTradeBusiness(request);
     if (requested !== null && requested !== access.ownerUid) throw new TradeBusinessContextError(
       "BUSINESS_ACCESS_REQUIRED", 403, "This app login belongs to a different business. Sign in to switch businesses.");
-    await requireTradeMyobSecondFactor(undefined, access.ownerUid, access.actorUid);
+    if (requiresMfa) await enforceTradeMyobSecondFactor(undefined, access.ownerUid, access.actorUid);
     return access;
   }
   const identity = await requireFirebaseIdentity(request);
@@ -184,7 +184,7 @@ export async function restoreInstallerBusiness(request: Request, identity: Fireb
     FROM trade_team_members m JOIN trade_accounts account ON account.firebase_uid=m.owner_uid
     WHERE m.member_uid=? AND m.owner_uid=? AND m.status='active'`)
     .bind(requested, requested, identity.uid, requested);
-  const { businesses, members } = await readTradeBusinessContext(identity, membership, request);
+  const { businesses, members } = await readTradeBusinessContext(identity, { membership }, request);
   const choice = businesses.length === 1 ? businesses[0] : undefined;
   if (!choice || choice.ownerUid !== requested) return { businesses, access: undefined };
   if (requested === identity.uid) return { businesses, access: await requireSelectedTeamAccess(identity, choice) };

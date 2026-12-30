@@ -1,6 +1,7 @@
 import { applyTradeCrewAccess } from "./trade-crews-server";
 import { getD1 } from "../../db";
 import { projectTradeAccount, TRADE_APPROVAL_COLUMNS, tradeAccountProjection } from "./trade-access-server";
+import { MYOB_MFA_REQUIRED_SQL } from "./trade-mfa-server";
 import type { TeamAccess } from "./trade-team-server";
 import {
   FIELD_ACCESS_LOCK_MS,
@@ -332,7 +333,7 @@ export async function redeemFieldSetupPin(input: {
   };
 }
 
-export async function requireFieldSessionAccess(request: Request): Promise<TeamAccess> {
+export async function requireFieldSessionAccess(request: Request): Promise<{ access: TeamAccess; requiresMfa: boolean }> {
   const token = tokenFromRequest(request);
   if (!token) throw new Error("AUTH_REQUIRED");
   const deviceId = request.headers.get("x-aea-device-id")?.trim() || "";
@@ -358,15 +359,24 @@ export async function requireFieldSessionAccess(request: Request): Promise<TeamA
   const db = getD1();
   const [access, activity] = await Promise.all([
     applyTradeCrewAccess(accessFromRow(row, String(row.session_id)), db),
-    db.batch([
+    db.batch<{ requires_mfa: number }>([
       db.prepare(`UPDATE trade_field_sessions SET last_seen_at = ?, updated_at = ?
         WHERE id = ? AND token_hash = ? AND status = 'active'`).bind(now, now, row.session_id, tokenHash),
       db.prepare(`UPDATE trade_team_members SET last_active_at = ?
         WHERE id = ? AND owner_uid = ? AND status = 'active'`).bind(now, row.team_member_id, row.owner_uid),
+      // Resolve the employer's current policy in the same transaction as the active-session checks.
+      db.prepare(`SELECT EXISTS(${MYOB_MFA_REQUIRED_SQL}) AS requires_mfa`).bind(row.owner_uid, row.owner_uid),
     ]),
   ]);
-  if (!activity[0]?.meta.changes || !activity[1]?.meta.changes) throw new Error("AUTH_REQUIRED");
-  return access;
+  if (!Array.isArray(activity) || activity[0]?.success !== true || activity[0].meta?.changes !== 1
+    || activity[1]?.success !== true || activity[1].meta?.changes !== 1) throw new Error("AUTH_REQUIRED");
+  const policy = activity[2];
+  if (activity.length !== 3 || policy?.success !== true || !Array.isArray(policy.results) || policy.results.length !== 1) {
+    throw new Error("TRADE_ACCESS_UNAVAILABLE");
+  }
+  const required = policy.results[0]?.requires_mfa;
+  if (required !== 0 && required !== 1) throw new Error("TRADE_ACCESS_UNAVAILABLE");
+  return { access, requiresMfa: required === 1 };
 }
 
 export async function revokeCurrentFieldSession(request: Request) {
